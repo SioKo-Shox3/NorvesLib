@@ -37,7 +37,11 @@ namespace NorvesLib::Modules::Physics
         /// 高さ場は静的なコライダーとして働く。所有者の変換は平行移動だけで、回転・拡大は拒否してログに出す。
         /// 表面の番号は高さ場では使わず、当たりの点の層の番号を返す。
         EPhysicsResult SetHeightField(Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> heightField);
-        /// 球・箱・カプセルの表面の番号を設定する。高さ場では当たりの点の層の番号を返す。
+        /// 局所座標の凸包を設定する。複数のコライダーで共有できる。渡した後は中身を変更しないこと。
+        /// 所有者の拡大率は頂点に軸ごとに掛かる。どれかの軸が 0 なら衝突判定の対象から外れる。
+        /// 表面の番号は球・箱・カプセルと同じ扱い。
+        EPhysicsResult SetConvex(Core::Container::TSharedPtr<const Math::ConvexHull> hull);
+        /// 球・箱・カプセル・凸包の表面の番号を設定する。高さ場では当たりの点の層の番号を返す。
         EPhysicsResult SetSurfaceId(uint8_t surfaceId);
         uint8_t GetSurfaceId() const { return m_SurfaceId; }
         // 局所scaleは1。回転なしは既存形状の平行移動、回転ありは非一様scaleを保守的に包む。
@@ -82,6 +86,15 @@ namespace NorvesLib::Modules::Physics
             Box,
             Capsule,
             HeightField,
+            Convex,
+        };
+
+        struct ConvexData
+        {
+            Core::Container::TSharedPtr<const Math::ConvexHull> Local;
+            Core::Container::TSharedPtr<const Math::ConvexHull> World;
+            Math::Transform OwnerTransform;
+            Math::Transform LocalPose;
         };
 
         struct CallbackSlot
@@ -100,6 +113,7 @@ namespace NorvesLib::Modules::Physics
         Math::Vector3 m_HalfExtents;
         float m_CapsuleHalfHeight = 0.0f;
         Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> m_HeightField;
+        ConvexData m_Convex;
         EColliderShape m_Shape = EColliderShape::None;
         Core::Scene::SurfaceId m_Surface{};
         uint8_t m_SurfaceId = Core::Scene::kInvalidPhysicsSurfaceId;

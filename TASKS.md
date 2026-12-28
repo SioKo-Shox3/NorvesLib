@@ -8995,7 +8995,7 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G14-GR127-VIDEO-RUNTIME: 動画の再生の Domain（デコードのスレッド・時計・フレームの待ち行列・状態）と、音声の再生の位置を足す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-COOK, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G12-GR111-PACKAGE-READ, G12-GR111-MANIFEST-INDEX, G12-GR111-PACK-WRITER, G12-GR111-ZSTD-CHUNKS
 - gr: GR127
 - needs-gr: GR72, GR111
@@ -9607,7 +9607,7 @@
 - notes: 設計はロードマップ 3942 行（manifest は 0 件、/utf-8 は Game（ImGui の時だけ）・ImGui のモジュール・一部の試験だけ）・3948〜3950 行（L1 と、対で入れる /utf-8）、受け入れ確認 4101〜4104 行。今のコードで確かめた事実: リポジトリに `.manifest` は無く（`build/`・ThirdParty・`.superpowers/` の外）、`/utf-8` は `Game/CMakeLists.txt:87`・`Library/Modules/ImGui/CMakeLists.txt:71`・`Test/Game/Bridge/CMakeLists.txt`（25・66・86・105・128 行）だけ。対象の OS は Windows 10 1903 以降（activeCodePage が効く版）とし、`Docs/Architecture/` の文字コードの節に書く（ロードマップ 3948 行は「本人判断」。推奨で決めた。1903 未満は G19-GR123-UTF8-PATHS の L2 で動く）。決定: 選定課題 G15-S6 の DPI は実行時の呼び出しに任せ、manifest に dpiAwareness を書かない（ロードマップ 3948 行の「manifest は 1 ファイルで共有」の案と食い違うが、G15 が先に実行時で入れる）。決定: AssetCook の narrow のファイル API（`Main.cpp`・`MeshCooker.cpp`）は manifest（L1）で UTF-8 になるので書き換えず、許可の表に残す。ロードマップ 4104 行の「manifest の無い AssetCook で落ちることも確かめる」は、manifest の無い AssetCook を別に作ると実行ファイルが増えるのでしない。リスク: `/utf-8` で Core の日本語のリテラルが UTF-8 になり、ログ（Game.log）の文字コードが変わる。ログの日本語の文字列を照らす試験や台本があれば同じ変更で直す（軽い段の全部を回すのはそのため）。`activeCodePage` の下での Slang・シェーダーのコンパイラのファイルの読みの挙動は未確認（ロードマップ 4204 行）なので、GPU の段の確かめは G19-GR123-NONASCII-CHECK で回す。試験を足す理由: 反証する契約は「非 ASCII のフォルダに置いた実行ファイルが自分のパスを正しく知る」「AssetCook が非 ASCII の引数で動く」。破れると日本語の利用者名やインストール先でだけ黙って起動しない。危険地帯: 全部のターゲットのビルドの設定（文字コード）を替えるので評価者を通す。
 
 ## G17-GR81-CONVEX-RUNTIME: 凸包のコライダーを物理に足し、Raycast・Overlap・掃引・接触の解決で他の形と同じに扱う
-- status: todo
+- status: done
 - after: G17-GR81-RUNTIME-BUILDER, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR81
 - needs-gr: GR09
@@ -9856,10 +9856,22 @@
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）: 入力は cook 済みのマニフェスト（出荷する論理パスの一覧。`Tools/AssetCook` の `--manifest` の出力）・GR97 の出所の記録（出荷の資産 → 元の記録 → 入力の画像の記録 → モデルの系譜。`derived_from` を持つ）・ライセンスの許可の表 `Scripts/AiDisclosure/license_allowlist.json`。出力は `AiDisclosure.json`（機械が読む。スキーマ `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語。ストアの申告とクレジットの両方に使う）。中身: 生成 AI を使った素材の種別（画像・3D・モーション）、使ったモデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（本作は実行時に生成 AI を使わないので「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重み（Neural BRDF など。生成 AI ではない）は別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力（並べ替え済み・時刻を入れない）。(2) `--check`: AI 由来の出荷の資産に記録が無い、ライセンスが許可の表に無い、必須の欄（seed・model）が欠ける、系譜が途切れている（後処理が記録されていない派生の資産）、出力がスキーマに合わない、のどれかで終了コード 1 と理由の一覧。(3) 試験 `AiDisclosureExportTest`（`Test/Core/Asset/CMakeLists.txt` に Python3 で add_test。`Test/Core/Rendering/CMakeLists.txt:957` の `find_package(Python3)` と `PathTracingExrOutputTest` の流儀。ソースは `Test/Core/Asset/AiDisclosureExportTest.py`、合成の fixture は `Test/Core/Asset/Fixtures/AiDisclosure/`）: 正常の fixture で `--check` が 0 で、出力の JSON がスキーマに合い、2 回の出力がバイト一致。負の対照: 非商用のライセンスの記録を混ぜると失敗、decimate の後処理が未記録の資産を混ぜると失敗、seed の欠けで失敗、マニフェストにあって記録の無い AI 由来の資産で失敗。
-- verify: `cmake --build build --config Debug --target AssetSystemTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(AiDisclosureExportTest|AssetManifestTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, Test/Core/Asset/CMakeLists.txt, Test/Core/Asset/AiDisclosureExportTest.py, Test/Core/Asset/Fixtures/AiDisclosure, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）が、cook 済みのマニフェスト（1 つ以上）の `provenance` と許可の表 `Scripts/AiDisclosure/license_allowlist.json` から、`AiDisclosure.json`（スキーマは `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語）を書き出す。中身は、生成 AI を使った素材の種別、モデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重み（`rendering_weights.json` の `path` に一致し、`origin` が `ai_generated` でも `mixed` でもない資産）は、記録の有無にかかわらず別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力になる（並べ替え済み・時刻を入れない）。系譜は `inputs`・`postprocess`・`output_hash` のハッシュのつながりで読む。
+  (2) `--check` は、次のどれかで理由の一覧を出し、何も書き出さずに終了コード 1 を返す。止める条件は (2) と (3) に書いたものがすべて。
+  (2a) 資産に記録が無い。`origin` を問わず、描画の重みも含む。
+  (2b) ライセンスが次の規則に外れる。`ai_generated` と `mixed` は、`license.id` と各 `tools[].license` が許可の表にあり、`license.commercial` が `yes`。`third_party` は、`license.id` が許可の表にあり、`license.commercial` が `yes`。`human_made` は、`license.commercial` が `no` でない（`license.id` は表と比べない）。`third_party` と `human_made` の `tools[].license` は調べない。描画の重みにも `origin` に応じて同じ規則を使う。
+  (2c) AI 由来の資産で、モデルの名前が空白だけか、`unknown`・`null`（大文字と小文字を区別しない）。
+  (2d) AI 由来の資産の生成の工程で、`args` に正しい seed が 1 つも無い。認める値は、有限の数値、`none`、要素が 1 つ以上ありすべて有限の数値の JSON の配列かオブジェクト（入れ子の中も同じ）。数値と `none` は引用符で囲んでもよい。値は囲みの終わりまで読む。ほかの値は `FIELD_MISSING` にする。
+  (2e) AI 由来の資産で、生成の工程に対応するモデルが `tools` に無い。対応は、`tools[].name`、`tools[].file` のファイル名の部分、`tools[].page` で見る。`file` の親フォルダだけに工程の名前があるときは `FIELD_MISSING` にする。
+  (2f) AI 由来の資産の系譜が途切れている。または、出力がスキーマに合わない。
+  (3) 系譜は次の 2 つで調べ、外れたら `LINEAGE_BROKEN` にする。(a) 各工程の出力が、出荷する資産までつながる。どの工程の `input_hash` にも無い `inputs` を副入力と認めるのは、出荷する資産から主入力で遡った工程のどれかに `input_hash` があるときだけ。(b) AI 由来の資産のうち、`source_hash` が入力ファイル 1 つの全体のハッシュになる形式では、`source_hash` と記録の `output_hash` が一致する。対象は `raw.v0`、`nvaud.v0.pcm16`、`nvtex.v0.r8.linear`、`nvtex.v0.rg8.linear`、`nvtex.v0.2.bc4.linear`、`nvtex.v0.2.r16.linear`、`nvtex.v0.2.rg16.linear`、`nvtex.v0.2.bc6h.linear`、`nvtex.v0.2.rgba16f.linear`、`nvtex.v0.2.bc3.srgb` の 10 形式。
+  (4) 記録からは判定できない次の範囲は検査の対象外とし、(2b) の規則とあわせて `Scripts/AiDisclosure/README.md` に書く。記録の内容が事実と違う場合（`origin` の付け間違い、実際と違う seed やライセンスを含む）。`tools` にも `seed` にも手がかりが無い、既知の表に無いモデルの工程。副入力をどの工程で使ったか。(b) の 10 形式以外の、記録した後のファイルの変更（モデルから取り出した画像や複数の画像をまとめた ORM では、正しい資産でも値が違う。cook のときに `AssetCook --strict-provenance` で止める）。この範囲の見逃しは差し戻しの理由にしない。
+  (5) 一時フォルダの小さなマニフェストで道具を手で回し、終了コードを `PROGRESS.md` に書く。
+  終了コード 0 になるもの: 正常の記録（描画の重みに `third_party` で許可の表にあるライセンスの記録を付けたもの。2 回の出力がバイト一致し、重みは件数に入らない）、AI の素材を副入力に使った焼き込み、`provenance.py` の `chain` で作った入力 2 つの焼き込み、モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像、`human_made` で `Custom`・`unknown` の資産、`third_party` で `CC0-1.0`・`yes` の資産、`seed={"shape":23,"my stage":4}`。
+  終了コード 1 になるもの: 非商用のライセンスの AI 由来の資産、`third_party` で `CC-BY-NC-4.0`・`no` の資産、`third_party` で `CC0-1.0`・`unknown` の資産、`human_made` で `commercial` が `no` の資産、記録の無い資産、記録の無い描画の重み、間引きの未記録、seed の欠け、`seed=[ ]`、`seed=" "`、`seed=[null]`、名前が `unknown` のモデル、`tools` から UniRig を消して別のモデルの親フォルダだけに UniRig がある記録、`nvtex.v0.r8.linear` で `source_hash` が違う記録、最後の工程に `input_hash` が無い記録（加工が 1 段のものと 2 段以上のもの）。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/ExportAiDisclosure.py --help`
+- paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3903〜3907 行（1. 申告の書き出しと `--check`）と受け入れ確認 4099 行。決定: ロードマップは書き出しの台本を DogGame の側（`art/generator/export_disclosure.py`）に置くとするが、ここでは入力の形だけを知る汎用の道具として NorvesLib の `Scripts/` に置き、企画の記録そのもの（DogGame の `art/generated/**` と `provenance_map.json`）は NorvesLib に入れない（企画資料を入れるかは本人の確認が要る、という方針。ロードマップ 3903 行）。試験の入力は小さな合成の fixture だけ。needs-gr GR97: 出所の記録の形式（`derived_from` の系譜）は GR97（G17）が決めるので、その形式に合わせて読む。許可の表の初めの中身（Apache-2.0・MIT・BSD-2-Clause・BSD-3-Clause・CC0-1.0）はロードマップ 3905 行の例で、決めるのは作者（ファイルの頭にそう書く）。境界（人の判断の範囲。作らない）: ストアの申告の書式への提出・送信、Steamworks のフォームの現行の項目の確認（未確認。出力は並べ替えだけで合わせられる形にする）、申告の文面の最終の判断。作るのは手元で書き出して確かめるところまで。Steam でない頒布先（BOOTH・itch.io・直接の配布）では同梱の README とクレジットに `AiDisclosure.md` を使う（ロードマップ 3927 行）。試験を足す理由: 反証する契約は「記録の欠け・許可の外のライセンス・途切れた系譜を必ず止める」「同じ入力から同じ出力」。破れると頒布できないライセンスの資産が黙って出荷に入る。
 
 ## G19-GR125-HDR-PRESENT: scRGB と HDR10 のスワップチェーンを選べるようにし、最後の blit で線形の scRGB と PQ の HDR10 へ符号化する（既定は今の SDR のまま）
@@ -12195,3 +12207,73 @@ TASK にした理由（判断の根拠）:
 - paths: Game/Scenes/SceneAssetAvailability.h, Game/Scenes/SceneAssetAvailability.cpp, Game/Scenes/SceneCatalog.h, Game/GameModes/Launcher/LauncherRoutine.cpp, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AssetFallbackPolicy.md, TASKS.md, PROGRESS.md
 - from: G19-GR110-COOKED-ONLY
 - notes: 不具合は統合ブランチの cd4cf4c16 のコードを読んで確かめた(起動はしていない)。`LauncherRoutine.cpp:54-67` と `GameApplicationHandler.cpp:6809-6820` は、どちらも `ResolveContentPath` と `PathExists` で元のファイルだけを見る。配布物には元の glTF・GLB・画像を入れないので、クック済みがそろっていても `rendering3dtest` などのカードに「資産が足りません」と出る。設定の判定には、元のタスクが足す `GEngine.GetAssetFallbackPolicy()` と `IsCookedOnly`(`AssetManifest.h`)を使う。登録の有無は `AssetSystem::FindCookedVariant(論理パス, 種別).ShouldUseCooked()` で分かり、パッケージは開かない。今の `RequiredAssets` のモデルと画像は、どれも `Assets/AssetSets` の一覧に同じ論理パス・既定のバリアントで載っているので、パスの対応表は要らない。`ResolveStartupScene` は `OnPreInitialize` の中で動き、マニフェストは後の `OnPostInitialize` の `ReloadConfiguredAssetManifest` で読むので、その場で判定を差し替えるだけでは全部「足りない」になる。`CookedOnly` のときだけ、起動するシーンの判定と報告への追記をマニフェストの読み込みの後に移す。ランチャーの `Enter` は最初の更新で動くので、マニフェストの読み込みの後になる。`SceneCatalog.h` は撮影の台本や Python の道具も文字列として読むので、定義の並びと書式は変えず、直すなら `RequiredAssets` の説明のコメントだけにする。やらないこと: 資産の読み込みの処理の変更、パッケージの中身の検査、カードに出す取得のコマンドの文言の変更、試験の追加、Game の起動。人が後で見るところ: 配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
+
+## G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1: `AssetCook` の単発の cook が、`--out` や `--manifest` にリンク先のフォルダが無いリンクを指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: done
+- done-when: (1) 単発の cook が、最初の書き出しより前に、`--out` と `--manifest` に含まれるリンクの行き先を調べる。次のどちらかに当たれば、ファイルもフォルダも作らず、既存のファイルも変えず、0 以外で終わる。
+  (a) 指定した場所そのものがリンクで、リンク先のファイルがまだ無く、そのファイルを置くフォルダも無い（例: `mklink m.json missing\m.json` で作った `m.json` を `--manifest` に指定し、`missing` が無い）。リンクが別のリンクを指すときは、最後の行き先で判定する。
+  (b) 親をたどる途中のフォルダがリンクかジャンクションで、その行き先のフォルダが無い（例: 行き先の無い `link` に対する `--manifest link\m.json` と `--manifest link\new\m.json`）。
+  (2) モデルの cook が `--out` から名前を作る埋め込み画像（`.img<番号>.nvpkg`）と衝突形状のパッケージの場所も、同じ基準で、本体のパッケージを書く前に調べる。
+  (3) 対象は、`ValidateSingleCookOutputs` を通る単発の cook の全種類（raw・texture・model・audio・world・ナビなど）。
+  (4) エラー文は日本語で、問題のあるパスと、リンク先のフォルダが無いこと、`--out` と `--manifest` のどちらを直せばよいかを示す。
+  (5) 次の指定は今までどおり使える: 通常のファイルを指すリンク、リンク先のファイルだけがまだ無くフォルダはあるリンク、行き先のあるフォルダへのリンクやジャンクションの下、リンクを含まないまだ無いフォルダへの出力。
+  (6) リンク先のフォルダが、同じ実行のもう一方の出力で作られるはずの場所でも、調べた時点で無ければ止める。
+  (7) 出力のバイト列とマニフェストは変えず、`CookerRevisions.h` の版は上げない。
+  (8) `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、(1) と (2) の指定では何も書かずに止まることを書く。リンク先のフォルダがまだ無い場合に触れている今の文も、この動きに合わせる。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、検査の場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G12-GR111-MANIFEST-INDEX-P1-P1-P1
+- notes: 不具合は統合ブランチ 34bcf27b3 のコードを読んで確かめた。実行はしていない。
+  原因: `ResolveSingleCookOutput`（`SingleAssetCook.cpp:524`）は、リンク先が無いと `read_symlink` で行き先をたどり、その親のフォルダも無ければ「まだ無いファイル」として成功を返す。`CheckCookOutput`（同 610 行）はこれを通す。一方、書き出しはリンクをたどる前のパスを使う。`EnsureParentDirectory`（`AssetCookOutput.cpp:382`）が作るのはリンクを置いたフォルダまでで、リンク先のフォルダは作らない。このため `WriteRawOrTextureAsset`（`SingleAssetCook.cpp:258-259`）では、パッケージを上書きした後に `WriteTextFile`（`AssetCookOutput.cpp:436`）がマニフェストを開けずに失敗する。
+  同じ形の箇所: 静的モデル（1595 行）、埋め込み画像か衝突形状のあるモデル（1097 行からのループ）、ナビ（`NavCooker.cpp:857` 付近）もパッケージを先に書く。(b) は、行き先の無いリンクの下に `create_directories` でフォルダを作れないので、同じ所で失敗すると読める。
+  直し方の案: `ResolveSingleCookOutput` の戻り値に「行き先のフォルダが無いリンクを通った」ことを示す欄を足し、`CheckCookOutput` で止める。`ValidateSingleCookOutputs`（3030 行）と `NormalizeAndGuardOutputs`（789 行）はどちらも `CheckCookOutput` を呼ぶので、ナビと派生パッケージにも効く。(a) はリンク先のファイルが無いだけなら通し、(b) はリンク先のフォルダが無ければ止める、という違いに注意する。
+  リンク先のフォルダを代わりに作る直し方は採らない。
+  この PC の wine ではシンボリックリンクの状態を調べられないので、リンクの動きはコードを読んで確かめ、実行していないことを `PROGRESS.md` に書く。
+  範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスがリンクを変えた場合。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
+
+## G17-GR97-REPORT-P1-P1: 生成元の記録の道具が、保存先に道具自身のファイル（`known_models.json` など）を指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) 次の 3 つの保存先が、道具自身のフォルダ `Scripts/Provenance` の中を指すとき、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の保存先（`--out` と、省略時に決まる `<入力>.prov.json`）、`provenance_report.py` の `--out-md` と `--out-json`。終了コードは今の保存先の誤りと同じで、`normalize` と `chain` が 1、`provenance_report.py` が 2。
+  (2) 相対パスと絶対パスの違いや、シンボリックリンク越しの指定でも、同じ場所と判定する。判定は `provenance_common.py` の 1 つの関数に置き、3 つのコマンドから呼ぶ。
+  (3) `--dry-run` と、保存先を省いて標準出力に出すときの動きは変えない。読むファイルや登録簿と同じ保存先を断る今の動きも残す。
+  (4) `Docs/Architecture/AssetProvenance.md` の `normalize`・`chain`・`provenance_report.py` の保存先の説明に、道具のフォルダの中へは保存できないことを書く。
+  (5) `Scripts/Provenance` を一時フォルダへ写し、3 つのコマンドの保存先に写しの `known_models.json` を指定して手で回す。終了コードと、`known_models.json` と登録簿が変わっていないこと、フォルダの外への保存は今までどおり成功することを `PROGRESS.md` に書く。verify の 4 行が通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/Provenance/provenance.py normalize --help`
+- verify: `python -B Scripts/Provenance/provenance.py chain --help`
+- verify: `python -B Scripts/Provenance/provenance_report.py --help`
+- paths: Scripts/Provenance/provenance_common.py, Scripts/Provenance/provenance_normalize.py, Scripts/Provenance/provenance_registry.py, Scripts/Provenance/provenance_report.py, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-REPORT-P1
+- notes: 統合ブランチの 27005f60b のコードで、ファイルの読み書きを差し替えて動かした。`normalize --out`、`chain --out`、`provenance_report.py` の `write_report`（`--out-json`）は、どれも `Scripts/Provenance/known_models.json` への書き込みまで進んだ。`normalize` と `chain` の終了コードは 0 だった。
+  - 原因: 保存先と比べる相手が、引数と生成記録から分かるファイルだけになっている。場所は `provenance_normalize.py` の `run`（530〜551 行）、`provenance_registry.py` の `_chain`（382〜393 行）、`provenance_report.py` の `write_report`（349〜361 行）。道具が毎回読む `known_models.json`（`provenance_common.py` の `load_known_models`、279 行）は入っていない。
+  - 影響: `known_models.json` は配列でないと読めないので、上書きの後は `normalize` と `provenance_report.py` が毎回失敗する。`chain` も、加工の記録が残る資産で失敗する。
+  - フォルダごと断る理由: 同じフォルダの `.py` を指定したときも同じように壊れる。生成物をここへ保存する使い方は無い。
+  - `normalize` の判定は、登録簿に書く `store_block` の呼び出しより前に済ませる。
+  - 範囲の外: ハードリンク越しの指定、`Scripts/Provenance` の外にある無関係なファイルの上書き、`register`（`--output` は記録するだけで書かない）。
+  - `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
+
+## G19-GR122-DISCLOSURE-GATE: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）で生成 AI の申告の検査も走らせ、記録の欠けや許可の無いライセンスがあれば配布物の組み立てを止める
+- status: todo
+- after: G19-GR122-AI-DISCLOSURE, G19-GR110-DIST-PACKAGE
+- gr: GR122
+- done-when: (1) `Scripts/VerifyDistribution.ps1` が、今の `AssetCook --verify-pack` に続けて `python -B Scripts/ExportAiDisclosure.py <配布フォルダ>/Assets/manifest.json --check` を走らせる。片方が失敗してももう片方を走らせて両方の結果を表示し、どちらかが失敗なら終了コード 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` のどれかが見つからないときは、検査を省かず、理由を出して終了コード 1 で終わる。Python は `-Python`（既定は `python`）で指定できる。
+  (2) `-SkipAiDisclosure` を付けたときだけ申告の検査を省き、「申告の検査を省いたので頒布には使えない」と分かる警告を出す。`Scripts/BuildDistribution.ps1` にも同じ引数を足して渡す。既定では検査する。
+  (3) `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らず、0 以外の終了コードで終わる。
+  (4) `Docs/Architecture/Distribution.md` と `Scripts/AiDisclosure/README.md` に、組み立ての中で検査が走ること、止まったときの直し方の参照先、`-SkipAiDisclosure` の使いどころ（手元で動かすだけの組み立て）を書く。
+  (5) 一時フォルダに小さなマニフェストを 2 つ作り、(1) と同じ Python のコマンドを手で回す。記録のそろったものは 0、AI 由来の資産の記録が欠けたものは 1 になることを `PROGRESS.md` に書く。PowerShell がある環境なら `VerifyDistribution.ps1` も両方で回す。無ければ、台本を実行していないことを `PROGRESS.md` に書く。verify の 2 行が通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/ExportAiDisclosure.py --help`
+- paths: Scripts/VerifyDistribution.ps1, Scripts/BuildDistribution.ps1, Scripts/AiDisclosure/README.md, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR122-AI-DISCLOSURE
+- notes: 計画の該当箇所は `Docs/Plans/GameFeatureRoadmap.md` の 3905 行。`--check` で記録の欠け・許可の無いライセンス・必須の欄の欠けを失敗にし、「ビルドの関門にする」と書いてある。この検査を配布の流れから呼ぶ作業は、どのタスクにも無い。`G19-GR122-AI-DISCLOSURE` の paths に `VerifyDistribution.ps1` は無く、`G19-GR110-DIST-PACKAGE` の notes は申告を別のタスクとしている。
+  - 今の `VerifyDistribution.ps1` が呼ぶのは `--verify-pack` だけ。`BuildDistribution.ps1` は `G19-GR110-DIST-PACKAGE` で作られ、組み立ての最後に `VerifyDistribution.ps1` を呼ぶ予定。
+  - `ExportAiDisclosure.py` は統合ブランチにまだ無い。`task/G19-GR122-AI-DISCLOSURE` の版は、マニフェストを 1 つ以上と `--check` を受け取り、問題があれば 1、引数の誤りなら 2 を返す。着手時に、統合された版の引数と終了コードを確かめて合わせる。
+  - 今のリポジトリには `.prov.json` が 1 つも無い。上の版は記録の無い資産を全部問題として数えるので、記録がそろうまで既定の組み立ては止まる。これは計画どおりの動きなので、検査を緩めて通さない。`-SkipAiDisclosure` は、それまで手元の組み立てを続けるための引数。
+  - マニフェストの場所は、実行時の既定（`Library/Core/Private/Platform/RuntimePaths.cpp` の 223 行、実行ファイルからの相対で `Assets/manifest.json`）と同じにする。
+  - Python の探し方と日本語の出力の文字コードの扱いは、`Scripts/Map/BuildMap.ps1`（286 行・385〜394 行）に合わせる。
+  - 範囲の外: 資産への記録の追加、許可するライセンスの決定（作者が決める）、申告の文書の同梱、ストアへの提出、配布物の起動の確かめ。
+  - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。

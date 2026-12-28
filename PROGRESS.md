@@ -23402,87 +23402,252 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。
 
-- U1 読み方の指定に CookedOnly を足し、AssetSystem がばらを読まないようにする: 着地(直し 0 回)
+- U1 音声のボイスが再生した標本数を返す口を足す: 着地(直し 0 回)
+- U2 Video の土台（ビルド定義・公開の型・デコーダの口・模様を返すデコーダ）を足す: 着地(直し 0 回)
 
-## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623)
+### G14-GR127-VIDEO-RUNTIME 音声の再生位置と動画モジュールの土台（run 20261228-084115 の反復 1、途中）
+- Done:
+  - 音声の `IAudioService`・`IAudioBackend` に `GetVoicePlayedSamples` を足した。XAudio2 は `SamplesPlayed` を返し、最後のバッファを再生し終えた後（値が 0 に戻る）は失敗を返す。Null のバックエンドは時計が無いので常に失敗を返す。
+  - `Library/Modules/Video` に `NorvesVideoDomain` を足した。中身は、状態と失敗の理由、YUV420 の面の大きさ、コマ番号と時刻の換算、デコーダの口 `IVideoDecoder`、決まった模様を返す `FakeVideoDecoder`。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U1-verify.txt`・`-U2-verify.txt`。Debug の `NorvesModule_Audio` と `NorvesVideoDomain` のビルドが exit=0。
+- Next: 範囲読み（U3）・待ち行列（U4）・時計と音声のボイス（U5）を同時に渡す。続けて復号のスレッド（U6）、再生の状態とモジュール（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 範囲読みに `AssetSystem::TryResolveCookedRange` は使わない。Debug と RelWithDebInfo の既定の設定では、最初の 1 回に検証のためエントリ全体を読むため。パッケージの索引を直接読む。その代わり、動画の中身全体のハッシュは再生時に検証しない。
+  - `Test/Modules/Audio` は既に消えていて、`FakeAudioBackend` も無い。試験は作らない決まりなので、`VideoPlaybackClockTest` は足さない。
+- U3 パッケージの索引から NVVID のフレームを範囲読みする読み手を足す: 着地(直し 0 回)
+- U4 復号したフレームの置き場と待ち行列を足す: 着地(直し 0 回)
+- U5 基準の時計（AudioClock・FrameClock）と動画の音声のボイスの持ち主を足す: 着地(直し 0 回)
 
-- Done: U1。読み方の指定 `CookedOnly` と、プロセス全体の指定(`GEngine` のメンバ `AssetFallbackPolicy`)を足し、`AssetSystem::ResolveAsset` が texture・model・audio でばらを開かないようにした。開発の構成(Debug の Game・AssetCook)と配布の構成(Release の Core)のビルドが通った。
-- Next: U2(起動引数 `--asset-fallback`)・U3(テクスチャの読み込み)・U4(glTF の直読みと材質画像の直読み)を同時に渡し、その後 U5(種別ごとの文書と仕上げのビルド)。計画とブリーフは `.harness/relay/` にある。
-- Notes: `paths` に無いファイルも最小限だけ変える。`NorvesEngine.h/.cpp` は、シングルトンを作らず `GEngine` に持たせる決まり(絶対規則 3)のため。`TextureAssetTypes.h`・`TextureAssetResolver.cpp` は、テクスチャ側の指定が `AssetFallbackMode` の写しで、計画を作る所がここだけのため。`ModelStaging.cpp` は、モデルの材質の元画像を開く所がここだけのため。
-- Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
-- U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
-- U3 テクスチャの読み込みを CookedOnly に従わせる: 着地(直し 0 回)
-- U4 glTF の直読みと、モデルの材質画像の直読みを CookedOnly で止める: 着地(直し 0 回)
+### G14-GR127-VIDEO-RUNTIME 範囲読み・待ち行列・時計（run 20261228-084115 の反復 2、途中）
+- Done:
+  - `VideoStreamReader`: パッケージの索引から動画のエントリを引き、NVVID のヘッダと索引だけを読む。以後は指定の 1 フレームのバイト列だけを読む。
+  - `VideoFrame`・`VideoFrameQueue`: 4〜6 枚の置き場を使い回す。目標の時刻以下の最新の 1 枚を返し、追い越されたフレームを捨てて数える。最後の参照が外れると置き場へ戻る。
+  - `IMasterClock`（`AudioClock`・`FrameClock`）と `VideoAudioTrack`: 音声の再生の標本数を動画の時刻に直す。音声の終わりや装置の喪失では失敗を返すので、呼び手が `FrameClock` に替える。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U3-verify.txt`・`-U4-verify.txt`・`-U5-verify.txt`。単位ごとに Debug の `NorvesVideoDomain` のビルドが exit=0。3 つを合わせたビルドは U6 の確かめで通す。
+- Next: 復号のスレッド（U6）、続けて再生の状態とモジュールの登録（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 待ち行列に満杯かどうかを問う口が無いので U6 で足す。時計の種類の型は公開の状態で返すため、U7 で `VideoTypes.h` へ移す。
+  - 実際の再生での音と映像のずれ、停止と返却が重なったときの動きは、動かして確かめていない。
+- U6 読み込みと復号を行う専用のスレッドを足す: 着地(直し 0 回)
+- U7 再生の状態・時計の切り替え・VIDEO_PROFILE の行と、モジュールの登録を足す: 着地(直し 0 回)
 
-## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、2 回目)
+### G14-GR127-VIDEO-RUNTIME 復号のスレッド・再生の状態・モジュール（run 20261228-084115 の反復 3・4、完了）
+- Done:
+  - `VideoDecodeWorker`: 専用のスレッド 1 本で、索引と音声の用意、1 フレームずつの範囲読み、復号、待ち行列への投入を行う。停止の要求は待たずに返り、停止で終わったときは失敗にしない。
+  - `IVideoPlayer`・`VideoPlayer`: `Open`・`Play`・`Pause`・`Resume`・`Skip`・`Close` と、準備中・準備済み・再生中・一時停止・終了・スキップ・失敗の状態。音声の時計を基準にし、音声が無い・作れない・途中で使えなくなったときは、最後の時刻から `FrameClock` で続ける。`Skip` はその場でボイスを破棄し、次の Tick で復号のスレッドの終わりを待つ。
+  - `NorvesModule_Video`（`IVideoModule`・`RegisterVideoModule`・`FindVideoModule`）。フォーカスの喪失と最小化の間は、音声と同じように時計を止める。
+  - 開発ビルドだけ、新しいフレームを出すたびに `VIDEO_PROFILE pts= samples= dropped= repeated= clock= target_us=` の行を出す。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-final-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-syntax-release.txt`: Release と RelWithDebInfo の設定での Video の 9 ファイルの構文検査。すべて exit=0、警告 0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U7-verify.txt`: Release では `VIDEO_PROFILE` の行と数える変数がコンパイルされない。
+- 回していないもの: 試験（作らない・回さない決まり。`VideoPlaybackClockTest` は作っていない）と、Game の起動。Release の全体のビルド。音と映像のずれ、装置の喪失時の切り替え、スキップ直後の開き直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - Game にはまだ登録していないので、画面で見る所は無い。登録するときは、音声のモジュールを動画より先に登録する（終了は逆順なので、ボイスを先に破棄できる）。
+  - デコーダを渡さずに登録すると、`Open` は `DecoderUnavailable` で失敗する。
+  - `Skip` の次の Tick と `Close` は、復号中の 1 フレームと読み込み中の 1 フレームが終わるまでゲームスレッドで待つ。
+  - `repeated` は、フォーカスの喪失や最小化で時計を止めている間の Tick も数える。`VIDEO_PROFILE` で反復を調べるときは、その間を除いて読む。
+- U8 音声の時計への切り替え・ボイスの破棄の再試行・記録の数え方を直す: 着地(直し 0 回)
 
-- Done: U2・U3・U4 を同時に渡して着地させた(直しは 0 回)。
-  - 起動引数 `--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose`。JobSystem の起動と資産の読み込みより前に決める。不正な値は起動を断り、配布の構成では引数を無視して警告する。
-  - テクスチャ: `CookedOnly` では、マニフェストの未読み込みは `ManifestInvalid`、バリアントの欠けは `CookedEntryMissing` で終わり、元の画像を直に開く旧い経路も失敗を返す。
-  - モデル: `CookedOnly` では `GLTFAnalyzer::LoadModelAsync` と取り消しをクック済みのモデルの経路へ渡し、glTF と材質の元画像のファイルを開く入口で失敗を返す。
-  - 証拠は `.harness/relay/G19-GR110-COOKED-ONLY-U2-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`。3 単位とも、それぞれの作業ツリーで Debug の Game のビルドが exit=0。U2 は配布の構成の Release で、変えたファイルのコンパイルも exit=0。3 つを合わせた版のビルドはまだ回していない(U5 で回す)。
-- Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
-- Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
-- U5 種別ごとの読み方の文書と、仕上げのビルド: 着地(直し 0 回)
+### G14-GR127-VIDEO-RUNTIME 評価の指摘の直し（run 20261228-084115 の反復 5、完了）
+- Done:
+  - 音声を鳴らし始めた更新から、音声の位置（音声の開始時刻 + 再生した標本数）でフレームを選ぶ。更新が遅れて音声の開始時刻を大きくまたいでも、映像が音声より先に進まない。音声の位置を取れなければ、使っていた `FrameClock` のまま続ける。
+  - 停止に失敗したボイスのハンドルを保持し、動画モジュールの Tick のたびに破棄をやり直す。隔離されたボイスと無効になったハンドルは、これまでどおり手放す。動画モジュールの終了時に残っていれば、後から終了する音声モジュールに破棄を任せる。
+  - `VIDEO_PROFILE` の `samples` は、フレームを選んだ時刻の計算に使った標本数をそのまま出す。
+  - `repeated` は、再生中に直前の表示を保った更新だけを数える。フォーカスの喪失や最小化の間と、最初の表示の前は数えない（反復 3・4 の Notes にある `repeated` の注意は、もう当てはまらない）。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: 取り込み後の Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-iter5-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U8-verify.txt`: 変えた 5 つの .cpp の Release の構文検査が exit=0。Release の前処理の結果に `VIDEO_PROFILE` と計測用の変数は 0 件。指摘された 4 つの場面の動きを、コードの行で追った記録もある。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動、Release の全体のビルド。音と映像のずれと、停止に失敗したときのやり直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - 前の動画のボイスを破棄できないまま次の動画の準備が終わると、次の動画は音声なしで再生する。
 
-## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、3 回目)
+- U1 凸包の値型(作る・変換する・境界・レイ)を足す: 着地(直し 0 回)
+- U2 凸包の距離・侵入・接触・分離・掃引を足す: 着地(直し 0 回)
+- U3 物理の写しに凸包の形を足し、境界・検査・レイを通す: 着地(直し 0 回)
+- U4 高さ場と凸包の最も深い接触を求める関数を足す: 着地(直し 0 回)
+- U5 Overlap・掃引・接触の解決に凸包をつなぐ: 着地(直し 0 回)
+- U6 凸包をコライダーと Entity の無い静的なコライダーに登録できるようにする: 着地(直し 0 回)
+- U7 衝突形状の資産の凸包を、箱の代わりをやめて凸包のコライダーで載せる: 着地(直し 0 回)
 
-- Done: U5。`Docs/Architecture/AssetFallbackPolicy.md` に、3 つのモードの結果の表、起動引数と既定の決まり方、種別と用途ごとの読み方と配布物での置き場所を書いた。これで 5 単位すべてが着地した。
-  - 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、テクスチャ・モデル・音声をクック済みだけで読む。マニフェストの未読み込みとバリアントの欠けは失敗になり、元のファイルを開かない。開発の構成の既定は変えていない。`--asset-fallback=cooked-only` で開発でも同じ動きを選べる。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U5-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版の Debug の Game が exit=0)。
-- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、上の文書の「種別と用途ごとの配置」の表にある。
-- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
-- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
-- Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
-- U6 CookedOnly の非同期のモデルの要求を GLTFAnalyzer 自身の列で扱い、取り消し・待機・件数を元の約束に戻す: 着地(直し 0 回)
-- U7 Game が元の画像と glTF を直に開く 3 か所を CookedOnly で塞ぐ: 着地(直し 0 回)
+## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 4、完了）
+- Done:
+  - Math: 凸包の値型 `Math::ConvexHull`（頂点 64・平面 124 まで）を足した。凸包へのレイ、GJK の距離、EPA の侵入の深さと法線、`ComputeContact`・`ComputeSeparation`（球・OBB・カプセル・凸包 × 凸包）、`SweepSphere`・`SweepCapsule` の凸包の版が使える（`Library/Core/Public/Math/ConvexGeometry.h`）。既存の `GeometryIntersection.h` は変えていない。
+  - Physics: `ColliderComponent::SetConvex` と、Entity を作らない静的なコライダーの `EStaticColliderShape::Convex`・`StaticColliderDesc::Convex` を足した。Raycast・Overlap・掃引・接触の解決と、`CharacterMover` が使う問い合わせのどれでも、凸包が他の形と同じに当たる。地形の高さ場と凸包の接触、物理の形のデバッグ表示にも対応した。
+  - `ColliderSetBuilder`: 凸包を箱で代わりにする処理（`COLLISION_CONVEX_FALLBACK`・`ConvexFallbackCount`）を消し、資産の頂点と平面から凸包のコライダーを作るようにした。
+  - `PhysicsQueries.md` に凸包のコライダーの使い方・上限・制限を書いた。
+- 証拠: f5db64be7 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件。変えた 7 つの .cpp がすべてコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-1-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まりなので、完了条件の (4) と verify の ctest の行は対象外）と、アプリの起動。当たりの深さ・法線の向き・掃引の停止位置は、式と符号をコードで読んで確かめただけで、数値では確かめていない。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - 凸包は頂点と平面を中心からの相対座標で持つ。世界座標の原点から遠くても形の精度が落ちない。
+  - 拡大は頂点に掛け、平面の法線は余因子で変換する。軸ごとに違う拡大や鏡映でも、外側を包む箱にはならない。
+  - 変換が同じ間は、世界座標の凸包を作り直さずに使い回す。
+  - 取り込みは凸包の頂点を 256 まで許すが、実行時は 64 まで。超えた資産では `Apply` が `InvalidShape` を返し、警告 `COLLISION_CONVEX_LIMIT_EXCEEDED` で直し方を出す。取り込みの既定は 64 なので、既定のままなら超えない。
+  - 高さ場と凸包の接触は物理モジュールの側で計算し、地形のクラスは変えていない。
+- 既知の限界:
+  - 凸包は問い合わせの対象にだけ使える。問い合わせる側の形は、Overlap が球・箱・カプセル、掃引が球・カプセルのまま。
+  - 動的な剛体に載せた凸包は、衝突で回転しない（ほかの形と同じ）。
+  - 静的なコライダーの JSON（`norves.static-colliders.v1`）には凸包を書けない。
+  - 凸包の数を増やしたときの処理時間は測っていない。
+  - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていないので、見た目も動きも変わらない）。
+- U8 小さな隙間を重なりと取り違えないようにする: 着地(直し 0 回)
+- U9 地形の升目の番号からタイル番号を求める口を足し、凸包の接触で使う: 着地(直し 0 回)
 
-## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、4 回目。評価の差し戻しの直し)
+## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 5、評価の差し戻しの直し、完了）
+- Done:
+  - 離れている形を「重なっている」と答える不具合を直した（`Library/Core/Private/Math/ConvexGeometry.cpp`）。距離がしきい値以下かどうかでは決めず、頂点から離れていることを丸め誤差の上限つきで確かめて決める。差し戻しの例（一辺 262144 の立方体と、3/16384 離れた球）では、`SweepSphere` が `NoHit` ではなく距離 3/16384 の `Hit` を返す流れになることを、式を追って確かめた。
+  - 読み込まれていないタイルの隣で、地面との接触を取りこぼす不具合を直した（`ConvexHeightFieldContact.cpp`）。タイル番号を升目の中心の座標からではなく、列・行の番号から求める。計算は地形の箱の接触と共有する（`TerrainHeightField::GetCellTileId` を足した）。
+- 証拠: e9e354691 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告とエラーは 0 件。変えた 4 つの .cpp がコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-2-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。実装そのものは動かしていない。
+- Notes（採った判断）:
+  - `paths` の外で変えたファイル: `TerrainHeightField.h`・`TerrainHeightField.cpp`・`TerrainHeightFieldGrid.h`・`TerrainHeightFieldQuery.cpp`。タイルの大きさを外から読む口が無いため、読み取り専用の関数を 1 つ足し、既存の計算をそこへ移した。地形の既存の問い合わせの結果は変わらない。反復 4 の「地形のクラスは変えていない」は、この変更で当てはまらなくなった。
+  - 直し方は、実装の前に同じ手順を Python で書いて計算し、選んだ（リポジトリの外の使い捨てで、削除済み）。点・線分・箱と箱の組を約 3000 通り試し、寸法の 1e-13 倍以上の隙間はすべて「離れている」と判定できた。点を箱の内側へずらした配置のうち 1 件も「離れている」になった。薄い箱を突き抜けて外へ出た配置と見ているが、確かめていない。
+  - 名前空間の終端の `// namespace` は、`Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 既知の限界: 寸法の 1e-14 倍ほどの隙間は倍精度の丸め誤差と区別できず、接触（深さ 0）と答えることがある。
+- Next: ランナーの評価。
+- U10 ちょうど触れる球の取りこぼしと、薄い凸包の拒否を直す: 着地(直し 0 回)
 
-- Done: 差し戻しの 3 件を直した(U6・U7。直しは 0 回)。
-  - 大きな球: `CookedOnly` では、クック済みの球を取得できなければ失敗にし、元の高さ画像を開かず仮の球を残す。実行時に作る指定(`--rendering3dtest-big-sphere-source=runtime`・`--no-cooked-textures`)は警告を出して無視する。前回ここに書いた起票の依頼は、これで解消したので消した。
-  - Sandbox の `--skinned-crowd` は glTF を読む前に失敗を返す。資産プレビューは元のファイルの監視を始めない(`reason=cooked_only`)。
-  - `GLTFAnalyzer::LoadModelAsync` は、`CookedOnly` でも要求を自分の列に積み、ワーカーでクック済みのモデルを読む。個別の取り消し・一括の取り消しと待機・件数・終了時の後始末が、glTF を直に読むときと同じコードで効く。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U6-verify.txt`・`-U7-verify.txt`。それぞれの作業ツリーで Debug の Game のビルドが exit=0。2 つを合わせた版と配布の構成のビルドはまだ回していない(U8 で回す)。
-- Next: U8(文書の直しと、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
-- Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
-- Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
-- U8 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-001621 の反復 1、判断役の指示による直し、完了）
+- Done（どちらも `Library/Core/Private/Math/ConvexGeometry.cpp`）:
+  - 凸包の面にちょうど触れている球・カプセルを「離れている」と答える不具合を直した。半径を引いた後に残る距離が、射影の丸め誤差の上限以下なら接触とする。上限を超える隙間の答えは変わらない。
+  - 薄い凸包を作れない不具合を直した。厚さは、最大座標に比例するしきい値ではなく、投影の倍精度の計算誤差と比べる。厚さ 0 の形は今までどおり拒否する。
+- 完了条件 (5) の値（変更後の `ConvexGeometry.cpp` をリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
+  - (a) 四面体と半径 5 の球: `ComputeContact` は真、深さ 0、法線 `(0.6, 0.8, 0)`。`bReportStartOverlap=false` の掃引は `NoHit`。変更前は偽と、距離 0 の `Hit`。
+  - (b) `[0, 262144]` の立方体と球: 離れていると答え、距離は `0.00018310546875`（= 3/16384）。+X 方向の掃引は同じ距離で `Hit`。
+  - (c) 薄い直方体: `ConvexHull::Create` が通り、拡大率 `(1/4096, 8192, 1/4096)` で変換すると範囲が `(-1,-1,-1)`〜`(1,1,1)`、6 平面の距離がすべて 1 になる。`Apply` そのものは動かしていない。`Apply` が使う作成と変換の関数だけを計算した。
+- 完了条件 (4) の値（座標と寸法がおおむね 1000 以下の乱数の配置で、箱の形の凸包を解析値と比べた。薄いものは厚さ 2e-6 程度まで）:
+  - 球・カプセルとの距離と深さ: 496,770 通りで誤差は最大 7.6e-6（基準 1e-4）。
+  - 掃引の停止位置: 当たった 120,523 通りで誤差は最大 4.2e-4（基準 2e-3）。
+  - 面にちょうど触れる整数の配置 48,000 通りは、すべて接触と答えた（変更前は 3,100 通りを取りこぼした）。
+- 証拠: dde3e4927 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-001621/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。箱と凸包、凸包どうしの組は、今回の計算では解析値と比べていない（今回の接触の直しは半径のある形にだけ効く）。
+- Notes:
+  - 掃引は、最も近づいたときの隙間が許容幅（`DistanceTolerance` と、座標の `RelativeTolerance` 倍の大きい方）以内なら、触れずに通り過ぎる配置でも `Hit` を返すことがある。座標が数百のとき、隙間 1e-4〜5e-4 で起きる。既存の箱の掃引も同じで、比べた約 20 万通りのうち凸包がこう答えた 58 通りは、箱もすべて `Hit` だった。`GeometrySweepSettings` に書かれた決まりなので変えていない。
+  - この PC のビルドの設定は `-w` で警告を出さない。上の反復 4・5 の「警告 0 件」は、警告が無いことの証拠にならない。`ConvexGeometry.cpp` は `/W4` で別にコンパイルし、警告が無いことを確かめた。
+  - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+- Next: ランナーの評価。
+- U11 浅い角度の掃引の停止位置と、薄くなる凸包の拒否を直し、拡大率 0 を拒否する: 着地(直し 1 回)
 
-## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、5 回目。評価の差し戻しの直し)
+## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-004439 の反復 1、2 回目の判断役の指示による直し、完了）
+- Done:
+  - 斜めの面に浅い角度で当たる球・カプセルの掃引が、接触位置より手前で止まる不具合を直した（`ConvexGeometry.cpp` の `Query`・`SweepCapsule`）。接触位置での丸めの残りは正負とも接触とみなし、接触を越えたときは直前の離れている位置との間を二分して止まる位置を決める。
+  - 局所回転と軸ごとの拡大率を組み合わせると、厚さが残る凸包を拒否する不具合を直した（`ConvexHull::Transform`・`MakePlane`）。変換後の単精度の頂点を面の法線へ射影した厚さが、投影の計算誤差の 2 倍以下のときだけ拒否する。
+  - 拡大率に 0 を含む所有者では、凸包のコライダーを作らないようにした（`ColliderShapeTransform.cpp` の `BuildConvexWorldShape`）。
+  - `PhysicsQueries.md` に、許容幅以内のすれ違いは `Hit` になることがあること、許容幅は原点から遠いほど広がること、拡大率 0 では作れないことを書いた。
+- 完了条件 (5) の値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた。`Apply` そのものは動かさず、`Apply` が使う作成・姿勢の検査・`BuildConvexWorldShape` を同じ順で呼んだ）:
+  - (a) `ComputeContact` は真、深さ 0、法線 `(0.6, 0.8, 0)`。`bReportStartOverlap=false` の掃引は `NoHit`。
+  - (b) 離れていると答え、+X 方向の掃引は距離 `0.00018310546875`（= 3/16384）で `Hit`。
+  - (c) 範囲が `(-1,-1,-1)`〜`(1,1,1)` の凸包になる。
+  - (d) 距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
+  - (e) 凸包になる。最も薄い面の厚さは `0.00212`、投影の計算誤差は `1.6e-18`。
+  - (f) 拡大率に 0 を含む 20,000 通り（所有者の回転あり・なし）は、すべて拒否する。拡大率に 0 を含まない 40,000 通りは、拒否が 0 件。
+- 完了条件 (4) の値（座標と寸法がおおむね 1000 以下の乱数の配置。箱・四面体・最大 64 頂点の角柱の凸包を、総当たりの正確な式と比べた）:
+  - 距離と深さ（球・カプセル・`OBB`・凸包 × 凸包）: 約 78 万通りで、離れているときの誤差は最大 1.4e-5、重なりの深さの誤差は最大 7.3e-5（基準 1e-4）。接触・分離の答えの誤りは 0 件。
+  - 掃引（球・カプセル。面のそばから浅い角度で当てる配置を含む）: 約 29 万通りのうち、当たった約 10 万通りの停止位置の誤差は最大 2.2e-5（基準 2e-3）。深さ 1e-4 を超えて当たる掃引の取りこぼしと `IterationLimit` は 0 件。
+  - 触れずに通り過ぎるのに `Hit` と答えたもののうち、隙間が許容幅を超えたものは 0 件。
+- 証拠: db09a9b42 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` と `ColliderShapeTransform.cpp` のコンパイル、`Game.exe` のリンクまで通っている（`.harness/runs/20261228-004439/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Notes（採った判断）:
+  - 判断役の指示 3（行列式の絶対値が計算誤差以下なら拒否する）は、途中で試して採らなかった。所有者が回転していて拡大率の比が 1e7 倍ほど開くと、軸を単精度に丸めた時点で行列式が丸めに埋もれ、厚さの残る凸包も拒否する（拡大率 1e-8〜1e2 の 15 万通りで 372 通り）。完了条件 (5)(f) に反するため、行列式では拒否せず、厚さだけで決める。
+  - 行列式を使わなくなったので、面の外向きは「元の面に触れていた頂点が、変換後も触れる側」で決める。鏡映を含む 60 万通りで、向きの誤りは 0 件。
+  - `ConvexHull::Transform` を直接呼ぶときは、軸を 0 につぶす変換を呼ぶ側で除く必要がある（ヘッダーに書いた）。物理のコライダーでは `BuildConvexWorldShape` が除く。
+- 既知の限界: 拡大率の比が 1e7 倍を超えて開き、所有者も回転していると、変換後の薄い方向の厚さは単精度の丸めと同じ大きさになり、正確ではない。
+- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+- Next: ランナーの評価。
+- U12 掃引の Hit を、返す位置の隙間と許容幅で決める: 着地(直し 0 回)
 
-- Done: U8。`Docs/Architecture/AssetFallbackPolicy.md` と `Docs/Architecture/SkeletalAssetRuntime.md` を、差し戻しを直した後のコードに合わせた。これで 8 単位すべてが着地した。
-  - 大きな球の高さ画像は配布物に入れない、と書き直した。配布するのは、クック済みの球のモデルと、クック済みの材質用テクスチャである。
-  - 大きな球・Sandbox の群れ・資産プレビューの監視は、`CookedOnly` では元のファイルを開く前に止まる。`GLTFAnalyzer` の非同期のモデルの要求は自分の列で扱う。この 2 点を文書に書いた。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U8-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版 98de584ad の Debug の Game が exit=0)。
-- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、`AssetFallbackPolicy.md` の「種別と用途ごとの配置」の表にある。
-- Notes: 3 回目の「既知の限界」に書いた 2 点(群れが glTF を自分で開く、資産プレビューの監視が元のファイルを開く)は、4 回目の直しで解消した。`CookedOnly` では、群れは表示されず、監視も始まらない。
-- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
-- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
-- U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
-- U10 荒野と夜の集落の配置用の地図を、CookedOnly ではクック済みのバリアントだけから作る: 着地(直し 0 回)
-- U11 層のインポスターの画像 4 枚を AssetSystem から読む: 着地(直し 0 回)
+## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-031848 の反復 1、3 回目の判断役の指示による直し、完了）
+- Done:
+  - 凸包への掃引で、球やカプセルが触れずに通り過ぎるとき、許容幅の外の位置で `Hit` を返す不具合を直した（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。`Hit` を返せるかは、返す位置ごとに、その位置の隙間と許容幅で決める。前の位置で許容幅に入ったことは根拠にしない。
+  - `ConvexGeometry.h` の `ComputeSeparation` と掃引のコメントに、計算は倍精度で行い、返す値は単精度に丸めることを書いた。公開の型と関数は増やしていない。
+  - `PhysicsQueries.md` の掃引の説明を、今の決め方に合わせた。
+- 計算で確かめた値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
+  - 完了条件 (1) の例は、`SweepSphere`・`SweepCapsule` とも `NoHit`（直す前は距離 853.621399 で `Hit`）。
+  - 前の完了条件 (5) の例は変わらない。(a) `ComputeContact` は真、掃引は `NoHit`。(b) 距離 `0.00018310546875`（= 3/16384）で `Hit`。(d) 距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
+  - 長い箱のそばを浅い角度で通る掃引 398,677 通り: 触れずに通り過ぎて許容幅の外の位置で `Hit` を返したものは 0 件（直す前は、同じ作り方の 99,657 通りのうち 51 件）。深さ 1e-4 を超えて当たる 80,310 通りの取りこぼしは 0 件、停止位置の誤差は最大 1e-6、`IterationLimit` は 0 件。
+  - 箱と四面体への乱数の掃引 48,453 通り: 答えの誤りは 0 件、停止位置の誤差は最大 1.5e-5。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`.harness/runs/20261228-031848/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は `.harness/runs/20261228-031848/calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは同じフォルダの `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Notes:
+  - 許容幅の中を通り過ぎる掃引は、今も `Hit` になることがある。既存の箱の掃引と同じ決まりで、変えていない。
+  - 返す `Distance` には `float` の 1 刻みまでの丸めが載る（2400 付近で約 0.00024）。
+- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+- Next: ランナーの評価。
+- U13 掃引の許容幅を境界の箱から求め、0 に直す前の隙間で接触を決める: 着地(直し 0 回)
 
-## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-094826、1 回目。判断役の判断で再開)
+## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-084309 の反復 1、4 回目の判断役の指示による直し、完了）
+- Done:
+  - 凸包への掃引の許容幅を、凸包の境界の箱から 1 回だけ求めるようにした（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。`DistanceTolerance` と「箱の中で座標の絶対値の最大成分が取り得る値の下限 × `RelativeTolerance`」の大きい方で、GJK が選んだ最近点は使わない。
+  - 射影の誤差の範囲内として 0 に直す前の隙間が許容幅を超えていれば、掃引は接触として扱わない。始点・途中・二分のどの位置でも同じ。
+  - 許容幅が計算誤差より小さく、接触を確定できない掃引は `IterationLimit` を返す。
+  - `ConvexGeometry.h` の掃引のコメントと `PhysicsQueries.md` の許容幅の説明を、今の決め方に合わせた。`ComputeContact`・`ComputeSeparation` が返す値は変えていない。
+- 計算で確かめた値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
+  - 完了条件 (1) の例と (2) の例は、どちらも `NoHit`（先頭の頂点を 8 通りに変えても同じ。直す前はどちらも距離 0 で `Hit`）。
+  - 前回までの例は変わらない。四面体と半径 5 の球は、接触が真で掃引は `NoHit`。262144 の立方体は距離 `0.00018310546875`（= 3/16384）で `Hit`。`[0,960]` の直方体は `NoHit`。斜面に浅く当たる球は距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
+  - 長い箱のそばを浅い角度で通る掃引 398,677 通りと、箱・四面体への乱数の掃引 38,740 通り: 許容幅を超える位置での `Hit`、深さ 1e-4 を超える当たりの見逃し、`IterationLimit` はどれも 0 件。停止位置の誤差は最大 1.5e-5（基準 2e-3）。
+  - 許容幅を隙間や計算誤差と同じくらい小さくした掃引 1,500 通りを、有理数の正確な計算と比べた: 許容幅を超える位置での `Hit` と当たりの見逃しは 0 件（直す前は、同じ作り方の 250 通りで `Hit` の誤りが 24 件）。
+  - 距離と接触の答えは、4 種類の形の 24 万通りで変更前と集計が一致。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-084309/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Notes（採った判断）:
+  - 判断役の指示に加えて、計算誤差を足した隙間が許容幅に収まらない接触を `IterationLimit` にした。0 に直す前の隙間を許容幅と比べるだけだと、隙間が倍精度の刻みより小さい配置（半径 2560・隙間 3.6e-15 など）で `Hit` が残ったため。完了条件 (2) が許す範囲で、既定の許容幅では計算誤差がはるかに小さく、上の乱数の掃引では `IterationLimit` は出なかった。
+- 既知の限界: 許容幅を計算誤差より小さく設定すると、始点でちょうど触れている掃引が、触れたまま離れていく向きでは `NoHit` になることがある。物理の問い合わせは既定の許容幅 1e-4 で呼ぶので当てはまらない。
+- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+- Next: ランナーの評価。
+- U14 0 に直した距離を掃引で正の値へ戻す処理を消す: 着地(直し 0 回)
 
-- Done: 統合ブランチを取り込み、評価の差し戻し 2 件を直した(U9・U10・U11。直しは 0 回)。
-  - `Scripts/CookAssets.ps1` の `textures` の項目で、`cook_usage` の代わりに `format`(`nvtex.v0.rgba8.linear` だけ)を書けるようにした。`WastelandTerrain.json` に、`surface.png` の非圧縮のバリアント `placement` を足した。描画用の BC7 はそのまま。
-  - 荒野と夜の集落の配置用の地図は、`CookedOnly` では `placement` だけから作る。取得できなければ PNG を開かず、`WASTELAND_FOLIAGE_MASK_MISSING` の警告を出して、今までの「地図が無いとき」の扱いにする。
-  - 層のインポスターの画像 4 枚は `AssetSystem::ResolveAsset` を通す。`CookedOnly` で未登録なら `Failed` を返し、メッシュのまま描く。開発の既定では、未登録なら今までどおり同じ場所の NVTEX を読む。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U9-verify.txt`・`-U10-verify.txt`・`-U11-verify.txt`。U10 は Debug の Game、U11 は Debug の Game と ImpostorBaker のビルドが、それぞれの作業ツリーで exit=0。3 つを合わせた版と配布の構成のビルドはまだ回していない(U12 で回す)。
-- Next: U12(`AssetFallbackPolicy.md` の直しと、verify の 3 行のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
-- Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
-- Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
-- U12 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-094906 の反復 1、5 回目の判断役の指示による直し、完了）
+- Done:
+  - 凸包への掃引で、計算誤差の範囲内として 0 に直した距離を、正の値へ戻す処理を消した（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。接触か分離かを確かめられない位置では `IterationLimit` を返す。
+  - `ConvexGeometry.h` の掃引のコメントと `PhysicsQueries.md` に、許容幅が計算誤差より小さいと、離れていても `IterationLimit` を返すことがある、と書いた。
+- 計算で確かめた値（着地したソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
+  - 完了条件 (1) の四面体と半径 5 の球の例は `IterationLimit`（変更前は `NoHit`）。同じ配置を既定の許容幅で掃引すると、始点の重なりを報告する設定では距離 0 の `Hit`、報告しない設定では `NoHit`。
+  - 同じ四面体に始点で触れている球とカプセルを、大きさ・頂点の順・許容幅・向きを変えて掃引した 440,640 通りでは、`NoHit` が 123,120 件から 0 件になった。`Hit` は 259,200 件のまま。
+  - 範囲 `[0,1] × [2⁻⁴¹,1] × [0,1]` の直方体と半径 512 の球の例は `IterationLimit`（完了条件が認める答え）。
+  - 前回までの例は変わらない。`[0,800]` の直方体とカプセルは `NoHit`、`[0,960]` の直方体と球は `NoHit`、262144 の立方体は距離 `0.00018310546875`（= 3/16384）で `Hit`、斜面に浅く当たる球は距離 `0.012026404` で `Hit`。
+  - 許容幅を隙間や計算誤差と同じくらい小さくした掃引 1,500 通りを、有理数の正確な計算と比べた。始点の接触の見逃しは 14 件から 0 件、`Hit` は 546 件のまま、許容幅を超える位置での `Hit` は 0 件、`IterationLimit` は 225 件から 271 件。
+  - 既定の設定での掃引（長い箱のそばを浅い角度で通る 398,677 通りと、乱数の 38,567 通り）では、許容幅を超える位置での `Hit`、当たりの見逃し、`IterationLimit` はどれも 0 件。停止位置の誤差は最大 1.6e-5。
+  - 距離と接触の答えは、4 種類の形の約 24 万通りで変更前と集計が一致。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-094906/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Notes: 前回の記録の「既知の限界」（始点で触れたまま離れていく向きの掃引が `NoHit` になることがある）は、この変更で当てはまらなくなった。
+- 既知の限界: 許容幅を計算誤差より小さく設定した掃引は、離れていても `IterationLimit` を返すことがある。物理の問い合わせは既定の許容幅 1e-4 で呼ぶので、通常の大きさの座標では当てはまらない。
+- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+- Next: ランナーの評価。
 
-## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-094826、2 回目。判断役の判断で再開した分)
+- U1 リンク先のフォルダが無い出力先を書き出す前に止める: 着地(直し 0 回)
 
-- Done: U12。`Docs/Architecture/AssetFallbackPolicy.md` を、差し戻し 2 件を直した後のコードに合わせた。これで 12 単位すべてが着地した。
-  - `CookedOnly` の対象と対象外を 1 か所にまとめて書いた。
-  - 地表の分類の地図は、描画用も配置用(`placement`)もクック済みだけを読む、と書き直した。非圧縮のバリアントが要る理由と、一覧の `format` の書き方も足した。
-  - 層のインポスターは、JSON は元のまま、画像 4 枚はマニフェストに登録したクック済みだけを読む、と書き直した。一覧への登録のしかたも足した。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U12-verify.txt` と、着地後の版 9e534a076 で回した `.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`〜`verify-3.txt`。Debug の Game・AssetCook・ImpostorBaker、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
-- Next: G19-GR110-COOKED-ONLY-P1(ランチャーと起動時の「資産が足りない」の判定)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
-- Notes: Game・Core・Modules で画像ファイルを復号する所を検索し、すべてが「`CookedOnly` で止まる」か「対象外の一覧に入っている」のどちらかだと確かめた。試験・アプリの起動・クックは回していないので、失敗の動きはコードを読んで確かめただけである。
-- Notes: 今の `Assets/AssetSets` の一覧には、層のインポスターの画像が無い。登録してクックするまで、配布の構成の草原では、遠くの草木もインポスターを使わずメッシュのまま描く。
-- Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 リンク先のフォルダが無い出力先を、書き出す前に止める（run 20261228-094947 の反復 1。完了）
+- Done:
+  - 単発の cook の `--out`・`--manifest` で、リンク先のファイルを置くフォルダが無い場合と、途中のリンクやジャンクションの行き先のフォルダが無い場合は、何も書かずに「リンク先のフォルダがありません。」と直す引数を出して失敗する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、止まる指定・使える指定・直し方を書いた。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`）:
+  - リンクをたどる判定: 562〜569 行（途中のリンクの行き先が無い、行き先のドライブが無い）と 595〜605 行（リンク先のファイルを置くフォルダが無い）。
+  - エラーにする所: `CheckCookOutput` の 636〜639 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3063 行。3802 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795` で呼ぶ。
+  - 埋め込み画像と衝突形状: `WriteModelPackages` が全パッケージの場所を並べ、`NormalizeAndGuardOutputs` の 807 行で調べる。最初の書き出しは 1115 行。
+- 今までどおり通す指定（通常のファイルへのリンク、ファイルだけがまだ無いリンク、行き先のあるリンクの下、リンクを含まないまだ無いフォルダ）は、コードを読んで確かめた。もう一方の出力が作る予定のフォルダも、調べた時点で無ければ止まる。
+- 出力のバイト列・マニフェストの中身・`CookerRevisions.h` は変えていない。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-1.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0、エラー 0 件。numstat は 2 通りで一致。`Game` は `AssetCookLib` を使わないのでビルドしていない。
+- Notes: この PC の wine ではリンクの状態を調べられないので、リンクを使った実行はしていない。止める場合と通す場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U1-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
+- U2 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す（run 20261228-094947 の反復 2。完了）
+- Done:
+  - 評価の指摘を直した。`nvmesh.v1.mesh3d.pnt.u32.clustered` の単発の cook で、埋め込み画像か衝突形状のパッケージの場所が、フォルダの無い行き先を指すリンクのとき、「出力先「…」を使えません。リンク先のフォルダがありません。--out に別のパスを指定してください。」と出して止まる。これまでも何も書かずに止まっていたが、表示が `cook_cache: unsafe_output_target` だけだった。
+  - `Docs/Architecture/AssetCookWorkflow.md` に、この形式と動画では、リンク先があってもリンクを含む出力先を使えないことを足した。以前からの制限で、変えていない。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`。反復 1 の行番号はこれに置き換える）:
+  - リンクをたどる判定: 563〜570 行と 596〜606 行。エラーにする所: `CheckCookOutput` の 637〜640 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3125 行。3879 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795`。
+  - v1 の派生パッケージ: 3889 行の `PrepareCookOutputPlan` が失敗したときだけ、`DiagnoseMissingModelLinkDirectory`（1220 行）で調べ直す。該当するリンクが無ければ元のエラーを返す。
+  - ほかのモデルの派生パッケージ: `NormalizeAndGuardOutputs` の 815 行。最初の書き出しは 1131 行。
+- 同じ形の箇所: `ValidateSingleCookOutputs` を通るほかの種類には、派生パスを先に拒む検査は無い。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
+- Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
