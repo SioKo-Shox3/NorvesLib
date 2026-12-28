@@ -23151,3 +23151,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 空白だけのライセンスを、監査で不明のライセンスとして扱う: 着地(直し 0 回)
 - U10 normalize が、分からない道具名を形式名で埋めず、空白だけの値を転記しないようにする: 着地(直し 0 回)
 - U11 直した動きを文書に書き、仕上げの確かめを回す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-REPORT の評価の指摘への対応（run 20261228-081354 の反復 2、完了）
+
+- Done: 評価で見つかった 3 点と、同じ形の箇所を直した。
+  - `provenance.py verify`: 同じパスの出力が `blocks` と `steps` の両方にあるとき、片方が別の処理の入力に使われていると、もう片方の食い違いも見逃していた。行ごとに末端かどうかを決めるようにした。差し替えは `PROVENANCE_REGISTRY_STALE`、削除は `PROVENANCE_REGISTRY_MISSING` で、どちらも終了コード 1。
+  - `provenance.py chain`: 同じ形の抜け。モデル名の無い UniRig の記録があると、`register --stage unirig` で登録した UniRig が `tools` から消え、申告の一覧に出なかった。段の記録から補うようにした。
+  - `provenance_report.py`: 空白だけのライセンス名を記載なしとして扱い、`unknown-license` を付ける。前後に空白のある名前は、除いた名前と同じ行に数える。
+  - `provenance.py normalize`: 道具名が分からないとき、形式名（`unirig-report`・`image`・`model3d`）を書くのをやめた。引数やハッシュが残るなら `tool` を `unknown` にし、残す情報が無ければ行を作らない。どちらも「欠けた欄」に出る。空白だけの値は転記せず「写せなかった欄」に出す。指定の無い資産のライセンスを「転記した欄」に出すのもやめた。
+  - `Docs/Architecture/AssetProvenance.md` の説明を、直した動きに合わせた。
+- 確かめ（`.harness/runs/20261228-081354/`）:
+  - `G17-GR97-REPORT-review-fix.txt`: 指摘 3 点の再現手順を取り込んだ後のコードで回し、3 点とも直っている。
+  - `G17-GR97-REPORT-U8-verify.txt`〜`U11-verify.txt`: 変更前の道具と同じ入力で比べた記録。モデル名やライセンスのそろった記録の変換と、空白の無いマニフェストの一覧は、変更前とバイト単位で同じ。
+  - `G17-GR97-REPORT-verify-iter2-1.txt`〜`-3.txt`: 直した後の verify の 3 行がどれも exit=0。Debug の `AssetCook` のビルドはエラーも警告も 0 件。
+- 採った判断と限界:
+  - `verify` は、ファイルが同じパスの末端でない行と一致したときも合格にする。`blocks` と `steps` のどちらを後に登録したかが登録簿に残らず、末端でない行のほうが新しい場合があるため。
+  - 人が Windows で確かめる 2 つのコマンドと見る点は、反復 1 の記録のとおりで変わらない。実物の UniRig の記録と Windows の Python での動作は未確認のまま。
+- Next: ランナーの評価。実装の残りは無い。
