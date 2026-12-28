@@ -22765,3 +22765,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - AssetCook は環境変数 `NORVES_ASSET_ROOT` を見ず、ビルドのときに決まった `Assets` を読む。写しでの確かめは、その場所に写しを読み取り専用で割り当てて行った。
 
 - G12-GR111-PACK-WRITER 要起票: 単発CLIで `terrain.json` の `height_source.path` を `height.png` にして `--generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png` を指定すると、高さ画像がパックで上書きされます。変更前からの挙動です。
+
+- U1 足の水しぶきの効果と、雨の効果・調整値のファイルを選んだ資産のルートから読む: 着地(直し 0 回)
+
+## 2026-12-28 G11-GR36-SHAKE-CHECK-P1（run 20261228-062836 の反復 1。完了）
+- Done: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートの下から読むようにした（U1、c0192a59a）。
+  - `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。`EffectPath` の値と保存される値は元の文字列のまま。
+  - `EnvironmentSystem::Enable` は `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` を、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。
+  - 読み込み失敗の警告には、解決した後のパスを出す。読めないときの動きは変えていない。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が c0192a59a で終了コード 0。変えた 2 ファイルのコンパイルと `Game.exe` のリンクが出力に出ている。警告は FreeType の CMake の非推奨だけ（`.harness/runs/20261228-062836/verify-G11-GR36-SHAKE-CHECK-P1-1.txt`）。
+  - 変えた 2 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
+  - 絶対パス、資産のルートが決まらないとき、`m_PresetLocation` が未設定のときに今と同じパスを開くことは、`ResolveContentPath` と `EnvironmentDataLocation::Resolve` のコードを読んで確かめた。実際の起動では確かめていない（起動・撮影・試験はしない決まり）。
+- 人が見るときの見どころ:
+  - 雨の引数（`--environment-preset` など）を付けて草原を起動し、カメラの近くに雨筋が出るか。引数の無い起動では何も変わらない。
+  - 濡れた地面を歩いたとき、足元に水しぶきが出るか。ログに `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` が出ないか。
+- Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
+- Next: ランナーの評価。
