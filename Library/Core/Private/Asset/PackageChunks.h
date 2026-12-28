@@ -32,7 +32,21 @@ namespace NorvesLib::Core::Asset
 
         [[nodiscard]] bool GetRange(uint64_t offset, size_t size, Range& out) const noexcept;
 
-        /** @brief 指定範囲に重なるフレームを先頭から順に連結したバイト列から、要求された部分を取り出す。 */
+        /**
+         * @brief 指定範囲に重なるフレームを先頭から順に連結したバイト列から、要求された部分を取り出す。
+         *
+         * 通常は 1 チャンクでも展開をジョブとして JobSystem のワーカーに渡し、完了を待つ。
+         * 次のいずれかに当てはまる場合は、呼び出したスレッドで展開する。
+         * - ワーカーから呼び出されたか、JobSystem がジョブを受け付けていないか、ワーカーがいない。
+         * - ジョブの提出を拒否されたか、開始前に JobSystem の停止で取り消された。
+         * - 期限（現在は 5 ms）までに開始を確認できず、未開始のジョブを取り消した。
+         *   一時的な混雑や常駐タスクによる占有など、ワーカーが塞がる理由は問わない。
+         *
+         * いずれの場合も、チャンクが複数なら ParallelFor で空いているワーカーが加わることがある。
+         * 取り消したジョブは後から実行されず、dst に書き込まない。
+         * 開始済みのジョブは完了を待つため、この関数が返った後に dst への書き込みは残らない。
+         * 範囲や大きさが合わない場合や展開に失敗した場合は false を返し、dst の内容は保証しない。
+         */
         [[nodiscard]] bool Decompress(uint64_t offset, size_t size, AssetBlob::ByteSpan frames,
                                       uint8_t* dst) const noexcept;
 
