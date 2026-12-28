@@ -24322,3 +24322,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで「天候を固定する」をオンにして保存し、「再読込」で届く `OverridePushed` の通知中に `Disable` を呼ぶと、`TuningRegistry.cpp:903–907` が解除済みのグループから `m_pRegistry` を読みます。
 - G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで天候を固定し、「既定へ戻す」で届く `OverridePopped` の通知中に `Disable` を呼ぶと、`TuningImGuiView.cpp:193–201` が解除済みのグループで `CanReload()` を呼びます。
+- U1 後処理の設定を起動時に決めた資産のフォルダから読む: 着地(直し 0 回)
