@@ -248,7 +248,8 @@ namespace Game::Debug
                 LOG_WARNING("GRASS_TUNING_SKIPPED 種別名が空のため草の調整項目を登録できません");
                 continue;
             }
-            registerGroup("grass_" + species.Name, "草 " + species.Name, false, [&species](auto& group)
+            // 種別名が dryness や trample でも共通のグループ名と重ならないよう、種別の接頭辞をハイフンで区切る。
+            registerGroup("grass-" + species.Name, "草 " + species.Name, false, [&species](auto& group)
             {
                 const String prefix = "species" + NorvesLib::Debug::TuningGroup::MakeSelector("name", species.Name) + ".";
                 for (const auto& item : SpeciesFields)

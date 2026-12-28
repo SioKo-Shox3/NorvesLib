@@ -24174,3 +24174,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-TUNING-GROUPS 要起票: 開発ビルドで雨としぶきの設定をディレクトリ A と B に用意し、`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` 通知中に `SetPresetRoot(B)` を呼ぶ。雨またはしぶきの値を変更して保存すると、A から読み込んだ設定の変更が B のファイルに書き込まれる（`EnvironmentSystem.cpp:200–201、232–234`、`EnvironmentTuning.h:234、269`）。
 - G18-GR99-TUNING-GROUPS 要起票: 草原のクック済みデータと種別表で種別名を `dryness` にそろえると、`Game/Debug/GrassTuning.cpp:236、251` で共通設定と種別設定の登録名が `grass_dryness` に重なり、その種別の調整項目が登録されません。
+- U1 草の種別グループの名前の接頭辞を変える: 着地(直し 0 回)
