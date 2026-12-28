@@ -22772,3 +22772,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
 - U5 資産の解決・`Package`・範囲読みが、圧縮したエントリを展開して返す: 着地(直し 0 回)
 - U7 `--pack-spec` がエントリごとに圧縮を選び、種別の既定を使う。全体を通して確かめる: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS パックのエントリの zstd 圧縮（run 20261228-063825 の反復 1〜4、完了）
+- Done:
+  - zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置いた（`LICENSE`・`UPSTREAM.json` つき。ライセンスは BSD-3-Clause を採る）。Core と AssetCook が使う。TinyEXR の中の zstd は変えていない。
+  - NVPKG v1.1 を足した。圧縮したエントリは、先頭にチャンクの表を持ち、展開後 256 KiB ごとに独立した zstd のフレームで保存する。読み手は VersionMinor 0 と 1 を受け、2 以上を断る。ハッシュは保存したバイトに対する値のまま。
+  - 範囲読みは、重なるチャンクだけを読んで展開する。展開は JobSystem のワーカーで行う。資産の全体読み・範囲読み・`FileStream::Package` のどれも、展開した中身を返す。
+  - `--pack-spec` の資産の行に `compression`（`none`・`zstd`）を足した。省略すると model・raw・衝突形状は zstd、texture・audio は無圧縮。
+  - `--verify-pack` は、圧縮の表と全チャンクの展開も確かめる。
+- 証拠（`.harness/runs/20261228-063825/`）:
+  - `verify-debug-G12-GR111-ZSTD-CHUNKS.txt`: 全単位を入れた後の Debug の AssetCook のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-ZSTD-CHUNKS-U7-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 既定のまま焼いた 9 件のパックは、エントリごとの圧縮が既定どおりで、展開した中身が圧縮前と一致。
+    - 全件を `none` にしたパックとマニフェストは、圧縮を足す前の書き手の出力とバイト単位で一致（VersionMinor は 0）。
+    - 壊したパック 11 件（チャンクの中身、表の大きさ・位置・件数、展開後の大きさ、版）は、`--verify-pack` も読み手も落ちずに失敗を返す。
+    - 範囲読みは、両端の 1 バイト、チャンクの境、乱数の 512 件が元と一致。JobSystem を起動しない場合と、ワーカー 4 本・8 スレッドの同時読みの両方。1 バイトの読みで読むのは 1 チャンク分だけ。
+    - 単発の CLI の 47 件と、無圧縮のパックの検査 62 件は前と同じ結果。
+  - `G12-GR111-ZSTD-CHUNKS-U7-lead.txt`: `clustered` 形式の静的モデルを含むパックを、既定と `none` の両方で焼いて `--verify-pack` が exit=0。
+  - 台本は `G12-GR111-ZSTD-CHUNKS-U7-scripts/`。作業中の置き場 `/tmp/zstd-chunks-check/`（4.2 GB）は、評価が済めば消してよい。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み（メッシュのページ・ナビとテクスチャのタイル）。
+- Next: ランナーの評価。大きさと時間の比べは G12-GR111-PACK-BENCH-CHECK。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 採った判断: 圧縮したエントリが 1 件も無いパックは v1.0 のまま書く。圧縮の水準は 9（大きさと時間は未測）。BC でないテクスチャも既定は無圧縮。モデルから出る画像と衝突形状は、行の `compression` でなく種別の既定に従う。
+  - 圧縮したメッシュのページも範囲読みできるように、`paths` に無い公開ヘッダ 5 件（`AssetFileReader.h`・`AssetReadRequest.h`・`AssetResolveResult.h`・`AssetSystem.h`・`PackageIndex.h`）も変えた。
+  - 骨格・メッシュ・クリップを別々に持つ形式（`nvskel.v1.*`）は、索引のハッシュを展開後の中身のハッシュとして使う（`RigSplitAssetLoader.cpp:108`）。今は圧縮して書く道具が無いので問題は出ない。この形式を圧縮できるようにするときは、先にここを直す。
+  - 圧縮の指定を変えて焼き直すと `cooked_hash` も変わる。地形の `cooked_hash` を記録している配置の地面のデータは、同じマニフェストから作り直す必要がある。
