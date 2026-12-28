@@ -23480,3 +23480,37 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 限界（この道具では調べない。`README.md` に書いた）: 記録の内容が事実と違う場合、手がかりの無い既知の表に無いモデルの工程、副入力をどの工程で使ったか、10 形式以外で記録した後に変わったファイル。実物の素材の記録と Windows の Python では動かしていない。
 - Next: ランナーの評価。実装の残りは無い。
 - U7 閉じていない seed の値を末尾まで不正とし、引用符や括弧の中の `seed=` と `input=none` を数えない: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 閉じていない seed と、引用符の中の `seed=`・`input=none` の読み方を直す（run 20261228-114501 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が、工程の `args` を次のように読むようになった。
+  - seed の値の引用符や括弧が閉じていなければ、`args` の末尾までを 1 つの不正な値とする。その途中にある `seed=4` などは数えない。前に書いた正しい seed は有効なまま。
+  - 生成の工程かどうかと、入力なしの宣言（`input=none`）も、同じ区切り方で分けた引数で判定する。ほかの引数の、閉じた引用符や括弧の中の `seed=` と `input=none` は数えない。
+  - 入力の記録が無い生成の工程に `input=none` を求める規則は変えていない。
+  - `Scripts/AiDisclosure/README.md` に、閉じていない seed の扱いと、`input=none` が要る役割・要らない役割を書いた。
+- 完了の条件 (1)〜(3) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した。終了コード 1 の場面では何も書き出されない）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 画像の生成の工程で `seed=[1 seed=4` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `seed="foo seed=7` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `--seed "foo seed=7` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `seed=5 seed=[1` | 0 |
+  | 同じ工程で `note='tis seed=5` | 0 |
+  | 同じ工程で `seed={"shape":23,"my stage":4}` | 0 |
+  | 間引きの工程で `ratio=0.5 label="original seed=11 copy"` | 0 |
+  | 間引きの工程で `seed=3` | 1（`FIELD_MISSING`） |
+  | 入力の記録が無い 1 工程で、役割が `texture`、`seed=1` | 1（`LINEAGE_BROKEN`） |
+  | 同じく `shape`、`seed=1 prompt="a input=none b"` | 1（`LINEAGE_BROKEN`） |
+  | 同じく `texture`、`seed=1 input=none` | 0 |
+  | 同じく `image`、`seed=1` | 0 |
+
+- 確かめ（`.harness/runs/20261228-114501/`）:
+  - `G19-GR122-AI-DISCLOSURE-U7-verify.txt`: 上の場面を含む 48 件がすべて期待どおり。これまでの確かめに使ったマニフェスト 208 件を直す前の版と比べ、変わったのは閉じていない seed の 2 件だけ（0 から 1。期待どおり）。正常の記録の出力は直す前とバイト単位で同じ。
+  - `G19-GR122-AI-DISCLOSURE-U7-repro.txt`: 別に作った入力 24 件が、着地の前と後の版のどちらでも期待どおり。乱数で作った `args` 45 万件の区切り方も、仕様から別に書いた処理と一致した。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0（`AssetCook.exe` を出力、エラー 0 件）。`-verify-2.txt`: `--help` が exit=0。
+  - 変えたのは Python と説明だけで、C++ は変えていない。試験は決まりに従い、作っていない・回していない。
+- 採った判断: 引用符や括弧は、引数の先頭か最初の `=` の直後から始まるものだけを囲みとして読む（今までと同じ）。語の途中の引用符は囲みと見なさない。
+- 人が見ること: 文章だけから作った 3D・テクスチャ・骨格・動きは、記録の `args` に `input=none` が無いと止まる。`provenance.py normalize` にはこれを書く引数が無いので、作者が `.prov.json` に手で書き足す。記録を作り直したら、もう一度書き足す。
+- 限界: 画像・音・その他の生成の工程では、入力の記録が抜けていても止まらない。`normalize` が出す「欠けた欄」で確かめる。
+- Next: ランナーの評価。実装の残りは無い。
