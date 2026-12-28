@@ -21715,3 +21715,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0（`.harness/relay/G17-GR81-COOK-ENTRY-P2.verify/verify-1.txt`）。スクリプトの `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
 - Next: ランナーの評価。
 - Notes: この PC に PowerShell が無いので、スクリプトは実行していない。直す前のスクリプトで行が重複した `manifest.json` は、`-OnlyLogicalPath` を付けない全件の cook で作り直す。
+
+- U1 持ち主の番号を、区画を置く時点で覚える: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P4（run 20261228-011853 の反復 1。完了）
+
+- Done: `TerrainComponent` が持ち主の番号（`m_OwnerEntityId`）を覚える時点を、`BeginPlay` から、区画の子 Entity を作る直前（`PlaceTile`）に移した。`SpawnPrefab`・`World::AddObject`・シーンの読み込みで加えた Entity でも、割り当て後の番号が入る。持ち主が無いときは子を作らず、既存の失敗の処理でモデルを返す。
+- コードを追って確かめたこと（実行はしていない）:
+  1. 番号: 区画を置く入口は Tick の `PlacePendingTiles` と `PlaceTileAt` の 2 つ。`PlaceTileAt` も、Tick で地形を読み終えるまでは何も置かない。`AttachRootEntity`・`AttachChildEntity` は番号の割り当てまでを一続きで終えるので、どちらの入口でも番号は割り当て済み。番号を書き換えるのは `AssignFreshObjectIdsRecursive` だけで、World に入っている Entity の親を替えても変わらない。
+  2. Tick の外で `RemoveComponent` を呼ぶ: 持ち主とのつながりが切れた後に `EndPlay` が走り、覚えた番号で持ち主を見つける。近景と外周は同じ `m_PlacedTiles` に記録されているので、両方の子を `RemoveEntity` で外す。シーンの読み込みも `SpawnPrefab` を通るので同じ。
+  3. Tick の途中で `RemoveComponent` を呼ぶ: `TerrainComponent` は破棄の予約になる。回収の中で `EndPlay` が走り、子の `RemoveEntity` も予約になる。子は、同じ回収の後半の Entity の処理で外れる。
+  4. `World::CreateComponent` で付けた場合: 持ち主の番号は付ける前から決まっているので、覚える値は前と同じ。区画を 1 つも置かずに外すと番号は 0 だが、外す子も無い。
+  5. 持ち主・祖先・World ごとの破棄: `DestroyEntitySubtree` が先に部分木を World から切り離すので、`EndPlay` は持ち主を見つけず、子は親の破棄に任せる。破棄待ちの祖先がいるときの判定も変えていない。モデルは `EndPlay` の 1 か所で返し、直後に `m_PlacedTiles` を空にするので 1 回だけ。
+  6. `World.cpp` と `Entity.cpp` は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`TerrainComponent.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P4.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: 地形をプレハブかシーンのファイルから置いた場面で `TerrainComponent` だけを外すと、近くと外周の地形がどちらも消えるか。
+- Next: ランナーの評価。
