@@ -23373,3 +23373,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が決めること: 許可するライセンスの表の中身（初めの 5 つは例）、描画用の重みの申告での扱い、申告の最終の文面。ストアのフォームの今の項目は確認していない。
 - Next: ランナーの評価。実装の残りは無い。
 - G19-GR122-AI-DISCLOSURE 要起票: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）は `AssetCook --verify-pack` だけを呼び、`ExportAiDisclosure.py --check` を呼ばない。ロードマップ 3905 行は、この検査で頒布の前に止めることを求めている。今は人が別に回す必要がある。
+- U4 評価で見つかった 4 つの見逃し(モデルの記録・出荷するファイルとの食い違い・途切れた工程・空白だけの値)を止める: 着地(直し 1 回)

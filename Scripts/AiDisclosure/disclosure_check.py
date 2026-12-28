@@ -77,30 +77,40 @@ def _argument_values(args: str, key: str) -> list[str]:
 def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
     tools = block.get("tools", [])
     if not tools:
-        add("FIELD_MISSING", "tools", "生成に使ったモデルの名前と役割を tools に記録してください。")
+        add("FIELD_MISSING", "tools", "生成に使ったモデルの名前、役割、ライセンスを tools に記録してください。")
+    for index, tool in enumerate(tools):
+        if not tool["name"].strip():
+            add("FIELD_MISSING", f"tools[{index}].name", "生成に使ったモデルの名前を記録してください。")
 
     matched_roles = set()
     has_generation = False
+    missing_name = False
     for index, row in enumerate(block.get("postprocess", [])):
         field = f"postprocess[{index}]"
         name = row["tool"]
+        if not name.strip():
+            add("FIELD_MISSING", f"{field}.tool", "工程に使った道具の名前を記録してください。")
+            missing_name = True
+            continue
         roles = {tool["role"] for tool in tools if normalize._matches_model(name, [tool])}
         matched_roles.update(roles)
         unknown = name.casefold() == "unknown"
         root = block["origin"] == "ai_generated" and "input_hash" not in row
-        if not (roles or unknown or root or common.match_known_models(rules, name=name)):
+        args = row.get("args", "")
+        has_seed = re.search(r"(?<!\S)(?:seed=|--seed(?:=|\s|$))", args)
+        if not (roles or unknown or root or has_seed or common.match_known_models(rules, name=name)):
             continue
         has_generation = True
         if unknown:
             add("FIELD_MISSING", f"{field}.tool",
                 "生成に使った道具が unknown です。normalize の --tool-name で名前を指定してください。")
-        elif root and not roles:
+        elif not roles:
             add("FIELD_MISSING", f"{field}.tool",
-                f"工程の道具「{name}」が tools にありません。normalize の --tool-name で名前をそろえてください。")
+                f"工程の道具「{name}」に対応するモデルが tools にありません。"
+                "モデルの名前、役割、ライセンスを tools に記録し、工程の道具と tools の名前をそろえてください。")
 
-        args = row.get("args", "")
         seeds = _argument_values(args, "seed")
-        if not any(value.casefold() not in ("null", "unknown", '""', "''") for value in seeds):
+        if not any(value.casefold() not in ("null", "unknown", '""', "''", "{}", "[]") for value in seeds):
             add("FIELD_MISSING", f"{field}.args",
                 f"「{name}」の seed を記録してください。seed を使わない場合は seed=none と書いてください。")
         if "input_hash" not in row and roles and roles <= _INPUT_REQUIRED:
@@ -109,12 +119,15 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
                     f"「{name}」に入力した画像や元のモデルのハッシュを記録してください。"
                     "入力を使わなかった場合は args に input=none と書いてください。")
 
+    # 名前のない工程がどのモデルに対応するかは判断できない。
+    if missing_name:
+        return
     if not has_generation:
         add("FIELD_MISSING", "postprocess", "生成の工程がありません。使ったモデルと seed を記録してください。")
     for group in _ROLE_GROUPS:
         if matched_roles & group:
             continue
-        names = [tool["name"] for tool in tools if tool["role"] in group]
+        names = [tool["name"] for tool in tools if tool["role"] in group and tool["name"].strip()]
         if names:
             add("FIELD_MISSING", "tools",
                 f"「{'、'.join(dict.fromkeys(names))}」に対応する工程がありません。"
@@ -141,22 +154,41 @@ def _check_lineage(block: dict, add) -> None:
             "出荷する資産と記録を結び付けられません。出荷するファイルのハッシュを記録してください。")
     for index, item in enumerate(block.get("inputs", [])):
         fields.setdefault(item["hash"], f"inputs[{index}].hash")
-    used = set(fields)
+        for key, label in (("kind", "種類"), ("path", "パス")):
+            if not item[key].strip():
+                add("FIELD_MISSING", f"inputs[{index}].{key}", f"入力した素材の{label}を記録してください。")
+
     for index, row in enumerate(rows):
-        if "input_hash" in row:
-            used.add(row["input_hash"])
+        if "output_hash" not in row:
+            add("LINEAGE_BROKEN", f"postprocess[{index}].output_hash",
+                "この工程で出力したファイルのハッシュを記録してください。")
         for key in ("input_hash", "output_hash"):
             if key in row:
                 fields.setdefault(row[key], f"postprocess[{index}].{key}")
 
     for digest, field in fields.items():
         if digest not in known:
-            reason = "生成元をたどれません" if digest in used else "生成元をたどれず、後の工程にもつながっていません"
             add("LINEAGE_BROKEN", field,
-                f"ハッシュ {digest} の{reason}。間引きなどの加工や元の素材の記録を補ってください。")
-        elif digest not in used:
-            add("LINEAGE_BROKEN", field,
-                f"出力 {digest} が出荷する資産にも後の工程にもつながっていません。次の工程の入力を確認してください。")
+                f"ハッシュ {digest} の生成元をたどれません。間引きなどの加工や元の素材の記録を補ってください。")
+
+    if "output_hash" not in block:
+        return
+    # 主入力以外の素材は使った工程が分からないので、出荷する資産と同じく逆にたどる起点にする。
+    primary = {row["input_hash"] for row in rows if "input_hash" in row}
+    connected = {item["hash"] for item in block.get("inputs", [])} - primary
+    connected.add(block["output_hash"])
+    while True:
+        count = len(connected)
+        for row in rows:
+            if row.get("output_hash") in connected and "input_hash" in row:
+                connected.add(row["input_hash"])
+        if len(connected) == count:
+            break
+    for index, row in enumerate(rows):
+        digest = row.get("output_hash")
+        if digest and digest not in connected:
+            add("LINEAGE_BROKEN", f"postprocess[{index}].output_hash",
+                f"出力 {digest} が出荷する資産までつながっていません。後の工程の入力を確認してください。")
 
 
 def check_asset(asset: dict, block: dict, allowed: frozenset[str], rules: list[common.ModelRule]) -> list[Problem]:
@@ -174,6 +206,9 @@ def check_asset(asset: dict, block: dict, allowed: frozenset[str], rules: list[c
         return []
     if not block.get("records"):
         add("RECORD_MISSING", "records", "元の生成記録への参照がありません。記録のパスとハッシュを追加してください。")
+    for index, record in enumerate(block.get("records", [])):
+        if not record["path"].strip():
+            add("RECORD_MISSING", f"records[{index}].path", "元の生成記録のパスを記録してください。")
     _check_licenses(block, allowed, add)
     _check_stages(block, rules, add)
     _check_lineage(block, add)

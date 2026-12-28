@@ -29,6 +29,11 @@ class DisclosureParser(argparse.ArgumentParser):
         self.exit(2, "引数を確認してください。\n" + self.format_help())
 
 
+def _require_nonblank(value: object, field: str) -> None:
+    if not report.require_text(value, field).strip():
+        raise ProvenanceError(field, "空白以外の文字を指定してください。")
+
+
 def read_weights(path: Path) -> list[dict]:
     data = common.read_json(path)
     source = path.as_posix()
@@ -43,22 +48,39 @@ def read_weights(path: Path) -> list[dict]:
         field = f"{source} weights[{index}]"
         report.check_keys(row, {"name", "path", "page"}, field)
         for key in ("name", "path"):
-            report.require_text(row.get(key), f"{field}.{key}")
+            _require_nonblank(row.get(key), f"{field}.{key}")
         if "page" in row:
-            report.require_text(row["page"], f"{field}.page")
+            _require_nonblank(row["page"], f"{field}.page")
     return data["weights"]
 
 
-def read_assets(paths: list[Path]) -> list[tuple[dict, dict]]:
+def read_assets(paths: list[Path]) -> tuple[list[tuple[dict, dict]], set[disclosure_check.Problem]]:
     entries = {}
+    problems = set()
     for path in paths:
-        for asset, block in report.read_manifest(path):
+        records = report.read_manifest(path)
+        # read_manifest が返さない欄を、元の配列の同じ位置から読む。
+        assets = common.read_json(path)["assets"]
+        for index, (asset, block) in enumerate(records):
+            location = f"{path.as_posix()} assets[{index}]"
+            raw = assets[index]
+            for field in ("logical_path", "kind", "variant", "format", "source_hash"):
+                _require_nonblank(raw.get(field), f"{location}.{field}")
             key = asset["logical_path"], asset["kind"], asset["variant"]
+            # 入力ファイル全体のハッシュになる形式だけを、マニフェストごとに照合する。
+            source = raw["source_hash"]
+            output = block.get("output_hash")
+            if (block.get("origin") in report.AI_ORIGINS and raw["format"] in ("raw.v0", "nvaud.v0.pcm16")
+                    and output and source != output):
+                problems.add(disclosure_check.Problem(
+                    *key, "LINEAGE_BROKEN", "output_hash",
+                    f"source_hash={source} と output_hash={output} が一致しません。"
+                    "記録した後にファイルが変わっています。加工を記録し直してから cook し直してください。"))
             if key in entries and entries[key][1] != block:
                 raise ProvenanceError(f"{path.as_posix()} logical={key[0]} kind={key[1]} variant={key[2]}",
                                       "同じ資産の生成元の記録がマニフェスト間で異なります。")
             entries[key] = ({"logical_path": key[0], "kind": key[1], "variant": key[2]}, block)
-    return [entries[key] for key in sorted(entries)]
+    return [entries[key] for key in sorted(entries)], problems
 
 
 def write_disclosure(directory: Path, inputs: list[Path], data: dict) -> None:
@@ -96,16 +118,17 @@ def main() -> int:
         rules = common.load_known_models()
         weights = read_weights(TABLES / "rendering_weights.json")
         schema = schema_validator.load_schema(TABLES / "AiDisclosure.schema.json")
-        entries, rendering = disclosure_output.split_weights(read_assets(args.manifests), weights)
-        problems = [problem for asset, block in entries
-                    for problem in disclosure_check.check_asset(asset, block, allowed, rules)]
+        entries, problems = read_assets(args.manifests)
+        entries, rendering = disclosure_output.split_weights(entries, weights)
+        for asset, block in entries:
+            problems.update(disclosure_check.check_asset(asset, block, allowed, rules))
         data = disclosure_output.build_disclosure(entries, rendering)
         errors = schema_validator.validate(data, schema)
 
         for model in data["models"]:
             if not model["page"]:
                 print(f"警告　モデル「{model['name']}」の公式ページが記録されていません。", file=sys.stderr)
-        for p in problems:
+        for p in sorted(problems):
             print(f"AI_DISCLOSURE_{p.code} logical={p.logical_path} kind={p.kind} variant={p.variant} "
                   f"field={p.field} {p.reason}", file=sys.stderr)
         for error in errors:

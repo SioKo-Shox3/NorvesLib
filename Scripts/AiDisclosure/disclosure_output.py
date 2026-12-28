@@ -35,6 +35,10 @@ def model_name(name: str) -> str:
     return path.name if path.root else name
 
 
+def _optional_text(value: str | None) -> str | None:
+    return value if value and value.strip() else None
+
+
 def build_disclosure(entries: list[tuple[dict, dict]], rendering: list[dict]) -> dict:
     assets = []
     unrecorded = []
@@ -56,7 +60,7 @@ def build_disclosure(entries: list[tuple[dict, dict]], rendering: list[dict]) ->
                 category = "image"
             categories.add(category)
             name = model_name(tool["name"])
-            key = name, tool.get("version"), tool.get("license"), tool.get("page")
+            key = name, _optional_text(tool.get("version")), tool.get("license"), _optional_text(tool.get("page"))
             model_categories[key].add(category)
             # 同じモデルが骨格と重み付けの両方を担当しても、資産数は 1 件だけ増やす。
             models[key] = name
@@ -67,7 +71,7 @@ def build_disclosure(entries: list[tuple[dict, dict]], rendering: list[dict]) ->
         assets.append({
             **asset, "origin": block["origin"],
             "categories": [c for c in CATEGORIES if c in categories],
-            "license": {key: license_info.get(key) for key in ("id", "commercial", "attribution")},
+            "license": {key: _optional_text(license_info.get(key)) for key in ("id", "commercial", "attribution")},
             "models": list(dict.fromkeys(models.values())),
         })
 
