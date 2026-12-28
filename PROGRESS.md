@@ -23688,3 +23688,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 見どころは反復 2 と同じ。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
 - Next: ランナーの評価。実装の残りは無い。
 - U6 受け手の取り外しを散布の取り外しと分けて伝え、使えない種の記録を残す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 当たりの通知の受け手を外して戻しても、使えない資産の読み込みと警告を繰り返さない（run 20261228-112442 の反復 1。完了）
+- Done:
+  - 前回の差し戻しを、判断役の指示どおりに直した。`IScatterColliderListener` に `OnColliderListenerDetached()` を足した。`ScatterSystem::SetColliderListener` で受け手が変わるときは、全チャンクの解除を通知した後に、元の受け手へこれを 1 回だけ呼ぶ。`OnScatterUnloaded` は、散布を外すとき（`Unload`・`Clear`）だけ呼ぶ。
+  - 物理の `ScatterColliderBinding` は、`OnColliderListenerDetached()` で使えた資産の共有ポインタを手放し、使えなかった種の記録（`bFailed`）は残す。
+  - `Docs/Architecture/NVCOLv0.md` の「散布の種での使い方」に、読み込みと警告の回数を数える範囲と、資産を手放す時期を書いた。
+- 4 つの流れをコードで追った結果（資産を使えない種の読み込みと警告は、どれも読み込み側と散布側を合わせて種ごとに 1 回）:
+  - 外す→戻す: 外すときに `ScatterSystem.cpp:190` から `StaticColliderPayloadHandler.cpp:526` が呼ばれ、使えた資産を手放す。戻すとチャンクが登録し直され、使えた資産は読み直す。使えない種は 373 行で戻るので、読み込みも警告も増えない。
+  - 別の受け手に替える→戻す: 替えるときに同じ通知が 1 回出て、使えた資産を手放す。戻した後の動きは上と同じ。
+  - 外す→散布を外す→戻す: 使えた資産は受け手を外した時点で手放している。散布を外しても通知は来ないので、使えない種の記録は残る。散布の番号は使い回されないので、ほかの散布の警告には影響しない。
+  - `Initialize` による同じ受け手の付け直し: 取り外しの通知は出ない（`ScatterSystem.cpp:188` の条件）。使えた資産も使えない種の記録もそのまま持ち続ける。
+  - 物理モジュールをエンジンから外すとき（`PhysicsModule::Uninstall`）は、`SetEngine(nullptr)` が記録を全部消す。入れ直した後は数え直す。
+- verify（`.harness/runs/20261228-112442/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp` と `StaticColliderPayloadHandler.cpp` のコンパイル、`Game.exe` のリンクを確かめた。変更したファイルの numstat は 2 通りで一致。
+- Notes:
+  - 警告の回数と資産を手放す時期は、コードを読んで確かめた。実行しての確認はしていない。試験は作らない・回さない決まり。
+  - 見どころは変わらない。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
