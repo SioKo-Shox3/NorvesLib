@@ -21963,10 +21963,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `SocketAttachmentComponent` は、持ち主か World から外れるとき、持ち主とのつながりが残っている間（`OnEcsRowDetaching`・`OnRemovingFromOwnerOutsideWorld`）に取り付けを解除する。覚えた World（`m_BoundWorld`）は今の World と同じかを比べるだけに使い、参照外しをしない。`AnimatorComponent::OnEvent` の購読は、呼び出し先を無効にできる共有の構造体を通す。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`HoldSlotComponent.cpp`・`SocketAttachmentComponent.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/relay/G6-GR35-WETNESS-STATE-P7.verify/verify-1.txt`）。試験とアプリの起動はしていない。
 - コードで追った結果（行は `SocketAttachmentComponent.cpp`。ほかは名前を書く）:
-  - (1)(2) `RemoveComponent` は `Entity::RemoveInner` → `World::ReleaseComponentRow` を通り、Outer を外す前に上の 2 つの関数（85〜96 行）のどちらかが `Detach` を呼ぶ。購読・保持・`m_BoundWorld` はここで消える。`ObjectHeap` の回収が後で `Finalize` を呼んでも、付け先の番号が 0 で持ち主も無いので World を探さない（133〜140 行）。デストラクタは購読の呼び出し先を null にするだけ。
+  - (1)(2) `RemoveComponent` は `Entity::RemoveInner` → `World::ReleaseComponentRow` を通り、Outer を外す前に上の 2 つの関数（87〜98 行）のどちらかが `Detach` を呼ぶ。購読・保持・`m_BoundWorld` はここで消える。`ObjectHeap` の回収が後で `Finalize` を呼んでも、付け先の番号が 0 で持ち主も無いので World を探さない（135〜142 行）。デストラクタは購読の呼び出し先を null にするだけ。
+  - (1) 外れる途中の取り付け直し: 親 P と子 C を部分木の外の T の同じスロット（容量 2）に取り付け、P の `OnDetached` で C の `Attach` を呼ぶ。`Attach` は、ECS の行も行の作成の予約も無い部品では、何も変えずに false を返す（202〜213 行）。
+    - `World::RemoveInner(P)`: `ReleaseEntitySubtreeRows` が子の C から行を外す（`World.cpp` 5930〜5942 行）。C の解除で T の保持は 2 件から 1 件になり、C の購読と `m_BoundWorld` が消え、その後で C の行が空になる（同 6022〜6031 行）。P の通知が届く時点の C は、行なし・予約なし・`GetWorld()` は有効なので、`Attach` は false。終わると T の保持は 0 件で、C の購読と `m_BoundWorld` は空のまま。
+    - `DestroyEntitySubtree`（Entity の破棄と `World::Finalize`）: 木から切り離す前に同じ関数で行を外すので、通知が届く時点の状態も結果も同じ。
+    - World に居る Entity の `Entity::Finalize`: 先に部分木の行を全部外し（`Entity.cpp` 221〜234 行）、その後で部品と子を 1 つずつ片付ける。片付けの間も `GetWorld()` は有効だが、行も予約も無いので、途中のどの通知から呼んでも `Attach` は false。
+    - `RemoveComponent` で C だけを外す: 通知が届く時点の C は行がまだあるが、行を外している最中の印（`m_bRemoving`）で false。P は World に残るので、P の保持 1 件は残る。
+    - 行の作成を予約中の C: 予約があるので取り付けは今までどおり成立する。C だけを外すときは、予約を取り消した後に `OnRemovingFromOwnerOutsideWorld` が届いて解除され、通知の中の `Attach` は false。部分木ごと外すときは C への知らせが無いので (4) の扱いになる。P の通知の時点では予約も取り消し済みで、解除してから取り付け直そうとしても `Attach` は false。
+    - 通常の取り付け: `Entity::AddComponent`・`World::AttachRootEntity`・`World::AttachChildEntity` は、どれも `Initialize`・`BeginPlay` より先に行か予約を付けるので変わらない（`Entity.cpp` 836〜848 行、`World.cpp` 5496〜5501・5531〜5537 行）。
   - (3) `World::RemoveInner` と、World の破棄が通る `DestroyEntitySubtree` は、どちらも切り離す前に `UnbindEntitySubtreeRows` で行を外すので、そこで解除される。`ObjectHeap` が持つ Entity は、後で破棄されるときには解除済み。
   - (4) 行ができる前に部分木ごと外れると取り付けの状態は残るが、後の解除は `GetOwner()->GetWorld()` が null なので World に触らない。残った購読は解除かデストラクタで呼び出し先が null になり、破棄済みの部品を呼ばない。残った保持は、持ち物が World に居ないことを見て `HoldSlotComponent::Prune` が外す。
-  - (5) どの解除も同じ `Detach`（277〜312 行）を通る。`OnDetached` の情報と速度は、保持を返す前に控える。保持を返す間は `HoldSlotComponent::OnReleased` が同期で届くが、この間の同じ部品の `Detach` は先頭で戻る（279 行）ので、保持の返却・`OnDetached`・`GetReleaseVelocity` の更新は 1 回ずつ。付け先が先に破棄待ちになった場合の保持は、`HoldSlotComponent` 側の `ReleaseAll` か `Prune` が 1 回だけ返す（変更前と同じ）。
+  - (5) どの解除も同じ `Detach`（285〜320 行）を通る。`OnDetached` の情報と速度は、保持を返す前に控える。保持を返す間は `HoldSlotComponent::OnReleased` が同期で届くが、この間の同じ部品の `Detach` は先頭で戻る（287 行）ので、保持の返却・`OnDetached`・`GetReleaseVelocity` の更新は 1 回ずつ。付け先が先に破棄待ちになった場合の保持は、`HoldSlotComponent` 側の `ReleaseAll` か `Prune` が 1 回だけ返す（変更前と同じ）。
   - (5) の通知中の解除: `OnAcquired`・`OnReleased` の受け手が別の Entity B の取り付けを解除すると、`HoldSlotComponent.cpp` の `ReleaseInternal`（204〜219 行）が通知中でも受け付け、B の保持を消してから `OnReleased` を 1 回配る。消してから配るので、同じ保持の通知は重ならない。B の `OnDetached` は B の `Detach` が 1 回配る。外側の通知ごとの結果は次のとおり（行は `HoldSlotComponent.cpp`）。
     - `Detach`・公開の `Release`: `ReleaseInternal` は通知の内容を控えてから配り、配った後はすぐ戻る。古い添字を使わない。
     - `TryAcquire`: 先に呼ぶ `Prune` の通知で B が外れても、スロットと保持はその後で調べ直す。`OnAcquired` は手元の写しで配り、配った後はすぐ戻る。
@@ -21976,10 +21983,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
     - 外側が `RemoveComponent` で行を外す途中でも、`World::MoveComponentValuesToFallback` は通知の後に列を引き直すので、受け手が別の Entity の部品を外しても後始末は壊れない。World の更新・回収の最中の `RemoveComponent` は後回しになり、保持は次の回収で返る。
   - (6) `World::MoveEntityInnerAtomic` は行をつなぎ直すだけで、上の 2 つの関数を呼ばない。
   - (7) 付け先は毎回 ObjectId と部品の ID で探し、ポインタを覚えない。見つからないときは購読の呼び出し先を null にするだけで終わる。
-- 採った判断: World から外れる途中に届く `OnDetached` の受け手が同じ部品の `Attach` を呼ぶと、false を返す。許すと、購読と保持を残したまま World から外れるため。ヘッダの説明にも書いた。
+- 採った判断: World から外れる途中に届く `OnDetached` の受け手が、解除中の部品か、同じ操作で先に World から外れた部品の `Attach` を呼ぶと、false を返す。許すと、購読と保持を残したまま World から外れるため。ヘッダの説明にも書いた。
 - Done（評価の指摘への対応）: 保持を返す通知の途中で同じ部品の `Detach` が呼ばれると `OnDetached` が 2 回届く不具合を直した。`OnDetached` の受け手が `Attach` を呼べる動きは変えていない。
-- Done（同じ形の箇所）: `Attach` が保持を取得する通知の途中で、部品が持ち主や World から外れたり破棄されたりしたら、取得した保持を返して false を返す（251 行）。この通知の途中に同じ部品の `Attach` を呼ぶと false を返す。保持を返す通知の途中の追従の更新は、何もしない（422 行）。
-- 既知の限界: `OnDetached`・`OnAcquired`・`OnReleased` の受け手が、解除の途中の部品とその持ち主、同じ操作で World から外れるほかの Entity と部品、付け先の Entity、通知を配っている `HoldSlotComponent` を外す・破棄する使い方は扱わない。`SocketAttachmentComponent.h` と `HoldSlotComponent.h` の説明に書いた。今のコードに `OnReleased`・`OnAcquired` を購読する箇所は無い。
+- Done（外れる途中の取り付け直し）: 部分木を World から外す途中で、行を外し終えた子を親の `OnDetached` から取り付け直せる不具合を直した。`Attach` は、ECS の行も行の作成の予約も無い部品では false を返す。保持を取得した後の確かめ（258 行）にも同じ条件を足した。
+- Done（同じ形の箇所）: `Attach` が保持を取得する通知の途中で、部品が持ち主や World から外れたり破棄されたりしたら、取得した保持を返して false を返す（258 行）。この通知の途中に同じ部品の `Attach` を呼ぶと false を返す。保持を返す通知の途中の追従の更新は、何もしない（430 行）。
+- 既知の限界: `OnDetached`・`OnAcquired`・`OnReleased` の受け手が、解除の途中の部品とその持ち主、同じ操作で World から外れるほかの Entity と部品、付け先の Entity、通知を配っている `HoldSlotComponent` を外す・破棄する使い方と、同じ操作で World から外れる Entity を別の親へ付け替える・その Entity に部品や子を足す使い方は扱わない。`SocketAttachmentComponent.h` と `HoldSlotComponent.h` の説明に書いた。今のコードに `OnReleased`・`OnAcquired` を購読する箇所は無い。
+- 既知の限界: 行の作成を予約中に取り付けた部品を部分木ごと外すと、その場では解除されず、保持は次の `HoldSlotComponent::Prune` で返る（(4)。World には触らない）。
+- 既知の限界: ECS の行の作成に失敗した部品（エラーのログが出る）は取り付けられない。予約中に取り付けた後で失敗した場合は、次の追従の更新で解除する（535 行）。その更新より前に部品だけを外すと、持ち主が World に居る間は保持が残る。
 - Done（通知中の別の取り付けの解除）: 同じ `HoldSlotComponent` の通知の途中に別の Entity の取り付けを解除すると、その保持が残る不具合を直した。解除による返却だけをその場で受け付け、`OnReleased` が入れ子で届く。`Docs/Architecture/AnimationRuntime.md` の `HoldSlotComponent` の段落も今の動きに直した。
 - Next: ランナーの評価。
 - 要起票: `TerrainComponent` も `m_World` を覚え、`EndPlay`（`TerrainComponent.cpp` 1051 行）で `FindEntityByObjectId` を呼ぶ。World から外れるときに `m_World` を消す処理が無いので、`ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（コードを読んで確かめた。実行はしていない）。
