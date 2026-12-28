@@ -3,6 +3,7 @@
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
+#include "VideoFrameHashes.h"
 #include "NativeCookPath.h"
 #include "PackWriter.h"
 #include <format>
@@ -1625,6 +1626,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Container::AnsiString& logicalPath,
         const Core::Container::AnsiString& variant,
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        const Core::Container::VariableArray<uint8_t>& expectedFrameHashes,
         std::string& error)
     {
         AssetSystem system{manifestParent};
@@ -1647,6 +1649,16 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!Core::Asset::ParseCookedVideo(result.Blob).Succeeded())
         {
             error = "パッケージから読み込んだ動画を NVVID として解析できませんでした。";
+            return false;
+        }
+        auto hashReference = result.CookedReference;
+        hashReference.EntryType = VideoFrameHashFormatV0::EntryType;
+        hashReference.CookedHash = Core::Asset::ComputeAssetPackagePayloadHash(
+            expectedFrameHashes.data(), expectedFrameHashes.size());
+        const auto hashes = system.OpenCookedEntry(hashReference);
+        if (!hashes.Succeeded() || !CompareSkeletalBytes(hashes.Blob.GetData(), hashes.Blob.GetSize(), expectedFrameHashes))
+        {
+            error = "パッケージの Vfh0 を読み込めないか、各面のハッシュが変換結果と一致しません。";
             return false;
         }
         return true;

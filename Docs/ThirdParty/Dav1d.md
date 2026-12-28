@@ -65,6 +65,69 @@ NASM が PATH にない場合は、最初のコマンドに `-DNORVES_DAV1D_NASM
 NASM が見つからないか、バージョンが不明または 2.14 未満のときは、CMake が警告を出して C だけでビルドを続ける。
 NASM 2.14 以上が見つかると `HAVE_ASM=1` とし、`nasm -f win64` で生成した 47 個のオブジェクトを同じ静的ライブラリに収める。
 
+## エンジンでの使い方
+
+動画モジュール `NorvesModule_Video` は `VideoModuleOptions::CreateDecoder` が未指定のときに dav1d を使う。
+デコーダを直接使う場合は `NorvesVideoDecoder_Dav1d` をリンクし、
+[`Video/Dav1dVideoDecoder.h`](../../Library/Modules/Video/Public/Video/Dav1dVideoDecoder.h) の `CreateDav1dVideoDecoder` を呼ぶ。
+
+対応する映像は AV1 の 10 ビット、YUV 4:2:0（I420）。幅と高さはそれぞれ 1～8192 画素で、
+復号後の画像と表示領域の寸法がどちらも NVVID のヘッダと一致する必要がある。
+フィルムグレインを指定した映像では、粒状の効果を適用した後の画素を返す。
+
+動画モジュールを使う場合は `VideoModuleOptions` の `Decoder.ThreadCount` で復号スレッド数を指定する。
+デコーダを直接使う場合は `VideoDecoderOptions::ThreadCount` で指定する。
+既定値の `0` では論理コア数を 2 で割って小数点以下を切り捨て、1～256 の範囲に収める。
+明示する場合は 1～256 を指定する。257 以上では `Open` が失敗する。
+
+## AssetCook による復号の検査
+
+`--kind video` と `--asset-set` の `video` は IVF から作った NVVID を読み直し、再生と同じデコーダで全フレームを復号する。
+出力形式は `nvvid.v0.av1.yuv420p10`。幅と高さは IVF のヘッダから引き継ぐ。
+復号スレッド数は既定の設定を使い、入力のハッシュには含めない。
+
+各フレームの表示時刻（PTS）を NVVID の索引と順に照合し、入力終了後に取り出した分も含めて枚数を確かめる。
+復号に失敗した場合や、表示順や枚数が索引と一致しない場合は、書き出す前に処理を中止する。
+デコーダが入力を受け取らず、1 回再送しても受理も出力もない場合も同様に中止する。
+その際、AssetCook は 0 から数えたコマ番号を表示し、終了コード 1 を返す。
+
+### 比較用のハッシュ（golden）
+
+動画の NVPKG には同じ名前のエントリを 2 件、無圧縮で格納する。
+先頭の `Vid0` は NVVID 本体で、マニフェストの `cooked_hash` はヘッダと索引を含む NVVID 全体の FNV-1a64。
+2 件目の `Vfh0` に復号した画素のハッシュを保存する。再生時は `Vid0` だけを読む。
+
+`Vfh0` の形式は NVVFH v0 で、整数はすべてリトルエンディアン。
+48 バイトのヘッダにフレーム数、幅、高さ、NVVID 全体のハッシュを記録する。
+その後に表示順で 1 コマにつき 24 バイトずつ、Y・U・V の順に各 64 ビットのハッシュが続く。
+各欄の位置と長さは [`VideoFrameHashes.h`](../../Tools/AssetCook/VideoFrameHashes.h) にある。
+
+各面の上の行から順に、有効な画素だけを左から右へ読む。行末の余白は含めない。
+各標本は下位 10 ビットに値を入れ、上位 6 ビットを 0 にした 16 ビット値として下位バイトから処理する。
+FNV-1a64 は面ごとに初期値 `14695981039346656037` から始める。
+1 バイトずつ現在の値と排他的論理和を取り、`1099511628211` を掛けて下位 64 ビットを残す。
+
+## AOM の公開ストリーム
+
+先頭の 3 本で復号結果を照合できる。モノクロと 8 ビットの映像は、対応範囲外の入力を確認するために使える。
+表の SHA-256 は IVF ファイル全体の値。IVF と付属の `.md5` は AOM の配布先から取得し、リポジトリには含めない。
+
+| IVF ファイル | SHA-256 | 付属のハッシュ一覧 |
+| --- | --- | --- |
+| [av1-1-b10-00-quantizer-00.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b10-00-quantizer-00.ivf) | `fe6053ce4ee20a1c0ec6f7fe35db097e92ad25d8a3505598bd89162c74d7944f` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b10-00-quantizer-00.ivf.md5) |
+| [av1-1-b10-00-quantizer-63.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b10-00-quantizer-63.ivf) | `39759ab77483e1d11049dc38b5f5262158fd9c3cbc9d1f82a02462fc5df30e0c` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b10-00-quantizer-63.ivf.md5) |
+| [av1-1-b10-23-film_grain-50.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b10-23-film_grain-50.ivf) | `c36cf5ab6a2e9e27c212c06863759b60791e3fa681a0800b5d57fd4192ef29cb` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b10-23-film_grain-50.ivf.md5) |
+| [av1-1-b10-24-monochrome.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b10-24-monochrome.ivf) | `6a1b0729305a167f10737a5375f0570139f055bcd7916df260b653ab2210adc1` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b10-24-monochrome.ivf.md5) |
+| [av1-1-b8-01-size-16x16.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b8-01-size-16x16.ivf) | `8bb6d2c4bfdddca26815e4545c829c8d25ed11341a8d2858ada792e50e4f1ee9` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b8-01-size-16x16.ivf.md5) |
+| [av1-1-b8-01-size-66x66.ivf](https://storage.googleapis.com/aom-test-data/av1-1-b8-01-size-66x66.ivf) | `5f9285cbc417b0457c806df9154a1898f0f9ca09066abfdfd828cb3b2ba0371b` | [.md5](https://storage.googleapis.com/aom-test-data/av1-1-b8-01-size-66x66.ivf.md5) |
+
+付属の `.md5` は各フレームの Y・U・V をこの順につなげたバイト列に対する MD5 を 1 行ずつ記録している。
+10 ビット映像では各標本を 16 ビットのリトルエンディアンで格納する。
+`Vfh0` と照合するには、まず復号したフレーム全体の MD5 を確認し、同じバイト列を面ごとに分けて FNV-1a64 を計算する。
+
+libaom のライセンスは [BSD-2-Clause](https://aomedia.googlesource.com/aom/+/refs/heads/main/LICENSE) で、
+特許については [AOM Patent License 1.0](https://aomedia.googlesource.com/aom/+/refs/heads/main/PATENTS) がある。
+
 ## 更新手順
 
 1. [公式配布サイト](https://download.videolan.org/pub/videolan/dav1d/) から更新先の `.tar.xz` と `.sha256` を取得し、SHA-256 を照合してから展開する。

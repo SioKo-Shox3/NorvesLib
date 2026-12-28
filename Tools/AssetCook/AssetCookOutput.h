@@ -298,6 +298,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Container::AnsiString& logicalPath,
         const Core::Container::AnsiString& variant,
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        const Core::Container::VariableArray<uint8_t>& expectedFrameHashes,
         std::string& error);
 
     bool ValidateAudioAssetSystemOutput(

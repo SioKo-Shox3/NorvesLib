@@ -23678,3 +23678,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U3-verify.txt`）: Debug の `NorvesVideoDecoder_Dav1d`・`NorvesModule_Video`・`Game` と、RelWithDebInfo の `NorvesVideoDecoder_Dav1d` のビルドが終了コード 0。この実装での実際の復号はまだ確かめていない（U5 の cook で確かめる）。
 - Next: U5（cook で全フレームを復号して検査し、ハッシュを package に残す。AOM のストリームでの照合と、タスクの verify）。指示書は書いてある。残りの単位はこれだけ。
 - Notes: 採った判断: 受け付けるのは、10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。8bit・12bit・白黒・途中で寸法が変わる映像と、AV1 の中の表示寸法が符号化の寸法と違う映像は、復号の失敗にする。一度失敗したデコーダは、作り直すまで失敗を返し続ける。
+- U5 cook のときに全フレームを復号し、golden を package に残す: 着地(直し 0 回)

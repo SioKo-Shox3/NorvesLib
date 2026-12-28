@@ -7,6 +7,7 @@
 #include "CookerRevisions.h"
 #include "MeshMaterialV1Plan.h"
 #include "Asset/CookedVideoFormat.h"
+#include "VideoFrameHashes.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "NativeCookPath.h"
 #include "Resource/ImportSettingsFile.h"
@@ -2764,10 +2765,12 @@ namespace NorvesLib::Tools::AssetCook
             reference.VideoMetadata.FpsNumerator = video.FpsNumerator;
             reference.VideoMetadata.FpsDenominator = video.FpsDenominator;
 
-            VariableArray<uint8_t> packageBytes;
-            if (!BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, video.NvvidBytes,
-                                                 packageBytes, reference.CookedHash, error))
+            const auto nvvidHash = Core::Asset::ComputeAssetPackagePayloadHash(video.NvvidBytes.data(), video.NvvidBytes.size());
+            VariableArray<uint8_t> hashBytes, packageBytes;
+            if (!BuildVideoFrameHashes(video.FrameHashes, video.Width, video.Height, nvvidHash, hashBytes, videoError) ||
+                !BuildVideoPackage(reference.EntryName, video.NvvidBytes, hashBytes, packageBytes, reference.CookedHash, videoError))
             {
+                error.assign(videoError.data(), videoError.size());
                 return false;
             }
             reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
@@ -2786,7 +2789,7 @@ namespace NorvesLib::Tools::AssetCook
                 !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
                 !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
                 !ValidateVideoAssetSystemOutput(manifestRoot, manifestName, manifestJson, reference.LogicalPath,
-                                                reference.Variant, video.NvvidBytes, error))
+                                                reference.Variant, video.NvvidBytes, hashBytes, error))
             {
                 return false;
             }
@@ -2802,6 +2805,7 @@ namespace NorvesLib::Tools::AssetCook
                       << " size=" << video.Width << "x" << video.Height
                       << " fps=" << video.FpsNumerator << "/" << video.FpsDenominator
                       << " frames=" << video.FrameCount
+                      << " decoded_frames=" << video.FrameHashes.size()
                       << " keyframes=" << video.KeyframeCount << "\n";
             return true;
         }

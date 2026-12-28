@@ -3,6 +3,7 @@
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
 #include "VorbisImporter.h"
+#include "VideoFrameHashes.h"
 #include "Asset/CookedAudioFormat.h"
 #include "Asset/CookedCollisionFormat.h"
 #include "Asset/CookedFurMaterialFormat.h"
@@ -111,8 +112,8 @@ namespace NorvesLib::Tools::AssetCook
                 out.bTextureReferencesKnown = false;
             }
         }
-        bool Profile(const AssetCookedReference& row, const AssetBlob& payload, CookAssetMetrics& metrics,
-                     AnsiString& error)
+        bool Profile(const AssetCookedReference& row, const AssetBlob& payload, const FileStream::Package& package,
+                     CookAssetMetrics& metrics, AnsiString& error)
         {
             const auto format = AnsiStringView(row.Format);
             if (row.bHasRigSplitMetadata)
@@ -287,6 +288,20 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "video_payload_mismatch");
                 }
                 const auto& info = parsed.Video.Info;
+                FileStream::PackageEntry hashEntry;
+                if (!package.GetEntry(1, hashEntry) || hashEntry.Name != row.EntryName ||
+                    hashEntry.Type != VideoFrameHashFormatV0::EntryType)
+                {
+                    return Fail(error, "video_frame_hash_entry_mismatch");
+                }
+                const auto bytes = package.OpenEntry(hashEntry);
+                VideoFrameHashes hashes;
+                if (!bytes.IsValid() || !ParseVideoFrameHashes(bytes.GetSpan(), hashes) ||
+                    hashes.NvvidHash != row.CookedHash || hashes.Frames.size() != info.Frames.size() ||
+                    hashes.Width != info.Width || hashes.Height != info.Height)
+                {
+                    return Fail(error, "video_frame_hash_mismatch");
+                }
                 const auto& metadata = row.VideoMetadata;
                 return (metadata.FrameCount == info.Frames.size() && metadata.FpsNumerator == info.FpsNumerator &&
                         metadata.FpsDenominator == info.FpsDenominator) ||
@@ -371,7 +386,7 @@ namespace NorvesLib::Tools::AssetCook
             FileStream::Package package;
             FileStream::PackageEntry entry;
             if (!package.LoadFromMemory(bytes) || package.GetFormat() != FileStream::PackageFormat::V1 ||
-                package.GetEntryCount() != 1)
+                package.GetEntryCount() != (expected.Kind == AssetKind::Video ? 2u : 1u))
             {
                 return Fail(error, "package_shape_mismatch");
             }
@@ -388,7 +403,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             CookAssetMetrics metrics;
             metrics.CookedBytes = bytes.size();
-            if (!Profile(expected, payload, metrics, error))
+            if (!Profile(expected, payload, package, metrics, error))
             {
                 return false;
             }
