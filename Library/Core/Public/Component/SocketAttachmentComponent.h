@@ -43,8 +43,12 @@ namespace NorvesLib::Core::Component
         /// GameThread で同期に呼び、受け手の中で同じ部品の Attach・Detach を呼んでよい。
         /// 持ち主か World から外れるときは、持ち主とのつながりが残っている間に OnDetached が届く。
         /// このとき受け手が同じ部品の Attach を呼ぶと false を返す。
-        /// 取り外しがまだ終わっていないため、このときの OnDetached と同じ解除で届く HoldSlotComponent::OnReleased の
-        /// どちらの受け手も、この部品や持ち主を外したり破棄したりしてはいけない。
+        /// 受け手は別の Entity の取り付けを解除してよい。その保持も解除時にその場で返る。
+        /// OnDetached と HoldSlotComponent の OnAcquired・OnReleased の受け手は、次の対象を外したり破棄したりしてはいけない。
+        /// - 解除中の部品とその持ち主
+        /// - 同じ操作で World から外れるほかの Entity と部品
+        /// - 付け先の Entity
+        /// - 通知を配っている HoldSlotComponent
         MulticastDelegate<const SocketAttachmentEvent&> OnAttached, OnDetached;
         /// 最後の追従更新が成功した付け先を返す。
         [[nodiscard]] Entity* GetRenderTarget() const;
