@@ -9603,8 +9603,8 @@
 - after: G17-GR81-RUNTIME-BUILDER, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR81
 - needs-gr: GR09
-- done-when: (1) `SweepCapsule`（`SweepSphere` も同じ処理を通る）の凸包の版が、触れずに通り過ぎる掃引で `Hit` を返すのは、返す位置の隙間が、その同じ位置で求めた許容幅（`DistanceTolerance` と、最近表面点の絶対世界座標の最大成分 × `RelativeTolerance` の大きい方）以内のときだけである。前の位置で許容幅に入ったことを、別の位置で `Hit` を返す根拠にしない。例: 範囲が `[0,960] × [0,1] × [0,1]` の直方体の凸包に、中心 `(896, -1−1/2048, -1/64)`・半径 1 の球を、既定の設定で `(-1, 1/4194304, 1/32768)` 方向に距離 960 まで掃引すると `NoHit` になる。
-  (2) 距離・隙間・停止位置の精度と (1) の許容幅は、単精度に変換する前の倍精度の値で判定する。公開の戻り値を `float` にする丸め（掃引の距離の切り捨てを含み、その値の `float` の 1 刻み以内）は誤差に数えない。`ConvexGeometry.h` の `ComputeSeparation` と掃引のコメントに、返す値へ単精度の丸めが載ることを書く。倍精度を返す公開の口は足さない。
+- done-when: (1) 凸包への `SweepCapsule`（`SweepSphere` も同じ処理を通る）が `Hit` を返してよいかを決める許容幅は、GJK が選んだ最近表面点から求めず、`DistanceTolerance` と「凸包の世界座標の境界の箱の中で、座標の絶対値の最大成分が取り得る値の下限 × `RelativeTolerance`」の大きい方にする。例: 範囲が `[0,800] × [1,2] × [0,1]` で先頭の頂点が `(0,1,0)` の直方体の凸包に、端点 `(800, −2⁻⁴⁰, 0)` と `(0,0,0)`・半径 `1−1/4096` のカプセルを、既定の設定で `(−1, 2⁻²⁴, 0)` 方向に距離 960 まで掃引すると `NoHit` になる。
+  (2) 凸包への掃引は、射影の誤差の範囲内として 0 に直す前の隙間が正で (1) の許容幅を超える位置を、接触として扱わない。例: 範囲が `[0,1] × [2⁻⁴¹,1] × [0,1]` で先頭の頂点が `(0, 2⁻⁴¹, 0)` の直方体の凸包に、中心 `(0,−512,0)`・半径 512 の球を、`DistanceTolerance=2⁻⁴²`・ほかは既定の設定で +X 方向に距離 2 まで掃引すると `NoHit` になる。許容幅が計算誤差より小さく接触を確定できない掃引は、`IterationLimit` を返してよい。
   (3) `Game` の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Math/GeometryIntersection.h, Library/Core/Public/Math/ConvexGeometry.h, Library/Core/Private/Math/ConvexGeometry.cpp, Library/Core/CMakeLists.txt, Library/Core/Public/Rendering/Terrain/TerrainHeightField.h, Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp, Library/Core/Private/Rendering/Terrain/TerrainHeightFieldGrid.h, Library/Core/Private/Rendering/Terrain/TerrainHeightFieldQuery.cpp, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Library/Modules/Physics/CMakeLists.txt, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
