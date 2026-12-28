@@ -11,6 +11,19 @@ namespace NorvesLib::Core::Component
 {
     namespace
     {
+        struct ScopedFlag
+        {
+            bool& Flag;
+            bool Previous;
+            explicit ScopedFlag(bool& flag) : Flag(flag), Previous(flag)
+            {
+                Flag = true;
+            }
+            ~ScopedFlag()
+            {
+                Flag = Previous;
+            }
+        };
         bool Active(const Entity* entity)
         {
             for (auto* current = entity; current; current = current->GetParentEntity())
@@ -46,7 +59,23 @@ namespace NorvesLib::Core::Component
     {
         SetTickGroup(ETickGroup::PostPhysics);
     }
-    SocketAttachmentComponent::~SocketAttachmentComponent() = default;
+    SocketAttachmentComponent::~SocketAttachmentComponent()
+    {
+        if (Container::IsValid(m_AnimatorSubscription))
+            m_AnimatorSubscription->Target = nullptr;
+    }
+    void SocketAttachmentComponent::OnEcsRowDetaching()
+    {
+        ScopedFlag removing(m_bRemoving);
+        Detach();
+        Component::OnEcsRowDetaching();
+    }
+    void SocketAttachmentComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        ScopedFlag removing(m_bRemoving);
+        Detach();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
     Entity* SocketAttachmentComponent::GetRenderTarget() const
     {
         return m_State != AttachState::Detached && m_bLastSuccess && !m_bRenderUpdateRejected ? ResolveTarget() : nullptr;
@@ -83,25 +112,37 @@ namespace NorvesLib::Core::Component
                   : wanted;
         return true;
     }
-    Entity* SocketAttachmentComponent::ResolveTarget() const
+    Entity* SocketAttachmentComponent::FindBoundTarget() const
     {
+        if (!m_Target)
+            return nullptr;
         auto* owner = GetOwner();
         auto* world = owner ? owner->GetWorld() : nullptr;
-        if (!world || world != m_BoundWorld || !m_Target)
-            return nullptr;
-        auto* target = world->FindEntityByObjectId(m_Target);
-        return Active(target) && target->GetWorld() == world ? target : nullptr;
+        return world && world == m_BoundWorld ? world->FindEntityByObjectId(m_Target) : nullptr;
     }
-    void SocketAttachmentComponent::UnbindEvents()
+    Entity* SocketAttachmentComponent::ResolveTarget() const
     {
-        auto* world = m_BoundWorld;
-        auto* target = world ? world->FindEntityByObjectId(m_Target) : nullptr;
+        auto* target = FindBoundTarget();
+        return Active(target) && target->GetWorld() == m_BoundWorld ? target : nullptr;
+    }
+    Entity* SocketAttachmentComponent::UnbindEvents()
+    {
+        // 配送中のコピーや、すでに外れた付け先に残る購読からの呼び出しも止める。
+        if (Container::IsValid(m_AnimatorSubscription))
+            m_AnimatorSubscription->Target = nullptr;
+        auto* target = FindBoundTarget();
         if (target && m_BoundAnimator)
             for (auto* inner : target->GetInners())
                 if (auto* animator = CastTo<AnimatorComponent>(inner);
                     animator && animator->GetComponentId() == m_BoundAnimator)
-                    animator->OnEvent.Remove(this, &SocketAttachmentComponent::OnAnimationEvent);
+                {
+                    animator->OnEvent.Remove(m_AnimatorCallback);
+                    break;
+                }
         m_BoundAnimator = 0;
+        m_AnimatorSubscription = {};
+        m_AnimatorCallback.Clear();
+        return target;
     }
     void SocketAttachmentComponent::BindEvents()
     {
@@ -115,7 +156,14 @@ namespace NorvesLib::Core::Component
         if (m_BoundAnimator == animator->GetComponentId())
             return;
         UnbindEvents();
-        animator->OnEvent.Add(this, &SocketAttachmentComponent::OnAnimationEvent);
+        m_AnimatorSubscription = Container::MakeShared<AnimatorSubscription>();
+        m_AnimatorSubscription->Target = this;
+        m_AnimatorCallback.Bind([subscription = m_AnimatorSubscription](const Animation::AnimEventInfo& event)
+        {
+            if (subscription->Target)
+                subscription->Target->OnAnimationEvent(event);
+        });
+        animator->OnEvent.Add(m_AnimatorCallback);
         m_BoundAnimator = animator->GetComponentId();
     }
     void SocketAttachmentComponent::OnAnimationEvent(const Animation::AnimEventInfo& event)
@@ -134,6 +182,8 @@ namespace NorvesLib::Core::Component
     bool SocketAttachmentComponent::Attach(uint64_t targetId, Identity socket, Identity slot, float seconds,
                                            Container::Span<const Identity> tags, float mass)
     {
+        if (m_bRemoving)
+            return false;
         auto* owner = GetOwner();
         auto* world = owner ? owner->GetWorld() : nullptr;
         if (!world || !Active(owner) || IsPendingDestroy() || !IsActive() || m_State != AttachState::Detached ||
@@ -201,9 +251,7 @@ namespace NorvesLib::Core::Component
         }
         const SocketAttachmentEvent event{m_Target, m_Socket, m_Slot};
         m_ReleaseVelocity = m_Velocity;
-        UnbindEvents();
-        auto* world = m_BoundWorld;
-        auto* target = world ? world->FindEntityByObjectId(m_Target) : nullptr;
+        auto* target = UnbindEvents();
         if (target && m_Slot.IsValid())
             if (auto* slots = target->GetComponent<HoldSlotComponent>())
                 (void)slots->ReleaseInternal(m_Slot, m_BoundOwner, true);
@@ -342,18 +390,7 @@ namespace NorvesLib::Core::Component
         }
         m_LastFrame = frame;
         m_bLastSuccess = false;
-        struct Guard
-        {
-            bool& Flag;
-            explicit Guard(bool& b) : Flag(b)
-            {
-                Flag = true;
-            }
-            ~Guard()
-            {
-                Flag = false;
-            }
-        } guard(m_bVisiting);
+        ScopedFlag visiting(m_bVisiting);
         auto* owner = GetOwner();
         auto* target = ResolveTarget();
         if (!Active(owner) || !target)
