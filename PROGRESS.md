@@ -23473,3 +23473,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U12(`AssetFallbackPolicy.md` の直しと、verify の 3 行のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
 - Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
 - Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
+- U12 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)

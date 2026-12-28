@@ -83,6 +83,13 @@ Manifest strings must be ASCII without control bytes. Decoded control characters
 表の「未読」と「解析・検証に失敗」の違いは、要求を受けた時点で `AssetSystem` がマニフェストのエラーを保持しているかどうかです。
 Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元ファイルのルートが設定されていれば `GameApplicationHandler` はマニフェスト未読の `AssetSystem` に切り替えます。この場合は「未読」の行が適用され、`CookedOnly` では読み込みに失敗します。元ファイルのルートがない場合は終了を要求します。
 
+## `CookedOnly` の対象と対象外
+
+- **対象**　`AssetKind` が `texture`、`model`、`audio` の資産はクック済みのデータだけを読みます。`Assets/AssetSets` の一覧で `texture` や `model` としてクックする元ファイルも、層のインポスター用の NVTEX 4枚も直接は開きません。
+- **対象外**　HDR 環境マップ、色変換表（LUT）、DFG の表、ニューラル BRDF の重み、フォント、AngelScript、JSON の定義、地形の高さの格子、接地用の格子、レベル編集のマスクは元のまま置いて読みます。UI、入力ボタン、ランチャーの PNG のうち、`Assets/AssetSets` の一覧に載っていないものも同様です。
+
+地形のモデルを作るときに使う `height.json` と `horizon.json` は、実行時にも地形の定義として直接読みます。モデル本体はクック済みのものだけを読みます。
+
 ## 種別と用途ごとの配置
 
 配布物では実行ファイルの隣に `Assets/` を置きます。マニフェストの既定の場所は `Assets/manifest.json` です。表の配置とマニフェストの `cooked_package` は、この `Assets/` からの相対パスです。開発時のクック出力先は通常 `build/CookedAssets/` です。
@@ -104,10 +111,11 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 | UI の画像をまとめたアトラス、入力ボタンの絵と定義 | 元のまま | `UiAtlas.cpp`、`InputGlyphSet.cpp` | `UI/ui_atlas.json`、`UI/InputGlyphs/` と各定義が指す PNG |
 | UI の文字スタイル、表示規則、翻訳 | 元のまま | `UiTextStyles.cpp`、`UiHudChannel.cpp`、`StringTable.cpp` | `UI/ui_text_styles.json`、`UI/ui_hud_policy.json`、`Text/*.strings.json` |
 | ランチャーの縮小画像 | 元のまま | `LauncherView.cpp` | `Textures/Launcher/*.png` |
-| 地形の高さの格子、地表の分類 PNG、遠景・材質・配置の定義 | 元のまま | `TerrainHeightField.cpp`、`TerrainMaterialDesc.cpp`、`TerrainPlacementGround.cpp` | `Terrain/` などの JSON と参照先の `height.r32`、`surface.png`、配置用のバイナリ |
+| 地形の高さの格子、接地用の格子、地形・遠景・材質・配置の定義 | 元のまま | `TerrainHeightField.cpp`、`TerrainMaterialDesc.cpp`、`TerrainPlacementGround.cpp` | `Terrain/` などの JSON（`surface.json` を含む）、`Terrain/ValleyOfTheGods/height.r32`、`Terrain/WastelandPlacementGround.bin` |
+| 地表の分類の地図（`texture`） | 描画用（既定のバリアント）も配置用（`placement`）もクック済みだけ | `WastelandRoutine.cpp` の `LoadMaterialTexture` と `LoadPlacementSurfaceMask` | `cooked_package` が指す各パッケージ内。どちらも論理パスは `Assets/Terrain/ValleyOfTheGods/surface.png` |
 | レベル編集のマーカーと塗った範囲 | 元のまま | `LevelEditOperations.cpp`、`LevelPaintMask.cpp` | レベルごとに指定した JSON とマスクの PNG |
 | Rendering3DTest の大きな球の形状（`model`） | クック済みのモデルだけ。高さ PNG は読まない | `Rendering3DTestRoutine.cpp` | `cooked_package` が指すパッケージ内（論理パスは `Assets/Models/BigCobbleSphere/BigCobbleSphere.generated`） |
-| 層のインポスター（遠くの物体を画像で表す仕組み） | JSON は元のまま。画像はクック済みの単独ファイル | `LayerImpostorAsset.cpp` | メッシュ名に対応する `*.impostor.json` と同じディレクトリに、定義が指す4枚の NVTEX |
+| 層のインポスター（遠くの物体を画像で表す仕組み） | JSON は元のまま。画像4枚はマニフェストに登録したクック済みの `texture` だけ | `LayerImpostorAsset.cpp` | メッシュ名に対応する `*.impostor.json` と、`cooked_package` が指すパッケージ内の NVTEX 4枚 |
 | サウンドバンクとミキサーの JSON | 元のまま（`raw`） | `SoundSystem.cpp`、`AudioMixerDomain.cpp` | `Audio/Banks/`、`Audio/Mixer.json` |
 | 足音、環境音、音声イベントの定義 | 元のまま（`raw`） | `GameAudioInputs.cpp`、`AudioSmokeAmbience.cpp` | `Audio/Footsteps.json`、`Audio/Ambience/`、`Audio/Events.json` |
 | 地図の座標変換、分割情報、マーカーの規則 | 元のまま（前二つは `raw` または直接） | `MapRuntime.cpp`、`MapProjection.cpp`、`MapMarkerRegistry.cpp` | 地図ごとの `map_transform.json`、`map_tiles.json` と `UI/map_markers.json` |
@@ -125,7 +133,13 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 
 大きな球の形状を作る高さ画像（`Textures/CobbleStoneFloor/cobblestone_floor_09_disp_4k.png`）は、`Assets/AssetSets/Rendering3DTestStartupMaterials.json` で指定する材質用テクスチャの元画像でもあります。材質用にはクック済みのテクスチャを配布し、元の PNG は同梱しません。
 
-地形の高さ PNG にはクック時だけ使うものもあります。`TerrainSpecs/Grassland/GrasslandTerrain.json` の `height_source` で指定した PNG は `Tools/AssetCook/HeightfieldImport.cpp` が読みます。実行時の `TerrainHeightField::LoadGrid` が読むのは JSON と高さの格子データです。地表の分類用の PNG は `TerrainSurfaceMask::Load` が直接読みます。
+地形の高さ PNG にはクック時だけ使うものもあります。`TerrainSpecs/Grassland/GrasslandTerrain.json` の `height_source` で指定した PNG は `Tools/AssetCook/HeightfieldImport.cpp` が読みます。実行時の `TerrainHeightField::LoadGrid` が読むのは JSON と高さの格子データです。
+
+地表の分類の地図を描画用に BC7 で圧縮すると、配置に使う元の画素値を CPU で復元できません。そのため、同じ PNG から配置用に非圧縮のバリアントも作ります。`Assets/AssetSets/WastelandTerrain.json` の `textures` では、配置用の項目に `"variant": "placement"` と書き、`cook_usage` の代わりに `"format": "nvtex.v0.rgba8.linear"` を指定します。`Scripts/CookAssets.ps1` で `textures` の `format` に指定できるのはこの形式だけです。
+
+層のインポスターの画像は、`Assets/AssetSets` の一覧で `textures` に1枚ずつ登録します。`source_path` には `Tools/ImpostorBaker` が出力した PNG のパスを指定します。`logical_path` は `*.impostor.json` と同じフォルダのパスに、JSON の `files` が指す NVTEX のファイル名を続けます。`cook_usage` は albedo に `albedo`、normal と orm に `orm`、depth に `single` を指定します。現在の一覧にはインポスターの画像はありません。
+
+`LayerImpostorAsset.cpp` は4枚の論理パスをそれぞれ `AssetSystem::ResolveAsset` に `AssetKind::Texture` として渡します。開発の既定では、未登録の画像は JSON と同じフォルダの NVTEX から直接読みます。`CookedOnly` で1枚でも未登録なら、NVTEX を直接開かずに `Failed` を返し、`GrasslandScatter.cpp` はメッシュのまま描画します。
 
 起動引数で指定するアクセシビリティ設定（`AccessibilitySettings.cpp`）も元の JSON を読みます。開発時の性能予算（`PerfBudget.cpp`、`HitchDetector.cpp`）は `Config/perf_budget.json`、調整値（`TuningRegistry.cpp`）は `Tuning/*.tuning.json` を使います。
 
@@ -169,9 +183,10 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 - Sandbox で `--skinned-crowd` に 1〜10000 を指定すると、`SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は `Assets/Models/M9Skinned/ValidU8Float.gltf` を読み、一時ファイルを作ります。`CookedOnly` では glTF を読む前に失敗を返します。一時ファイルは作らず、群れも表示されません。
 - Rendering3DTest の `PrepareBigSphereMeshData` は、クック済みの大きな球を取得できないときに `BuildBigSphereMegaData` を呼び、高さ PNG から球を作ります。PNG を読めなければ凹凸のない球を作ります。`--rendering3dtest-big-sphere-source=runtime` または `--no-cooked-textures` を指定すると、クック済みの球を探さずに実行時に球を作ります。`CookedOnly` ではクック済みの球だけを読みます。実行時に球を作る指定があれば、警告を出して無視します。クック済みの球を読み込めなければエラーを記録し、高さ PNG を開かずに低ポリゴンの仮の球を残します。
 - Debug と RelWithDebInfo の AssetPreview では、ファイル監視が有効で `AssetCook` が見つかると、配置後と再読み込み時に `AssetPreviewReloadSource.cpp` が元の glTF / GLB を読んで依存先を調べます。`FileChangeWatcher.cpp` は監視対象の外部画像も開いてハッシュを計算します。`CookedOnly` では `AssetPreviewReloader::Start` が `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` を記録し、監視を始めません。監視のために元の glTF / GLB や画像を開くこともありません。
+- 荒野と夜の集落で地形の高さの格子を読み込むと、`WastelandRoutine.cpp` の `LoadPlacementSurfaceMask` が配置用の地図を読みます。開発の既定では `TerrainSurfaceMask::Load` が `surface.json` と `surface.png` を直接読みます。`CookedOnly` では `surface.json` を元のまま読み、PNG は開きません。画素は `placement` だけから取得します。取得できない場合や形式・寸法が合わない場合は `WASTELAND_FOLIAGE_MASK_MISSING` の警告を出します。その場合、草・低木は傾斜と密度の斑だけで配置し、礫は置きません。
 
 ## Ownership
 
 `AssetManifest` owns metadata only. It does not own package objects, file bytes, decoded images, or RHI resources.
 
-元ファイルへの切り替えは `AssetSystem` と各読み込み処理が判断します。`AssetFileReader` や `Platform::ReadFileBytes`、`Platform::OpenFileUtf8` 自体には `CookedOnly` による一律の制限はかかりません。上記の Game の3か所では、呼び出し側がモードを判定して元ファイルの読み込みを防ぎます。
+元ファイルへの切り替えは `AssetSystem` と各読み込み処理が判断します。`AssetFileReader` や `Platform::ReadFileBytes`、`Platform::OpenFileUtf8` 自体には `CookedOnly` による一律の制限はかかりません。上記の Game の4か所では、呼び出し側がモードを判定して元ファイルの読み込みを防ぎます。
