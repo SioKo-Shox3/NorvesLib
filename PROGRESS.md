@@ -23739,3 +23739,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
 - U1 必要な資産の有無の判定を 1 つの関数にまとめ、CookedOnly ではマニフェストの登録で決める: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY-P1 完了(2026-12-28、run 20261228-110934)
+
+- Done: U1(直し 0 回)。シーンに必要な資産があるかの判定を `Game/Scenes/SceneAssetAvailability.h` の `IsRequiredAssetAvailable` にまとめ、ランチャーのカードと、起動するシーンの `SCENE_ASSET_MISSING`・`missing_asset=` の両方から呼ぶようにした。
+  - クック済みだけを読む設定(`CookedOnly`)では、モデルと画像はマニフェストの登録の有無で決める。元のファイルの有無は見ない。マニフェストを読めていなければ「足りない」とする。それ以外の資産は今までどおりファイルの有無で決める。
+  - `CookedOnly` では、起動するシーンの判定をマニフェストの読み込みの後に移した。報告のほかの行は先に書き、足りない資産があれば末尾に `missing_asset=` の行を足して書き直す。マニフェストを読めずに終了する場合も、終了の前に報告する。
+  - `CookedOnly` でないときは、判定の方法・時期・ログと報告の書式を変えていない。
+  - `Docs/Architecture/AssetFallbackPolicy.md` に、設定ごとの判定の違いを書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P1-U1-verify.txt` と、着地後の版 69aa8b25e で回した `.harness/relay/G19-GR110-COOKED-ONLY-P1.verify/`。Debug の Game、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。

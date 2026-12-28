@@ -12190,7 +12190,7 @@ TASK にした理由（判断の根拠）:
   - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR110-COOKED-ONLY-P1: クック済みだけを読む設定のとき、ランチャーのカードと起動時の「資産が足りない」の判定を、元のファイルの有無でなくマニフェストの登録の有無で行う
-- status: todo
+- status: done
 - after: G19-GR110-COOKED-ONLY
 - gr: GR110
 - effort: high
