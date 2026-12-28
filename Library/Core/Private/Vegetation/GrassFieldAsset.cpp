@@ -26,7 +26,7 @@ namespace NorvesLib::Core::Vegetation
             return nullptr;
         }
 
-        GrassSpeciesTable orderedTable;
+        GrassSpeciesTable orderedTable(loadedTable.GetCommonDryness());
         for (const auto& cookedName : data.SpeciesNames)
         {
             const Container::String name(cookedName.c_str());

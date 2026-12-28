@@ -91,7 +91,8 @@ namespace NorvesLib::Core::Vegetation
             return true;
         }
 
-        bool ReadDryness(JsonValue object, GrassDrynessResponse& outDryness, Container::String* pOutError)
+        bool ReadDryness(JsonValue object, GrassDrynessResponse& outDryness, Container::String* pOutError,
+                         uint8_t* pOverrideMask = nullptr)
         {
             if (!object.HasMember("dryness"))
             {
@@ -107,20 +108,7 @@ namespace NorvesLib::Core::Vegetation
                 return false;
             }
 
-            struct NumberField
-            {
-                const char* Name;
-                float GrassDrynessResponse::* Member;
-            };
-            const NumberField fields[] = {
-                {"colorWeight", &GrassDrynessResponse::ColorWeight},
-                {"densityScale", &GrassDrynessResponse::DensityScale},
-                {"heightScale", &GrassDrynessResponse::HeightScale},
-                {"bendAdd", &GrassDrynessResponse::BendAdd},
-                {"farColorWeight", &GrassDrynessResponse::FarColorWeight},
-                {"farHeightFlatten", &GrassDrynessResponse::FarHeightFlatten}
-            };
-            for (const NumberField& field : fields)
+            for (const auto& field : GrassDrynessFields)
             {
                 if (!dryness.HasMember(field.Name))
                 {
@@ -135,6 +123,10 @@ namespace NorvesLib::Core::Vegetation
                     message += field.Name;
                     message += " は有限かつ 0 以上 1 以下の数値で指定してください";
                     return Fail(pOutError, message.c_str());
+                }
+                if (pOverrideMask)
+                {
+                    *pOverrideMask |= field.OverrideBit;
                 }
             }
             return true;
@@ -218,7 +210,7 @@ namespace NorvesLib::Core::Vegetation
                     }
                 }
             }
-            return ReadDryness(object, outSpecies.Dryness, pOutError);
+            return ReadDryness(object, outSpecies.Dryness, pOutError, &outSpecies.DrynessOverrideMask);
         }
     }
 
@@ -282,7 +274,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
-        GrassSpeciesTable parsedTable;
+        GrassSpeciesTable parsedTable(defaultDryness);
         for (size_t index = 0; index < species.GetArraySize(); ++index)
         {
             GrassSpecies entry;

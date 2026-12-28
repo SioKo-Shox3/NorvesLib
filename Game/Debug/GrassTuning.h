@@ -56,6 +56,7 @@ namespace Game::Debug
 
         NorvesLib::Core::Vegetation::GrassField* m_Field = nullptr;
         NorvesLib::Core::Vegetation::GrassSpeciesTable m_AppliedSpecies;
+        NorvesLib::Core::Vegetation::GrassDrynessResponse m_CommonDryness;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Vegetation::GrassSpecies> m_Species;
 #endif
     };

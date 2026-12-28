@@ -58,6 +58,7 @@ namespace Game::Debug
 #if NORVES_BUILD_DEVELOPMENT
         m_Field = nullptr;
         m_Species.clear();
+        m_CommonDryness = {};
         m_AppliedSpecies = {};
 #endif
     }
@@ -118,18 +119,17 @@ namespace Game::Debug
     namespace
     {
         // 登録と再読込で同じ欄を使い、色や描画距離などは場が持つ値を保つ。
-        template<typename T>
-        struct NumberField
+        struct SpeciesField
         {
             const char* Name;
-            float T::*Member;
+            float GrassSpecies::*Member;
             const char* Label;
             float Min = 0;
             float Max = 1;
             const char* Unit = "";
         };
 
-        constexpr NumberField<GrassSpecies> SpeciesFields[] = {
+        constexpr SpeciesField SpeciesFields[] = {
             {"heightMinMeters", &GrassSpecies::HeightMinMeters, "最小の草丈", 0, 3, "m"},
             {"heightMaxMeters", &GrassSpecies::HeightMaxMeters, "最大の草丈", 0, 3, "m"},
             {"bladeWidthMeters", &GrassSpecies::BladeWidthMeters, "葉の幅", 0.001f, 0.05f, "m"},
@@ -140,15 +140,6 @@ namespace Game::Debug
             {"wetRoughness", &GrassSpecies::WetRoughness, "濡れたときの粗さ"},
             {"wetDroop", &GrassSpecies::WetDroop, "濡れたときのしなだれ"},
             {"bladesPerSquareMeter", &GrassSpecies::BladesPerSquareMeter, "草の密度", 0, 2000, "本/m²"}
-        };
-
-        constexpr NumberField<GrassDrynessResponse> DrynessFields[] = {
-            {"colorWeight", &GrassDrynessResponse::ColorWeight, "枯れ色の割合"},
-            {"densityScale", &GrassDrynessResponse::DensityScale, "密度の倍率"},
-            {"heightScale", &GrassDrynessResponse::HeightScale, "草丈の倍率"},
-            {"bendAdd", &GrassDrynessResponse::BendAdd, "曲がりの増加量"},
-            {"farColorWeight", &GrassDrynessResponse::FarColorWeight, "遠景の枯れ色の割合"},
-            {"farHeightFlatten", &GrassDrynessResponse::FarHeightFlatten, "遠景で草丈を低くする割合"}
         };
 
         bool ParseSpecies(Container::Span<const uint8_t> bytes, GrassSpeciesTable& table)
@@ -202,6 +193,7 @@ namespace Game::Debug
 
         m_Field = field;
         m_AppliedSpecies = field->GetSpeciesTable();
+        m_CommonDryness = m_AppliedSpecies.GetCommonDryness();
         // 登録後は配列を伸ばさず、再読込でも要素ごとに値を戻す。
         m_Species = m_AppliedSpecies.GetAll();
         NorvesLib::Debug::TuningSource source;
@@ -219,8 +211,7 @@ namespace Game::Debug
         };
 
         auto& registry = engine.GetTuningRegistry();
-        const auto registerGroup = [&](const String& name, const String& label, const String& prefix,
-                                       auto& values, const auto& fields, bool bDryness = false)
+        const auto registerGroup = [&](const String& name, const String& label, bool bDryness, auto registerItems)
         {
             // 登録簿が名前の文字種・長さ・重複を検査し、登録できない名前を警告する。
             auto* group = registry.RegisterGroup(name, source);
@@ -230,11 +221,7 @@ namespace Game::Debug
             }
             m_Groups.push_back(group);
             group->SetLabel(label);
-            for (const auto& item : fields)
-            {
-                group->Float(item.Name, &(values.*item.Member), item.Min, item.Max, item.Unit, item.Label)
-                    .Key(prefix + item.Name);
-            }
+            registerItems(*group);
             group->SetChangedHandler([this, bDryness]
             {
                 if (ApplySpecies(bDryness))
@@ -246,7 +233,14 @@ namespace Game::Debug
             });
         };
 
-        registerGroup("grass_dryness", "草の枯れ方", "dryness.", m_Species.front().Dryness, DrynessFields, true);
+        registerGroup("grass_dryness", "草の枯れ方", true, [this](auto& group)
+        {
+            for (const auto& item : GrassDrynessFields)
+            {
+                group.Float(item.Name, &(m_CommonDryness.*item.Member), 0, 1, {}, item.Label)
+                    .Key(String("dryness.") + item.Name);
+            }
+        });
         for (auto& species : m_Species)
         {
             if (species.Name.empty())
@@ -254,13 +248,21 @@ namespace Game::Debug
                 LOG_WARNING("GRASS_TUNING_SKIPPED 種別名が空のため草の調整項目を登録できません");
                 continue;
             }
-            registerGroup("grass_" + species.Name, "草 " + species.Name, "species[name=" + species.Name + "].",
-                          species, SpeciesFields);
+            registerGroup("grass_" + species.Name, "草 " + species.Name, false, [&species](auto& group)
+            {
+                const String prefix = "species[name=" + species.Name + "].";
+                for (const auto& item : SpeciesFields)
+                {
+                    group.Float(item.Name, &(species.*item.Member), item.Min, item.Max, item.Unit, item.Label)
+                        .Key(prefix + item.Name);
+                }
+            });
         }
     }
 
     void GrassTuning::RestoreSpecies()
     {
+        m_CommonDryness = m_AppliedSpecies.GetCommonDryness();
         for (size_t i = 0; i < m_Species.size(); ++i)
         {
             m_Species[i] = m_AppliedSpecies.GetAll()[i];
@@ -275,8 +277,19 @@ namespace Game::Debug
             return false;
         }
 
+        const auto& previous = m_AppliedSpecies.GetCommonDryness();
+        auto common = bDryness ? m_CommonDryness : previous;
+        if (reloaded)
+        {
+            // 枯れ色は共通値も種別ごとの値も登録時のまま保つ。
+            for (const auto& item : GrassDrynessFields)
+            {
+                common.*item.Member = reloaded->GetCommonDryness().*item.Member;
+            }
+        }
+
         // 表の添字が種別 ID なので、ファイルの並びにかかわらず元の順で組み立てる。
-        GrassSpeciesTable next;
+        GrassSpeciesTable next(common);
         for (const auto& edited : m_Species)
         {
             GrassSpecies species = edited;
@@ -291,16 +304,21 @@ namespace Game::Debug
                 {
                     species.*item.Member = match->*item.Member;
                 }
-                for (const auto& item : DrynessFields)
+                species.DrynessOverrideMask = match->DrynessOverrideMask;
+                for (const auto& item : GrassDrynessFields)
                 {
                     species.Dryness.*item.Member = match->Dryness.*item.Member;
                 }
             }
             else if (bDryness)
             {
-                for (const auto& item : DrynessFields)
+                for (const auto& item : GrassDrynessFields)
                 {
-                    species.Dryness.*item.Member = m_Species.front().Dryness.*item.Member;
+                    if ((species.DrynessOverrideMask & item.OverrideBit) == 0 &&
+                        common.*item.Member != previous.*item.Member)
+                    {
+                        species.Dryness.*item.Member = common.*item.Member;
+                    }
                 }
             }
             if (species.HeightMinMeters > species.HeightMaxMeters || !next.Add(species))

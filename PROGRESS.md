@@ -21677,3 +21677,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Grassland: 地形が出た後に `grass_wet_grass` の草丈や曲がりを動かすと、すぐに草が変わる。
   - Rendering3DTest のアニメーションの確認の場面: 保持の位置だけを変えて保存すると、`AnimationDebugSockets.json` の回転の行は変わらない。
 - U15 専用の JSON の保存で、編集していない項目のキーの欠けを許し、読み込みの上限を超える書き込みを断る: 着地(直し 0 回)
+- U16 草の枯れ方の共通の値と、種別ごとの指定を分ける: 着地(直し 0 回)
