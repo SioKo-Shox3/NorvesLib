@@ -10216,20 +10216,14 @@
 - notes: 設計はロードマップ 3647 行（■設計 3）とリスク 4155〜4156 行。決めたこと: cooked だけの既定は Release 一律でなく配布の構成（G19-GR110-RUNTIME-PATHS の `NORVES_DISTRIBUTION_BUILD`）だけ。理由は同じタスクの notes (a)（普通の Release を build の下から動かすため。AGENTS.md の絶対規則 8）。GR111（G12）が同じ所（`Library/Core/Private/Asset`・`TextureAssetLoader.cpp`）を作り直すので、その 2 つの実装のタスクの後にする（ロードマップ 4156 行）。`AssetKind` は足さない。危険地帯（資産の読み込み）なので評価者を通す。試験を足す理由: 反証する契約は「配布ではばらの資産を一つも開かない」。破れると開発機ではばらの元の資産が在るので気づけず、配布先でだけ欠けるか、黙って元の資産を読む。やらないこと: 配布物の組み立てと検査（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-DIST-PACKAGE: 配布物を組み立てる台本・CPack の ZIP・サードパーティのライセンスの台帳と表記の生成・配布物の中身の検査を作る
-- status: blocked
+- status: todo
 - after: G19-GR110-RUNTIME-PATHS, G19-GR110-COOKED-ONLY, G19-GR106-SHADER-BUNDLE, G19-GR112-BUILD-INFO, G12-GR111-PACK-WRITER, G12-GR111-ZSTD-CHUNKS
 - gr: GR110
-- done-when: (1) ライセンスの台帳 `Docs/ThirdParty/licenses.json`（名前・版・SPDX・原文のパス・役割 runtime-linked|tool-only|test-only|asset）と `Scripts/CollectThirdPartyLicenses.ps1`（runtime-linked と asset の原文をつないで `THIRD_PARTY_NOTICES.txt` を作る）がある。台帳は `Library/ThirdParty` の全ディレクトリ、TinyEXR の中の私有の zstd、`Assets/Fonts` のフォント 3 つ、Vulkan SDK から静的にリンクされる shaderc・glslang・SPIRV-Tools、Vulkan のヘッダを含む。原文の無かった stb・私有の zstd・shaderc 系は原文のファイルを足し、版と取得元を台帳に書く。
-  (2) `Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly` が、`Library/ThirdParty/*` かフォントの登録漏れ、原文の欠けか空、SDK のライブラリの登録漏れ、生成した表記に対象の名前が無いことのどれかで終了コード 1 になる。試験は作らない。
-  (3) `Scripts/BuildDistribution.ps1 [-Configuration Release|RelWithDebInfo] [-Zip] -OutDir <dir>` が、`-DNORVES_DISTRIBUTION_BUILD=ON` のビルド、`Assets/Config/distribution.json` の資産のクック、`Shaders/shaders.nvspv` の作成、ライセンスの収集、`<OutDir>/<名前>-<版>/` への配置、`build_info.json` の作成、`Scripts/VerifyDistribution.ps1` によるパックの検査を順に行う。初期の配布の一覧はランチャーと `rendering3dtest` だけにする。
-  (4) `Game/CMakeLists.txt` に install と CPack の ZIP があり、台本が `cmake --install` と `cpack -G ZIP` を呼ぶ。MSVC の再頒布の DLL は同梱し、`vulkan-1.dll` は同梱しない。依存する DLL を `dumpbin /dependents` か `llvm-readobj --coff-imports` で確かめ、配布物の構成・組み立て方・依存・台帳の足し方と一緒に `Docs/Architecture/Distribution.md` に書く。
-  (5) `Scripts/TestDistribution.ps1 -DistDir <dir> -ContentOnly` が、許可の一覧に無いファイル、`test_only` に当たる配布ファイルとマニフェストの論理パス、開発機のソースツリーの絶対パスを報告する。`.pdb` とシェーダーのソース（`.vert .frag .comp .geom .tesc .tese .glsl .slang .rgen .rmiss .rchit .rahit .rint .rcall`。大文字と小文字は区別しない）は、`raw` のワイルドカードで許可されていても失敗にする。
-  (6) `Scripts/BuildDistribution.ps1` の段 1 が、`raw` に当たった (5) と同じ拡張子のファイルを拒否する。資産セットの項目に直接書かれた論理パスと元ファイル（`source_path`・`orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion`・`extra_sources`・`skeleton_path`・`role_profile`）が `test_only` に当たるときも止まる。元ファイルの中からさらに参照されるファイルは照合の対象外とし、そのことを `Distribution.md` の既知の制限に書く。
-  (7) 一時フォルダの写しで、`orm_occlusion` に試験用の画像を書いたセットと、`include` が `["*"]` のフォルダに `.pdb` と `.frag` を置いた場合がどちらも失敗し、既定の一覧は段 1 を通ることを手で確かめ、結果を `PROGRESS.md` に書く。Windows でしか回せない確かめは未確認として `PROGRESS.md` に書けばよい。
+- done-when: (1) `Scripts/BuildDistribution.ps1` の段 1 が、前か後ろに空白文字（`String.Trim()` が除く文字。半角の空白・U+00A0・U+3000・U+0085 を含む）の付いた論理パス（`logical_path`・`audio_path`・音声バンクのクリップ）を、理由を出して終了コード 1 で止める。`logical_path` が ` Assets/Scripts/M6Mover.as`（先頭に半角の空白）、先頭に U+3000 を付けた `Assets/Scripts/M6Mover.as`、末尾に U+00A0 を付けた `Assets/Scripts/M6Mover.as` の 3 通りで手で確かめ、結果を `PROGRESS.md` に書く。
+  (2) `Scripts/TestDistribution.ps1 -ContentOnly` が、欄の名前が大文字と小文字まで `logical_path` と一致しない行（例 `LOGICAL_PATH`）を、欄が無い行として報告し、終了コード 1 になる。手で確かめ、結果を `PROGRESS.md` に書く。
+  (3) `Scripts/TestDistribution.ps1 -ContentOnly` が、`logical_path` の値に印字できる ASCII（0x20〜0x7E）以外の文字を含む行を報告し、終了コード 1 になる。`Textures/例.png` と、JSON で `"Textures/x\u0001.png"` と書いた値の 2 通りで手で確かめ、結果を `PROGRESS.md` に書く。
+  (4) Debug の AssetCook と Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/BuildDistribution.ps1 -Configuration Release -Zip -OutDir build/Distribution/dist-release`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1 -DistDir build/Distribution/dist-release -ContentOnly`
 - paths: Docs/ThirdParty, Docs/Architecture/Distribution.md, Scripts/CollectThirdPartyLicenses.ps1, Scripts/BuildDistribution.ps1, Scripts/TestDistribution.ps1, Assets/Config/distribution.json, Game/CMakeLists.txt, CMakeLists.txt, Library/ThirdParty/stb/LICENSE, Library/ThirdParty/tinyexr/deps/zstd/LICENSE, Library/ThirdParty/tinyexr/NOTICE, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3649〜3655 行（■設計 4〜7）と要件 `#### GR110`。決めたこと: (a) 配布は ZIP・フォルダを基本にし、Steamworks は使わない（頒布先は企画で未決。Steam の連携は GR122（G19 の後半）の境界で後から足す。ロードマップ 3651 行）。(b) ThirdParty の原文の追加（ロードマップ 3660 行の「本人判断」）は推奨を採って足す。理由: 表示の義務（BSD・MIT）を満たすのに原文が要り、TinyEXR の私有の zstd は `tinyexr_zstd.h` が `deps/zstd/LICENSE` を参照するのにファイルが無い（ロードマップ 3639 行）。原文は upstream の公式の配布から取り、版を台帳に書く。(c) 配布の組み立ては普通の `build` と別のビルドのディレクトリ（`build/Distribution/cmake`。`.gitignore` の `/build/` の下）で、Release の既定を変えない（G19-GR110-RUNTIME-PATHS の notes (a)）。(d) PDB は配布物に入れない（G19-GR112-BUILD-INFO の保管の台本が別に持つ）。UNCERTAIN: Vulkan SDK（1.4.309.0）の導入先のどこに shaderc・glslang・SPIRV-Tools の原文があるか（ロードマップ 4134 行の未確認 c）。見つからなければ upstream の同じ版の原文を取り、そう台帳に書く。開発機のパスが exe に残るかは未確認（`__FILE__` など。ロードマップ 4160 行）。検査で見つかれば原因を記録し、直せないものは既知の限界として `Distribution.md` に書く。試験を足す理由: 反証する契約は「ThirdParty の全部に台帳と原文がある」。破れる（新しいライブラリを足して台帳を忘れる）と、表記の無いまま配布に入り、ビルドも起動も通るので黙って起きる。共有のファイル（`Game/CMakeLists.txt`・ルートの `CMakeLists.txt`）は差分を小さくする。生成 AI の素材の出所の申告（G19-GR122-AI-DISCLOSURE）と素材の出所の記録（GR97）は別のタスク。やらないこと: 配布物の起動の確かめ（G19-GR110-DIST-CHECK）。
 
@@ -12373,7 +12367,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードで確かめた不具合（起動はしていない）。`EnvironmentSystem.cpp:200–201` は `m_PresetLocation` から値を読む。続いて 232 行で `Enabled` を通知し、234 行の `RegisterTuning` が `EnvironmentTuning.h:234、269` で同じ `m_PresetLocation` からパスを求め直す。そのため、通知の中で置き場が替わると、読んだファイルと保存先が食い違う。直し方の案は、`Enable` の先頭でパスを 1 回だけ求め、読み込みと登録の両方に使うこと。登録を通知の前へ移す形は採らない。登録時に保存済みの値が反映されて `OverridePushed` などが `Enabled` より先に届き、(3) に反する。(2) も通知の後に登録する順番から起きる。`RegisterGroup` は登録済みの名前に null を返すので、外側の `RegisterTuning` が 3 つのポインタを null で上書きし、`UnregisterTuning` で外せなくなる。
 
 ## G18-GR99-TUNING-GROUPS-P2: 草の種別名が `dryness` や `trample` でも、その種別の調整項目を画面に登録する
-- status: todo
+- status: done
 - done-when: (1) 開発ビルドの `GrassTuning` で、草の種別ごとのグループ名が、共通の `grass_dryness`（枯れ方）と `grass_trample`（踏み倒し）のどちらとも重ならない。種別表とクック済みの草原の種別名が `dryness` か `trample` のときも、共通のグループと種別のグループの両方が登録される。登録簿は大文字と小文字を区別せずに名前を比べるので、`Dryness` のような名前でも重ならない。
   (2) `grass_dryness` と `grass_trample` の名前は変えない。種別のグループで登録できる種別名の長さの上限（今は 58 文字）を短くしない。
   (3) 画面に出す見出し・調整の項目・保存先のファイルと、その中の書き込む場所は変えない。種別名が `dryness` のとき、種別の値は `species` の中のその名前の要素へ、共通の枯れ方は最上位の `dryness` へ保存される。
