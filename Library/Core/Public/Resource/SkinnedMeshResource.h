@@ -2,6 +2,7 @@
 
 #include "Animation/SkeletalPoseBounds.h"
 #include "Asset/CookedMaterialFormat.h"
+#include "Asset/SurfaceSampleTable.h"
 #include "Rendering/SkinnedMeshTypes.h"
 #include "Object/Reflection.h"
 #include "Object/Resource.h"
@@ -55,6 +56,8 @@ namespace NorvesLib::Core
         void SetVertices(Container::VariableArray<Skeletal::SkeletalVertex>&& vertices);
         // 頂点拡張は頂点と同数か空。GPU へは載せない（後の項目）。
         void SetVertexExtras(Container::VariableArray<Rendering::MeshVertexExtra>&& extras, uint32_t flags);
+        // 実行時に作るメッシュでは、SetVertices の後、Load の前に表面の標本を渡す。
+        void SetSurfaceSamples(Container::VariableArray<Skeletal::SurfaceSampleRecord>&& samples);
         void SetIndices(Container::VariableArray<uint32_t>&& indices);
         // Load/Refresh時に両表とgeometryをまとめて検査する。既存leaseはrefreshまで不変。
         void SetSubmeshTables(Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes,
@@ -91,6 +94,7 @@ namespace NorvesLib::Core
       Container::VariableArray<Skeletal::SkeletalVertex> m_Vertices;
       Container::VariableArray<Rendering::MeshVertexExtra> m_VertexExtras;
       uint32_t m_VertexExtraFlags = 0;
+      Container::VariableArray<Skeletal::SurfaceSampleRecord> m_SurfaceSamples;
       Container::VariableArray<uint32_t> m_Indices;
       Container::VariableArray<Skeletal::SkeletalSubMesh> m_SubMeshes;
       Container::VariableArray<Skeletal::SkeletalMaterialSlot> m_MaterialSlots;

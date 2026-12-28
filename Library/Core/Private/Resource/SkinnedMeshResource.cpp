@@ -86,6 +86,7 @@ namespace NorvesLib::Core
         m_Vertices.clear();
         m_VertexExtras.clear();
         m_VertexExtraFlags = 0;
+        m_SurfaceSamples.clear();
         m_Indices.clear();
         m_SubMeshes.clear();
         m_MaterialSlots.clear();
@@ -97,6 +98,7 @@ namespace NorvesLib::Core
     {
         size_t size = sizeof(SkinnedMeshResource) + m_Vertices.size() * sizeof(Skeletal::SkeletalVertex) +
             m_VertexExtras.size() * sizeof(Rendering::MeshVertexExtra) +
+            m_SurfaceSamples.size() * sizeof(Skeletal::SurfaceSampleRecord) +
             m_Indices.size() * sizeof(uint32_t) + m_SubMeshes.size() * sizeof(Skeletal::SkeletalSubMesh) +
             m_MaterialSlots.size() * sizeof(Skeletal::SkeletalMaterialSlot) +
             m_SlotMaterialSources.size() * sizeof(Skeletal::SkeletalSlotMaterialSource);
@@ -190,6 +192,7 @@ namespace NorvesLib::Core
         m_Vertices.clear();
         m_VertexExtras.clear();
         m_VertexExtraFlags = 0;
+        m_SurfaceSamples.clear();
         m_Indices.clear();
         m_SubMeshes.clear();
         m_MaterialSlots = std::move(slots);
@@ -226,6 +229,7 @@ namespace NorvesLib::Core
         }
         m_PoseRevision = AcquirePoseRevision();
         m_Vertices = std::move(vertices);
+        m_SurfaceSamples.clear();
         if (m_VertexExtras.size() != m_Vertices.size())
         {
             m_VertexExtras.clear();
@@ -243,6 +247,15 @@ namespace NorvesLib::Core
         }
         m_VertexExtras = std::move(extras);
         m_VertexExtraFlags = flags;
+    }
+
+    void SkinnedMeshResource::SetSurfaceSamples(Container::VariableArray<Skeletal::SurfaceSampleRecord>&& samples)
+    {
+        if (m_bSplitV1)
+        {
+            return;
+        }
+        m_SurfaceSamples = std::move(samples);
     }
 
     void SkinnedMeshResource::SetIndices(Container::VariableArray<uint32_t>&& indices)
@@ -397,6 +410,20 @@ namespace NorvesLib::Core
                     renderIndices.resize(indices.size());
                     NORVES_LOG_WARNING("SkinnedMeshResource", "LOD 表と索引の整合性を確認できなかったため、LOD0 だけを使います。");
                 }
+            }
+        }
+        else if (!m_SurfaceSamples.empty())
+        {
+            const auto status = Skeletal::SplitWire::ValidateSurfaceSampleTable(
+                {m_SurfaceSamples.data(), m_SurfaceSamples.size()}, static_cast<uint32_t>(vertices.size()));
+            if (status == Skeletal::RigV1Status::Success)
+            {
+                surfaceSamples = m_SurfaceSamples;
+            }
+            else
+            {
+                m_SurfaceSamples.clear();
+                NORVES_LOG_WARNING("SkinnedMeshResource", "表面の標本に誤りがあるため、表を使わずに描画します。");
             }
         }
 
