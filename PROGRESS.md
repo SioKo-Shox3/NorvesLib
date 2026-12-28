@@ -22549,3 +22549,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: `Entity::RemoveInner` で部品を切り離して別の Entity に付け直しても、外した区画は自動では置き直されない。流し込みを使う地形では `PlaceTileAt` で置ける。
 - 既知の限界: 区画の子を別の親へ付け替えると、持ち主の直下ではなくなるので、この部品は外さない。
 - Next: ランナーの評価。
+- U2 区画の子を Entity 自身の通し番号で見分ける(差し戻しの直し): 着地(直し 0 回)

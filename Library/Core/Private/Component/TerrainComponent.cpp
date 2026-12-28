@@ -31,6 +31,30 @@ namespace NorvesLib::Core::Component
         using TextureBytes = Asset::AssetBlob::ByteArray;
         constexpr uint32_t kTerrainLayerTextureMaxSize = 1024u;
 
+        // 通し番号は区画の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱うため、
+        // リフレクションを登録せず Entity::GetClass() を継承する。
+        class TerrainTileEntity final : public Entity
+        {
+        public:
+            TerrainTileEntity()
+                : m_Serial(s_NextSerial++)
+            {
+                if (s_NextSerial == 0)
+                {
+                    ++s_NextSerial;
+                }
+            }
+
+            TerrainTileEntity(const TerrainTileEntity&) = delete;
+            TerrainTileEntity& operator=(const TerrainTileEntity&) = delete;
+
+            uint64_t GetSerial() const { return m_Serial; }
+
+        private:
+            static inline uint64_t s_NextSerial = 1;
+            const uint64_t m_Serial;
+        };
+
         struct ScopedFlag
         {
             bool& Flag;
@@ -921,7 +945,7 @@ namespace NorvesLib::Core::Component
             return false;
         }
 
-        Entity* child = world->SpawnEntity<Entity>(owner);
+        auto* child = world->SpawnEntity<TerrainTileEntity>(owner);
         auto* component = child ? world->CreateComponent<MegaGeometryComponent>(child) : nullptr;
         if (!component)
         {
@@ -937,7 +961,7 @@ namespace NorvesLib::Core::Component
         component->SetMegaMeshHandle(megaMesh);
         component->SetCastShadow(GetCastShadow());
         auto& placed = m_PlacedTiles[record];
-        placed.MeshComponentId = component->GetComponentId();
+        placed.ChildSerial = child->GetSerial();
         placed.Model = model;
         placed.bPlaced = true;
         ++m_PlacedTileCount;
@@ -963,7 +987,7 @@ namespace NorvesLib::Core::Component
         }
     }
 
-    Entity* TerrainComponent::FindTileChild(uint64_t meshComponentId)
+    Entity* TerrainComponent::FindTileChild(uint64_t childSerial)
     {
         Entity* owner = GetOwner();
         if (!owner)
@@ -972,18 +996,10 @@ namespace NorvesLib::Core::Component
         }
         for (auto* inner : owner->GetInners())
         {
-            auto* child = CastTo<Entity>(inner);
-            if (!child)
+            auto* child = dynamic_cast<TerrainTileEntity*>(inner);
+            if (child && child->GetSerial() == childSerial)
             {
-                continue;
-            }
-            for (auto* part : child->GetInners())
-            {
-                auto* mesh = CastTo<MegaGeometryComponent>(part);
-                if (mesh && mesh->GetComponentId() == meshComponentId)
-                {
-                    return child;
-                }
+                return child;
             }
         }
         return nullptr;
@@ -1002,7 +1018,7 @@ namespace NorvesLib::Core::Component
         m_PlacedTiles[record] = {};
         --m_PlacedTileCount;
 
-        if (Entity* child = bRemoveChild ? FindTileChild(placed.MeshComponentId) : nullptr)
+        if (Entity* child = bRemoveChild ? FindTileChild(placed.ChildSerial) : nullptr)
         {
             if (World* world = child->GetWorld())
             {

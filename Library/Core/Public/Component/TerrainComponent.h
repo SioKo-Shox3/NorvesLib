@@ -124,7 +124,7 @@ namespace NorvesLib::Core::Component
 
         struct PlacedTile
         {
-            uint64_t MeshComponentId = 0;
+            uint64_t ChildSerial = 0;
             Rendering::ModelHandle Model;
             bool bPlaced = false;
         };
@@ -137,7 +137,7 @@ namespace NorvesLib::Core::Component
         void PlacePendingTiles();
         /// record は m_Tiles と同じ並びの配置の記録の番号（近景は行優先の番号、外周はその後ろ）。
         bool PlaceTile(const TileCoordinate& tile, uint32_t record);
-        Entity* FindTileChild(uint64_t meshComponentId);
+        Entity* FindTileChild(uint64_t childSerial);
         void ReleaseTile(size_t record, bool bRemoveChild);
         void ReleaseAllTiles();
 
@@ -154,7 +154,8 @@ namespace NorvesLib::Core::Component
         bool m_bTileStreaming = false;
         TileSite m_TileSite{this};
         Container::VariableArray<TileCoordinate> m_Tiles;
-        // 区画の子は、行の作成前から使え、別の World に移っても変わらない MegaGeometryComponent の番号で識別する。
+        // 子 Entity 自身の通し番号で区画の子を見分ける。ECS の行を作る前でも、別の World に移っても、
+        // メッシュ部品を付け替えても、同じ子を指す。
         Container::VariableArray<PlacedTile> m_PlacedTiles;
         uint32_t m_TileCountX = 0;
         uint32_t m_TileCountZ = 0;
