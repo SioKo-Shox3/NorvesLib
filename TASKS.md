@@ -12177,3 +12177,22 @@ TASK にした理由（判断の根拠）:
   - 直し方の候補: `_history` の `blocks` の辞書は登録順に作るので、同じハッシュでは最後の行が残り、そのまま使える。(4) の再登録の条件は、`_register` が段に対して行う判定（211〜214 行）と同じ考え方でそろえる。(5) の判定は `store_block` を呼ぶ前に済ませる。パスの比べ方は `chain` と `provenance_report.py` の `write_report` が使う `resolve()` に合わせる。
   - 範囲の外: `chain`・`register`・`provenance_report.py` の保存先の判定、登録簿から行を消す副コマンドの追加、`order` の決まりの変更。
   - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
+
+## G19-GR110-COOKED-ONLY-P1: クック済みだけを読む設定のとき、ランチャーのカードと起動時の「資産が足りない」の判定を、元のファイルの有無でなくマニフェストの登録の有無で行う
+- status: todo
+- after: G19-GR110-COOKED-ONLY
+- gr: GR110
+- effort: high
+- done-when: (1) `CookedOnly` のとき、`SceneCatalog.h` の `RequiredAssets` のうちモデル(`.gltf`・`.glb`)と画像(`.png`・`.jpg`)は、読み込んだマニフェストに同じ論理パス・種別(model・texture)・既定のバリアントの登録があれば「ある」、無ければ「足りない」と判定する。元のファイルの有無は結果に影響しない。マニフェストを読めていないときは「足りない」とする。
+  (2) `CookedOnly` でも、モデルと画像以外の必要な資産(`mega-stress` の `Assets/AssetSets/MegaStressMeshes.json`)は、今と同じくファイルの有無で判定する。
+  (3) ランチャーのカードの表示(`LauncherRoutine.cpp` の `IsAnyAssetMissing`)と、起動するシーンの `SCENE_ASSET_MISSING` のログ・`--scene-report` の `missing_asset=` の行が、同じ 1 つの判定の関数を使う。
+  (4) 起動するシーンの判定は、`CookedOnly` ではマニフェストの読み込みが終わった後に行う。`missing_asset=` の行の書式は変えず、報告のほかの行(`scene=`・`views=`・`unknown_view=` など)を失わない。
+  (5) `CookedOnly` でないとき(開発の構成の既定)は、カードの表示・ログ・報告の内容が今と変わらない。
+  (6) `Docs/Architecture/AssetFallbackPolicy.md` に、必要な資産の有無の判定が設定によってどう変わるかの説明がある。
+  (7) Debug の Game と、配布の構成の Release の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON`
+- verify: `cmake --build build/Distribution/cmake --config Release --target Game -- /m:1`
+- paths: Game/Scenes/SceneAssetAvailability.h, Game/Scenes/SceneAssetAvailability.cpp, Game/Scenes/SceneCatalog.h, Game/GameModes/Launcher/LauncherRoutine.cpp, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AssetFallbackPolicy.md, TASKS.md, PROGRESS.md
+- from: G19-GR110-COOKED-ONLY
+- notes: 不具合は統合ブランチの cd4cf4c16 のコードを読んで確かめた(起動はしていない)。`LauncherRoutine.cpp:54-67` と `GameApplicationHandler.cpp:6809-6820` は、どちらも `ResolveContentPath` と `PathExists` で元のファイルだけを見る。配布物には元の glTF・GLB・画像を入れないので、クック済みがそろっていても `rendering3dtest` などのカードに「資産が足りません」と出る。設定の判定には、元のタスクが足す `GEngine.GetAssetFallbackPolicy()` と `IsCookedOnly`(`AssetManifest.h`)を使う。登録の有無は `AssetSystem::FindCookedVariant(論理パス, 種別).ShouldUseCooked()` で分かり、パッケージは開かない。今の `RequiredAssets` のモデルと画像は、どれも `Assets/AssetSets` の一覧に同じ論理パス・既定のバリアントで載っているので、パスの対応表は要らない。`ResolveStartupScene` は `OnPreInitialize` の中で動き、マニフェストは後の `OnPostInitialize` の `ReloadConfiguredAssetManifest` で読むので、その場で判定を差し替えるだけでは全部「足りない」になる。`CookedOnly` のときだけ、起動するシーンの判定と報告への追記をマニフェストの読み込みの後に移す。ランチャーの `Enter` は最初の更新で動くので、マニフェストの読み込みの後になる。`SceneCatalog.h` は撮影の台本や Python の道具も文字列として読むので、定義の並びと書式は変えず、直すなら `RequiredAssets` の説明のコメントだけにする。やらないこと: 資産の読み込みの処理の変更、パッケージの中身の検査、カードに出す取得のコマンドの文言の変更、試験の追加、Game の起動。人が後で見るところ: 配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
