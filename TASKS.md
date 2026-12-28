@@ -12106,7 +12106,7 @@ TASK にした理由（判断の根拠）:
   - `PackSpecCook.cpp` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G12-GR111-MANIFEST-INDEX-P1-P1: `AssetCook` の単発の cook が、`--out` と `--manifest` に同じファイルを指定されたとき、何も書かずに理由を出して失敗するようにする
-- status: doing
+- status: done
 - done-when: (1) 単発の cook が、最初の書き出しより前に `--out` と `--manifest` を比べる。同じファイルなら、どのファイルも作らず、変えず、0 以外で終わる。対象は次のとおり。`--kind raw`、`--kind texture`、`--kind model`（`--generate` の全種類、`--generate` の無い静的モデル、`CookSkeletalModelAsset` を通る骨格モデル）、`--kind audio`、`--kind world`（地形本体・草の場・散布・ナビ）。
   (2) 比べる前に両方を絶対パスにして正規化する。まだ無いファイルでも、相対パスと絶対パス・`./` や `..` を含む書き方・Windows の大文字小文字だけの違いを同じファイルと判定する。両方が在るときは、ハードリンクなどで同じ実体を指す場合も同じファイルと判定する。パスを確かめられないときも、何も書かずに失敗する。
   (3) エラー文は日本語で、重なったパスを示し、`--out` と `--manifest` に別のパスを指定するよう書く。

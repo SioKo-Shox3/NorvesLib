@@ -23168,3 +23168,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
 - Next: ランナーの評価。
 - U2 未作成のファイルを指すリンクと、確かめられないパスを、書き出しの前に止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1（run 20261228-082900 の反復 2。差し戻しの直し。完了）
+- Done: 反復 1 の評価の指摘 2 件を直した（U2、e5577a561）。
+  - リンク先のファイルやフォルダがまだ無いシンボリックリンク・ジャンクションも、行き先を解決してから `--out` と `--manifest` を比べる。未作成の `a.nvpkg` を指す `m.json` を渡すと、何も書かずに止まる。
+  - 未作成と扱うのは Windows のエラー番号 2 と 3 だけ。`bad?.json` のような不正な名前（123）や、つながらないネットワークのパス（53）は、確認できないパスとして何も書かずに止める。親フォルダが無いと不正な名前でも 3 が返るので、使えない文字は自分で調べる。
+  - 比較は `SingleAssetCook.cpp:2966` の `SameSingleCookOutputFile` にまとめ、ナビも同じ関数を呼ぶ。`AssetCookWorkflow.md` にもリンクと確認できないパスの扱いを書いた。
+- 差分とコードを読んで確かめたこと（実行ファイルは動かしていない。行番号は e5577a561 の `Tools/AssetCook/` の下。反復 1 の表はこの表で置き換える）:
+
+  | 種類 | 比較 | 最初の書き出し |
+  |---|---|---|
+  | raw・texture | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:258` |
+  | model（`--generate` の全種類と静的モデル） | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:1531`。パッケージを複数書くときは `1033`、マニフェストだけを直すときは `870` か `1050` |
+  | model（骨格。`CookSkeletalModelAsset`） | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:1818`。クリップのレポートを書くときは `98`、マニフェストだけを直すときは `870` |
+  | audio | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2514` |
+  | world 地形本体 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2921` |
+  | world 草の場 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2739` |
+  | world 散布 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2806` |
+  | world ナビ | `NavCooker.cpp:798` | `NavCooker.cpp:867` |
+
+  - 解決したパスは比較だけに使い、cook に渡すパスは変えていない。`CookerRevisions.h` も変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が exit=0（`.harness/runs/20261228-082900/verify-2-G12-GR111-MANIFEST-INDEX-P1-P1.txt`）。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes:
+  - 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
+  - 骨格の v1 の形式と役割ファイルの cook は、今までどおり `CookCacheDecision.cpp` の `GuardTargets` が同じ指定を拒む。リンク先がまだ無いリンクをこの経路に渡したときの動きは、変えておらず、確かめてもいない。
+- Next: ランナーの評価。
