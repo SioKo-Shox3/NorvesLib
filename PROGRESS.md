@@ -21639,3 +21639,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 今の散布の資産で雨よけになるのは草原の `rock` だけ。倒木（`fallen_log`）と森の配置の木・岩は、マップには境界球で載るが、資産に `sky_occluder` の指定が無いので散布の遮蔽物に入らず、毛の判定にも入らない。
   - そのほかの限界（通常のメッシュと MegaGeometry の境界、形の違い、`--fur-debug` の表示、文書）は反復 1 に書いたとおり。
 - U3 雨の当たり方と遮蔽物の集め方の説明を、今の実装に合わせる: 着地(直し 1 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-004948 の反復 1、説明の直し、完了）
+- Done:
+  - 判断役の指示どおり、判定の処理は変えず、コメントと文書を今の実装に合わせた。
+  - `CollectRainOccluders`（`RenderWorld.h`・`RenderingCoordinator.h`）の説明は、集める遮蔽物の条件を並べる形にした。描画側の部品を直接変えた結果と地形の材質を見ないこと、雨の遮蔽マップとは対象の遮蔽物が違うことも書いた。
+  - `ScatterSystem::GetMegaComponent` に、この部品で表示や影を直接変えても遮蔽物には反映されないことと、代わりに使う関数（`SetInstanceHidden`・`SetChunkDormant`）を書いた。
+  - `ComputeOverheadRainExposure` の説明、`FurRendering.md` の「濡れ」の章、`TickStages.md` の `FurCoatComponent`・`RainShelterVolume` の行は、部品が 2 つの値を別に持って小さい方を使う今の動きに直した。`FurRendering.md` には「真上の屋根と樹冠」の節を足した。
+- 証拠: 97528e2b4 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り、コンパイラのエラーと警告は 0 件（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。`Library` の差分はコメントだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。
+- 人が見るときの見どころ: 今回は処理を変えていないので、反復 1・2 に書いたものと同じ。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - `ScatterSystem.cpp` の雨の印のコメントも、雨の遮蔽マップと同じ集合に読める書き方だったので、1 行だけ直した。
+- 既知の限界:
+  - `SkyOccluderComponent` の無い建物の下では、地面は濡れないのに毛は濡れることがある（完了の条件で求めないと決めた違い。`FurRendering.md` にも書いた）。
+  - 反復 1・2 の既知の限界のうち、文書とコメントが古いという点は今回で無くなった。ほかは変わらない。
