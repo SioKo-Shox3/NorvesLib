@@ -23349,3 +23349,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
 - U1 出力のスキーマと検査の部品、許可するライセンスの表、描画用の重みの表を作る: 着地(直し 0 回)
 - U2 AI 由来の資産の記録・ライセンス・seed とモデル・系譜を調べる規則を作る: 着地(直し 0 回)
+- U3 申告の JSON と日英の Markdown を書き出す道具と、使い方の説明を作る: 着地(直し 0 回)
