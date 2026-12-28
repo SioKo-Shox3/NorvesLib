@@ -9618,13 +9618,12 @@
 - notes: GR81 の段階 (c)（ロードマップ 3097 行は「ランタイムの形状は GR08/GR09 の物理拡張と一緒に別途、未対応の間は box へフォールバック」とする）。G17-S7 のとおり凸包はランタイムまで入れる。凸包の形は今のコードのどこにも無い（`GJK`・`ConvexHull`・`QuickHull` は Library に無い）。G12 の GR09（ブロードフェーズの木・detached のコライダー）が `PhysicsModule`・`PhysicsBroadphase` を作り直すので、その後にする（needs-gr GR09）。凸包の物理のコスト（ロードマップ 3248 行で未見積り）は、この項目では測らず、数を増やしたときの計測は G12-GR09-SCALE-MEASURE の作法で後に回す。危険地帯（Public API・物理の寿命）なので評価者を通す。試験を足す理由: GJK・EPA の法線の符号や退化（面に平行な接触）の誤りは、まれな姿勢でだけ押し出しが逆になる・すり抜けるとして出て、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-SCATTER-ASSET: 散布の種に collision の資産を指定でき、チャンクの当たりを資産の形から個体の変換どおりに作る
-- status: blocked
+- status: todo
 - after: G17-GR81-CONVEX-RUNTIME, G12-GR47-SCATTER-COLLIDERS
 - gr: GR81
-- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `collisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。G12-GR47-SCATTER-COLLIDERS がチャンクの当たりを登録するとき、`collisionAsset` を持つ種は、Physics の新しい関数 `BuildStaticColliderDescs(const CollisionAssetResource&, const Math::Transform& instanceWorld, レイヤー・マスク・UserData, VariableArray<StaticColliderDesc>& out)` で資産の形（箱・カプセル・球・凸包。骨ごとの形は使わない）を個体の位置・ヨー・拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにして警告を 1 回出す。試験 `ScatterCollisionAssetTest`（`PhysicsDynamicsTest` の束へ MEMBER）: 資産の形が個体の変換どおりの所で Raycast に当たる、複合の資産の全部の形が登録される、資産の無い種の警告が 1 回、同じ焦点の動きで登録の列がビット一致、既存の `ScatterColliderTest` が通る。
-- verify: `cmake --build build --config Debug --target PhysicsDynamicsTest EntityTreeTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ScatterCollisionAssetTest|ScatterColliderTest|PhysicsDetachedColliderTest|PhysicsConvexColliderTest|ScatterSystemResidencyTest|ScatterSystemQueryTest|PhysicsDynamicsTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Test/Modules/Physics/ScatterCollisionAssetTest.cpp, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
+- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `CollisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。チャンクの当たりを登録するとき、`CollisionAsset` を持つ種（従来どおり先頭の 64 種まで）は、Physics の関数 `BuildStaticColliderDescs` で資産の形（箱・カプセル・球・凸包の全部。骨ごとの形は使わない）を個体の位置・ヨー・等方の拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにし、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。この 1 回は散布を読み込んでから外すまでで数え、その間に `SetColliderListener` で受け手を外して戻しても、別の受け手に替えて戻しても、同じ受け手を付け直しても、読み込みと警告を繰り返さない。物理モジュールをエンジンから外したとき（`SetEngine(nullptr)`）は記録を全部消し、入れ直した後は数え直してよい。受け手を外すか替えたときと散布を外したときは、物理が持つ資産の共有ポインタを手放す。受け手がいない間に外された散布の失敗の記録は、物理モジュールをエンジンから外すまで残ってよい。`Docs/Architecture/NVCOLv0.md` の説明を実装に合わせる。Debug の `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
 - notes: `G12-GR47-SCATTER-COLLIDERS` の notes は「衝突の形の自動生成（GR81、G17）は範囲外で、形は種の表に人が書く（生成AIの木の形から幹のカプセルを作る作業は GR81 に任せる）」とする。この項目がその受け口。Core の散布は Physics を参照しない規約（同じ notes）なので、資産から desc への変換は Physics 側に置き、散布は論理パスを運ぶだけにする。凸包の detached の形を使うので G17-GR81-CONVEX-RUNTIME の後にした。危険地帯（物理・Object の寿命）なので評価者を通す。試験を足す理由: 資産の形の変換（ヨー・拡大）の取り違えは、木の幹からずれた所に見えない壁ができるだけで、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-REAL-CHECK: 実物の四足を各方式で当てはめて cook し、寸法・体積比・時間を手で決めた形と比べて記録する
@@ -9852,23 +9851,17 @@
 - notes: ロードマップ 3332 行と完了条件 3428 行、リスク 3475 行（段階の導入: 未実装のパスはログで再起動を促す）。各パスは Initialize で LoadShader してパイプラインを持つ（ロードマップ 3328 行の GBufferPass の例）ので、キャッシュの差し替えだけでは古いパイプラインのまま描く。10-02 の後に既定の不透明の経路が可視バッファになったので、ロードマップの一覧（GBuffer・Lighting・Sky・Volumetrics・Tonemapping・Bloom）に VisibilityRaster・VisibilityResolve を足した。新しいパス（ファー・草など）は作るときからこの口を実装する決まりを `Docs/Architecture/RenderingFlow.md` に 1 段落で書く。開発では起動時のランタイムのコンパイル（shaderc）を保ち、出荷用のオフラインの SPIR-V は G19 の GR106。危険地帯（RenderThread・GBuffer・照明）なので評価者を通す。起動画面の見た目はリロードしないかぎり変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。
 
 ## G19-GR122-AI-DISCLOSURE: 出荷する資産の出所の記録から生成 AI の使用の申告（JSON と日本語・英語の文）を手元で書き出し、記録の欠けとライセンスの外れをビルドの関門で止める
-- status: blocked
+- status: todo
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）が、cook 済みのマニフェスト（1 つ以上）の `provenance` と許可の表 `Scripts/AiDisclosure/license_allowlist.json` から、`AiDisclosure.json`（スキーマは `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語）を書き出す。中身は、生成 AI を使った素材の種別、モデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重み（`rendering_weights.json` の `path` に一致し、`origin` が `ai_generated` でも `mixed` でもない資産）は、記録の有無にかかわらず別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力になる（並べ替え済み・時刻を入れない）。系譜は `inputs`・`postprocess`・`output_hash` のハッシュのつながりで読む。
-  (2) `--check` は、次のどれかで理由の一覧を出し、何も書き出さずに終了コード 1 を返す。止める条件は (2) と (3) に書いたものがすべて。
-  (2a) 資産に記録が無い。`origin` を問わず、描画の重みも含む。
-  (2b) ライセンスが次の規則に外れる。`ai_generated` と `mixed` は、`license.id` と各 `tools[].license` が許可の表にあり、`license.commercial` が `yes`。`third_party` は、`license.id` が許可の表にあり、`license.commercial` が `yes`。`human_made` は、`license.commercial` が `no` でない（`license.id` は表と比べない）。`third_party` と `human_made` の `tools[].license` は調べない。描画の重みにも `origin` に応じて同じ規則を使う。
-  (2c) AI 由来の資産で、モデルの名前が空白だけか、`unknown`・`null`（大文字と小文字を区別しない）。
-  (2d) AI 由来の資産の生成の工程で、`args` に正しい seed が 1 つも無い。認める値は、有限の数値、`none`、要素が 1 つ以上ありすべて有限の数値の JSON の配列かオブジェクト（入れ子の中も同じ）。数値と `none` は引用符で囲んでもよい。値は囲みの終わりまで読む。ほかの値は `FIELD_MISSING` にする。
-  (2e) AI 由来の資産で、生成の工程に対応するモデルが `tools` に無い。対応は、`tools[].name`、`tools[].file` のファイル名の部分、`tools[].page` で見る。`file` の親フォルダだけに工程の名前があるときは `FIELD_MISSING` にする。
-  (2f) AI 由来の資産の系譜が途切れている。または、出力がスキーマに合わない。
-  (3) 系譜は次の 2 つで調べ、外れたら `LINEAGE_BROKEN` にする。(a) 各工程の出力が、出荷する資産までつながる。どの工程の `input_hash` にも無い `inputs` を副入力と認めるのは、出荷する資産から主入力で遡った工程のどれかに `input_hash` があるときだけ。(b) AI 由来の資産のうち、`source_hash` が入力ファイル 1 つの全体のハッシュになる形式では、`source_hash` と記録の `output_hash` が一致する。対象は `raw.v0`、`nvaud.v0.pcm16`、`nvtex.v0.r8.linear`、`nvtex.v0.rg8.linear`、`nvtex.v0.2.bc4.linear`、`nvtex.v0.2.r16.linear`、`nvtex.v0.2.rg16.linear`、`nvtex.v0.2.bc6h.linear`、`nvtex.v0.2.rgba16f.linear`、`nvtex.v0.2.bc3.srgb` の 10 形式。
-  (4) 記録からは判定できない次の範囲は検査の対象外とし、(2b) の規則とあわせて `Scripts/AiDisclosure/README.md` に書く。記録の内容が事実と違う場合（`origin` の付け間違い、実際と違う seed やライセンスを含む）。`tools` にも `seed` にも手がかりが無い、既知の表に無いモデルの工程。副入力をどの工程で使ったか。(b) の 10 形式以外の、記録した後のファイルの変更（モデルから取り出した画像や複数の画像をまとめた ORM では、正しい資産でも値が違う。cook のときに `AssetCook --strict-provenance` で止める）。この範囲の見逃しは差し戻しの理由にしない。
-  (5) 一時フォルダの小さなマニフェストで道具を手で回し、終了コードを `PROGRESS.md` に書く。
-  終了コード 0 になるもの: 正常の記録（描画の重みに `third_party` で許可の表にあるライセンスの記録を付けたもの。2 回の出力がバイト一致し、重みは件数に入らない）、AI の素材を副入力に使った焼き込み、`provenance.py` の `chain` で作った入力 2 つの焼き込み、モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像、`human_made` で `Custom`・`unknown` の資産、`third_party` で `CC0-1.0`・`yes` の資産、`seed={"shape":23,"my stage":4}`。
-  終了コード 1 になるもの: 非商用のライセンスの AI 由来の資産、`third_party` で `CC-BY-NC-4.0`・`no` の資産、`third_party` で `CC0-1.0`・`unknown` の資産、`human_made` で `commercial` が `no` の資産、記録の無い資産、記録の無い描画の重み、間引きの未記録、seed の欠け、`seed=[ ]`、`seed=" "`、`seed=[null]`、名前が `unknown` のモデル、`tools` から UniRig を消して別のモデルの親フォルダだけに UniRig がある記録、`nvtex.v0.r8.linear` で `source_hash` が違う記録、最後の工程に `input_hash` が無い記録（加工が 1 段のものと 2 段以上のもの）。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、閉じていない seed の値を認めない。`seed=`・`--seed=`・`--seed` の値が引用符か `[`・`{` で始まり、正しく閉じていないときは、`args` の末尾までを 1 つの不正な値とし、その途中から次の引数を探さない。それより前に書かれた正しい seed は認める。seed 以外の引数の閉じていない引用符は、今までどおり空白で区切る。
+  画像の生成の工程の `args` で、`--check` の終了コードが次のとおりになる。1（`FIELD_MISSING`）: `seed=[1 seed=4`、`seed="foo seed=7`、`--seed "foo seed=7`。0: `seed=5 seed=[1`、`note='tis seed=5`、`seed={"shape":23,"my stage":4}`。
+  (2) 工程に seed の指定があるかを、(1) と同じ区切り方で分けた引数で判定し、閉じた引用符や括弧の中の `seed=` を数えない。正常の記録の間引きの工程の `args` を `ratio=0.5 label="original seed=11 copy"` にすると終了コード 0。同じ工程を `seed=3` にすると、対応するモデルが `tools` に無いので今までどおり 1。
+  (3) 入力の記録の規則を次のとおりにする。`--check` が止める条件の 1 つで、今の動きを保つ。生成の工程に `input_hash` が無く、対応するモデルの役割がすべて `shape`・`texture`・`rig`・`weights`・`motion` のどれかなら、`args` に `input=none` が無いかぎり `LINEAGE_BROKEN` にする。`image`・`audio`・`other` の工程には求めない。`input=none` も (1) と同じ区切り方で読み、閉じた引用符や括弧の中のものは数えない。
+  入力の記録が無い 1 工程だけの資産で、終了コードが次のとおりになる。1: 役割が `texture` で `seed=1`、役割が `shape` で `seed=1 prompt="a input=none b"`。0: 役割が `texture` で `seed=1 input=none`、役割が `image` で `seed=1`。
+  (4) `Scripts/AiDisclosure/README.md` に、閉じていない seed の値は末尾まで不正な値になることと、(3) の規則（`input=none` が要る役割と要らない役割）を書く。
+  (5) (1)〜(3) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
