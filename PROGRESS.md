@@ -21653,3 +21653,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - paths の外の `RenderingCoordinator.cpp`・`TextureAssetRuntime.cpp`・`TextureAssetRuntime.h`・`VirtualTextureFeedbackRing.h`・`TileUploader.h` も変えた（指摘の場所がそこにあるため）。
 - 証拠: U11・U12 とも `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラの警告 0 件（`.harness/relay/G12-GR105-MODEL-VT-RUNTIME-U11-verify.txt`、同 `-U12-verify.txt`）。2 つを合わせた版のビルドは U13 の後の verify で確かめる。
 - U13 VT を使うモデルは、最後の利用者が手放したらキャッシュから外して解放する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME（run 20261227-222220 の反復 5、完了）
+評価の差し戻し 4 件の直しがそろった。指摘 1・3・4 は反復 4 の節、残りの指摘 2 はこの節に書く。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）のこと。
+- Done:
+  - 指摘 2: `LoadModelAsync` で読んだモデルのうち VT を使うものは、最後の利用者が `ReleaseModel` を呼んだ時点でキャッシュから外れる。描画中のフレームが古いデータを読み終えるまで 5 フレーム待ってから解放し、VT のタイルと物理ページを `GpuRetireQueue` 経由で返す。
+  - 待ちの間に同じモデルを要求すると、新しいモデルとして読み直す。画像の VT は、前のモデルの材質がまだ持っていれば共有する。
+- 証拠: 54775bb85 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/runs/20261227-222220/verify-2-G12-GR105-MODEL-VT-RUNTIME.txt`）。シェーダー 17 本の文法検査は 85 件すべて終了コード 0（同じフォルダーの `shader-check-2-G12-GR105-MODEL-VT-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。タイルと物理ページが実際に返ることは、コードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
+- Notes（採った判断）:
+  - キャッシュから外すのは VT を使うモデルだけ。使わないモデルは今まで通り残し、読み直しを増やさない。
+  - テクスチャの解放待ちとモデルの解放待ちは、1 つの列と 1 つの待ちフレーム数にまとめた。
+  - paths の外の `ModelHandleCache.cpp`・`ModelHandleCache.h`・`ModelAssetRuntime.cpp`・`ModelAssetRuntime.h` も変えた（参照の数を持つ場所がここなので）。
+- 既知の限界:
+  - VT を使うモデルは、全員が手放した後にまた使うと、ファイルから読み直す。
+  - コールバックなしで事前に読んだだけのモデルは、誰かが一度使って手放すまでキャッシュに残る。
+- 人が見るときの見どころ: 反復 3 の節に加えて、荒野で遠くへ離れてから元の場所へ戻ったとき（岩などのモデルが読み直され、欠けや黒い四角が残らないか）。
