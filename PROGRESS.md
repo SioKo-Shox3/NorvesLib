@@ -24307,3 +24307,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
 
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
+- U1 環境の資産の種別・メタデータ・読み込み: 着地(直し 0 回)
