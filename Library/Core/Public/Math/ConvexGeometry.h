@@ -89,6 +89,7 @@ bool ComputeContact(const ConvexHull& a, const ConvexHull& b, GeometryContact& o
 
 /// 半径を含む距離は離れていれば正、接触で 0、侵入で負。bPenetrating は接触も含む。
 /// NormalAToB は A から B への単位法線、PointA と PointB はそれぞれの表面の証人点。
+/// 計算は倍精度で行い、返す距離と座標は単精度に丸める。
 GeometrySeparation ComputeSeparation(const Sphere& a, const ConvexHull& b);
 GeometrySeparation ComputeSeparation(const OBB& a, const ConvexHull& b);
 GeometrySeparation ComputeSeparation(const Capsule& a, const ConvexHull& b);
@@ -96,6 +97,8 @@ GeometrySeparation ComputeSeparation(const ConvexHull& a, const ConvexHull& b);
 
 /// direction の向きに最大 maxDistance まで並進する。Point は凸包上の点、Normal は押し出す向き。
 /// 始点での接触も初期重なりに含む。IterationLimit は接触を確定できた位置まで進めなかったことを示す。
+/// 計算と許容幅の判定は倍精度で行う。返す Distance は float に切り捨て、Point などは単精度に丸める。
+/// 触れずに通り過ぎる場合に Hit を返すのは、返す位置の隙間がその位置で求めた許容幅以内のときだけ。
 GeometrySweepHit SweepSphere(const Sphere& a, const ConvexHull& b, const Vector3& direction,
                             float maxDistance, const GeometrySweepSettings& settings = {});
 GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vector3& direction,

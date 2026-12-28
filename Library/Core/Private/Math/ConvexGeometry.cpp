@@ -1118,7 +1118,7 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
     double distance = 0.0;
     double previousDistance = 0.0;
     Separation previous{};
-    bool bConfirmed = false;
+    bool bPreviousWithinTolerance = false;
     for (uint32_t iteration = 0; iteration < settings.MaxIterations; ++iteration)
     {
         const Separation separation = queryAt(distance);
@@ -1164,7 +1164,7 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
         const double approach = Dot(unit, separation.m_Normal);
         if (approach <= 0.0)
         {
-            return bConfirmed
+            return bPreviousWithinTolerance
                 ? SweepResult(EGeometrySweepResult::Hit, previousDistance, previous, origin)
                 : GeometrySweepHit{};
         }
@@ -1175,10 +1175,11 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
                                           settings.RelativeTolerance * scale);
         // 並進する凸形状の距離は移動量の凸関数で、接線の傾きは近づく速さの符号を反転した値。
         // 接線の根まで進んでも接触を越えない。浅い角度では許容内に入った後も距離を詰める。
-        bConfirmed = bConfirmed || separation.m_Distance <= tolerance;
+        // 許容幅は位置ごとに変わるため、Hit を返せるかは返す位置の隙間と許容幅で決める。
+        const bool bWithinTolerance = separation.m_Distance <= tolerance;
         const double step = separation.m_Distance / approach;
         const double next = std::min(static_cast<double>(maxDistance), distance + step);
-        if (bConfirmed && (step <= 1e-6 || next <= distance || iteration + 1 == settings.MaxIterations))
+        if (bWithinTolerance && (step <= 1e-6 || next <= distance || iteration + 1 == settings.MaxIterations))
         {
             return SweepResult(EGeometrySweepResult::Hit, distance, separation, origin);
         }
@@ -1192,6 +1193,7 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
         }
         previous = separation;
         previousDistance = distance;
+        bPreviousWithinTolerance = bWithinTolerance;
         distance = next;
     }
     return invalid;
