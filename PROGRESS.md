@@ -22861,3 +22861,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 生成の記録 3 種類から provenance を作る normalize: 着地(直し 1 回)
 - U4 登録簿の register・chain・verify: 着地(直し 1 回)
 - U5 道具の使い方と登録簿の形を文書に書き、AssetCook まで通して確かめる: 着地(直し 0 回)
+- U6 文字コードの混在や NaN を含む生成の記録も normalize で読めるようにする: 着地(直し 1 回)

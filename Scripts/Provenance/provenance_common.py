@@ -68,13 +68,18 @@ def _finite_number(text: str) -> float:
     return value
 
 
-def read_json(path: str | Path) -> object:
-    """先頭の BOM を許し、重複キーと有限でない数値を拒否する。"""
+def read_json(path: str | Path, *, generation_record: bool = False) -> object:
+    """生成記録に限り、不正なバイトを置き換え、重複キーと有限でない数値を許す。"""
     source = Path(path)
+    errors = "replace" if generation_record else "strict"
+    checks = {} if generation_record else {
+        "object_pairs_hook": _unique_object,
+        "parse_constant": _finite_number,
+        "parse_float": _finite_number,
+    }
     try:
-        with source.open(encoding="utf-8-sig") as stream:
-            return json.load(stream, object_pairs_hook=_unique_object,
-                             parse_constant=_finite_number, parse_float=_finite_number)
+        with source.open(encoding="utf-8-sig", errors=errors) as stream:
+            return json.load(stream, **checks)
     except OSError as error:
         raise ProvenanceError(source.as_posix(), "ファイルを読み込めません。") from error
     except UnicodeDecodeError as error:

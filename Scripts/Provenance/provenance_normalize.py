@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass, field
 import errno
 import json
+import math
 import ntpath
 from pathlib import Path
 import re
@@ -144,6 +145,8 @@ def _unirig(data: dict, report: Report) -> dict:
                 if value:
                     result[field_name] = value
                     break
+    if "seed" not in result and "seeds" in data:
+        result["seeds"] = data["seeds"]
     return result
 
 
@@ -329,6 +332,9 @@ def _licenses(args, block: dict, report: Report) -> None:
 def _number(key: str, value, report: Report) -> str:
     if isinstance(value, str):
         return report.text(key, value)
+    if isinstance(value, float) and not math.isfinite(value):
+        report.skipped.append(f"{key}（有限の数値ではありません）")
+        return ""
     if type(value) in (int, float):
         return report.text(key, str(value))
     report.skipped.append(f"{key}（数値または文字列が必要です）")
@@ -465,7 +471,7 @@ def _files(args, data: dict, output: str, block: dict, stage: dict, report: Repo
 
 
 def normalize(args, report: Report) -> dict:
-    data = read_json(args.input)
+    data = read_json(args.input, generation_record=True)
     if not isinstance(data, dict):
         raise ProvenanceError("input", "生成記録の最上位には JSON オブジェクトが必要です。")
     if args.format == "unirig-report":

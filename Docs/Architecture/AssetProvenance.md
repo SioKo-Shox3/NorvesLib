@@ -129,6 +129,8 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 `normalize` は最上位がオブジェクトの JSON を読み、`schema` を 1、`origin` を `ai_generated` にする。元の JSON は `records[0]` にパスとハッシュだけを残す。`graph` やプロンプトの本文は複製しない。記録内の相対パスは JSON のあるフォルダ、コマンドを実行したフォルダの順に探す。
 
+`normalize --input` で生成記録を読むときだけ、UTF-8 として読めないバイトを置換文字に変え、同じキーが複数あれば最後の値を使う。置換文字を含む文字列や `NaN`、`Infinity`、`-Infinity` が転記対象にあれば、その値を省き、理由を「写せなかった欄」に示す。
+
 | `--format` | 入力と生成物 | 道具と設定 |
 |---|---|---|
 | `image` | `input_image` があれば `inputs` に種類 `image` で入れる。生成物は `image`。 | `models` を `tools` に入れ、役割を `image` にする。モデルを読めた場合、`pipeline` は `postprocess[0].args` に `pipeline=…` として残す。モデルを読めなければ `pipeline` も `tools` に加える。 |
@@ -137,7 +139,7 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 `models` はモデル名、オブジェクト、その配列、またはモデル名をキーにした表で指定できる。`name`、`file`、`page`、`license`、`version` は `tools[]` の同名の欄に入る。`name` がなければ配布ページのパスの末尾、次にファイル名を使う。モデルのライセンスと資産の `license` は別に記録する。
 
-`created` は生成日時になる。`seed` は各ブロックの `postprocess` の先頭行の `args` に `seed=17` のように入る。`seeds` があればそちらを優先し、配列の順序や段の名前を保つ。`steps` と `cfg` も同じ行に入る。画像と 3D では最上位にない場合に `settings` から読む。
+`created` は生成日時になる。`seed` は各ブロックの `postprocess` の先頭行の `args` に `seed=17` のように入る。最上位の `seeds`（配列の順序や段の名前を保つ）は、`image` と `model3d` では `seed` より優先し、`unirig-report` では `seed` やその別名で値が見つからないときだけ使う。`steps` と `cfg` も同じ行に入る。画像と 3D では最上位にない場合に `settings` から読む。
 
 `unirig-report` は最上位とその直下のオブジェクトで[候補のキー名](../../Scripts/Provenance/provenance_normalize.py)を順に探す。大文字と小文字、`-` と `_` の違いは無視する。例えば `input_file`、`output_file`、`checkpoint`、`num_steps`、`cfg_scale` も候補になる。見つからない欄は `--artifact`、`--created`、`--tool-name`、`--tool-version` などで補う。元の入力ファイルや seed を直接指定する引数はない。入力との対応は `register` で、既知の seed は `--args` で記録できる。
 
