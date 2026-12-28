@@ -89,10 +89,18 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<uint8_t> RegionIds;
     };
 
-    /** @brief UV を繰り返して最近傍の領域の濡れやすさを返す。マップが使えないときは領域 0 を使う。 */
+    /** @brief UV を繰り返して最近傍の領域の濡れやすさを返す。
+     * 領域マップの指定がなければ領域 0 を使う。指定があって CPU の写しが使えなければ 0 を返す。
+     */
     inline float EvaluateFurWetSusceptibility(const FurMaterialData& fur, const FurRegionMap* map, float u, float v)
     {
         if (!std::isfinite(u) || !std::isfinite(v))
+        {
+            return 0.0f;
+        }
+        const bool bHasRegionMap = fur.Maps.Region.IsValid();
+        if (bHasRegionMap && (!map || !map->Width || !map->Height ||
+                              map->RegionIds.size() != static_cast<uint64_t>(map->Width) * map->Height))
         {
             return 0.0f;
         }
@@ -102,8 +110,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         uint32_t id = 0;
-        if (map && map->Width && map->Height &&
-            map->RegionIds.size() == static_cast<uint64_t>(map->Width) * map->Height)
+        if (bHasRegionMap)
         {
             const auto coordinate = [](float uv, uint32_t size)
             {

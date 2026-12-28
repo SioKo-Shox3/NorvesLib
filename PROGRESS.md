@@ -22299,3 +22299,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: `FootSplashComponent` は既定の効果 `Assets/Vfx/FootSplash.vfx.json` を資産のルートから解決せずに読む（`FootSplashComponent.cpp:50,380`）。起動時に作業フォルダが実行ファイルの場所へ変わる（`AppLauncher.cpp:274`）ので、そこに `Assets` が無い配置では `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` になる（コードを読んだだけで、実行はしていない）。
 - Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
 - U8 濡れやすさを点の選択だけに使い、選んだ点の期待値から重みを外す: 着地(直し 0 回)
+- U9 領域マップの描画用テクスチャと CPU の写しを同じ画素列から作り、テクスチャの持ち主を材質にして、文書を合わせる: 着地(直し 0 回)
