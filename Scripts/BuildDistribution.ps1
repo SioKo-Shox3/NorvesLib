@@ -120,7 +120,7 @@ function Reset-WorkDirectory([string]$Path) {
 
 function Add-TestOnlyProblem([string]$Path, [string]$Field, [switch]$Logical) {
     $relative = $Path.Replace('\', '/')
-    if ($Logical -and $relative -notlike 'Assets/*') { $relative = "Assets/$relative" }
+    if ($Logical) { $relative = 'Assets/' + ($relative -replace '^(Assets/)+', '') }
     foreach ($pattern in $list.test_only) {
         if ($relative -like $pattern) {
             $inputProblems.Add("試験用の資産は配布できません。$Field（$relative）は test_only の $pattern に一致します。")
@@ -200,7 +200,7 @@ function Get-SetKeys($Spec) {
             $logical = Get-RelativePath $item.logical_path
             Add-TestOnlyProblem $logical "$($Spec.name) の logical_path" -Logical
             if ($item.PSObject.Properties['audio_path']) {
-                Add-TestOnlyProblem $item.audio_path "$($Spec.name) の audio_path" -Logical
+                Add-TestOnlyProblem (Get-RelativePath $item.audio_path) "$($Spec.name) の audio_path" -Logical
             }
             foreach ($source in @('source_path', 'orm_ao', 'orm_roughness', 'orm_metallic', 'orm_occlusion',
                                   'extra_sources', 'skeleton_path', 'role_profile')) {
@@ -215,7 +215,7 @@ function Get-SetKeys($Spec) {
                     Add-TestOnlyProblem $path "$($Spec.name) の $source"
                 }
             }
-            Get-AssetKey ($logical -creplace '^Assets/', '') $kind $variant
+            Get-AssetKey ($logical -creplace '^(Assets/)+', '') $kind $variant
         }
     }
 }
@@ -234,7 +234,7 @@ function Get-AudioEntries($Banks) {
                 throw "音声ファイルの指定がありません。$path"
             }
             foreach ($clip in $sound.clips) {
-                $logical = (Get-RelativePath $clip) -creplace '^Assets/', ''
+                $logical = (Get-RelativePath $clip) -creplace '^(Assets/)+', ''
                 Add-TestOnlyProblem $clip "$path の clips" -Logical
                 try { $null = Get-AssetPath "Assets/$logical" }
                 catch { $inputProblems.Add($_.Exception.Message); continue }

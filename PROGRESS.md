@@ -23803,3 +23803,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断。`audio_path` は完了条件の元ファイルの列挙には無いが、項目に直接書かれた論理パスなので照合に含めた。
 - Notes: 既知の制限。元ファイルの中からさらに参照されるファイル(glTF が読む画像や `.bin`、材質や地形の定義が指す画像など)は `test_only` と照合しない。セットを足す人が元ファイルを見て確かめる。
 - Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
+- U10 マニフェストの論理パスは決まった書き方だけを認め、重なった `Assets/` でも試験用の資産を見つける: 着地(直し 0 回)

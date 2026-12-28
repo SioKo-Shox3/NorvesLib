@@ -134,8 +134,24 @@ function Read-Packages {
         if ($manifest.assets -isnot [array]) { throw 'assets が配列ではありません。' }
         $index = 0
         foreach ($asset in $manifest.assets) {
-            if ($null -ne $asset -and $asset.PSObject.Properties['logical_path'] -and $asset.logical_path -is [string]) {
-                Add-TestOnlyProblem "Assets/$($asset.logical_path)" "$manifestPath の assets[$index].logical_path"
+            $field = "$manifestPath の assets[$index].logical_path"
+            if ($null -eq $asset -or -not $asset.PSObject.Properties['logical_path']) {
+                $problems.Add("$field がありません。")
+            }
+            else {
+                $logical = $asset.logical_path
+                # AssetCook は Assets/ を省き、区切りに / を使って論理パスを書き出す。
+                if ($logical -isnot [string] -or [string]::IsNullOrWhiteSpace($logical) -or
+                    $logical.Contains('\') -or $logical -match '^Assets(/|\z)|^[a-z]:' -or
+                    $logical -match '(^|/)\.{0,2}(/|\z)') {
+                    $value = if ($null -eq $logical) { 'null' }
+                             elseif ($logical -is [string]) { "「$logical」" }
+                             else { ConvertTo-Json -InputObject $logical -Compress -Depth 64 }
+                    $problems.Add("$field の値 $value は論理パスの形式に合いません。")
+                }
+                else {
+                    Add-TestOnlyProblem "Assets/$logical" $field
+                }
             }
             $field = "assets[$index].cooked_package"
             $index++

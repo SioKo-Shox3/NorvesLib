@@ -109,10 +109,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 - 実行ファイル、ビルド情報、マニフェスト、シェーダー、ライセンス表記、必要な原文の有無を調べます。表記に対象の製品名が 1 行ずつあるかも確認します。
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
+- マニフェストの各行の `logical_path` には空でない文字列が必要です。欄がない行や書き方に誤りがある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
+  - 区切りには `/` を使います。`\` は使えません。`/` で区切った部分が空、`.`、`..` のいずれかになる書き方も認めません。先頭や末尾の `/`、途中の `//` も該当します。
+  - 最初の部分に `Assets` は使えません。大文字と小文字は区別せず、`Assets` だけの指定も認めません。`C:` などのドライブ名で始まるパスも使えません。
 - マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
 - `raw` で指定した必須ファイルと、`include` が空の項目のフォルダがあるかを確認します。
 - 配布フォルダ内の全ファイルの拡張子を調べます。デバッグ情報のファイル（PDB）とシェーダーのソースは、`raw` で許可されていても他の条件で必須になっていても報告します。
-- 配布フォルダ内の全ファイルの相対パスと、マニフェストの各行の `logical_path` に `Assets/` を付けたパスを `test_only` と照合します。他の条件で許可されたファイルでも、一致すれば問題として報告します。
+- 配布フォルダ内の全ファイルの相対パスと、正しい形式の `logical_path` の先頭に `Assets/` を 1 回付けたパスを `test_only` と照合します。他の条件で許可されたファイルでも、一致すれば問題として報告します。
 - 許可していないファイル、リンクやジャンクション、大文字と小文字だけが異なるファイルを報告します。
 - 各ファイルの中から検査を実行したリポジトリの絶対パスを探します。UTF-8 と UTF-16LE で、区切り文字や大文字と小文字の違いも調べます。別の場所でビルドした場合、その場所のパスは検出できないことがあります。
 
@@ -152,7 +155,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 - 画像をまとめるときに使う元画像（`orm_ao`、`orm_roughness`、`orm_metallic`、`orm_occlusion`）
 - 音声バンクの JSON と、各バンクが参照する音声ファイル
 
-リポジトリ内の元ファイルや元画像は、絶対パスや `.` を含むパスでもリポジトリの先頭からの相対パスにそろえて照合します。論理パスと音声バンクのクリップで先頭の `Assets/` を省いた場合は、補ってから照合します。
+リポジトリ内の元ファイルや元画像は、絶対パスや `.` を含むパスでもリポジトリの先頭からの相対パスにそろえて照合します。
+
+論理パス（`logical_path`、`audio_path`）や音声バンクのクリップのパスを区切ったときに、空の部分や `.`、`..` があると段 1 で止まります。
+
+`test_only` と照合するときは大文字と小文字を区別せず、これらのパスの先頭に続く `Assets/` をすべて取り除いてから `Assets/` を 1 回付けます。マニフェストと照合するキーや音声の論理パスを作るときは、大文字と小文字まで一致する `Assets/` を先頭から繰り返し取り除きます。
 
 既定では `Test/` 以下のほか、`Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、色変換の検査に使う `Assets/Textures/LookLuts/Identity.lut3d` も試験用です。
 
@@ -246,6 +253,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 - Slang SDK を使えない環境では、シェーダーの変換時に警告が出て `neural_material_decode.slang` が `Shaders/shaders.nvspv` に入りません。
 
 ## 確認できた範囲
+
+段 1 では先頭に `Assets/` を 2 回付けた試験用の論理パスも検出しました。`-ContentOnly` ではマニフェストの `logical_path` に問題がある 14 行すべてを報告し、同じ行の `cooked_package` にも誤りがあれば両方を報告しました。
 
 一時フォルダでの確認では、段 1 が `orm_occlusion`、`extra_sources` の 2 件目、`skeleton_path`、`role_profile`、`audio_path` に指定した試験用のパスを検出しました。`include` を `["*"]` にした場合も段 1 と `-ContentOnly` の両方が PDB と 14 種類のシェーダーのソースを検出しました。
 
