@@ -9853,17 +9853,14 @@
 - notes: ロードマップ 3332 行と完了条件 3428 行、リスク 3475 行（段階の導入: 未実装のパスはログで再起動を促す）。各パスは Initialize で LoadShader してパイプラインを持つ（ロードマップ 3328 行の GBufferPass の例）ので、キャッシュの差し替えだけでは古いパイプラインのまま描く。10-02 の後に既定の不透明の経路が可視バッファになったので、ロードマップの一覧（GBuffer・Lighting・Sky・Volumetrics・Tonemapping・Bloom）に VisibilityRaster・VisibilityResolve を足した。新しいパス（ファー・草など）は作るときからこの口を実装する決まりを `Docs/Architecture/RenderingFlow.md` に 1 段落で書く。開発では起動時のランタイムのコンパイル（shaderc）を保ち、出荷用のオフラインの SPIR-V は G19 の GR106。危険地帯（RenderThread・GBuffer・照明）なので評価者を通す。起動画面の見た目はリロードしないかぎり変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。
 
 ## G19-GR122-AI-DISCLOSURE: 出荷する資産の出所の記録から生成 AI の使用の申告（JSON と日本語・英語の文）を手元で書き出し、記録の欠けとライセンスの外れをビルドの関門で止める
-- status: blocked
+- status: todo
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、閉じていない seed の値を認めない。`seed=`・`--seed=`・`--seed` の値が引用符か `[`・`{` で始まり、正しく閉じていないときは、`args` の末尾までを 1 つの不正な値とし、その途中から次の引数を探さない。それより前に書かれた正しい seed は認める。seed 以外の引数の閉じていない引用符は、今までどおり空白で区切る。
-  画像の生成の工程の `args` で、`--check` の終了コードが次のとおりになる。1（`FIELD_MISSING`）: `seed=[1 seed=4`、`seed="foo seed=7`、`--seed "foo seed=7`。0: `seed=5 seed=[1`、`note='tis seed=5`、`seed={"shape":23,"my stage":4}`。
-  (2) 工程に seed の指定があるかを、(1) と同じ区切り方で分けた引数で判定し、閉じた引用符や括弧の中の `seed=` を数えない。正常の記録の間引きの工程の `args` を `ratio=0.5 label="original seed=11 copy"` にすると終了コード 0。同じ工程を `seed=3` にすると、対応するモデルが `tools` に無いので今までどおり 1。
-  (3) 入力の記録の規則を次のとおりにする。`--check` が止める条件の 1 つで、今の動きを保つ。生成の工程に `input_hash` が無く、対応するモデルの役割がすべて `shape`・`texture`・`rig`・`weights`・`motion` のどれかなら、`args` に `input=none` が無いかぎり `LINEAGE_BROKEN` にする。`image`・`audio`・`other` の工程には求めない。`input=none` も (1) と同じ区切り方で読み、閉じた引用符や括弧の中のものは数えない。
-  入力の記録が無い 1 工程だけの資産で、終了コードが次のとおりになる。1: 役割が `texture` で `seed=1`、役割が `shape` で `seed=1 prompt="a input=none b"`。0: 役割が `texture` で `seed=1 input=none`、役割が `image` で `seed=1`。
-  (4) `Scripts/AiDisclosure/README.md` に、閉じていない seed の値は末尾まで不正な値になることと、(3) の規則（`input=none` が要る役割と要らない役割）を書く。
-  (5) (1)〜(3) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、括弧（`[]`・`{}`）の中で `[`・`{`・`,`・`:`・`=`・空白のどれかの直後にある一重引用符を引用の始まりとして読み、閉じるまでの `]`・`}`・空白を文字として扱う。語の途中の一重引用符（`it's` など）は引用の始まりにしない。
+  入力の記録が無く、対応するモデルの役割が `shape` の生成の工程で、`--check` の終了コードが次のとおりになる。1（`LINEAGE_BROKEN`）: `seed=1 [prompt='a] input=none b']`、`seed=1 ['a] input=none b']`、`seed=1 {'k':'a} input=none b'}`。0: `seed=1 [note=it's] input=none`。
+  (2) 正常の記録の間引きの工程の `args` を `ratio=0.5 [label='a] seed=11 copy']` にすると、`--check` の終了コードが 0 になる。
+  (3) (1)(2) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。(1)(2) に挙げた例以外の `args` の引用符や括弧の書き方は、差し戻しの理由にしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
