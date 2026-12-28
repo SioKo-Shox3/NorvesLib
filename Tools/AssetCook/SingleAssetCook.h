@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "Asset/AssetManifest.h"
 #include "Container/String.h"
 #include "VideoCooker.h"
 #include "SkeletalRoleFileRequest.h"
@@ -57,6 +58,25 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
     };
+    // 焼いた資産 1 件。Reference の CookedPackage・CookedHash・CookedHashHex はパッケージへ書くときに決まる。
+    struct CookedAssetPayload
+    {
+        Core::Asset::AssetCookedReference Reference;
+        Core::Container::VariableArray<uint8_t> Bytes;
+    };
+
+    struct AssetPayloadCookResult
+    {
+        // 先頭が要求した資産。
+        Core::Container::VariableArray<CookedAssetPayload> Payloads;
+        // 出力先との重複を確認できるよう、読み込んだ入力と取り込み設定の絶対パスを返す。
+        Core::Container::VariableArray<std::filesystem::path> InputFiles;
+    };
+
+    // ファイルを書かずに 1 件の資産を焼く。PackagePath・ManifestPath は使わず、成功したときだけ out を置き換える。
+    [[nodiscard]] bool CookAssetPayloads(const SingleAssetCookRequest& request, AssetPayloadCookResult& out,
+                                         Core::Container::AnsiString& error);
+
     struct AudioCookDiagnostics
     {
         bool bAvailable = false;

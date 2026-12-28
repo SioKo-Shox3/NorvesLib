@@ -22355,3 +22355,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 開発構成の既定（`IndexOnly`）では、大きさも更新の時刻も変えずに中身だけを直したファイルは、`Full` で成功した後でも失敗のままになる。ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すと元に戻る。
 - U1 複数のエントリを 1 つの NVPKG v1 に書く PackWriter を足し、1 件用の関数をそれに載せ替える: 着地(直し 0 回)
+- U2 生データ・テクスチャ・音の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
