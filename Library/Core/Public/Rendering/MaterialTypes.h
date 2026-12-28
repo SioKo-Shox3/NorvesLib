@@ -564,6 +564,8 @@ namespace NorvesLib::Core::Rendering
         float BaseColor[4] = {1.0f, 1.0f, 1.0f, 1.0f}; ///< リニア空間のベースカラーRGBA
         /// Shading が ShadingModel::Fur のときだけ効く。ほかでは店が既定値にして無効のままにする。
         FurMaterialData Fur;
+        /// 濡れやすさを求める領域マップの写し。マップを指定しても写しが使えないときは水滴を出さない。
+        Container::TSharedPtr<const FurRegionMap> FurRegionTexels;
         /// GBuffer・影の頂点シェーダーが風で揺らす。MegaGeometry は対象外。
         VertexAnimationParams VertexAnimation;
         /// Program が DissolveGBufferProgramName のときだけ効く。ほかでは店が既定値にする。
@@ -626,6 +628,8 @@ namespace NorvesLib::Core::Rendering
         float BaseColor[4] = {1.0f, 1.0f, 1.0f, 1.0f}; ///< リニア空間のベースカラーRGBA
         /// Shading が ShadingModel::Fur のときだけ効く。ほかでは店が既定値にして無効のままにする。
         FurMaterialData Fur;
+        /// 濡れやすさを求める領域マップの写し。マップを指定しても写しが使えないときは水滴を出さない。
+        Container::TSharedPtr<const FurRegionMap> FurRegionTexels;
         /// GBuffer・影の頂点シェーダーが風で揺らす。MegaGeometry は対象外。
         VertexAnimationParams VertexAnimation;
         /// Program が DissolveGBufferProgramName のときだけ効く。ほかでは店が既定値にする。
