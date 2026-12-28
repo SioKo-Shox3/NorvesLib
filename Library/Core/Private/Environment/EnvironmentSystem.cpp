@@ -195,7 +195,7 @@ namespace NorvesLib::Core::Environment
     void EnvironmentSystem::Enable(const EnvironmentState& initial, const EnvironmentSceneBase& base)
     {
 #if NORVES_BUILD_DEVELOPMENT
-        const uint64_t enableSerial = ++m_EnableSerial;
+        const uint64_t registrationSerial = ++m_TuningRegistrationSerial;
         UnregisterTuning();
 #endif
         // 通知中に設定の置き場が変わっても、読み込んだファイルを保存と再読込に使う。
@@ -236,7 +236,7 @@ namespace NorvesLib::Core::Environment
         Notify(EEnvironmentChange::Enabled);
 #if NORVES_BUILD_DEVELOPMENT
         // 通知中に Enable が呼び直されたら、内側の登録を上書きしない。
-        if (enableSerial == m_EnableSerial)
+        if (registrationSerial == m_TuningRegistrationSerial)
         {
             RegisterTuning(rainTuningPath, rainSplashBudgetPath);
         }
@@ -250,6 +250,7 @@ namespace NorvesLib::Core::Environment
             return;
         }
 #if NORVES_BUILD_DEVELOPMENT
+        ++m_TuningRegistrationSerial;
         UnregisterTuning();
         if (IsClockHeld())
         {
