@@ -101,7 +101,7 @@ GeometrySeparation ComputeSeparation(const ConvexHull& a, const ConvexHull& b);
 /// 凸包を囲む箱の中で max(|x|, |y|, |z|) が取る最小値を求める。
 /// 許容幅はこの最小値に RelativeTolerance を掛けた値と DistanceTolerance の大きい方で、掃引の間は変わらない。
 /// 触れずに通り過ぎる場合に Hit を返すのは、返す位置の隙間が許容幅以内のときだけ。
-/// 許容幅が計算誤差より小さく、接触を確定できないときは IterationLimit を返す。
+/// 許容幅が計算誤差より小さいと、ほぼ触れている位置で接触か分離かを確定できず、離れていても IterationLimit を返すことがある。
 GeometrySweepHit SweepSphere(const Sphere& a, const ConvexHull& b, const Vector3& direction,
                             float maxDistance, const GeometrySweepSettings& settings = {});
 GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vector3& direction,

@@ -1123,11 +1123,7 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
             moved.m_Points[i] = start.m_Points[i] + unit * distance;
         }
         moved.m_Error = start.m_Error + DBL_EPSILON * distance;
-        Separation result = Query(moved, target, b);
-        if (result.m_RawDistance > tolerance)
-        {
-            result.m_Distance = result.m_RawDistance;
-        }
+        const Separation result = Query(moved, target, b);
         const double error = 16.0 * DBL_EPSILON * (CoreScale(moved) + targetScaleWithRadius + distance);
         bWithinTolerance = result.m_RawDistance + error <= tolerance;
         return result;
