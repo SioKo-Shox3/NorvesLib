@@ -12028,7 +12028,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（Object の寿命）なので評価者を通す。試験は足さず、起動・撮影・計測もしない。
 
 ## G11-GR36-SHAKE-CHECK-P1: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートから読む
-- status: todo
+- status: done
 - done-when: (1) `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。既定の `Assets/Vfx/FootSplash.vfx.json` は、実行ファイルの隣に `Assets` が無い開発の配置でも、`--asset-root`・`NORVES_ASSET_ROOT` を指定した起動でも、選んだ資産のルートの下のファイルを開く。(2) 解決したパスは読むときだけに使い、`EffectPath` の値・`GetEffectPath()`・シーンへ保存される値は元の文字列のまま変えない。(3) `EnvironmentSystem::Enable` が読む `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` の 3 つを、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。(4) 絶対パスはそのまま開く。資産のルートが決まらないとき、または `m_PresetLocation` が設定されていないときは、今と同じく作業ディレクトリからの相対パスで開く。(5) 読めないときの動きは変えない（足の水しぶきは効果を作らず接地の追跡を続け、雨は調整値を既定値にして雨筋を出さない）。読み込み失敗の警告には、実際に開こうとしたパスを出す。(6) Debug の Game のビルドが通り、変えた 2 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Component/FootSplashComponent.cpp, Library/Core/Private/Environment/EnvironmentSystem.cpp, TASKS.md, PROGRESS.md
