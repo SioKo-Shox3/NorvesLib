@@ -255,7 +255,8 @@ namespace NorvesLib::Core::Component
             m_ScheduledShakeDurationSeconds = durationSeconds;
             return;
         }
-        m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, static_cast<double>(durationSeconds));
+        double& remaining = m_bAnimationUpdated ? m_ShakeAtIntervalEndSeconds : m_ShakeRemainingSeconds;
+        remaining = std::max(remaining, static_cast<double>(durationSeconds));
     }
 
     double FurCoatComponent::GetShakeRemainingSeconds() const
@@ -264,7 +265,7 @@ namespace NorvesLib::Core::Component
         {
             return std::numeric_limits<double>::infinity();
         }
-        return m_ShakeRemainingSeconds;
+        return std::max(m_ShakeRemainingSeconds, m_ShakeAtIntervalEndSeconds);
     }
 
     void FurCoatComponent::BeginPlay()
@@ -282,6 +283,7 @@ namespace NorvesLib::Core::Component
             tick.GroupRuns[static_cast<size_t>(ETickGroup::Animation)] = [](Component& component, float)
             {
                 auto& coat = static_cast<FurCoatComponent&>(component);
+                coat.m_bAnimationUpdated = true;
                 if (const auto* animator = coat.BindEvents())
                 {
                     // 配送中に別の購読者が Animator を止めると更新秒数が消えるため、先に記録する。
@@ -469,7 +471,9 @@ namespace NorvesLib::Core::Component
         {
             if (!m_bWetnessFrozen)
             {
-                Rendering::CoatWetnessState state{wetness, GetShakeRemainingSeconds()};
+                const bool bWindowOpen = m_ShakeSubscription && !m_ShakeSubscription->OpenWindows.empty();
+                const double remaining = bWindowOpen ? std::numeric_limits<double>::infinity() : m_ShakeRemainingSeconds;
+                Rendering::CoatWetnessState state{wetness, remaining};
                 if (!Rendering::AdvanceCoatWetness(state, seconds, environment, params))
                 {
                     bValid = false;
@@ -517,6 +521,9 @@ namespace NorvesLib::Core::Component
             subscription.Pending.clear();
         }
         advanceTo(dt);
+        m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, m_ShakeAtIntervalEndSeconds);
+        m_ShakeAtIntervalEndSeconds = 0.0;
+        m_bAnimationUpdated = false;
         if (m_ShakeDelaySeconds > 0.0)
         {
             m_ShakeDelaySeconds -= end;
@@ -583,7 +590,9 @@ namespace NorvesLib::Core::Component
     void FurCoatComponent::ResetFurCoat()
     {
         UnbindEvents();
+        m_bAnimationUpdated = false;
         m_ShakeRemainingSeconds = 0.0;
+        m_ShakeAtIntervalEndSeconds = 0.0;
         m_ShakeDelaySeconds = 0.0;
         m_ScheduledShakeDurationSeconds = 0.0;
         m_bWarnedInvalidWetnessInput = false;

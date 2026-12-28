@@ -332,10 +332,11 @@ namespace Game::GameModes
             Stop();
             return;
         }
+        const bool bAtOrBeforeEpoch = capture.IsEnabled() && capture.GetEpochFrames() == 0;
 #if NORVES_BUILD_DEVELOPMENT
         auto* coat = FindCoat(cylinder);
         // 濡れ度は PostPhysics で更新するので、ここでは前のフレームの時刻と組にする。
-        if (coat)
+        if (coat && !bAtOrBeforeEpoch)
         {
             const double remaining = coat->GetShakeRemainingSeconds();
             const bool bShaking = remaining > 0.0;
@@ -358,7 +359,6 @@ namespace Game::GameModes
             }
             UpdateMaterial(*skin);
         }
-        const bool bAtOrBeforeEpoch = capture.IsEnabled() && capture.GetEpochFrames() == 0;
         m_Seconds = bAtOrBeforeEpoch ? 0.0 : m_Seconds + worldDeltaSeconds;
 #if NORVES_BUILD_DEVELOPMENT
         if (bAtOrBeforeEpoch && capture.IsEpochActive())

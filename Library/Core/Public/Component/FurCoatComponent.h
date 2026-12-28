@@ -51,12 +51,15 @@ namespace NorvesLib::Core::Component
         void SetWetnessFrozen(bool frozen);
         bool IsWetnessFrozen() const;
 
-        /// 次の濡れ度の更新区間の始めから delaySeconds 秒後に身震いを始める。0 なら今すぐ始める。
+        /// 待ち時間が 0 なら、次の濡れ度の更新区間の始めから身震いの時間を数える。
+        /// ただし、アニメーションの更新後から濡れ度の更新までに呼ぶと、今回の区間の終わりから数える。
+        /// 正の待ち時間は常に次の更新区間の始めから数える。
         /// 長さは正、待ち時間は 0 以上で、どちらも有限の場合だけ受け付ける。
         /// 正の待ち時間を指定すると前の予約を置き換える。開始時は Shake() の残り時間と指定時間の長い方を使う。
         /// アニメの Shake の窓が開いている間も残り時間は減り、窓が閉じても時間が残っていれば身震いを続ける。
         void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds, double delaySeconds = 0.0);
-        /// Shake の窓が 1 つでも開いていれば正の無限大、それ以外は予約を除く Shake() の残り時間[s]を返す。
+        /// Shake の窓が 1 つでも開いていれば正の無限大を返す。すべて閉じていれば、進行中の残り時間と
+        /// 今回の区間の終わりから始める身震いの長い方を秒で返す。待ち時間のある予約は含めない。
         /// 窓の開閉は、濡れ度の更新時と、前の Tick までの未処理のイベントをまとめて処理するときに反映する。
         double GetShakeRemainingSeconds() const;
 
@@ -108,9 +111,11 @@ namespace NorvesLib::Core::Component
 
         Container::TSharedPtr<ShakeSubscription> m_ShakeSubscription;
         double m_ShakeRemainingSeconds = 0.0;
+        double m_ShakeAtIntervalEndSeconds = 0.0;
         double m_ShakeDelaySeconds = 0.0;
         double m_ScheduledShakeDurationSeconds = 0.0;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
+        bool m_bAnimationUpdated = false;
         bool m_bWetnessFrozen = false;
         bool m_bWarnedInvalidWetnessInput = false;
 
