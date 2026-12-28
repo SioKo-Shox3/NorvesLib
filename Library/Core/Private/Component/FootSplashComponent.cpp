@@ -98,6 +98,8 @@ namespace NorvesLib::Core::Component
     {
         if (bBegunPlay)
         {
+            // 同じ Tick に World へ戻ったときも、行が付く前の接地イベントを受け取る。
+            BindEvents();
             return;
         }
         Component::BeginPlay();
@@ -130,9 +132,6 @@ namespace NorvesLib::Core::Component
     void FootSplashComponent::OnEcsRowAttached()
     {
         Component::OnEcsRowAttached();
-        // 行が付けば、持ち主から外れる前に OnEcsRowDetaching で解除できる。
-        m_PendingRowWorld = nullptr;
-        m_PendingRowOwner = {};
         if (bBegunPlay)
         {
             BindEvents();
@@ -159,30 +158,19 @@ namespace NorvesLib::Core::Component
             m_AnimatorSubscription->Target = nullptr;
         }
 
-        const auto removeFrom = [this](Entity* owner)
+        if (auto* owner = m_BoundAnimator ? GetOwner() : nullptr)
         {
-            if (!owner)
-            {
-                return false;
-            }
             for (auto* inner : owner->GetInners())
             {
                 auto* animator = CastTo<AnimatorComponent>(inner);
                 if (animator && animator->GetComponentId() == m_BoundAnimator)
                 {
                     animator->OnEvent.Remove(m_AnimatorCallback);
-                    return true;
+                    break;
                 }
             }
-            return false;
-        };
-        if (m_BoundAnimator && !removeFrom(GetOwner()) && m_PendingRowWorld)
-        {
-            removeFrom(m_PendingRowWorld->ResolveEntityHandle(m_PendingRowOwner));
         }
         m_BoundAnimator = 0;
-        m_PendingRowWorld = nullptr;
-        m_PendingRowOwner = {};
         m_AnimatorSubscription = {};
         m_AnimatorCallback.Clear();
     }
@@ -190,14 +178,6 @@ namespace NorvesLib::Core::Component
     void FootSplashComponent::BindEvents()
     {
         auto* owner = GetOwner();
-        // 行の作成前に外れると通知が来ないため、解除時に持ち主を引き直せる場合だけ先に購読する。
-        World* pendingWorld = owner && GetEcsEntity().IsNull() ? owner->GetWorld() : nullptr;
-        const EntityHandle pendingOwner = pendingWorld ? owner->GetEntityHandle() : EntityHandle::Invalid();
-        if (pendingWorld && !pendingOwner.IsValid())
-        {
-            UnbindEvents();
-            return;
-        }
         auto* animator = owner ? owner->GetComponent<AnimatorComponent>() : nullptr;
         if (!animator || animator->IsPendingDestroy() || !animator->IsActive())
         {
@@ -209,8 +189,6 @@ namespace NorvesLib::Core::Component
             return;
         }
         UnbindEvents();
-        m_PendingRowWorld = pendingWorld;
-        m_PendingRowOwner = pendingOwner;
         m_AnimatorSubscription = Container::MakeShared<AnimatorSubscription>();
         m_AnimatorSubscription->Target = this;
         const auto subscription = m_AnimatorSubscription;

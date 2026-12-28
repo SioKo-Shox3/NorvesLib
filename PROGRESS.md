@@ -21730,3 +21730,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: World の外で `HitboxComponent` を付けた Entity を Tick の途中に World へ加え、行ができる前に部品を外した場合は、通知が来ないので購読が 1 件残りうる。中身は無効にしてあるので、イベントが届いても何も起きない（完了条件は行ができた後の取り外し）。`FootSplashComponent` を、行ができる前に `RemoveInner` で外して別の Entity へ付け替えた場合も、元の Animator に無効な購読が 1 件残りうる。
 - U2 足のしぶきの購読を配送中の解除でも無効にし、行を待たずに購読する: 着地(直し 0 回)
+- U3 行の作成予約を取り消して部品を外すときも通知を呼び、足のしぶきから World のポインタを消す: 着地(直し 0 回)
