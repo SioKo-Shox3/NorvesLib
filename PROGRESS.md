@@ -23102,6 +23102,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
 - Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
-- G19-GR110-COOKED-ONLY 要起票: `CookedOnly` でも Rendering3DTest の大きな球は元の高さ画像(PNG)を直に開く。クック済みの球が無いとき、または `--rendering3dtest-big-sphere-source=runtime` を付けたとき、`Rendering3DTestRoutine.cpp` の `PrepareBigSphereMeshData` が `BuildBigSphereMegaData` を呼び、失敗にせず実行時に球を作る(コードを読んで確認。Game は起動していない)。
 - U6 CookedOnly の非同期のモデルの要求を GLTFAnalyzer 自身の列で扱い、取り消し・待機・件数を元の約束に戻す: 着地(直し 0 回)
 - U7 Game が元の画像と glTF を直に開く 3 か所を CookedOnly で塞ぐ: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、4 回目。評価の差し戻しの直し)
+
+- Done: 差し戻しの 3 件を直した(U6・U7。直しは 0 回)。
+  - 大きな球: `CookedOnly` では、クック済みの球を取得できなければ失敗にし、元の高さ画像を開かず仮の球を残す。実行時に作る指定(`--rendering3dtest-big-sphere-source=runtime`・`--no-cooked-textures`)は警告を出して無視する。前回ここに書いた起票の依頼は、これで解消したので消した。
+  - Sandbox の `--skinned-crowd` は glTF を読む前に失敗を返す。資産プレビューは元のファイルの監視を始めない(`reason=cooked_only`)。
+  - `GLTFAnalyzer::LoadModelAsync` は、`CookedOnly` でも要求を自分の列に積み、ワーカーでクック済みのモデルを読む。個別の取り消し・一括の取り消しと待機・件数・終了時の後始末が、glTF を直に読むときと同じコードで効く。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U6-verify.txt`・`-U7-verify.txt`。それぞれの作業ツリーで Debug の Game のビルドが exit=0。2 つを合わせた版と配布の構成のビルドはまだ回していない(U8 で回す)。
+- Next: U8(文書の直しと、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
+- Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
