@@ -11965,7 +11965,7 @@ TASK にした理由（判断の根拠）:
   - 描画スレッドが読むデータの変更なので、評価者の確認を省かない。人が見るときの見どころ(雨の草原で、枯れた幹と岩の周りの地面の濡れ方)を `PROGRESS.md` に書く。
 
 ## G17-GR129-BAKE-BLENDER-P3: `AssetCook --help` と `AssetCookWorkflow.md` のテクスチャの形式の説明を、今受け付ける形式と既定の形式に合わせる
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/Main.cpp` の `PrintUsage` の `--kind texture` の使い方に、`--usage` を付けないときに `--format` で指定できる 9 形式が全部出る。今ある `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` に、`nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` を足す。`IsSupportedTextureCookFormat`（`Tools/AssetCook/TextureCooker.cpp`）が受けない形式名は載せない。(2) `Docs/Architecture/AssetCookWorkflow.md` の `--usage hdr` の説明が今の実装と合う。既定は `nvtex.v0.2.bc6h.linear` で、負の値の入力は失敗し、アルファは残らない。`--format rgba16f` を付けたときだけ無圧縮の `nvtex.v0.2.rgba16f.linear` になる。どちらも全ミップを持ち、ミップは線形の平均で作る。(3) 同じ文書に、`--usage albedo`・`--usage orm` へ `--format bc3` を付けると `nvtex.v0.2.bc3.srgb`・`nvtex.v0.2.bc3.linear` になることを書く。(4) 同じ文書の形式の説明に、抜けている BC3（値 11、4x4 画素・16 バイト、Linear / sRGB）と BC6H（値 12、4x4 画素・16 バイト、Linear のみ）を足す。対象は PixelFormat の表、使える版の説明（どちらも v0.2 以降だけ）、`MapCookedTextureFormat` が写す RHI の形式（`BC3_UNORM`/`BC3_SRGB`/`BC6H_UFLOAT`）、標準ブロック形状の表の 16 バイトの行。値は `Library/Core/Public/Asset/CookedTextureFormat.h` と `Library/Core/Private/Asset/CookedTextureLoader.cpp` に合わせる。(5) 形式の受け付け・既定の形式・cook の出力は変えず、`Main.cpp` の変更は使い方の表示の文字列だけにする。(6) Debug の AssetCook のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/Main.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
