@@ -23651,72 +23651,104 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
 - Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
-- U2 復号のスレッド数を動画の module の設定からデコーダの工場へ渡す: 着地(直し 0 回)
-- U4 フレームごとの Y・U・V のハッシュを収める形式と、動画の package の組み立てを足す: 着地(直し 0 回)
-- U1 dav1d 1.5.5 の原本を取り込み、CMake で静的ライブラリに組む: 着地(直し 1 回)
 
-## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 1、途中）
-- Done:
-  - AV1 のデコーダ dav1d 1.5.5 の原本を `Library/ThirdParty/dav1d/` に取り込み、CMake で静的ライブラリ `NorvesThirdParty_Dav1d` に組めるようにした。既定は C だけ。`NORVES_DAV1D_ENABLE_ASM=ON` で NASM 2.14 以上が見つかれば x86-64 のアセンブリを使う。`UPSTREAM.json`・`COPYING`・AOM の特許の許諾文 `PATENTS` を置き、版の選び方と更新の手順を `Docs/ThirdParty/Dav1d.md` に書いた。
-  - 復号のスレッド数を `VideoModuleOptions::Decoder.ThreadCount` からデコーダを作る関数まで渡すようにした（0 は論理コア数の半分の意味。実際に決めるのは次に入れる dav1d の実装）。
-  - 復号した全フレームの Y・U・V のハッシュを収める形式 `Tools/AssetCook/VideoFrameHashes.h` と、動画とハッシュの 2 つを収める package の組み立てを足した。cook の経路にはまだつないでいない。
-- 確かめ:
-  - 原本 157 件と `COPYING`・`PATENTS` は、公式の配布物（sha256 を公式の値と照合済み）とバイト単位で一致。
-  - dav1d は Debug・RelWithDebInfo・Release とアセンブリありの構成でビルドが終了コード 0。
-  - 使い捨てのプログラムを wine で回し、AOM の公開のストリーム 5 本（18 フレーム）を、スレッド数 1 と 8、アセンブリの有無の 4 通りで復号した。72 件とも付属の md5 と一致した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U1-verify.txt`）。
-  - `NorvesModule_Video` と `AssetCookLib` は Debug のビルドが終了コード 0（同じ場所の `U2-verify.txt`・`U4-verify.txt`）。
-- Next: U3（`IVideoDecoder` の dav1d の実装。動画の module の既定にする）、その後に U5（cook で全フレームを復号して検査し、ハッシュを package に残す。タスクの verify）。指示書は両方とも書いてある。
-- Notes: 採った判断:
-  - 版は 1.5.5。1.6.0 は 2026-12-26 公開で、並列の仕組みを作り直した直後なので採らない。1.5.5 には、複数のフレームを並列に復号している途中でエラーが起きると止まる不具合があるため、フレームの並列は使わない（1 枚の中の並列は使う）。速さは G14-GR127-VIDEO-CHECK で見る。
-  - ハッシュの置き場所は、動画と同じ package の 2 つ目のエントリにする。done-when の「NVVID の任意の区画」は今の形式に無く、manifest の動画の metadata に足した欄は、同じ manifest へ別の資産を cook すると消えるため。
-  - 試験と fixture（done-when の (4)(5)）は、試験を作らない決まりにより作らない。確かめに使った AOM のストリームの名前・出所・sha256 は、U5 で `Docs/ThirdParty/Dav1d.md` に書く。
-- Notes: 未確認: Visual Studio（本物の MSVC）でのビルド。この PC は clang-cl だけ。
-- U3 IVideoDecoder の dav1d の実装を足し、動画の module の既定にする: 着地(直し 0 回)
+- U1 読み方の指定に CookedOnly を足し、AssetSystem がばらを読まないようにする: 着地(直し 0 回)
 
-## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 2、途中）
-- Done: `IVideoDecoder` を dav1d で実装した（ターゲット `NorvesVideoDecoder_Dav1d`、公開の関数は `CreateDav1dVideoDecoder`）。10bit・4:2:0 を 16bit の器のまま返す。動画の module は、`VideoModuleOptions::CreateDecoder` が未指定ならこれを使う。
-- 確かめ（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U3-verify.txt`）: Debug の `NorvesVideoDecoder_Dav1d`・`NorvesModule_Video`・`Game` と、RelWithDebInfo の `NorvesVideoDecoder_Dav1d` のビルドが終了コード 0。この実装での実際の復号はまだ確かめていない（U5 の cook で確かめる）。
-- Next: U5（cook で全フレームを復号して検査し、ハッシュを package に残す。AOM のストリームでの照合と、タスクの verify）。指示書は書いてある。残りの単位はこれだけ。
-- Notes: 採った判断: 受け付けるのは、10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。8bit・12bit・白黒・途中で寸法が変わる映像と、AV1 の中の表示寸法が符号化の寸法と違う映像は、復号の失敗にする。一度失敗したデコーダは、作り直すまで失敗を返し続ける。
-- U5 cook のときに全フレームを復号し、golden を package に残す: 着地(直し 0 回)
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623)
 
-## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 3。完了）
-- Done:
-  - 動画の cook（`--kind video` と `--asset-set` の `video`）が、書き出す前に全フレームを dav1d で復号し、表示時刻の順と枚数を検査する。復号できない IVF は、0 から数えたコマ番号と対応する形式を日本語で表示し、終了コード 1 で止まる。package と manifest は書かない。
-  - 各フレームの Y・U・V の FNV-1a64 を、動画と同じ package の 2 件目のエントリ `Vfh0` に残す。動画本体の `Vid0` と manifest の形式は変えていない。
-  - 動画の cook の版を 5 に上げた。前の版で作った動画の package は、次の `--asset-set` の更新で cook し直しになる（`CookCacheDecision.cpp:527-532` で版の違いを見つけ、589 行で cook に回す）。
-  - `Docs/ThirdParty/Dav1d.md` に、エンジンでの使い方、cook の検査、`Vfh0` の形式と計算の順、AOM の公開のストリーム 6 本の名前・URL・sha256 を書いた。
-- 確かめ:
-  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0、エラー 0 件。numstat は 2 通りで一致。
-  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U5-verify.txt`）:
-    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`Vfh0` の 42 個のハッシュが、付属の md5 と一致した画素から Python で別に計算した値と全部一致。
-    - 同じ入力の 2 回目と、論理コアを 1 つに絞った cook は、3 本とも package がバイト単位で一致。
-    - 8bit、白黒、ヘッダの幅の書き換え、2 コマ目の途中切れ、先頭のコマの 0 埋めは、どれも終了コード 1 で出力なし。
-    - 中身をランダムに書き換えた 60 本は、20 本が成功、40 本が終了コード 1 の失敗。異常終了と 60 秒の打ち切りは 0 件。成功した 20 本は 2 回目も同じ package。
-  - cook した package 2 件は `--verify-pack` でも失敗 0 件。
-- Notes: 既知の限界:
-  - 未確認: Visual Studio（本物の MSVC）でのビルド、`--asset-set` の実行（この PC の wine では動かないので、経路と差分更新はコードで確かめた）、復号の速さ（G14-GR127-VIDEO-CHECK で見る）。
-  - 書き換えた中身でも、AV1 として復号できれば cook は成功する。壊れたかどうかは、復号できるかと、時刻・枚数だけで決める。
-  - 全フレームを復号する分だけ、動画の cook は長くなる。既定は C だけのビルドなので、長い動画で遅ければ `NORVES_DAV1D_ENABLE_ASM=ON` を使う。
-  - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
-- Next: ランナーの評価。実装の残りは無い。
-- U6 各面のハッシュを manifest の動画の metadata に移し、書き直しても残す: 着地(直し 0 回)
+- Done: U1。読み方の指定 `CookedOnly` と、プロセス全体の指定(`GEngine` のメンバ `AssetFallbackPolicy`)を足し、`AssetSystem::ResolveAsset` が texture・model・audio でばらを開かないようにした。開発の構成(Debug の Game・AssetCook)と配布の構成(Release の Core)のビルドが通った。
+- Next: U2(起動引数 `--asset-fallback`)・U3(テクスチャの読み込み)・U4(glTF の直読みと材質画像の直読み)を同時に渡し、その後 U5(種別ごとの文書と仕上げのビルド)。計画とブリーフは `.harness/relay/` にある。
+- Notes: `paths` に無いファイルも最小限だけ変える。`NorvesEngine.h/.cpp` は、シングルトンを作らず `GEngine` に持たせる決まり(絶対規則 3)のため。`TextureAssetTypes.h`・`TextureAssetResolver.cpp` は、テクスチャ側の指定が `AssetFallbackMode` の写しで、計画を作る所がここだけのため。`ModelStaging.cpp` は、モデルの材質の元画像を開く所がここだけのため。
+- Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
+- U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
+- U3 テクスチャの読み込みを CookedOnly に従わせる: 着地(直し 0 回)
+- U4 glTF の直読みと、モデルの材質画像の直読みを CookedOnly で止める: 着地(直し 0 回)
 
-## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 4。評価の指摘を直して完了）
-- Done:
-  - 各フレームの Y・U・V の FNV-1a64 の保存先を、マニフェストの動画の行の `metadata.frame_hashes` に変えた。1 コマが `"<Y>:<U>:<V>"`（各 16 桁の 16 進）の 1 文字列で、表示順に並ぶ。反復 3 で足した package の 2 件目のエントリ `Vfh0` は廃止し、package は `Vid0` の 1 件に戻した。
-  - 同じマニフェストへ別の資産を cook しても、残る動画の行の `metadata` を原文のまま引き継ぐ。単発の cook の統合と、`--asset-set` の初回・差分更新の両方に入れた。`Library/Core` は変えていない（読み手は知らない欄を無視する）。
-  - `frame_hashes` が壊れている動画の行を残すときは、書き出す前に終了コード 1 で止まり、cook し直す動画の名前を表示する。その動画を cook し直せば直る。`--asset-set` の spec に載っている動画は、欄が無い・壊れているときに自動で cook し直す。
-  - `Docs/ThirdParty/Dav1d.md` と AssetCook の使い方の表示を、新しい保存先に合わせた。
-- 確かめ:
-  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify-4.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0。numstat は 2 通りで一致。
-  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U6-verify.txt`）:
-    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`frame_hashes` の 42 個の値が、付属の md5 と一致した画素から別に計算した値と全部一致。2 回目と、論理コアを 1 つに絞った cook は、package とマニフェストがバイト単位で一致。
-    - 1 つのマニフェストに動画 2 本・音声・材質を順に cook しても、2 本の値は変わらない。片方の動画を差し替えると、その動画の値だけが変わる。
-    - 欄が無い行は、別の資産を cook してもそのまま残る。壊れた欄 4 通りは終了コード 1 で、マニフェストも package も書かない。
-    - 復号できない入力 5 種は終了コード 1 で出力なし。`--verify-pack` は 3 件とも失敗 0 件。
-- Notes:
-  - 採った判断: 動画の cook の版は 5 のまま（`Vfh0` を含む版 5 の出力は、統合ブランチには入っていない）。
-  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かないので、値の読み書きの経路をコードで確かめた）。マニフェストは 1 コマあたり約 52 バイト増え、`--asset-set` ではマニフェスト全体の上限 16 MiB に含まれる。
-  - 上の反復 3 の `Vfh0` の説明は古い。ほかの既知の限界は反復 3 のまま。
-- Next: ランナーの評価。実装の残りは無い。
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、2 回目)
+
+- Done: U2・U3・U4 を同時に渡して着地させた(直しは 0 回)。
+  - 起動引数 `--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose`。JobSystem の起動と資産の読み込みより前に決める。不正な値は起動を断り、配布の構成では引数を無視して警告する。
+  - テクスチャ: `CookedOnly` では、マニフェストの未読み込みは `ManifestInvalid`、バリアントの欠けは `CookedEntryMissing` で終わり、元の画像を直に開く旧い経路も失敗を返す。
+  - モデル: `CookedOnly` では `GLTFAnalyzer::LoadModelAsync` と取り消しをクック済みのモデルの経路へ渡し、glTF と材質の元画像のファイルを開く入口で失敗を返す。
+  - 証拠は `.harness/relay/G19-GR110-COOKED-ONLY-U2-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`。3 単位とも、それぞれの作業ツリーで Debug の Game のビルドが exit=0。U2 は配布の構成の Release で、変えたファイルのコンパイルも exit=0。3 つを合わせた版のビルドはまだ回していない(U5 で回す)。
+- Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
+- U5 種別ごとの読み方の文書と、仕上げのビルド: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、3 回目)
+
+- Done: U5。`Docs/Architecture/AssetFallbackPolicy.md` に、3 つのモードの結果の表、起動引数と既定の決まり方、種別と用途ごとの読み方と配布物での置き場所を書いた。これで 5 単位すべてが着地した。
+  - 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、テクスチャ・モデル・音声をクック済みだけで読む。マニフェストの未読み込みとバリアントの欠けは失敗になり、元のファイルを開かない。開発の構成の既定は変えていない。`--asset-fallback=cooked-only` で開発でも同じ動きを選べる。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U5-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、上の文書の「種別と用途ごとの配置」の表にある。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
+- Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
+- U6 CookedOnly の非同期のモデルの要求を GLTFAnalyzer 自身の列で扱い、取り消し・待機・件数を元の約束に戻す: 着地(直し 0 回)
+- U7 Game が元の画像と glTF を直に開く 3 か所を CookedOnly で塞ぐ: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、4 回目。評価の差し戻しの直し)
+
+- Done: 差し戻しの 3 件を直した(U6・U7。直しは 0 回)。
+  - 大きな球: `CookedOnly` では、クック済みの球を取得できなければ失敗にし、元の高さ画像を開かず仮の球を残す。実行時に作る指定(`--rendering3dtest-big-sphere-source=runtime`・`--no-cooked-textures`)は警告を出して無視する。前回ここに書いた起票の依頼は、これで解消したので消した。
+  - Sandbox の `--skinned-crowd` は glTF を読む前に失敗を返す。資産プレビューは元のファイルの監視を始めない(`reason=cooked_only`)。
+  - `GLTFAnalyzer::LoadModelAsync` は、`CookedOnly` でも要求を自分の列に積み、ワーカーでクック済みのモデルを読む。個別の取り消し・一括の取り消しと待機・件数・終了時の後始末が、glTF を直に読むときと同じコードで効く。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U6-verify.txt`・`-U7-verify.txt`。それぞれの作業ツリーで Debug の Game のビルドが exit=0。2 つを合わせた版と配布の構成のビルドはまだ回していない(U8 で回す)。
+- Next: U8(文書の直しと、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
+- Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
+- U8 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、5 回目。評価の差し戻しの直し)
+
+- Done: U8。`Docs/Architecture/AssetFallbackPolicy.md` と `Docs/Architecture/SkeletalAssetRuntime.md` を、差し戻しを直した後のコードに合わせた。これで 8 単位すべてが着地した。
+  - 大きな球の高さ画像は配布物に入れない、と書き直した。配布するのは、クック済みの球のモデルと、クック済みの材質用テクスチャである。
+  - 大きな球・Sandbox の群れ・資産プレビューの監視は、`CookedOnly` では元のファイルを開く前に止まる。`GLTFAnalyzer` の非同期のモデルの要求は自分の列で扱う。この 2 点を文書に書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U8-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版 98de584ad の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、`AssetFallbackPolicy.md` の「種別と用途ごとの配置」の表にある。
+- Notes: 3 回目の「既知の限界」に書いた 2 点(群れが glTF を自分で開く、資産プレビューの監視が元のファイルを開く)は、4 回目の直しで解消した。`CookedOnly` では、群れは表示されず、監視も始まらない。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
+- U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
+- U10 荒野と夜の集落の配置用の地図を、CookedOnly ではクック済みのバリアントだけから作る: 着地(直し 0 回)
+- U11 層のインポスターの画像 4 枚を AssetSystem から読む: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-094826、1 回目。判断役の判断で再開)
+
+- Done: 統合ブランチを取り込み、評価の差し戻し 2 件を直した(U9・U10・U11。直しは 0 回)。
+  - `Scripts/CookAssets.ps1` の `textures` の項目で、`cook_usage` の代わりに `format`(`nvtex.v0.rgba8.linear` だけ)を書けるようにした。`WastelandTerrain.json` に、`surface.png` の非圧縮のバリアント `placement` を足した。描画用の BC7 はそのまま。
+  - 荒野と夜の集落の配置用の地図は、`CookedOnly` では `placement` だけから作る。取得できなければ PNG を開かず、`WASTELAND_FOLIAGE_MASK_MISSING` の警告を出して、今までの「地図が無いとき」の扱いにする。
+  - 層のインポスターの画像 4 枚は `AssetSystem::ResolveAsset` を通す。`CookedOnly` で未登録なら `Failed` を返し、メッシュのまま描く。開発の既定では、未登録なら今までどおり同じ場所の NVTEX を読む。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U9-verify.txt`・`-U10-verify.txt`・`-U11-verify.txt`。U10 は Debug の Game、U11 は Debug の Game と ImpostorBaker のビルドが、それぞれの作業ツリーで exit=0。3 つを合わせた版と配布の構成のビルドはまだ回していない(U12 で回す)。
+- Next: U12(`AssetFallbackPolicy.md` の直しと、verify の 3 行のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
+- Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
+- U12 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-094826、2 回目。判断役の判断で再開した分)
+
+- Done: U12。`Docs/Architecture/AssetFallbackPolicy.md` を、差し戻し 2 件を直した後のコードに合わせた。これで 12 単位すべてが着地した。
+  - `CookedOnly` の対象と対象外を 1 か所にまとめて書いた。
+  - 地表の分類の地図は、描画用も配置用(`placement`)もクック済みだけを読む、と書き直した。非圧縮のバリアントが要る理由と、一覧の `format` の書き方も足した。
+  - 層のインポスターは、JSON は元のまま、画像 4 枚はマニフェストに登録したクック済みだけを読む、と書き直した。一覧への登録のしかたも足した。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U12-verify.txt` と、着地後の版 9e534a076 で回した `.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`〜`verify-3.txt`。Debug の Game・AssetCook・ImpostorBaker、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P1(ランチャーと起動時の「資産が足りない」の判定)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: Game・Core・Modules で画像ファイルを復号する所を検索し、すべてが「`CookedOnly` で止まる」か「対象外の一覧に入っている」のどちらかだと確かめた。試験・アプリの起動・クックは回していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 今の `Assets/AssetSets` の一覧には、層のインポスターの画像が無い。登録してクックするまで、配布の構成の草原では、遠くの草木もインポスターを使わずメッシュのまま描く。
+- Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
+
+- G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
+
+- U1 必要な資産の有無の判定を 1 つの関数にまとめ、CookedOnly ではマニフェストの登録で決める: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY-P1 完了(2026-12-28、run 20261228-110934)
+
+- Done: U1(直し 0 回)。シーンに必要な資産があるかの判定を `Game/Scenes/SceneAssetAvailability.h` の `IsRequiredAssetAvailable` にまとめ、ランチャーのカードと、起動するシーンの `SCENE_ASSET_MISSING`・`missing_asset=` の両方から呼ぶようにした。
+  - クック済みだけを読む設定(`CookedOnly`)では、モデルと画像はマニフェストの登録の有無で決める。元のファイルの有無は見ない。マニフェストを読めていなければ「足りない」とする。それ以外の資産は今までどおりファイルの有無で決める。
+  - `CookedOnly` では、起動するシーンの判定をマニフェストの読み込みの後に移した。報告のほかの行は先に書き、足りない資産があれば末尾に `missing_asset=` の行を足して書き直す。マニフェストを読めずに終了する場合も、終了の前に報告する。
+  - `CookedOnly` でないときは、判定の方法・時期・ログと報告の書式を変えていない。
+  - `Docs/Architecture/AssetFallbackPolicy.md` に、設定ごとの判定の違いを書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P1-U1-verify.txt` と、着地後の版 69aa8b25e で回した `.harness/relay/G19-GR110-COOKED-ONLY-P1.verify/`。Debug の Game、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。

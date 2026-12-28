@@ -9006,7 +9006,7 @@
 - notes: ロードマップ 2869 行（再生は Domain・Decoder_Dav1d・Module、専用のデコードのスレッド、音声を基準の時計に `IAudioService::GetVoicePlayedSamples` を足す、無ければ FrameClock）、要件 `#### GR127` の設計案の (4)。試験のソースは `Test/Modules/Video/` に置き、新しい束は作らずに音の偽物（FakeAudioBackend）がある `AudioBackendLifetimeTest` の束へ入れる（実行ファイルを増やさない決まり）。`needs-gr: GR72` は G8 の GR72 が同じ IAudioService とバックエンドに口を足す（G8-GR72-AUDIO-SPI）ので、その後に載せるため。`needs-gr: GR111` は範囲読み（G12-GR111-PACKAGE-READ）。NVPKG v1 の全読みのままでは 1 本 60〜140 MB を一度に読む（要件のリスク）。XAudio2 の SamplesPlayed の精度と出力の遅延は未検証（G14-GR127-VIDEO-CHECK で測る）。決まったデコーダの実装は G14-GR127-DAV1D。試験を足す理由: 時計のずれ・停止の後の追い付きの誤りは、短い再生では見えず長い動画で口の動きと音がずれる形で黙って起きる。危険地帯（スレッド・Public API の IAudioService・資産の読み込み）。評価者を通す。
 
 ## G14-GR127-VIDEO-OVERLAY: 動画のフレームを overlay のパスで全画面に描き、カットシーンの VideoClip のトラックと動画の GameMode で流す
-- status: todo
+- status: blocked
 - after: G14-GR127-VIDEO-RUNTIME, G14-GR66-GAMEMODE
 - gr: GR127
 - done-when: (1) `NorvesModule_Video` に `IRenderModule`（Library/Core/Public/Module/IRenderModule.h:34 の `GetOverlayPass`）を実装し、`VideoOverlayPass`（IViewPass）を返す。スロットごとに GameThread が「表示するフレームの番号と host-visible のステージング」を確定し（`OnAssignedToPacket`）、RenderThread の Execute で `CopyBufferToTexture` で Y・U・V の `R16_UNORM`（RHITypes.h の Format）3 枚へ写し、明示の `TextureBarrier` のあと全画面の三角形で描く。`ITexture::Update`（毎回の waitIdle）も RenderWorld のアセットの窓も使わない。ステージングの再利用はパケットのスロットの再利用より後にし、フレームの持ち主から借りられる形があればそれを使う（絶対規則 9）。(2) `Assets/Shaders/video_yuv.vert`・`video_yuv.frag`: BT.709 limited の YUV から RGB（U・V は半解像度を線形に標本）→ 区分的 sRGB を display-linear へ戻す（ImGuiOverlayPass と同じ出力の空間）、8bit の提示の前に三角分布のディザ、フェードの係数、画面のアスペクトから決めたレターボックスの矩形。(3) GR66 のタイムラインの `videoClip` のトラック（動画の論理 ID・開始・音声）を Game の host で結線し、Game の `CutsceneVideo` の GameMode（`Game/GameModes/CutsceneVideo/`、GameModeIds.h に ID。RequestPush で積み、Skip は GR66 と同じ入力と同じ続き（遷移・状態の更新）に合流）を足す。CinematicShowcase に場面 `video`（`--cinematic-video=<論理 ID>` の動画を流す）を足す。Game で Video の module を登録する。(4) 試験 `VideoOverlayPassVulkanTest`（`R8AcesLutToneMappingVulkanTest` の束へ MEMBER、`NorvesModule_Video` をリンク）: カラーバーとランプの YUV（10bit）を入れて読み戻し、CPU の参照（BT.709 limited から区分的 sRGB）と全チャンネル ±2/255、レターボックスの余白が黒、3 つのスロットを回しても表示のフレームが入れ替わらない、検証レイヤーのエラー 0。既存の `GradingLutIdentityVulkanTest`・`VideoPlaybackClockTest`・`CutsceneGameModeTest` が通り、Game が Debug でビルドできる。
@@ -9621,10 +9621,9 @@
 - status: todo
 - after: G17-GR81-CONVEX-RUNTIME, G12-GR47-SCATTER-COLLIDERS
 - gr: GR81
-- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `collisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。G12-GR47-SCATTER-COLLIDERS がチャンクの当たりを登録するとき、`collisionAsset` を持つ種は、Physics の新しい関数 `BuildStaticColliderDescs(const CollisionAssetResource&, const Math::Transform& instanceWorld, レイヤー・マスク・UserData, VariableArray<StaticColliderDesc>& out)` で資産の形（箱・カプセル・球・凸包。骨ごとの形は使わない）を個体の位置・ヨー・拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにして警告を 1 回出す。試験 `ScatterCollisionAssetTest`（`PhysicsDynamicsTest` の束へ MEMBER）: 資産の形が個体の変換どおりの所で Raycast に当たる、複合の資産の全部の形が登録される、資産の無い種の警告が 1 回、同じ焦点の動きで登録の列がビット一致、既存の `ScatterColliderTest` が通る。
-- verify: `cmake --build build --config Debug --target PhysicsDynamicsTest EntityTreeTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ScatterCollisionAssetTest|ScatterColliderTest|PhysicsDetachedColliderTest|PhysicsConvexColliderTest|ScatterSystemResidencyTest|ScatterSystemQueryTest|PhysicsDynamicsTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Test/Modules/Physics/ScatterCollisionAssetTest.cpp, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
+- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `CollisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。チャンクの当たりを登録するとき、`CollisionAsset` を持つ種（従来どおり先頭の 64 種まで）は、Physics の関数 `BuildStaticColliderDescs` で資産の形（箱・カプセル・球・凸包の全部。骨ごとの形は使わない）を個体の位置・ヨー・等方の拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにし、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。この 1 回は散布を読み込んでから外すまでで数え、その間に `SetColliderListener` で受け手を外して戻しても、別の受け手に替えて戻しても、同じ受け手を付け直しても、読み込みと警告を繰り返さない。物理モジュールをエンジンから外したとき（`SetEngine(nullptr)`）は記録を全部消し、入れ直した後は数え直してよい。受け手を外すか替えたときと散布を外したときは、物理が持つ資産の共有ポインタを手放す。受け手がいない間に外された散布の失敗の記録は、物理モジュールをエンジンから外すまで残ってよい。`Docs/Architecture/NVCOLv0.md` の説明を実装に合わせる。Debug の `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
 - notes: `G12-GR47-SCATTER-COLLIDERS` の notes は「衝突の形の自動生成（GR81、G17）は範囲外で、形は種の表に人が書く（生成AIの木の形から幹のカプセルを作る作業は GR81 に任せる）」とする。この項目がその受け口。Core の散布は Physics を参照しない規約（同じ notes）なので、資産から desc への変換は Physics 側に置き、散布は論理パスを運ぶだけにする。凸包の detached の形を使うので G17-GR81-CONVEX-RUNTIME の後にした。危険地帯（物理・Object の寿命）なので評価者を通す。試験を足す理由: 資産の形の変換（ヨー・拡大）の取り違えは、木の幹からずれた所に見えない壁ができるだけで、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-REAL-CHECK: 実物の四足を各方式で当てはめて cook し、寸法・体積比・時間を手で決めた形と比べて記録する
@@ -9856,11 +9855,13 @@
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）が、cook 済みのマニフェスト（1 つ以上）の `provenance` と許可の表 `Scripts/AiDisclosure/license_allowlist.json` から、`AiDisclosure.json`（スキーマは `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語）を書き出す。中身は、生成 AI を使った素材の種別、モデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重みは別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力になる（並べ替え済み・時刻を入れない）。系譜は `inputs`・`postprocess`・`output_hash` のハッシュのつながりで読む。
-  (2) `--check` は、次のどれかで理由の一覧を出し、何も書き出さずに終了コード 1 を返す。資産に記録が無い。資産か道具のライセンスが許可の表に無い。モデルの名前か seed が欠ける。生成の工程に対応するモデルが `tools` に無い。系譜が途切れている。出力がスキーマに合わない。工程とモデルの対応は、`tools[].name`、`tools[].file` のファイル名の部分、`tools[].page` で見る。`file` の親フォルダだけに工程の名前があるときは `FIELD_MISSING` にする。
-  (3) 系譜は次の 2 つで調べ、外れたら `LINEAGE_BROKEN` にする。(a) 各工程の出力が、出荷する資産までつながる。どの工程の `input_hash` にも無い `inputs` を副入力と認めるのは、出荷する資産から主入力で遡った工程のどれかに `input_hash` があるときだけ。(b) AI 由来の資産のうち、`source_hash` が入力ファイル 1 つの全体のハッシュになる形式では、`source_hash` と記録の `output_hash` が一致する。対象は `raw.v0`、`nvaud.v0.pcm16`、`nvtex.v0.r8.linear`、`nvtex.v0.rg8.linear`、`nvtex.v0.2.bc4.linear`、`nvtex.v0.2.r16.linear`、`nvtex.v0.2.rg16.linear`、`nvtex.v0.2.bc6h.linear`、`nvtex.v0.2.rgba16f.linear`、`nvtex.v0.2.bc3.srgb` の 10 形式。
-  (4) 記録からは判定できない次の範囲は検査の対象外とし、`Scripts/AiDisclosure/README.md` に書く。記録の内容が事実と違う場合。`tools` にも `seed` にも手がかりが無い、既知の表に無いモデルの工程。副入力をどの工程で使ったか。(b) の 10 形式以外の、記録した後のファイルの変更（モデルから取り出した画像や複数の画像をまとめた ORM では、正しい資産でも値が違う。cook のときに `AssetCook --strict-provenance` で止める）。この範囲の見逃しは差し戻しの理由にしない。
-  (5) 一時フォルダの小さなマニフェストで道具を手で回し、終了コードを `PROGRESS.md` に書く。終了コード 0 になるもの: 正常の記録（2 回の出力がバイト一致）、AI の素材を副入力に使った焼き込み、`provenance.py` の `chain` で作った入力 2 つの焼き込み、モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像。終了コード 1 になるもの: 非商用のライセンス、間引きの未記録、seed の欠け、記録の無い資産、`tools` から UniRig を消して別のモデルの親フォルダだけに UniRig がある記録、`nvtex.v0.r8.linear` で `source_hash` が違う記録、最後の工程に `input_hash` が無い記録（加工が 1 段のものと 2 段以上のもの）。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、閉じていない seed の値を認めない。`seed=`・`--seed=`・`--seed` の値が引用符か `[`・`{` で始まり、正しく閉じていないときは、`args` の末尾までを 1 つの不正な値とし、その途中から次の引数を探さない。それより前に書かれた正しい seed は認める。seed 以外の引数の閉じていない引用符は、今までどおり空白で区切る。
+  画像の生成の工程の `args` で、`--check` の終了コードが次のとおりになる。1（`FIELD_MISSING`）: `seed=[1 seed=4`、`seed="foo seed=7`、`--seed "foo seed=7`。0: `seed=5 seed=[1`、`note='tis seed=5`、`seed={"shape":23,"my stage":4}`。
+  (2) 工程に seed の指定があるかを、(1) と同じ区切り方で分けた引数で判定し、閉じた引用符や括弧の中の `seed=` を数えない。正常の記録の間引きの工程の `args` を `ratio=0.5 label="original seed=11 copy"` にすると終了コード 0。同じ工程を `seed=3` にすると、対応するモデルが `tools` に無いので今までどおり 1。
+  (3) 入力の記録の規則を次のとおりにする。`--check` が止める条件の 1 つで、今の動きを保つ。生成の工程に `input_hash` が無く、対応するモデルの役割がすべて `shape`・`texture`・`rig`・`weights`・`motion` のどれかなら、`args` に `input=none` が無いかぎり `LINEAGE_BROKEN` にする。`image`・`audio`・`other` の工程には求めない。`input=none` も (1) と同じ区切り方で読み、閉じた引用符や括弧の中のものは数えない。
+  入力の記録が無い 1 工程だけの資産で、終了コードが次のとおりになる。1: 役割が `texture` で `seed=1`、役割が `shape` で `seed=1 prompt="a input=none b"`。0: 役割が `texture` で `seed=1 input=none`、役割が `image` で `seed=1`。
+  (4) `Scripts/AiDisclosure/README.md` に、閉じていない seed の値は末尾まで不正な値になることと、(3) の規則（`input=none` が要る役割と要らない役割）を書く。
+  (5) (1)〜(3) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
@@ -10203,7 +10204,7 @@
 - notes: 設計はロードマップ 3643〜3649 行（■設計 1・2・4）とリスク 4155〜4164 行、要件 `#### GR110`（11323 行〜）。決めたこと: (a) ソースのパスを焼かない構成は、ロードマップの「Release の既定で OFF」でなく、配布専用の `NORVES_DISTRIBUTION_BUILD`（別のビルドのディレクトリ）にする。理由: AGENTS.md の絶対規則 8 は Release に「ビルドが通って動くこと」を求め、普通の `build` の Release の Game は build の下から起動して開発のソースの資産を読む。Release を一律に切ると build の下の Release が資産を見つけられず動かない。(b) 文字コード: 全部のルートを G19-GR123-UTF8-PATHS（G19 の後半）の規則（内部は UTF-8 の `Container::String`、Win32 の境界で `Platform::Utf8ToWide`）で持つ。exe のディレクトリは同じタスクが wide の API にする `GetExecutablePath`・`GetExecutableDirectory`（`PlatformProcess.h:23,43`）から取る。パスの API を二度直さないよう、そのタスクの後にする（ロードマップ 4207 行の GR123 のリスク）。(c) exe の横の `portable.flag`（GR112 の保存先の案）は採らない。理由: セーブ（G8-S11 で `%LOCALAPPDATA%` に決めた）と保存先が分かれ、利用者が二か所を探すことになる。上書きは `--user-data-dir` で足りる。危険地帯（資産の読み込み）なので評価者を通す。置き換えは箇所が多く、結合の細部が箇所ごとに違う（ロードマップ 4159 行）ので、旧い結合と同じ結果を試験の表で固定してから置き換える。試験を足す理由: 反証する契約は「引数 > 環境変数 > exe 相対 > 開発の定義の順」「旧い結合と同じパス」。破れると配布先でだけ資産が見つからず、開発機では気づけない。共有のファイル（`GameApplicationHandler.cpp`・`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp`）は差分を小さくする。`build/Distribution/cmake` は build の下（`.gitignore` の `/build/`）に置く。やらないこと: cooked だけの読み込み（G19-GR110-COOKED-ONLY）、配布物の組み立て（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-COOKED-ONLY: 配布の構成では texture・model・audio を cooked だけで読み、マニフェストの欠け・バリアントの欠け・ばらのパスを失敗にする
-- status: todo
+- status: done
 - after: G19-GR110-RUNTIME-PATHS, G12-GR111-PACKAGE-READ, G12-GR111-MANIFEST-INDEX
 - gr: GR110
 - done-when: (1) `AssetFallbackMode` に `CookedOnly` があり、`NORVES_BUILD_DISTRIBUTION` の構成の既定になる。開発の構成(Debug・RelWithDebInfo・普通の `build` の Release)の既定は変えない。`--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose` で開発でも選べる。
@@ -12182,7 +12183,7 @@ TASK にした理由（判断の根拠）:
   - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR110-COOKED-ONLY-P1: クック済みだけを読む設定のとき、ランチャーのカードと起動時の「資産が足りない」の判定を、元のファイルの有無でなくマニフェストの登録の有無で行う
-- status: todo
+- status: done
 - after: G19-GR110-COOKED-ONLY
 - gr: GR110
 - effort: high
@@ -12269,3 +12270,28 @@ TASK にした理由（判断の根拠）:
   - Python の探し方と日本語の出力の文字コードの扱いは、`Scripts/Map/BuildMap.ps1`（286 行・385〜394 行）に合わせる。
   - 範囲の外: 資産への記録の追加、許可するライセンスの決定（作者が決める）、申告の文書の同梱、ストアへの提出、配布物の起動の確かめ。
   - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
+
+## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のとき、読まない元画像や glTF を「読みます」と書く警告を、実際の動きに合わせる
+- status: todo
+- done-when: (1) `CookedOnly` のとき、次の 6 か所のログが「元画像を読む」「glTF の実行時の経路で読む」「glTF の経路へ戻した」と書かず、クック済みだけを読む設定なので元のファイルは開かないことを書く。
+  - `Game/GameApplicationHandler.cpp` の `COOKED_ASSETS_MISSING` と `COOKED_ASSETS_UNUSABLE`
+  - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の `COOKED_MODEL_MISSING` 2 か所(岩と小屋)、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
+  (2) `CookedOnly` でないときは、6 か所の文言が今と変わらない。
+  (3) どちらの設定でも、ログの先頭の印(`COOKED_MODEL_MISSING` など)、`manifest=`・`path=`・`albedo=` などの項目、ログの重要度、出る条件と回数が今と変わらない。
+  (4) 資産の読み込みの処理と、失敗したときの動きは変えない。
+  (5) Debug と Release の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Game/GameApplicationHandler.cpp, Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-COOKED-ONLY
+- notes: 不具合は統合ブランチの 69c88d0e9 のコードを読んで確かめた(起動はしていない)。どの警告も設定を見ずに固定の文を出す。一方 `CookedOnly` では、`TextureAssetLoader.cpp` の `CanLoadLegacyFile` と `GLTFAnalyzer.cpp` の `CanReadGltfFile` が元のファイルを開く前に止める。
+  - 提案の 3 か所のほかに、同じ誤りが 3 か所ある。`GameApplicationHandler.cpp:5280`(マニフェストはあるが読めないとき)、`Rendering3DTestRoutine.cpp:754`(材質のテクスチャを読めないとき)、同 718 行(読み込みを始められないとき)。
+  - 設定の判定は `Asset::IsCookedOnly(GEngine.GetAssetFallbackPolicy(), 種別)` を使う。種別は、元画像の警告では `Texture`、モデルの警告では `Model` にする。設定は `ApplicationProcessor::Initialize` が `OnPreInitialize` より前に決めるので、`COOKED_ASSETS_MISSING` を出す時点でも正しい値が取れる。
+  - `CookedOnly` では、岩と小屋の警告の後に呼ぶ `GLTFAnalyzer::LoadModelAsync` が、同じ論理パスのクック済みのモデルをもう一度読もうとする。成功することもあるので、「モデルは表示されません」とは書かない。
+  - 印は `Scripts/CaptureScene.ps1` と `Scripts/CaptureStartupScene.ps1` が文字列で探すので変えない。
+  - `COOKED_MODEL_TEXTURES_FAILED` は、代わりの読み方を持たない資産では「この資産は置きません」と出す。この文は正しいので残す。
+  - 2 つのファイルは CRLF と LF が混ざっている。触った行の行末を変えない。
+  - `G19-GR110-COOKED-ONLY-P1` も `GameApplicationHandler.cpp` を変えるが、直す所は別で、どちらが先でもよい。
+  - やらないこと: 読み込みの処理の変更、ほかのシーンのログの見直し、試験の追加、Game の起動。
+  - 人が後で見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。

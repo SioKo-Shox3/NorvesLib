@@ -1,7 +1,10 @@
-﻿# Assets/AssetSets/ の一覧（"cook_assets": true のもの）から、テクスチャを用途別に NVTEX（BC7・BC5・BC4・R16）へ、
+﻿# Assets/AssetSets/ の一覧（"cook_assets": true のもの）から、テクスチャを用途別に NVTEX（BC7・BC5・BC4・R16・RGBA8）へ、
 # モデル（glTF）を NVMESH（既定は LOD の階層を持つ v1）へ焼いて build/CookedAssets/ へ書く。CMake の対象 CookAssets から呼ぶ。
-# 一覧の "textures"（必須）の各項目は cook_usage（albedo|normal|orm|single|height16）を持つ。normal は "flip_normal_y": true で
-# 入力の法線の Y を反転する（OpenGL の向きの入力を DirectX の向きへ）。orm は orm_ao・orm_roughness・orm_metallic の別々の元画像か、
+# 一覧の "textures"（必須）の各項目には cook_usage（albedo|normal|orm|single|height16）か format のどちらか一方を指定する。
+# CPU で画素を読む画像には "format": "nvtex.v0.rgba8.linear" を指定し、source_path の 1 枚を非圧縮で焼く。
+# このときは -Quality を指定しても AssetCook に --usage・--quality・--flip-normal-y を渡さない。
+# normal は "flip_normal_y": true で入力の法線の Y を反転する（OpenGL の向きの入力を DirectX の向きへ）。
+# orm は orm_ao・orm_roughness・orm_metallic の別々の元画像か、
 # source_path の詰め済みの1枚（glTF の ARM。R=AO・G=粗さ・B=メタリック）のどちらか。
 # 一覧の "models"（省略可）の各項目は logical_path・source_path・package_name・entry_name・format（省略時は NVMESH v1）と、
 # 変更の検出に含める "extra_sources"（glTF が読む .bin など。省略可）と、フォールバックの段の三角形数の目標の下限
@@ -87,6 +90,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $ValidUsages = @("albedo", "normal", "orm", "single", "height16")
+$ValidTextureFormats = @("nvtex.v0.rgba8.linear")
 # orm_occlusion は A に詰める照明用の遮蔽（省略可。R の AO を地形の層の混ぜの高さに使う材質が、遮蔽だけを別の値にする）
 $OrmSourceKeys = @("orm_ao", "orm_roughness", "orm_metallic", "orm_occlusion")
 $OrmArguments = @{ orm_ao = "--orm-ao"; orm_roughness = "--orm-roughness"; orm_metallic = "--orm-metallic";
@@ -828,9 +832,27 @@ foreach ($specFile in $specFiles) {
         $context = "$specContext textures[$index]"
         $index++
 
-        $usage = Get-StringField -Object $texture -Name "cook_usage" -Context $context
-        if ($ValidUsages -notcontains $usage) {
-            throw "$context の cook_usage は $($ValidUsages -join '・') のどれかにしてください: $usage"
+        $hasUsage = ($null -ne $texture) -and ($null -ne $texture.PSObject.Properties["cook_usage"])
+        $hasFormat = ($null -ne $texture) -and ($null -ne $texture.PSObject.Properties["format"])
+        if ($hasUsage -eq $hasFormat) {
+            throw "$context には cook_usage か format のどちらか一方を指定してください"
+        }
+
+        if ($hasFormat) {
+            $usage = $null
+            $format = $texture.format
+            if (($format -isnot [string]) -or ($ValidTextureFormats -cnotcontains $format)) {
+                throw "$context の format に指定できるのは $($ValidTextureFormats -join '・') だけです"
+            }
+            if ($texture.PSObject.Properties.Name -like "orm_*") {
+                throw "$context で format を指定するときは orm_* を使わず、source_path に元画像を 1 枚指定してください"
+            }
+        }
+        else {
+            $usage = Get-StringField -Object $texture -Name "cook_usage" -Context $context
+            if ($ValidUsages -notcontains $usage) {
+                throw "$context の cook_usage は $($ValidUsages -join '・') のどれかにしてください: $usage"
+            }
         }
 
         $logicalPath = ConvertTo-LogicalPath `
@@ -898,12 +920,18 @@ foreach ($specFile in $specFiles) {
             $cookArguments += $source.Argument
             $cookArguments += (Resolve-RepoPath $source.Text)
         }
-        $cookArguments += @("--entry-type", "Tex0", "--usage", $usage)
-        if ($bFlipNormalY) {
-            $cookArguments += "--flip-normal-y"
+        $cookArguments += @("--entry-type", "Tex0")
+        if ($hasFormat) {
+            $cookArguments += @("--format", $format)
         }
-        if (-not [string]::IsNullOrWhiteSpace($Quality)) {
-            $cookArguments += @("--quality", $Quality)
+        else {
+            $cookArguments += @("--usage", $usage)
+            if ($bFlipNormalY) {
+                $cookArguments += "--flip-normal-y"
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Quality)) {
+                $cookArguments += @("--quality", $Quality)
+            }
         }
 
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "texture" `
