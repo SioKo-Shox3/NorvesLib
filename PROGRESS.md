@@ -23377,3 +23377,27 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 
 - G12-GR111-MANIFEST-INDEX-P1-P1-P1 要起票: Windows で既存の `a.nvpkg` を用意し、存在しない `missing` フォルダを参照するリンクを `mklink m.json missing\m.json` で作成する。正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを上書きした後でマニフェストの作成に失敗する経路が残ります（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:382–391,436`）。コード上で確認した変更前からの別件です。
+
+- U1 登録簿のブロックを、パスとハッシュの両方が同じ行だけ置き換える: 着地(直し 0 回)
+- U2 normalize --out が読むファイルを上書きしないようにする: 着地(直し 0 回)
+- U3 文書を合わせ、仕上げの確かめを回す: 着地(直し 0 回)
+
+## G17-GR97-REPORT-P1（run 20261228-093045）
+
+- Done:
+  - `normalize --registry` が置き換えるブロックの行を、出力パス（登録簿のフォルダを基準に絶対パスへ直したもの）と `output_hash` の両方が同じ行だけにした。同じ中身を別のパスで登録しても前のパスの行は残る。
+  - 登録簿の読み込みは、`output_hash` が同じでもパスが違うブロックを受け付ける。両方が同じ 2 行は終了コード 1 で断る。
+  - 同じ内容の再登録で登録簿を書き換えないのは、後ろに同じ `output_hash` のブロックが無いときだけにした。`chain` は最後に登録したブロックを使う。
+  - `normalize --out` が読むファイルや登録簿と同じなら、何も書かずに終了コード 1 で断る。`--dry-run` は今までどおり。
+  - `Docs/Architecture/AssetProvenance.md` を上の動きに合わせ、移動・改名の後は前のパスの行が残って `PROVENANCE_REGISTRY_MISSING` が出ることも書いた。
+- 手で回した確かめ（一時フォルダの小さなファイル。`.harness/runs/20261228-093045/G17-GR97-REPORT-P1-manual.txt`）:
+  - `p.glb` の旧版を `register`、新版と写しの `q.glb` を `normalize --registry` で登録した後の `verify` は終了コード 0。`p.glb` を旧版へ戻すと `PROVENANCE_REGISTRY_STALE path=p.glb` で 1。
+  - `--out` が `--artifact` と同じ場合、`--input` と同じ場合はどちらも終了コード 1。生成物・元の記録・登録簿の SHA-256 は前後で同じ。
+  - 記録から見つけた入力画像（シンボリックリンク越し）・入力モデル・生成物、`--tool-license-file`、相対パスで渡した `--input` でも 1。ファイルは変わらない。
+  - 改名して登録し直すと、ブロックでも段でも前のパスの `PROVENANCE_REGISTRY_MISSING` で 1。
+  - 同じ順で登録したときの `chain` の出力は、変更前の道具とバイト単位で同じ（同じフォルダの `G17-GR97-REPORT-P1-U1-verify.txt`）。
+- verify（同じフォルダの `G17-GR97-REPORT-P1-verify-1.txt`・`-2.txt`）: 2 行とも exit=0。Debug の `AssetCook` は既定構成でビルドのエラー 0 件（FreeType の CMake に非推奨の警告 1 件）。変えたファイルの numstat は 2 通りで一致。
+- 限界: 移動・改名した前のパスの行を登録簿から消すコマンドは無い（このタスクの範囲の外）。Windows の Python での動作は未確認。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。
