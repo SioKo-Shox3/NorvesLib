@@ -1,8 +1,8 @@
 ﻿// GameThread 専用。Base → Weather → Shot（最上段）の順に重ね、全部空なら bValid=false を返す。
 #include "Cinematic/PostProcessLayers.h"
 
-#include "Asset/AssetFileReader.h"
 #include "Asset/TextAssetReloadTracker.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,7 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     PostProcessLayers::PostProcessLayers()
-        : m_AssetRoot(Core::Asset::AssetFileReader::GetCompiledDefaultAssetRoot())
+        : m_AssetRoot(Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str())
     {
         ResetLocationTracker();
         ResetWeatherMapSource();

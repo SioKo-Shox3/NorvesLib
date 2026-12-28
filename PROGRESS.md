@@ -24358,3 +24358,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 採った判断。根がオブジェクトでないマニフェストもエラーにした。直す前は、正しいマニフェストを配列で包んだものが検査に通っていた。
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での動作。5.1 で使える構文だけで書いた。
+
+- U1 後処理の設定を起動時に決めた資産のフォルダから読む: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR110-DIST-PACKAGE-P1（run 20261228-144244 の反復 1）
+- Done: `PostProcessLayers` のコンストラクタが、資産のフォルダを `GEngine.GetRuntimePaths().GetAssetRoot()` から取るようにした。`Docs/Architecture/Distribution.md` の「既知の制限」から、後処理の設定が配布の構成で読み込まれない見込みだと書いた 1 項目を消した。
+- 確かめ: verify の 3 行（Debug の Game のビルド・配布の構成の設定・配布の構成の Release の Game のビルド）がすべて exit=0。出力は `.harness/relay/G19-GR110-DIST-PACKAGE-P1.verify/`。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) コンストラクタが受け取ったフォルダを `m_AssetRoot` に入れる。`ResetLocationTracker` は `PostProcess/locations.pplocations.json`、`ResetWeatherMapSource` は `PostProcess/weather.ppmap.json`、名前付きのプロファイルの読み込みは `PostProcess/<名前>.ppprofile.json` を、どれも `m_AssetRoot` の下から読む。フォルダは `AppLauncher.cpp:454` で決まり、Cinematic のモジュールの登録はその後なので、作られる時点で決まっている。
+  - (2) `grep -rn GetCompiledDefaultAssetRoot Library/Modules Game` の結果は 0 件（grep の終了コード 1）。
+  - (3) 引数・環境変数・実行ファイルの隣の `Assets` がどれも無いとき、`RuntimePaths.cpp:195` は開発用の定義 `NORVES_ASSET_DIR`（`<ソース>/Assets`）を選ぶ。変更前の関数が返していた値と同じなので、読む場所は `<ソース>/Assets/PostProcess` のまま。レイヤーの重ね方・遷移・ホットリロード・`SetAssetRoot` のコードは変えていない。
+- 人が見るところ: 配布物を RelWithDebInfo で組み立てて起動し、ログに `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
+- Next: このタスクに残りは無い。
