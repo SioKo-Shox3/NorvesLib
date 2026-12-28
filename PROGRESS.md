@@ -22770,3 +22770,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
 - U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)
 - U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
+- U5 資産の解決・`Package`・範囲読みが、圧縮したエントリを展開して返す: 着地(直し 0 回)
