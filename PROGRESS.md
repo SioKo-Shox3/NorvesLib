@@ -21799,3 +21799,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界:
   - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
 - U1 モデルの cook の文書 4 つを、外部画像も焼く今の実装に合わせる: 着地(直し 1 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 1、完了）
+- Done:
+  - `ImportSettings.md` に、指紋の計算で画像を復号する場合を形式ごとに書いた。増分判定で照合する画像の範囲、NVTEX の確認の中身、`--model-external-images=reference` を付けた nvmesh v0 は必ず焼き直すことも、実装に合わせた。
+  - 同じ節の、省略が成立したら package と manifest を書かないという説明も実装と違っていたので直した。衝突形状だけが更新の対象なら、その package と manifest を書き換える。
+  - `CookOutputPlan.md` と `CookCacheDecision.md` の期待出力を、本体、全画像、衝突形状の順にした。外部画像も既定では package になる。
+  - `AssetImportPipeline.md` に、骨格モデルで係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出す場合を足した。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。

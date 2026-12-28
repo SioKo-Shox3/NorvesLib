@@ -11900,7 +11900,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G12-GR105-MODEL-TEXTURE-COOK-P2: モデルの cook の文書 4 つを、外部画像も焼いて増分判定で照合する今の実装と、骨格モデルの基本色の出力名に合わせる
-- status: todo
+- status: done
 - done-when: 次の 4 つの文書が今の実装と一致する。コードは変えない。(1) `Docs/Architecture/ImportSettings.md` の「cook前の入力照合」の節が、指紋の計算で画像を復号する場合を形式ごとに説明する。nvmesh v0 は外部画像も読み、AO と金属度・粗さが別の画像なら 1 枚にまとめるために復号する。v1 の clustered は、ORM(AO・粗さ・金属度を 1 枚に詰めた画像)を決めるときと、BC7 で焼く不透明(OPAQUE)の材質の基本色のアルファを調べるときに復号する。旧 NVSKEL の骨格モデルは復号しない。(2) 同じ文書の「未変更モデルの再cook省略」の節が、照合する画像を「モデルの cook が出力する全画像(埋め込み画像、既定で焼く外部画像、合成などで作る派生画像)」と説明し、NVTEX の確認を「manifest の形式に対応する画素形式(BC7・BC5・RGBA8 など)と色空間」と説明する。「外部画像はもともと model cook の生成対象ではない」という記述を無くす。省略が成立したときも、その前の指紋の計算では画像を復号することがあると分かるように書く。nvmesh v0 に `--model-external-images=reference` を付けたときは、外部画像を焼かず、`--skip-if-unchanged` を付けても必ず焼き直すと書く。(3) `Docs/Architecture/CookOutputPlan.md` の「出力一覧」と `Docs/Architecture/CookCacheDecision.md` の「現要求と記録」が、静的モデルの期待出力を、本体、出力する全画像(外部画像と派生画像を含む。ImageIndex 順)、衝突形状(設定で求めたときだけ)の順と説明する。外部画像は依存にも入り、既定では追加の package にもなると書く。`--model-external-images=reference` に当たる指定がある nvmesh v0 では、外部画像は依存だけで package にならないと書く。(4) `Docs/Architecture/AssetImportPipeline.md` の「モデルの材質画像」の節で、`.opaque.rgba8` の説明に骨格モデルの例外を足す。基本色の RGB 係数が (1,1,1) でない材質では、係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出力し、不透明の材質ならその画像のアルファを 255 にそろえるので、その材質のための `.opaque.rgba8` は出さない。(5) 4 つの文書のほかの記述は、実装と合っていれば変えない。
 - verify: `git grep -n "model-external-images=reference" -- Docs/Architecture/ImportSettings.md`
 - verify: `git grep -n "model-external-images=reference" -- Docs/Architecture/CookOutputPlan.md`
