@@ -24175,3 +24175,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G18-GR99-TUNING-GROUPS 要起票: 開発ビルドで雨としぶきの設定をディレクトリ A と B に用意し、`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` 通知中に `SetPresetRoot(B)` を呼ぶ。雨またはしぶきの値を変更して保存すると、A から読み込んだ設定の変更が B のファイルに書き込まれる（`EnvironmentSystem.cpp:200–201、232–234`、`EnvironmentTuning.h:234、269`）。
 - G18-GR99-TUNING-GROUPS 要起票: 草原のクック済みデータと種別表で種別名を `dryness` にそろえると、`Game/Debug/GrassTuning.cpp:236、251` で共通設定と種別設定の登録名が `grass_dryness` に重なり、その種別の調整項目が登録されません。
 - U1 草の種別グループの名前の接頭辞を変える: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P2（run 20261228-135455 の反復 1）
+- Done: 草の種別ごとの調整グループの名前を `"grass_" + 種別名` から `"grass-" + 種別名` に変えた（`Game/Debug/GrassTuning.cpp`）。種別名が `dryness` や `trample` でも、共通のグループと種別のグループの両方が登録される。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` がどちらも exit=0（`.harness/relay/G18-GR99-TUNING-GROUPS-P2.verify/verify-1.txt`・`verify-2.txt`）。`GrassTuning.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は、どちらも 2 行追加・1 行削除で一致。試験は作らず回していない。アプリの起動での確かめもしていない。
+- 完了条件をコードで追った結果:
+  - (1) 種別のグループ名は 6 文字目が必ず `-`、共通の `grass_dryness`・`grass_trample` は 6 文字目が `_`。登録簿の `FindGroup` は大文字と小文字だけを同じとみなすので、種別名が `dryness`・`Dryness`・`trample` のどれでも重ならない。種別表とクック済みの草原のどちらから来た種別も、同じ 1 か所で登録する。
+  - (2) 共通の 2 つの名前は変えていない。接頭辞は 6 文字のままで、`ValidName` の上限は 64 文字なので、種別名の上限は 58 文字のまま。`-` は使える文字に入っている。
+  - (3) 見出し（`草 <種別名>`）・項目・保存先（種別表のファイル）は変えていない。種別名が `dryness` のとき、種別の値は `species[name=dryness].<項目>`、共通の枯れ方は `dryness.<項目>` へ保存される。
+- Next: このタスクに残りは無い。
+- 人が見るときの見どころ: 開発ビルドの草のある場面で「調整値」の窓を開き、「草の枯れ方」「草の踏み倒し」と、種別ごとの「草 <種別名>」が並ぶこと。
