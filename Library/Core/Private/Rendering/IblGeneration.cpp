@@ -1,6 +1,9 @@
 ﻿// 正距円筒の放射輝度から IBL 用の資源を生成する。
 #include "Rendering/IblGeneration.h"
 
+#include "Asset/CookedEnvironmentFormat.h"
+#include "Container/StringBuilder.h"
+#include "Rendering/CookedTextureUpload.h"
 #include "Rendering/DfgLut.h"
 #include "Rendering/EnvironmentMapSource.h"
 #include "Rendering/FrameResourceOwner.h"
@@ -10,6 +13,7 @@
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "RHI/RHIErrors.h"
 #include "Debug/StartupProfile.h"
 #include "Logging/LogMacros.h"
 
@@ -107,6 +111,27 @@ namespace
             float f;
         } result = {bits};
         return result.f;
+    }
+
+    bool ComputeCookedAverageIrradiance(const Asset::CookedTextureData& prefilter, double averageIrradiance[3])
+    {
+        constexpr size_t elements = static_cast<size_t>(IblWorkingWidth) * IblWorkingHeight * 4u;
+        const auto bytes = prefilter.GetMipBytes(0u);
+        if (bytes.size() != elements * sizeof(uint16_t))
+        {
+            return false;
+        }
+
+        // ミップ 0 は ComputeIblCpuData が平均照度の計算に使った画像と同じ半精度の値を持つ。
+        Container::VariableArray<float> workingData(elements);
+        for (size_t index = 0u; index < elements; ++index)
+        {
+            const size_t offset = index * sizeof(uint16_t);
+            const uint16_t half = static_cast<uint16_t>(bytes[offset] | (bytes[offset + 1u] << 8u));
+            workingData[index] = HalfToFloat(half);
+        }
+        return ComputeEquirectangularAverageIrradiance(
+            workingData.data(), IblWorkingWidth, IblWorkingHeight, averageIrradiance);
     }
 
     // ヘッダはそのままコピーするため、数値の表現とパディングがないことを確認する。
@@ -1175,6 +1200,108 @@ namespace
             outDiffuse.reset();
             outPrefilter.reset();
             std::fill_n(outAverageIrradiance, 3u, 0.0f);
+            return false;
+        }
+    }
+
+    bool UploadCookedIblResources(RHI::IDevice* device,
+                                  const Asset::CookedEnvironmentData& environment,
+                                  const char* environmentName,
+                                  const char* diffuseName,
+                                  const char* prefilterName,
+                                  RHI::TexturePtr& outEnvironment,
+                                  RHI::TexturePtr& outDiffuse,
+                                  RHI::TexturePtr& outPrefilter,
+                                  float outAverageIrradiance[3],
+                                  Container::AnsiString& outReason)
+    {
+        outEnvironment.reset();
+        outDiffuse.reset();
+        outPrefilter.reset();
+        std::fill_n(outAverageIrradiance, 3u, 0.0f);
+        outReason.clear();
+
+        if (environment.Radiance.Width == 0u || environment.Radiance.Height == 0u)
+        {
+            outReason = "原画の幅または高さが 0 です。";
+            return false;
+        }
+        if (environment.Diffuse.Width != IblDiffuseWidth || environment.Diffuse.Height != IblDiffuseHeight)
+        {
+            outReason = Container::AnsiStringBuilder().AppendFormat(
+                "拡散照度の画像は %u×%u です。必要な寸法は %u×%u です。",
+                environment.Diffuse.Width, environment.Diffuse.Height, IblDiffuseWidth, IblDiffuseHeight).ToString();
+            return false;
+        }
+        const auto& prefilter = environment.Prefilter;
+        if (prefilter.Width != IblWorkingWidth || prefilter.Height != IblWorkingHeight)
+        {
+            outReason = Container::AnsiStringBuilder().AppendFormat(
+                "プリフィルタの画像は %u×%u です。必要な寸法は %u×%u です。",
+                prefilter.Width, prefilter.Height, IblWorkingWidth, IblWorkingHeight).ToString();
+            return false;
+        }
+        if (prefilter.MipCount != IblPrefilterMipCount)
+        {
+            outReason = Container::AnsiStringBuilder().AppendFormat(
+                "プリフィルタのミップは %u 段です。%u 段必要です。",
+                prefilter.MipCount, IblPrefilterMipCount).ToString();
+            return false;
+        }
+
+        const char* image = "プリフィルタのミップ 0";
+        try
+        {
+            double averageIrradiance[3] = {};
+            if (!ComputeCookedAverageIrradiance(prefilter, averageIrradiance))
+            {
+                outReason = "プリフィルタのミップ 0 から平均照度を計算できません。";
+                return false;
+            }
+
+            const auto upload = [&](const Asset::CookedTextureData& texture, const char* name,
+                                    const char* label, RHI::TexturePtr& destination)
+            {
+                image = label;
+                auto result = CreateAndUploadCookedTexture(device, texture, name);
+                if (!result.Succeeded())
+                {
+                    outReason = Container::AnsiStringBuilder().AppendFormat(
+                        "%sのテクスチャを作成または転送できません（status=%u）。",
+                        label, static_cast<uint32_t>(result.Status)).ToString();
+                    return false;
+                }
+                destination = std::move(result.Texture);
+                return true;
+            };
+
+            RHI::TexturePtr radianceTexture;
+            RHI::TexturePtr diffuseTexture;
+            RHI::TexturePtr prefilterTexture;
+            if (!upload(environment.Radiance, environmentName, "原画", radianceTexture) ||
+                !upload(environment.Diffuse, diffuseName, "拡散照度", diffuseTexture) ||
+                !upload(prefilter, prefilterName, "プリフィルタ", prefilterTexture))
+            {
+                return false;
+            }
+
+            outEnvironment = std::move(radianceTexture);
+            outDiffuse = std::move(diffuseTexture);
+            outPrefilter = std::move(prefilterTexture);
+            for (uint32_t channel = 0u; channel < 3u; ++channel)
+            {
+                outAverageIrradiance[channel] = static_cast<float>(averageIrradiance[channel]);
+            }
+            return true;
+        }
+        catch (const RHI::DeviceLostError&)
+        {
+            throw;
+        }
+        catch (const std::exception& error)
+        {
+            outReason = Container::AnsiStringBuilder().AppendFormat(
+                "%sの処理中に例外が発生しました（%s）。", image, error.what()).ToString();
             return false;
         }
     }

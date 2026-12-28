@@ -1,5 +1,7 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
+#include "Asset/CookedEnvironmentFormat.h"
+#include "EnvironmentCooker.h"
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
@@ -1127,14 +1129,23 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
                 outJson += "},";
             }
+            const auto appendDouble = [&outJson](double value)
+            {
+                char digits[64];
+                const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
+                outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
+            };
+            if (reference.bHasEnvironmentMetadata)
+            {
+                const auto& environment = reference.EnvironmentMetadata;
+                outJson += "\"metadata\":{\n        \"luminance_scale_nits\":";
+                appendDouble(static_cast<double>(environment.LuminanceScaleNits));
+                outJson += ",\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "ibl_version", environment.IblVersion, false);
+                outJson += "\n      },\n      ";
+            }
             if (reference.bHasVideoMetadata)
             {
-                const auto appendDouble = [&outJson](double value)
-                {
-                    char digits[64];
-                    const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
-                    outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
-                };
                 const auto& video = reference.VideoMetadata;
                 outJson += "\"metadata\":{\n        ";
                 AppendSkeletalJsonUInt32Field(outJson, "frame_count", video.FrameCount, true);
@@ -1614,6 +1625,70 @@ namespace NorvesLib::Tools::AssetCook::Detail
             error = "パッケージ内の NVMAT を解析できません。";
             error += Core::Asset::GetCookedFurMaterialParseStatusName(parsed.Status);
             return false;
+        }
+        return true;
+    }
+
+    bool ValidateEnvironmentAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Asset::AssetCookedReference& reference,
+        const EnvironmentCookResult& expected, std::string& error)
+    {
+        using namespace Core::Rendering;
+        Core::Asset::AssetManifest manifest;
+        Core::Container::AnsiString root;
+        if (!EncodeCookPathUtf8(manifestPath.parent_path(), root))
+        {
+            error = "環境マップのマニフェストのフォルダ名を UTF-8 に変換できませんでした。";
+            return false;
+        }
+        if (!LoadExistingManifest(manifestPath, manifest, error))
+        {
+            return false;
+        }
+        AssetSystem system{root};
+        system.SetManifest(manifest);
+        const auto loaded = Core::Asset::LoadCookedEnvironment(
+            system, reference.LogicalPath, reference.EnvironmentMetadata.LuminanceScaleNits,
+            IblDerivedDataVersion, reference.Variant);
+        if (!loaded.Succeeded())
+        {
+            error = "書き出した環境マップを読み込めませんでした。";
+            error += loaded.Reason.c_str();
+            return false;
+        }
+
+        const auto& environment = loaded.Environment;
+        if (environment.Radiance.Width != expected.Width || environment.Radiance.Height != expected.Height)
+        {
+            error = "書き出した環境マップの寸法が原画と一致しません。";
+            return false;
+        }
+        const auto matches = [](Core::Container::Span<const uint8_t> bytes,
+                                const Core::Container::VariableArray<uint16_t>& half)
+        {
+            return bytes.size() == half.size() * sizeof(uint16_t) &&
+                   std::memcmp(bytes.data(), half.data(), bytes.size()) == 0;
+        };
+        if (environment.Diffuse.Width != IblDiffuseWidth || environment.Diffuse.Height != IblDiffuseHeight ||
+            !matches(environment.Diffuse.GetMipBytes(0), expected.DiffuseHalf))
+        {
+            error = "書き出した拡散照度が計算結果と一致しません。";
+            return false;
+        }
+        if (environment.Prefilter.Width != IblWorkingWidth || environment.Prefilter.Height != IblWorkingHeight ||
+            environment.Prefilter.MipCount != IblPrefilterMipCount)
+        {
+            error = "鏡面のプリフィルタの寸法またはミップ数が計算結果と一致しません。";
+            return false;
+        }
+        for (uint32_t mip = 0; mip < IblPrefilterMipCount; ++mip)
+        {
+            if (!matches(environment.Prefilter.GetMipBytes(mip), expected.PrefilterHalf[mip]))
+            {
+                error = "鏡面のプリフィルタのミップが計算結果と一致しません。";
+                return false;
+            }
         }
         return true;
     }

@@ -10353,7 +10353,7 @@
 - notes: 設計はロードマップ 3813 行（2）と要件 `#### GR117` の「IblDerivedCacheTest」。今のコードで確かめた事実: `CreateIblResources` は `LightingPass.cpp:199` の static 関数で、呼び手は 5 か所（5221・5301・5677・5737・5755 付近）。G11-GR54-SKY-SOURCE-SHARE がこれを `IblGeneration.{h,cpp}` へ移し、空由来の IBL を `SkyAtmospherePass` へ移すので after にした。決定: 原子的な書き込みはロードマップの「一時ファイル＋MoveFileExA」（`PathTracingExrOutput.cpp:156`）でなく G8 の `WriteFileAtomic` を使う（G8-S12 で新しいコードは Win32 の wide の API。非 ASCII のパスでも動く）。キャッシュの置き場所は G8-S11 の利用者のデータの領域（`%LOCALAPPDATA%/NorvesLib/<appName>/`）にしない: 開発の時の派生物（4K で約 64MiB。ロードマップ 3813 行）で、利用者の領域を開発の作業で汚さないため。出荷の Release では使わない（出荷の経路は G19-GR117-ENV-COOK）。鍵にビルドの構成を入れるのは、Debug と Release で浮動小数が bit で違いうるため（ロードマップ 4183 行）。キャッシュの中身は計算の結果と bit 一致なので golden は変わらない（verify の 3 本目はキャッシュの無い既定の経路の非回帰。キャッシュの有り・無しの 2 回の起動の比較は G19-GR117-STARTUP-CHECK）。危険地帯: アセットのロード・ライティングの初期化・Engine の Public API なので評価者を通す。
 
 ## G19-GR117-ENV-COOK: 環境の HDR を cook して原画と IBL の派生物を 1 つの資産にし、Release では起動の CPU の畳み込みをしない
-- status: todo
+- status: done
 - after: G19-GR117-IBL-CACHE, G5-GR88-HDR-INPUT, G5-GR88-BC6H-QUALITY, G19-GR110-RUNTIME-PATHS, G19-GR110-COOKED-ONLY, G19-GR110-DIST-PACKAGE
 - gr: GR117
 - needs-gr: GR110
