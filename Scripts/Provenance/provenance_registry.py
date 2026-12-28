@@ -387,7 +387,7 @@ def _chain(args) -> int:
         print(json.dumps(block, indent=2))
     else:
         target = args.out or args.input.with_name(args.input.name + ".prov.json")
-        if target.resolve() in (args.registry.resolve(), args.input.resolve()):
+        if common.validate_output_path(target) in (args.registry.resolve(), args.input.resolve()):
             raise ProvenanceError("--out", "登録簿や入力ファイルと異なる保存先を指定してください。")
         write_json(target, block)
     return 0
