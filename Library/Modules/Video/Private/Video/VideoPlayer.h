@@ -24,6 +24,7 @@ namespace NorvesLib::Modules::Video::Private
         ~VideoPlayer() override;
 
         void SetEngine(Core::Engine::Engine* engine) { m_Engine = engine; }
+        void Shutdown();
         void Tick(float deltaSeconds);
         void SetSuspended(bool bSuspended);
 
@@ -46,7 +47,7 @@ namespace NorvesLib::Modules::Video::Private
         void StartAudioIfDue();
         void FallBackToFrameClock();
         void UpdatePauseState();
-        void AdvancePlayback(float deltaSeconds);
+        void AdvancePlayback(float deltaSeconds, bool bAudioStarted);
         void Stop(VideoPlaybackState state, VideoPlaybackError error = VideoPlaybackError::None);
         void JoinWorker();
 

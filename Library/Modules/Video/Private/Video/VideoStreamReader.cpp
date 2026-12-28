@@ -118,7 +118,7 @@ namespace NorvesLib::Modules::Video::Private
             }
             return source;
         }
-    } // namespace
+    } // 無名名前空間
 
     VideoPlaybackError VideoStreamReader::Open(const Asset::AssetSystem& assets, Container::AnsiStringView logicalPath,
                                                Container::AnsiStringView variant)

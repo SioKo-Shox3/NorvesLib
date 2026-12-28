@@ -27,6 +27,10 @@ namespace NorvesLib::Modules::Video
                                  int64_t offsetMicroseconds, Audio::AudioBusId outputBus, float volume)
     {
         Release();
+        if (m_bReleasePending)
+        {
+            return false;
+        }
 
         constexpr int64_t maxOffset = Core::Asset::CookedVideoFormatV0::MaxAudioOffsetMicroseconds;
         if (offsetMicroseconds < -maxOffset || offsetMicroseconds > maxOffset || audio.SampleRate == 0)
@@ -100,14 +104,38 @@ namespace NorvesLib::Modules::Video
 
     void VideoAudioTrack::Release()
     {
-        if (!IsActive())
+        if (!m_Service)
         {
             return;
         }
-        if (m_Service->AbortVoice(m_Voice) != Audio::AudioResult::Success)
+
+        const auto result = m_Service->AbortVoice(m_Voice);
+        Audio::AudioVoiceState state;
+        if (result != Audio::AudioResult::Success && result != Audio::AudioResult::StaleHandle &&
+            m_Service->GetVoiceState(m_Voice, state) == Audio::AudioResult::Success &&
+            state != Audio::AudioVoiceState::Destroyed && state != Audio::AudioVoiceState::Quarantined)
         {
-            NORVES_LOG_WARNING("Video", "動画の音声ボイスを破棄できませんでした。ハンドルを手放します。");
+            if (!m_bReleasePending)
+            {
+                m_bReleasePending = true;
+                NORVES_LOG_WARNING("Video", "%s", "動画の音声ボイスを破棄できませんでした。次の更新で再試行します。");
+            }
+            return;
         }
+        DetachService();
+    }
+
+    void VideoAudioTrack::RetryPendingRelease()
+    {
+        if (m_bReleasePending)
+        {
+            Release();
+        }
+    }
+
+    void VideoAudioTrack::DetachService() noexcept
+    {
+        m_bReleasePending = false;
         m_Service = nullptr;
         m_Voice = {};
         m_SampleRate = 0;

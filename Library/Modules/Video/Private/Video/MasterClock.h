@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Video/VideoTypes.h"
+#include "Debug/DebugConfig.h"
 
 namespace NorvesLib::Modules::Video
 {
@@ -18,6 +19,10 @@ namespace NorvesLib::Modules::Video
         /// 音声を基準にしているときはボイスも一時停止・再開する。操作できなければ false を返す。
         virtual bool SetPaused(bool bPaused) = 0;
         [[nodiscard]] virtual MasterClockKind GetKind() const noexcept = 0;
+#if NORVES_BUILD_DEVELOPMENT
+        /// 直近の時刻の計算に使った再生標本数。映像の時計では 0 を返す。
+        [[nodiscard]] virtual uint64_t GetLastPlayedSamples() const noexcept { return 0; }
+#endif
     };
 
     class FrameClock final : public IMasterClock
@@ -43,7 +48,7 @@ namespace NorvesLib::Modules::Video
     class AudioClock final : public IMasterClock
     {
     public:
-        AudioClock(VideoAudioTrack& track, int64_t minimumPosition);
+        explicit AudioClock(VideoAudioTrack& track);
 
         [[nodiscard]] bool Advance(int64_t deltaNanoseconds, int64_t& outPosition) override;
         bool SetPaused(bool bPaused) override;
@@ -52,10 +57,16 @@ namespace NorvesLib::Modules::Video
         {
             return MasterClockKind::Audio;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        [[nodiscard]] uint64_t GetLastPlayedSamples() const noexcept override { return m_LastPlayedSamples; }
+#endif
 
     private:
         VideoAudioTrack& m_Track;
         int64_t m_Position;
+#if NORVES_BUILD_DEVELOPMENT
+        uint64_t m_LastPlayedSamples = 0;
+#endif
         bool m_bPaused = false;
     };
 } // namespace NorvesLib::Modules::Video

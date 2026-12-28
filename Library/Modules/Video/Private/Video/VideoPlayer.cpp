@@ -45,6 +45,13 @@ namespace NorvesLib::Modules::Video::Private
         Close();
     }
 
+    void VideoPlayer::Shutdown()
+    {
+        Close();
+        m_Audio.DetachService();
+        m_Engine = nullptr;
+    }
+
     bool VideoPlayer::Open(const VideoPlaybackDesc& desc)
     {
         Close();
@@ -251,7 +258,16 @@ namespace NorvesLib::Modules::Video::Private
             m_Audio.Release();
             return;
         }
-        m_Clock = Container::MakeUnique<AudioClock>(m_Audio, m_Status.PositionNs);
+
+        // 最初の時刻を取得できるまで、経過時間を反映した映像の時計を残す。
+        auto clock = Container::MakeUnique<AudioClock>(m_Audio);
+        if (!clock->Advance(0, m_Status.PositionNs))
+        {
+            clock.reset();
+            m_Audio.Release();
+            return;
+        }
+        m_Clock = std::move(clock);
         m_Status.ClockKind = m_Clock->GetKind();
     }
 
@@ -265,6 +281,7 @@ namespace NorvesLib::Modules::Video::Private
 
     void VideoPlayer::Tick(float deltaSeconds)
     {
+        m_Audio.RetryPendingRelease();
         if (Container::IsNull(m_Worker))
         {
             return;
@@ -287,28 +304,24 @@ namespace NorvesLib::Modules::Video::Private
         {
             return;
         }
+        bool bAudioStarted = false;
         if (m_Status.State == VideoPlaybackState::Preparing)
         {
             Prepare();
+            // 準備完了と同時に Play が音声を開始した場合は、その時刻で最初のフレームを選ぶ。
+            bAudioStarted = m_Status.ClockKind == MasterClockKind::Audio;
         }
-        if (m_Status.State != VideoPlaybackState::Playing)
+        if (m_Status.State != VideoPlaybackState::Playing || m_bSuspended)
         {
             return;
         }
-        if (m_bSuspended)
-        {
-#if NORVES_BUILD_DEVELOPMENT
-            ++m_RepeatedFrames;
-#endif
-            return;
-        }
-        AdvancePlayback(deltaSeconds);
+        AdvancePlayback(deltaSeconds, bAudioStarted);
     }
 
-    void VideoPlayer::AdvancePlayback(float deltaSeconds)
+    void VideoPlayer::AdvancePlayback(float deltaSeconds, bool bAudioStarted)
     {
         const int64_t deltaNs = ToNanoseconds(deltaSeconds);
-        if (!m_Clock->Advance(deltaNs, m_Status.PositionNs))
+        if (!bAudioStarted && !m_Clock->Advance(deltaNs, m_Status.PositionNs))
         {
             if (m_Status.ClockKind == MasterClockKind::Frame)
             {
@@ -330,19 +343,13 @@ namespace NorvesLib::Modules::Video::Private
         {
             m_DisplayedFrame = std::move(frame);
 #if NORVES_BUILD_DEVELOPMENT
-            uint64_t samples = 0;
-            if (m_Status.ClockKind == MasterClockKind::Audio)
-            {
-                int64_t position = 0;
-                (void)m_Audio.TryGetPosition(position, samples);
-            }
             NORVES_LOG_INFO("Video", "VIDEO_PROFILE pts=%llu samples=%llu dropped=%llu repeated=%llu clock=%s target_us=%lld",
-                            m_DisplayedFrame->Pts, samples, queue.GetDroppedFrameCount(), m_RepeatedFrames,
+                            m_DisplayedFrame->Pts, m_Clock->GetLastPlayedSamples(), queue.GetDroppedFrameCount(), m_RepeatedFrames,
                             m_Status.ClockKind == MasterClockKind::Audio ? "audio" : "frame", targetNs / 1'000);
 #endif
         }
 #if NORVES_BUILD_DEVELOPMENT
-        else
+        else if (Container::IsValid(m_DisplayedFrame))
         {
             ++m_RepeatedFrames;
         }

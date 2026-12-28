@@ -48,8 +48,7 @@ namespace NorvesLib::Modules::Video
 
             void Shutdown() override
             {
-                m_Player.Close();
-                m_Player.SetEngine(nullptr);
+                m_Player.Shutdown();
                 m_Engine = nullptr;
             }
 

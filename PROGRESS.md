@@ -23260,3 +23260,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - デコーダを渡さずに登録すると、`Open` は `DecoderUnavailable` で失敗する。
   - `Skip` の次の Tick と `Close` は、復号中の 1 フレームと読み込み中の 1 フレームが終わるまでゲームスレッドで待つ。
   - `repeated` は、フォーカスの喪失や最小化で時計を止めている間の Tick も数える。`VIDEO_PROFILE` で反復を調べるときは、その間を除いて読む。
+- U8 音声の時計への切り替え・ボイスの破棄の再試行・記録の数え方を直す: 着地(直し 0 回)

@@ -38,8 +38,8 @@ namespace NorvesLib::Modules::Video
         return true;
     }
 
-    AudioClock::AudioClock(VideoAudioTrack& track, int64_t minimumPosition)
-        : m_Track(track), m_Position(minimumPosition)
+    AudioClock::AudioClock(VideoAudioTrack& track)
+        : m_Track(track), m_Position(track.GetStartTime())
     {
     }
 
@@ -52,7 +52,10 @@ namespace NorvesLib::Modules::Video
             return false;
         }
 
-        // 開始時のずれや音声の更新間隔によって、映像の時刻が戻るのを防ぐ。
+#if NORVES_BUILD_DEVELOPMENT
+        m_LastPlayedSamples = samples;
+#endif
+        // 音声の更新間隔によって映像の時刻が戻るのを防ぐ。
         if (!m_bPaused && position > m_Position)
         {
             m_Position = position;

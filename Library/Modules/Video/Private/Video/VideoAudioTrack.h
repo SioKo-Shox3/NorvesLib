@@ -17,7 +17,8 @@ namespace NorvesLib::Modules::Audio
 namespace NorvesLib::Modules::Video
 {
     /// 動画に付く音声のボイスを GameThread で所有する。
-    /// 音声サービスはボイスより長く生存し、Release またはデストラクタが戻るまで利用できること。
+    /// 破棄待ちの間も音声サービスを使う。ハンドルを手放すまでサービスを有効に保つこと。
+    /// 動画モジュールの終了時は再生を閉じた後、音声サービスの終了前に DetachService を呼ぶ。
     class VideoAudioTrack final
     {
     public:
@@ -36,11 +37,15 @@ namespace NorvesLib::Modules::Video
         [[nodiscard]] bool Start();
         bool SetPaused(bool bPaused);
         void Release();
+        void RetryPendingRelease();
 
-        /// 開始待ちや一時停止中も、ボイスを所有していれば true を返す。
+        /// 終了時に残ったボイスの破棄を音声モジュールに任せる。
+        void DetachService() noexcept;
+
+        /// 開始待ちと一時停止中を含み、破棄待ちは除く。
         [[nodiscard]] bool IsActive() const noexcept
         {
-            return m_Service != nullptr;
+            return m_Service != nullptr && !m_bReleasePending;
         }
 
         /// 動画の先頭から音声を鳴らし始めるまでの時間をナノ秒で返す。
@@ -55,6 +60,7 @@ namespace NorvesLib::Modules::Video
     private:
         Audio::IAudioService* m_Service = nullptr;
         Audio::VoiceHandle m_Voice;
+        bool m_bReleasePending = false;
         uint32_t m_SampleRate = 0;
         int64_t m_StartTime = 0;
     };
