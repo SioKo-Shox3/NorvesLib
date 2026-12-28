@@ -23402,3 +23402,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。
 - U1 リンク先のフォルダが無い出力先を書き出す前に止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 リンク先のフォルダが無い出力先を、書き出す前に止める（run 20261228-094947 の反復 1。完了）
+- Done:
+  - 単発の cook の `--out`・`--manifest` で、リンク先のファイルを置くフォルダが無い場合と、途中のリンクやジャンクションの行き先のフォルダが無い場合は、何も書かずに「リンク先のフォルダがありません。」と直す引数を出して失敗する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、止まる指定・使える指定・直し方を書いた。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`）:
+  - リンクをたどる判定: 562〜569 行（途中のリンクの行き先が無い、行き先のドライブが無い）と 595〜605 行（リンク先のファイルを置くフォルダが無い）。
+  - エラーにする所: `CheckCookOutput` の 636〜639 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3063 行。3802 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795` で呼ぶ。
+  - 埋め込み画像と衝突形状: `WriteModelPackages` が全パッケージの場所を並べ、`NormalizeAndGuardOutputs` の 807 行で調べる。最初の書き出しは 1115 行。
+- 今までどおり通す指定（通常のファイルへのリンク、ファイルだけがまだ無いリンク、行き先のあるリンクの下、リンクを含まないまだ無いフォルダ）は、コードを読んで確かめた。もう一方の出力が作る予定のフォルダも、調べた時点で無ければ止まる。
+- 出力のバイト列・マニフェストの中身・`CookerRevisions.h` は変えていない。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-1.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0、エラー 0 件。numstat は 2 通りで一致。`Game` は `AssetCookLib` を使わないのでビルドしていない。
+- Notes: この PC の wine ではリンクの状態を調べられないので、リンクを使った実行はしていない。止める場合と通す場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U1-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
