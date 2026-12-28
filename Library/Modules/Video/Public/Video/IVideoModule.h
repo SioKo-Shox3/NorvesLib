@@ -11,7 +11,7 @@ namespace NorvesLib::Modules::Video
 
     struct VideoModuleOptions
     {
-        /// 動画ごとにデコーダを作る。未指定なら Open は DecoderUnavailable で失敗する。
+        /// 動画ごとにデコーダを作る。未指定なら dav1d を使う。
         VideoDecoderFactory CreateDecoder = nullptr;
         VideoDecoderOptions Decoder;
     };

@@ -23671,3 +23671,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - ハッシュの置き場所は、動画と同じ package の 2 つ目のエントリにする。done-when の「NVVID の任意の区画」は今の形式に無く、manifest の動画の metadata に足した欄は、同じ manifest へ別の資産を cook すると消えるため。
   - 試験と fixture（done-when の (4)(5)）は、試験を作らない決まりにより作らない。確かめに使った AOM のストリームの名前・出所・sha256 は、U5 で `Docs/ThirdParty/Dav1d.md` に書く。
 - Notes: 未確認: Visual Studio（本物の MSVC）でのビルド。この PC は clang-cl だけ。
+- U3 IVideoDecoder の dav1d の実装を足し、動画の module の既定にする: 着地(直し 0 回)

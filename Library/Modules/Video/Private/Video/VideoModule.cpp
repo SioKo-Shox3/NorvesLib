@@ -1,5 +1,6 @@
 ﻿#include "Video/IVideoModule.h"
 
+#include "Video/Dav1dVideoDecoder.h"
 #include "Video/VideoPlayer.h"
 #include "Engine/Engine.h"
 #include "Engine/SimulationPauseState.h"
@@ -12,7 +13,7 @@ namespace NorvesLib::Modules::Video
         {
         public:
             VideoModule(Core::Module::ModuleRegistry& registry, const VideoModuleOptions& options)
-                : m_Player(registry, options.CreateDecoder, options.Decoder)
+                : m_Player(registry, options.CreateDecoder ? options.CreateDecoder : CreateDav1dVideoDecoder, options.Decoder)
             {
             }
 
