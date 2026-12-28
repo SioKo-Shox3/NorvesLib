@@ -22255,15 +22255,102 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。設定を途中で変えたときの動きは、コードを読んで確かめただけ。
 - Next: ランナーの評価。
 - Notes: 今の呼び手の `IsCancelled` は設定を変えないので、画面の見た目は変わらない。人が見るときの見どころは特にない。
-- U9 古い衝突形状の登録を探す読みでも、不正な記録を見つけたら書き込む前に中止する: 着地(直し 0 回)
 
-## 2026-12-28 G17-GR97-MANIFEST（run 20261228-031919 の反復 2、完了）
+### G12-GR111-PACKAGE-READ パッケージの範囲読み
 
-- Done: 統合ブランチ `feature/scene-launcher`（1694e0977）を取り込んだ。衝突した 4 件（`AssetCookOutput.cpp`・`ModelCookCache.h`・`RigSplitCook.cpp`・`TextureAssetSetCli.cpp`）は、両側の変更を残して解いた。
-  - 骨格の分割の書き出しは、統合側の `SerializeRigSplitManifest` にそろえた。衝突形状のエントリも含めて、記録（`provenance`）を書く処理を通る。
-  - 予算超過でレポートを保存できなかったときの表示は、統合側の文にした。予算超過の診断と保存に失敗した理由の両方が出て、終了コードは 2 のまま。
-- Done: 取り込みで、静的モデルの単体の cook が、古い衝突形状の登録を探すために既存のマニフェストを読むようになった。この読みで不正な記録が見つかったときも、理由と `logical_path` を出し、何も書かずに中止するようにした（U9、89da46a）。`AssetProvenance.md` の単体の cook の説明も今の動きに合わせた。
-- 証拠: 89da46a で `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` が終了コード 0（`.harness/runs/20261228-031919/verify-1-G17-GR97-MANIFEST.txt`）。RelWithDebInfo の AssetCook を wine で動かし、不正な記録の 4 通りは終了コード 1 でファイルが変わらず、正しい記録・記録なし・JSON の破損・マニフェストなしは今までどおり進むことを確かめた。記録に問題がないときの出力は変更前とバイト一致（`.harness/runs/20261228-031919/unit-verify-G17-GR97-MANIFEST-U9.txt`）。
-- 回していないもの: 試験（作らない・回さない決まり）、アプリの起動・撮影・計測（回さない決まり）。`--asset-set` は wine では動かないので、予算超過の表示はコードを読んで確かめただけ。
-- Next: ランナーの評価。
-- Notes: 不正な記録があるマニフェストに、画像も衝突形状もない静的モデルを `--skip-if-unchanged` なしで cook すると、以前は全体を作り直していたが、今は中止する。`raw`・単体のテクスチャ・通常の骨格モデルは既存のマニフェストを読まないので、今までどおり作り直す。
+- U1 パッケージの先頭だけから作る索引 PackageIndex: 着地(直し 0 回)
+- U3 検証の方針 AssetVerifyMode とハッシュしたバイトの数のカウンタ、ParseCookedTexture の方針への追従: 着地(直し 1 回)
+- U2 範囲読みのソース(IPackageSource・FilePackageSource・MemoryPackageSource)と AssetBlob のゼロ埋めしない確保: 着地(直し 0 回)
+- U4 AssetPackageStore と AssetSystem の読み込みの一本化(OpenCookedEntry): 着地(直し 1 回)
+- U5 TextureAssetLoader の重複した流れを OpenCookedEntry へ移す: 着地(直し 0 回)
+- U6 検証の方針の試験と新旧の経路の同値性の試験、タスクの verify: 着地(直し 0 回)
+- G12-GR111-PACKAGE-READ: 6 単位は着地済み。verify はビルドが通り、ctest は 14 本のうち ModelResourcesAssetCookSmoke だけが落ちる(「exactly three GPU buffers must be created」。be18928f で頂点・インデックス・クラスタが共有のジオメトリのプールへ移った後の古い期待で、この項目の変更の前からある)。試験の直しは BUILD-HEALTH-1109 の 41c1c20b にあり統合ブランチへ未着地なので、after に足して待つ。統合されたら統合ブランチを取り込み、verify の 2 行を回し直して done にする。
+- Done: パッケージの先頭だけから作る索引（`PackageIndex`）、1 つのハンドルを複数のスレッドから同時に読む範囲読み（`PackageSource`）、索引のキャッシュ（`AssetPackageStore`）を足し、`AssetSystem::ResolveAsset` と `TextureAssetLoader` の読み込みを `AssetSystem::OpenCookedEntry` の 1 本にした。資産 1 つの解決で読むのは、初回の先頭の表と対象のエントリだけになり、ハッシュは最大 1 回。Release はハッシュせず、開発構成は同じエントリの初回だけハッシュする。
+- 取り込み: 統合ブランチ `feature/scene-launcher` を取り込んだ（590121e03）。`Test/` は統合ブランチで消えているので、この項目で足した試験 3 本（`PackageIndexTest`・`PackageRangeReadTest`・`AssetVerifyModeTest`）と、変更していた `AssetSystemTest.cpp`・`Test/Core/Asset/CMakeLists.txt` も消した。コードの衝突は無かった。
+- 証拠（`.harness/runs/20261227-122344/`）:
+  - `verify-G12-GR111-PACKAGE-READ.txt`: 取り込んだ後の `cmake --build build --config Debug -- /m:1`（verify の 1 行目から試験のターゲットを外した形）。エラー 0 で、変更したファイルのコンパイルと `AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。exit=0 は `units.mjs verify` の記録で確認した。
+  - `release-objects-G12-GR111-PACKAGE-READ.txt`: 変更した .cpp 9 本と使い手の `TextureAssetRuntime.cpp` だけを Release でコンパイルし、エラー・警告 0。Release の全体のビルドはしていない。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: verify の 2 行目と done-when (5) の試験（作らない・回さない決まり）、撮影・計測の確かめ。取り込んだ後のコードを実際に動かした確かめは無い。
+- Next: ランナーの評価（資産の読み込みと寿命の危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。続きは G12-GR111-MANIFEST-INDEX。
+- Notes:
+  - Release は壊れたパックを読み込み時に見つけない。クックの時の全検証（G12-GR111-PACK-WRITER の `--verify-pack`）が前提になる。
+- U8 長いパスとリンクのパックを開けるようにし、メインスレッドの初回のハッシュをワーカーへ渡す: 着地(直し 0 回)
+- U7 パッケージ側で検証を済ませた印を Blob に持たせ、解析時の二重のハッシュをなくす: 着地(直し 0 回)
+- U10 クラスタ化した v1 のメッシュの構造検査でも、検証済みの Blob のハッシュを省く: 着地(直し 0 回)
+- U9 パッケージの読み込みと索引の作成の時間を分けて記録し、使わなくなった欄を消す: 着地(直し 0 回)
+- 反復 2（評価の差し戻し 1〜5 の直し）:
+  - 指摘 1: `AssetSystem` がクック済みのエントリの Blob に「検証済み」の印（`AssetBlob::IsPackageVerified`）を付け、テクスチャ・メッシュ・音声・地形・草・ナビ・散布・スケルタルの解析は、印のある Blob の中身をハッシュし直さない。ばらのファイルと、クックの道具が自分で作った Blob は今までどおり検証する。
+  - 指摘 2: 開発構成でメインスレッドから初めて開いたエントリのハッシュは、ジョブのワーカーで計算して結果を待つ。100 ms たっても始まらないとき、ジョブを受け付けていないとき、ワーカーが 1 本だけのときは、待ち続けないようにその場で計算する。
+  - 指摘 3・4: 属性の取得を `Platform::GetFileInfo`、ファイルを開くパスを `Platform::ToNativePath` にした。260 文字を超えるパスのパックを開け、パック自体がリンクでも索引と検証の結果を再利用する。
+  - 指摘 5: `texture_prepare_package_read` の `read_ms` から索引を作る時間を除き、`texture_prepare_package_parse` の `parse_ms` に入れた。
+  - 指摘 6（失敗の理由が英語）は変えていない。前の経路と `Reason` を一致させる完了条件があるため。
+- 証拠（`.harness/runs/20261227-122344/`）:
+  - `verify2-G12-GR111-PACKAGE-READ.txt`: 4 件を取り込んだ後の `cmake --build build --config Debug -- /m:1`。exit=0、エラー 0。変えた .cpp と使い手の `TerrainComponent.cpp`・`AssetPreviewReloadTexture.cpp` のコンパイル、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `G12-GR111-PACKAGE-READ-U8-verify.txt`・`-U9-verify.txt`・`-U10-verify.txt`: Release のコンパイル。U8 は `Core` 全体、U9 と U10 は変えた .cpp だけで、どれも exit=0。U7 の変更を含む Release の `Core` 全体のビルドはしていない。
+- 回していないもの: 試験、撮影・計測。長いパス・リンクのパック・ワーカーへの受け渡しは、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャを使うシーン）。続きは G12-GR111-MANIFEST-INDEX。
+- Notes:
+  - 採った判断: ワーカーへ渡すのはメインスレッドから開いたときだけ。描画や通信の専用スレッドから開いたときは、そのスレッドで計算する。ジョブシステムに「今のスレッドはワーカーか」を聞く口が無く、足すとこの項目の `paths:` の外の変更になるため。
+  - Release の道具（`AssetCook` の問い合わせなど）が `AssetSystem` 経由で読むときも、中身のハッシュは確かめない。壊れたパックはクックの時の全検証で見つける前提。
+  - 起票済み（G12-GR111-PACKAGE-READ-P1）: リグを骨格・メッシュ・クリップに分けた形式の読み込み（`RigSplitAssetLoader.cpp`）は、`AssetSystem` が検証した後に `RigSplitWire.cpp:189` で中身をもう一度ハッシュする。解析が Blob でなくバイト列だけを受け取るので印が届かない。直すには `Library/Core/Private/Resource` の変更が要る。
+
+- G12-GR111-PACKAGE-READ 起票済み（G12-GR111-PACKAGE-READ-P1）: パック内の分割リグ資産を `LoadRigSplitForWorker`（`Library/Core/Private/Resource/RigSplitAssetLoader.cpp`）から `AssetSystem::ResolveAsset` 経由で読み込むと、解析側がバイト列スパンしか受け取らないため `AssetBlob::IsPackageVerified()` が伝わらず `Library/Core/Private/Asset/RigSplitWire.cpp:189` で `RigBytesHash` によるペイロードの再ハッシュが毎回走る（Release でも 0 回にならない）。
+- U11 地形に埋め込んだテクスチャの中身の検証を、単独のファイルで元どおりに行う: 着地(直し 0 回)
+- U12 位置だけを返す解決でも検証の方針に従い、ハッシュを呼び出したスレッドで計算する: 着地(直し 0 回)
+- 反復 3（評価の 2 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 単独の地形ファイル: 地形に埋め込んだテクスチャ（NVTEX）の中身のハッシュを、元どおり確かめる。検証を省くかどうかは Blob の「検証済み」の印だけで決まり、使い手の無くなった `ParseCookedTexture` の `verifyMode` の引数は消した。
+  - 位置だけを返す `AssetSystem::TryResolveCookedRange`（仮想テクスチャが使う）: 検証の方針に従うようにした。Release の既定（None）は中身を読まない。開発構成の既定（IndexOnly）は未検証のエントリの初回だけ、Full は毎回、中身を読んで検証し、壊れていれば失敗を返す。検証済みの印は `OpenCookedEntry` と共有する。
+  - ハッシュは、読み込みを呼んだスレッドで計算する。反復 2 で足した、メインスレッドからワーカーへ渡して最大 100 ms 待つ処理は消した（反復 2 の「指摘 2」と、その Notes の「ワーカーへ渡すのはメインスレッドから開いたときだけ」は、今は当てはまらない）。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-131602/`。コミット ce836f5b7 のソース）:
+  - `verify3-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー・警告 0。`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `verify3-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れた中身を見つける動きと、2 回目に読み直さないことは、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと。
+- Notes:
+  - 開発構成で同期の読み込みをすると、初めて開くエントリのハッシュは呼び出したスレッド（メインスレッドを含む）で計算される。仮想テクスチャを初めて開くときは、検証のためにエントリ全体を 1 回読む。
+  - 開発構成で、未検証の同じエントリを複数のスレッドが同時に初めて開くと、読み込みは重なることがある。先に終わった検証が成功していれば、ハッシュは計算し直さない。
+- U13 破損の見つけ方の順を変更前にそろえ、位置だけの解決で要らないファイルを読まないようにする: 着地(直し 0 回)
+- 反復 4（3 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 破損の見つけ方の順: エントリの中身を検証するとき（Full と、IndexOnly の未検証の初回）は、中身と索引のハッシュの不一致（`CookedPackageParseFailed`）を、索引とマニフェストのハッシュの不一致（`CookedEntryHashMismatch`）より先に返す。変更前の `ResolveAsset` と同じ順。中身を検証しないとき（None と、IndexOnly の検証済み）は、中身を読まずに `CookedEntryHashMismatch` を返す。
+  - 先頭の 4 バイトが `NVPK` で識別子の壊れたファイルは、ヘッダ（最大 96 バイト）だけを読んで解析の失敗を返す。全体を読むのは、先頭が `NVPK` でない旧形式と、`WholeFile` を選んだときだけ。
+  - `AssetSystem::TryResolveCookedRange` は、マニフェストにクック済みの参照が無ければ、ファイルを開かずに「クック済みのエントリが使えない」で失敗を返す。
+  - `Package::OpenEntry` の動きは変えず、検証済みの印を付けない理由（AssetCook の自己検証がファイル内部のハッシュまで確かめる）をコメントに書いた。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-135226/`。コミット 44e9cc8f0 のソース）:
+  - `verify4-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー 0。変えた .cpp 3 本のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。警告は、手を付けていない FreeType の CMake の非推奨の 1 件だけ。
+  - `verify4-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れたファイルでの失敗の返し方は、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと）。
+- Notes:
+  - Release では、索引のハッシュの欄だけが壊れたパックは、解析の失敗でなくハッシュの不一致として失敗する。中身を読まないので両者を区別できない。
+  - `Package` を直接使って読むコードを後で足すと、その読み込みでは解析のときにもう一度ハッシュする。今、ゲームの実行中にそう読む所は無い。
+- U14 壊れたと分かったエントリを読み直さず、パッケージを開けない理由を変更前の判定にそろえる: 着地(直し 0 回)
+- 反復 5（4 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 壊れたと分かったエントリ: パッケージの索引が持つ検証の記録を、未検証・一致・不一致の 3 つにした。開発構成の既定（IndexOnly）では、中身が索引のハッシュと合わなかったエントリは、同じパッケージ（パス・大きさ・更新の時刻）の索引がキャッシュにある間、2 回目から中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` で同じ。索引とマニフェストのハッシュも食い違うときも、解析の失敗を先に返す。`Full` は毎回ハッシュし、`None` はハッシュしない。
+  - パッケージを開けない理由: 判定を `AssetFileReader::DiagnoseOpenFailure` の 1 か所にまとめ、`AssetFileReader` の読み込みと、索引を使う `AssetPackageStore` の両方で使う。パスを UTF-8 から変換できなければ `InvalidPath`、パス自体が無ければ `FileNotFound`、リンク先だけが無いときなど、それ以外は `OpenFailed`。使い手の無くなった `PackageSourceOpenStatus` は消した。
+- Done: 完了条件 (1)〜(3) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-140830/`。コミット 084096a49 のソース）:
+  - `verify5-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー 0。変えた .cpp 3 本のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。警告は、手を付けていない FreeType の CMake の非推奨の 1 件だけ。
+  - `verify5-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。`Platform/` と分割リグのファイル、`CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れたエントリを読み直さないことと、リンク切れ・不正なパスでの失敗の返し方は、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと）。
+- Notes:
+  - 開発構成では、壊れていると分かったエントリは、ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すまで失敗を返し続ける。どちらも変えずに中身だけを直したファイルは読み直されない。
+- U15 Full の検証に成功しても、記録済みの不一致を消さないようにする: 着地(直し 0 回)
+- 反復 6（5 回目の差し戻しと、判断役の判断に沿った直し）:
+  - `Full` でエントリを開いて検証に成功しても、`IndexOnly` が記録した「中身が索引と一致しない」という記録は消えない。`Full` の成否は、記録に関わらず、その回に計算したハッシュだけで決まる。
+  - 不一致の記録は、パッケージの索引がキャッシュから外れるまで残る。その間の `IndexOnly` は中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` で同じ。
+  - 変えたのは `AssetPackageStore.cpp` の `OpenInternal` の検証の部分と、`AssetPackageStore.h` の説明の 1 文だけ。
+- Done: 完了条件 (1) を実装し、(2) の Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261228-024414/`。コミット 3326b78e6 のソース。新しく構成した `build` での全体のビルド）:
+  - `verify6-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー・警告 0。`AssetPackageStore.cpp` のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `verify6-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`AssetPackageStore.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。記録が消えないことはコードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ。
+- Notes:
+  - 開発構成の既定（`IndexOnly`）では、大きさも更新の時刻も変えずに中身だけを直したファイルは、`Full` で成功した後でも失敗のままになる。ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すと元に戻る。

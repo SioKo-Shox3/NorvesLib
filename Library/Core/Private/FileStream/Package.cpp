@@ -239,7 +239,7 @@ namespace NorvesLib::FileStream
             entry.DataOffset = 0;
             entry.StoredSize = storage ? storage->size() : 0;
             entry.UncompressedSize = entry.StoredSize;
-            entry.PayloadHash = storage ? Core::Asset::ComputeAssetPackagePayloadHash(storage->data(), storage->size())
+            entry.PayloadHash = storage ? Core::Asset::HashAssetPayloadForVerify(storage->data(), storage->size())
                                         : Core::Asset::AssetPackageFormatV1::ZeroSizePayloadHash;
             return entry;
         }
@@ -414,7 +414,7 @@ namespace NorvesLib::FileStream
                     return false;
                 }
 
-                const uint64_t computedHash = Core::Asset::ComputeAssetPackagePayloadHash(storedSize > 0 ? data + dataOffset : nullptr, storedSize);
+                const uint64_t computedHash = Core::Asset::HashAssetPayloadForVerify(storedSize > 0 ? data + dataOffset : nullptr, storedSize);
                 if (computedHash != payloadHash)
                 {
                     return false;
@@ -857,6 +857,8 @@ namespace NorvesLib::FileStream
             sourcePath = m_SourcePathAnsi;
         }
 
+        // AssetCook の自己検証ではこの Blob を解析に渡してファイル内部のハッシュまで確かめるため、
+        // MarkPackageVerified で検証済みの印を付けない。
         return Core::Asset::AssetBlob::FromOwnedRange(storage, matchedEntry.DataOffset, matchedEntry.StoredSize, sourcePath);
     }
 

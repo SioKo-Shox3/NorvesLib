@@ -381,7 +381,7 @@ namespace NorvesLib::Core::Asset
         {
             return Fail(Status::FileSizeMismatch);
         }
-        if (Read64(data, HeaderOffset::PayloadHash) != ComputeCookedScatterFileHash(bytes))
+        if (!sourceBlob.IsPackageVerified() && Read64(data, HeaderOffset::PayloadHash) != ComputeCookedScatterFileHash(bytes))
         {
             return Fail(Status::HashMismatch);
         }
