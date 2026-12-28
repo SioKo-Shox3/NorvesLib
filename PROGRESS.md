@@ -22609,3 +22609,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-MANIFEST-P1 要起票: spec v2 の cook 成功後、`CookBatchReport.cpp:438` で既存の `.reports` を開けても `N::Direct(parent, reports)` が偽になると、CLI にレポートの保存失敗の理由が表示されない。
 - U9 検査が、文字列の値だけの JSON を目録と取り違えない: 着地(直し 0 回)
 - U10 DEM の格子の記述と格子ファイルを入力の一覧に入れ、テクスチャの説明を日本語にする: 着地(直し 0 回)
+
+### G12-GR111-PACK-WRITER 判断役の判断に沿った直し（run 20261228-060405 の反復 1、完了）
+- Done:
+  - 統合ブランチ（0604503cd）を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。`AssetCookOutput.cpp` と `SingleAssetCook.cpp` の provenance（資産の出どころの記録）の引数と検査は、統合ブランチと同じまま残っている。
+  - `--pack-spec` は、DEM の格子の記述（`height.json`）と格子ファイル（`height.r32`）も読んだ入力として扱う。近景の区画と、法線を格子から補う遠景のメッシュの両方で、出力先が重なれば何も書かずに断る。
+  - `--verify-pack` は、解析した JSON の項目名だけでマニフェストを見分ける。`{"label":"cooked_package"}` のような、値に文字列があるだけの JSON は無視する。
+  - テクスチャの焼きに残っていた英語の説明 3 件を日本語にした。
+- 証拠（`.harness/runs/20261228-060405/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の verify（Debug の AssetCook と ImpostorBaker）。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U10-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 地形の写しで、出力先を `height.json`・`height.r32`・遠景の段のメッシュと重ねた 5 件（遠景の 93 番、近景の 0,0、遠景の 17 番）は、どれも exit=1。写しの全ファイルの SHA-256 と一覧は前後で同じで、一時ファイルも残らない。
+    - 重ならない出力先では、93 番（格子から法線を補う頂点 18,596 個）と近景の 0,0 を 1 つのパックに焼けて、`--verify-pack` も exit=0。
+    - 単発の CLI は、統合ブランチのソースから作った exe と、地形の 3 件・そのほかの 47 件で一致した（使い方の表示と日本語にした説明を除く）。
+    - `--verify-pack` の 62 件（前からの 54 件と追加の 8 件）は想定どおり。`assets` の名前を壊したマニフェストは失敗する。
+  - 台本は `pack-writer-scripts/fix5/`、実行の記録は `G12-GR111-PACK-WRITER-U10-logs/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。UTF-8 に変換できないパスのエラーの表示 2 件。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 前の版の 54 件のうち、`{"version":1,"cooked_package":"unused","assets":[]}` だけのフォルダは、マニフェストの件数の期待を 1 から 0 に変えた。項目が根の直下にあるだけなので、完了条件 (3) の決まりではマニフェストではない。パックが無いので、失敗するのは同じ。
+  - AssetCook は環境変数 `NORVES_ASSET_ROOT` を見ず、ビルドのときに決まった `Assets` を読む。写しでの確かめは、その場所に写しを読み取り専用で割り当てて行った。
