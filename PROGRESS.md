@@ -23078,3 +23078,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U2(起動引数 `--asset-fallback`)・U3(テクスチャの読み込み)・U4(glTF の直読みと材質画像の直読み)を同時に渡し、その後 U5(種別ごとの文書と仕上げのビルド)。計画とブリーフは `.harness/relay/` にある。
 - Notes: `paths` に無いファイルも最小限だけ変える。`NorvesEngine.h/.cpp` は、シングルトンを作らず `GEngine` に持たせる決まり(絶対規則 3)のため。`TextureAssetTypes.h`・`TextureAssetResolver.cpp` は、テクスチャ側の指定が `AssetFallbackMode` の写しで、計画を作る所がここだけのため。`ModelStaging.cpp` は、モデルの材質の元画像を開く所がここだけのため。
 - Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
+- U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
