@@ -4019,7 +4019,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             NorvesLib::Core::Container::TSharedPtr<const NorvesLib::Core::Rendering::Terrain::TerrainHeightField> Field;
             NorvesLib::Core::Rendering::Terrain::TerrainGridLayout Layout;
-            std::filesystem::path DescriptorPath;
+            VariableArray<std::filesystem::path> InputFiles;
             // 格子のファイルの SHA-256（記述の sha256 と一致することを確かめた値）
             AnsiString GridSha256;
             // 格子の記述の中身の FNV-1a（造成の値の変更をクックの元のハッシュに入れる）
@@ -4027,6 +4027,44 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t TilesX = 0;
             uint32_t TilesZ = 0;
         };
+
+        NorvesLib::Core::Asset::AssetReadResult ReadDemGridDescriptor()
+        {
+            namespace Spec = NorvesLib::Core::Rendering::Terrain::WastelandTerrain;
+
+            NorvesLib::Core::Asset::AssetFileReader reader;
+            NorvesLib::Core::Asset::AssetReadRequest request;
+            request.InputPath = Spec::kDemGridDescriptorPath;
+            request.bAllowAbsolutePath = false;
+            request.MaxReadBytes = 1024u * 1024u;
+            return reader.Read(request);
+        }
+
+        // LoadGrid が確認した格子のファイル名を、記述と同じフォルダの絶対パスに直す。
+        bool AppendDemGridInputs(const NorvesLib::Core::Asset::AssetReadResult& descriptor, JsonDocument& document,
+                                 VariableArray<std::filesystem::path>& inputFiles, AnsiString& error)
+        {
+            NorvesLib::Core::Container::Span<const uint8_t> text(descriptor.Blob.GetData(), descriptor.Blob.GetSize());
+            if (text.size() >= 3 && text[0] == 0xefu && text[1] == 0xbbu && text[2] == 0xbfu)
+            {
+                text = {text.data() + 3, text.size() - 3};
+            }
+            if (!JsonDocument::TryParseUtf8(text, document))
+            {
+                error = "DEM の格子の記述が JSON として読めません";
+                return false;
+            }
+            AnsiString fileName;
+            if (!TryConvertAsciiString(document.GetRoot().FindMember("file"), fileName) || fileName.empty())
+            {
+                error = "DEM の格子のファイル名が不正です";
+                return false;
+            }
+            const auto descriptorPath = std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str());
+            inputFiles.push_back(descriptorPath);
+            inputFiles.push_back(descriptorPath.parent_path() / fileName.c_str());
+            return true;
+        }
 
         // DEM の格子を読み、記述の sha256 と格子のファイルの SHA-256 が一致するか確かめて、区画の数を格子の大きさから決める。
         // inputBytes が空でなければ、CookAssets が渡した入力（一覧の source_path）が同じ記述であることも確かめる
@@ -4036,12 +4074,7 @@ namespace NorvesLib::Tools::AssetCook
             namespace Terrain = NorvesLib::Core::Rendering::Terrain;
             namespace Spec = NorvesLib::Core::Rendering::Terrain::WastelandTerrain;
 
-            NorvesLib::Core::Asset::AssetFileReader reader;
-            NorvesLib::Core::Asset::AssetReadRequest request;
-            request.InputPath = Spec::kDemGridDescriptorPath;
-            request.bAllowAbsolutePath = false;
-            request.MaxReadBytes = 1024u * 1024u;
-            const NorvesLib::Core::Asset::AssetReadResult descriptor = reader.Read(request);
+            const auto descriptor = ReadDemGridDescriptor();
             if (!descriptor.Succeeded())
             {
                 error = AnsiString("DEM の格子の記述を読めません: ") + Spec::kDemGridDescriptorPath;
@@ -4065,15 +4098,9 @@ namespace NorvesLib::Tools::AssetCook
             }
             out.Layout = out.Field->GetGridLayout();
 
-            NorvesLib::Core::Container::Span<const uint8_t> text(descriptor.Blob.GetData(), descriptor.Blob.GetSize());
-            if (text.size() >= 3 && text[0] == 0xefu && text[1] == 0xbbu && text[2] == 0xbfu)
-            {
-                text = {text.data() + 3, text.size() - 3};
-            }
             JsonDocument document;
-            if (!JsonDocument::TryParseUtf8(text, document))
+            if (!AppendDemGridInputs(descriptor, document, out.InputFiles, error))
             {
-                error = "DEM の格子の記述が JSON として読めません";
                 return false;
             }
             const JsonValue declared = document.GetRoot().FindMember("sha256");
@@ -4103,7 +4130,6 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            out.DescriptorPath = std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str());
             out.DescriptorHash = Fnv1a64Update(Format::Fnv1a64OffsetBasis, descriptor.Blob.GetData(),
                                                descriptor.Blob.GetSize());
             out.TilesX = Spec::DemTileCount(out.Layout.Columns);
@@ -4530,6 +4556,17 @@ namespace NorvesLib::Tools::AssetCook
                             error = loadError;
                             return false;
                         }
+                        const auto gridDescriptor = ReadDemGridDescriptor();
+                        if (!gridDescriptor.Succeeded())
+                        {
+                            error = AnsiString("DEM の格子の記述を読めません: ") + Spec::kDemGridDescriptorPath;
+                            return false;
+                        }
+                        JsonDocument gridDocument;
+                        if (!AppendDemGridInputs(gridDescriptor, gridDocument, inputFiles, error))
+                        {
+                            return false;
+                        }
                         nearNormalSpacing = static_cast<float>(nearField->GetGridLayout().Spacing * 0.5);
                     }
                     if (!nearField->Contains(vertex.Position[0], vertex.Position[2]))
@@ -4723,7 +4760,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             v1Result.SourceHash = hash;
-            v1Result.InputFiles.push_back(std::move(source.DescriptorPath));
+            v1Result.InputFiles = std::move(source.InputFiles);
             std::printf("TERRAIN_DEM_TILE tile=%u,%u tiles=%ux%u grid=%ux%u spacing=%.9g vertices=%zu triangles=%zu "
                         "grid_sha256=%s\n",
                         tileX, tileZ, source.TilesX, source.TilesZ, source.Layout.Columns, source.Layout.Rows,

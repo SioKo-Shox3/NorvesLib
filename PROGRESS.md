@@ -22608,3 +22608,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-MANIFEST-P1 要起票: spec v2 の cook 成功後、`CookBatchReport.cpp:438` で既存の `.reports` を開けても `N::Direct(parent, reports)` が偽になると、CLI にレポートの保存失敗の理由が表示されない。
 - U9 検査が、文字列の値だけの JSON を目録と取り違えない: 着地(直し 0 回)
+- U10 DEM の格子の記述と格子ファイルを入力の一覧に入れ、テクスチャの説明を日本語にする: 着地(直し 0 回)

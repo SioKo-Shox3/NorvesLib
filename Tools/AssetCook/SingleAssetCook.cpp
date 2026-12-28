@@ -300,14 +300,14 @@ namespace NorvesLib::Tools::AssetCook
 
             if (reference.EntryTypeText != "Tex0")
             {
-                error = "--kind texture requires --entry-type Tex0";
+                error = "--kind texture には --entry-type Tex0 を指定してください。";
                 return false;
             }
 
             NorvesLib::Core::Container::AnsiString sourceNameUtf8;
             if (!EncodeCookPathUtf8(inputPath, sourceNameUtf8))
             {
-                error = "texture source path cannot be encoded as UTF-8";
+                error = "テクスチャの入力パスを UTF-8 に変換できません。";
                 return false;
             }
             auto& textureResult = info.Result;
@@ -387,7 +387,7 @@ namespace NorvesLib::Tools::AssetCook
 
                         if (!EncodeCookPathUtf8(slotPath, ormNames[slot]))
                         {
-                            error = "ORM source path cannot be encoded as UTF-8";
+                            error = "ORM の元画像のパスを UTF-8 に変換できません。";
                             return false;
                         }
                         ormSlots[slot]->Bytes = ormBytes[slot].data();
