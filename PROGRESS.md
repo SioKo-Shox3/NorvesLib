@@ -23620,3 +23620,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
 - Next: ランナーの評価。
 - U1 動画のフレームを overlay のパスで全画面に描く: 着地(直し 0 回)
+- U2 タイムラインの videoClip のトラックを読み書き・検査・評価し、ホストへ渡す: 着地(直し 0 回)

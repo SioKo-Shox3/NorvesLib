@@ -129,6 +129,15 @@ namespace NorvesLib::Modules::Cinematic
         int32_t CueIndex = -1;
     };
 
+    struct EvaluatedVideo
+    {
+        bool bActive = false;
+        int32_t TrackIndex = -1;
+        int32_t ClipIndex = -1;
+        TimelineTick ClipTime = 0; // クリップの開始からの経過時間。
+        float Opacity = 0.0f;
+    };
+
     struct EvaluatedFrame
     {
         TimelineTick Tick = 0;
@@ -138,6 +147,7 @@ namespace NorvesLib::Modules::Cinematic
         EvaluatedEnv Env;
         EvaluatedPost Post;
         Container::VariableArray<EvaluatedSubtitle> Subtitles;
+        EvaluatedVideo Video;
     };
 
     struct TimelineEventRef
@@ -152,7 +162,7 @@ namespace NorvesLib::Modules::Cinematic
     {
         /// 前回の出力と再生順によらず、指定 tick の全状態を書き直す。時刻は丸めず、
         /// チャンネルは端の値を保ち、アニメーションは EvaluatedActor::Clips の規則に従う。
-        /// ショットと字幕はそれぞれの区間外で無効になる。
+        /// ショット・字幕・動画はそれぞれの区間外で無効になる。
         void Evaluate(const Timeline& timeline, TimelineTick tick, EvaluatedFrame& outFrame);
 
         /// [fromTick, toTick) のイベント・音声・制御・寿命の項目で出力を置き換える。

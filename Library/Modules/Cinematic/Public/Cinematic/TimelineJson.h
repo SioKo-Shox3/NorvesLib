@@ -12,8 +12,9 @@
  * 数は WriteNumber で double の max_digits10 桁まで書き、float も正確に往復させる。
  * tick と整数には WriteInt64 を使う。読み込み時、未知の欄は SceneSerializer と同じく警告して捨てる。
  * 全ての tick 欄は絶対値 2^53 以下とする。ルートの duration、ラベル、チャンネルのキーの t、
- * start・end、ショットの blendIn の duration、clips の blendIn・blendOut、cues・events・ops・keys の t、
- * 字幕の duration に適用する。範囲外の値は読み込みを拒否し、lint はエラー、WriteTimelineJson は false を返す。
+ * start・end、ショットの blendIn の duration、clips の blendIn・blendOut・fadeIn・fadeOut、
+ * cues・events・ops・keys の t、字幕の duration に適用する。
+ * 範囲外の値は読み込みを拒否し、lint はエラー、WriteTimelineJson は false を返す。
  *
  * ルートの欄は次の順ですべて必須。
  *   1. formatVersion は整数 1。
@@ -22,8 +23,8 @@
  *   4. frameRate は 48000 を割り切る正の整数。
  *   5. duration は tick。
  *   6. seed は 0〜4294967295 の整数。
- *   7. requires は { "models": [文字列], "clips": [文字列], "audio": [文字列] }。
- *      三つの配列はすべて必須で、空でも書く。
+ *   7. requires は models、clips、audio、videos の順に論理 ID の文字列配列を持つ。
+ *      models、clips、audio は空でも必須。videos は任意で、省略時は空とし、空なら書き出さない。
  *   8. actors はオブジェクトの配列。各要素の欄は name（必須の文字列）、
  *      source（既定 "host"）、asset（既定 ""）、onEnd（既定 "restore"）。
  *   9. tracks は下記のトラックの配列。
@@ -78,8 +79,11 @@
  *   default（既定 ""）、target（既定 ""）。targets は { "<値>": "<ラベル>" }。
  *   branch は key、targets、default を使い、jump は target を使う。
  * lifecycle の keys は必須の配列。各要素は t、action、actor がすべて必須。
- * videoClip は予約。読み込み時は警告してトラックを捨て、書き出し時はトラックを省く。
- * 未知の kind の文字列も警告し、そのトラックを捨てる。
+ * videoClip の clips は必須の配列。各要素は start、end、video（すべて必須）、volume（既定 1）、
+ *   fadeIn、fadeOut（ともに既定 0）の順。video は動画の論理 ID。音量とフェード時間は 0 以上。
+ *   フェードは不透明度に適用し、重なる区間では小さい方の不透明度を使う。
+ *   トラックは 1 本までとし、各区間 [start, end) は長さが正で、時刻順に重ならないように置く。
+ * 未知の kind は警告し、そのトラックを捨てる。
  *
  * 読み込みを拒否するエラー
  *   formatVersion の欠落・1 以外、ticksPerSecond が 48000 以外、型の違い、非有限の数

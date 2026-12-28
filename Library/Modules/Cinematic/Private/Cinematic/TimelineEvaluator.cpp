@@ -84,6 +84,25 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
+        EvaluatedVideo EvaluateVideo(const TimelineVideoTrack& track, int32_t trackIndex, TimelineTick tick)
+        {
+            for (size_t i = 0; i < track.Clips.size(); ++i)
+            {
+                const auto& clip = track.Clips[i];
+                if (tick < clip.Start || tick >= clip.End)
+                {
+                    continue;
+                }
+                const uint64_t elapsed = TickDistance(clip.Start, tick);
+                const float opacity = std::min(RampWeight(elapsed, clip.FadeIn),
+                                               RampWeight(TickDistance(tick, clip.End), clip.FadeOut));
+                // 未検査の区間では経過時間が符号付きの上限を超えることがある。
+                const auto clipTime = static_cast<TimelineTick>(std::min<uint64_t>(elapsed, INT64_MAX));
+                return {true, trackIndex, static_cast<int32_t>(i), clipTime, opacity};
+            }
+            return {};
+        }
+
         void AimAt(const Math::Vector3& direction, Math::Vector3& forward, Math::Vector3& right, Math::Vector3& up)
         {
             const double length = std::hypot(double(direction.x), double(direction.y), double(direction.z));
@@ -316,6 +335,7 @@ namespace NorvesLib::Modules::Cinematic
         outFrame.Actors.clear();
         outFrame.Actors.resize(timeline.Actors.size());
         outFrame.Subtitles.clear();
+        outFrame.Video = EvaluatedVideo{};
 
         for (size_t i = 0; i < timeline.Tracks.size(); ++i)
         {
@@ -383,6 +403,12 @@ namespace NorvesLib::Modules::Cinematic
                 }
                 break;
             }
+            case TimelineTrackKind::VideoClip:
+                if (!outFrame.Video.bActive)
+                {
+                    outFrame.Video = EvaluateVideo(track.Video, index, tick);
+                }
+                break;
             case TimelineTrackKind::Subtitle:
                 for (size_t j = 0; j < track.Subtitle.Cues.size(); ++j)
                 {
