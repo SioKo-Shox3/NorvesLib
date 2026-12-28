@@ -21701,3 +21701,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: 外部が個別設定を解除した後に、同じ材質を個別に設定し直した場合は見分けられない（タスクで対象外）。
 - U1 引き継ぐ行を、その項目の行と自動で作ったパッケージの行だけに絞る: 着地(直し 0 回)
+
+## G17-GR81-COOK-ENTRY-P2（2026-12-28）
+
+- Done: `Scripts/CookAssets.ps1` に、引き継ぐ行を決める `Test-CarriedPackage` を足し、対象外の項目の引き継ぎと `-CheckStamps` の戻り値の両方から使う。拾うのは、パッケージ名が項目と同じ行と、`<項目のパッケージ>.collision.nvpkg`・`<項目のパッケージ>.img<番号>.nvpkg` に全体で一致する行だけ。冒頭の「対象を絞る」の説明にも書いた。
+- 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` があるときの結果（コードを読んで確かめた。元の `manifest.json` に重複が無い場合）:
+  1. `a.nvpkg.extra.nvpkg` だけが対象: `a.nvpkg` の番は `a.nvpkg` と自分の画像・衝突形状の行だけを引き継ぐ。後者の行は、後者の番に焼いた結果か前回の状態から 1 回だけ載る。
+  2. `a.nvpkg` だけが対象: 前者の行は焼いた結果か前回の状態から 1 回載る。後者の番は後者の行と後者の画像・衝突形状の行だけを引き継ぐ。
+  3. 別の項目だけが対象: それぞれの番が自分の行だけを引き継ぐので、どの行も 1 件ずつ載る。`a.nvpkg.extra.nvpkg.img0.nvpkg` は、`a.nvpkg` に続く部分が `.extra.nvpkg.img0.nvpkg` なので前者の行にはならない。
+  - どの場合も項目ごとに独立して決まるので、一覧での並び順には左右されない。`-CheckStamps` の戻り値も同じ条件になる。
+- 変えていないもの: 名前が重ならない項目で引き継ぐ行とその並び（`manifest.json` の順のまま）、親の項目の照合、印の計算、状態ファイル、焼いた後のマニフェストの検査、一覧で使えない末尾の検査。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0（`.harness/relay/G17-GR81-COOK-ENTRY-P2.verify/verify-1.txt`）。スクリプトの `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- Next: ランナーの評価。
+- Notes: この PC に PowerShell が無いので、スクリプトは実行していない。直す前のスクリプトで行が重複した `manifest.json` は、`-OnlyLogicalPath` を付けない全件の cook で作り直す。
