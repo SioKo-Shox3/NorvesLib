@@ -21813,17 +21813,62 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--model-external-images=reference` で焼いた nvmesh v0 のモデルを、画像を manifest に載せず元画像だけ置いて読むと、画像付きで表示される。ランチャーの各シーンの見た目を変える変更は入れていない。
 - Next: ランナーの評価。
 - Notes: 残りの作業は無い。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY。
-- U1 論理パスの先頭の Assets を全部除き、何度通しても同じ結果にする: 着地(直し 0 回)
 
-## 2026-12-28 G17-GR81-RUNTIME-BUILDER-P2（run 20261228-013931 の反復 1、完了）
+- U1 モデルの cook の文書 4 つを、外部画像も焼く今の実装に合わせる: 着地(直し 1 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 1、完了）
 - Done:
-  - `AssetPath::Normalize` が、区切りと `.`・`..` を片付けた後のパスから先頭の `Assets` を無くなるまで除くようにした。`Assets/Assets/a.collision`・`Assets/./Assets/a.collision`・`x/../Assets/a.collision` は 1 回で `a.collision` になり、もう一度通しても変わらない。
-  - 除いて空になるパス（`Assets`・`Assets/Assets`）は無効になる。
-  - `Assets/Assets/a.collision` と `a.collision` を同じ kind・variant で持つマニフェストは、今ある重複の検査で読み込みに失敗する（`AssetManifest.cpp` は変えていない）。
-  - `AssetPath.h` のコメントを日本語にし、先頭の `Assets/` を全部除くことと、何度通しても同じ結果になることを書いた。
-- 証拠: 4150c0ec8 で `cmake --build build --config Debug --target Game AssetCook -- /m:1` が終了コード 0。`AssetPath.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクを含む（`.harness/runs/20261228-013931/G17-GR81-RUNTIME-BUILDER-P2-verify-1.txt`）。
-- 回していないもの: アプリの起動と試験（回さない決まり）。各パスの結果は、コードを読んでたどって確かめただけ。
+  - `ImportSettings.md` に、指紋の計算で画像を復号する場合を形式ごとに書いた。増分判定で照合する画像の範囲、NVTEX の確認の中身、`--model-external-images=reference` を付けた nvmesh v0 は必ず焼き直すことも、実装に合わせた。
+  - 同じ節の、省略が成立したら package と manifest を書かないという説明も実装と違っていたので直した。衝突形状だけが更新の対象なら、その package と manifest を書き換える。
+  - `CookOutputPlan.md` と `CookCacheDecision.md` の期待出力を、本体、全画像、衝突形状の順にした。外部画像も既定では package になる。
+  - `AssetImportPipeline.md` に、骨格モデルで係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出す場合を足した。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。
+- U2 評価の差し戻し 3 点を文書に反映する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 2、完了）
+- Done: 評価の指摘 3 点を実装と照らし、文書に反映した。
+  - `AssetImportPipeline.md`: MASK 材質は「元の画像を使う」ではなく「元の画像のアルファを保つ」とした。骨格モデルでは MASK 材質にも係数を焼き込んだ画像を使うことがあるため。
+  - `ImportSettings.md`: `--model-textures=rgba8` で行わないのは、基本色のアルファを調べるための復号だけとした。同じ画像を ORM にも使うなら復号する。
+  - `CookOutputPlan.md` と `CookCacheDecision.md`: 期待出力の全画像に、外部画像と派生画像（合成した ORM、`.opaque.rgba8` など）を含むと書いた。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。
+
+- U1 モデルの単体の cook が、元のモデルや外部のファイルを上書きする前に止まるようにする: 着地(直し 1 回)
+
+### G17-GR81-RUNTIME-BUILDER-P1（モデルの単体の cook が元のファイルを上書きしないようにする）
+
+- Done: 静的モデル（NVMESH v0 と lodgraph）と旧 NVSKEL の単体の cook は、出力先が元の glTF/GLB・外部のバッファ・実在する外部の画像と同じファイルなら、何も書かずに失敗する。エラー文は、重なった入力のパスと、`--out` と `--manifest` のどちらを変えればよいかを日本語で示す。
+- Done: 比べる出力先は、その cook で書くモデル・埋め込み画像・衝突形状のパッケージとマニフェストの全部。`collision` 節や埋め込み画像の有無には左右されない。`Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に書いた。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0 で、両方の exe のリンクまで通った（`.harness/runs/20261228-011131/verify-1.txt`）。
+- コードを読んで確かめたこと（cook の実行はしていない。行番号つきの記録は `.harness/runs/20261228-011131/G17-GR81-RUNTIME-BUILDER-P1-U1-verify.txt`）:
+  - (1)(2) 静的モデルの 3 つの書き出しの経路と `CookSkeletalModelAsset` の全部で、最初の書き出しより前に比べている。
+  - (3) 同じファイルかの判定は、今ある `SameModelFile` をそのまま使う。(4) エラー文は上のとおり。
+  - (5) 加えたのは比較だけで、出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定を作る処理と `CookerRevisions.h` は変えていない。外部の画像が無い、または URI を解決できないときは、その画像を飛ばして続ける。
 - Next: ランナーの評価。
 - Notes:
-  - 片付ける前に `Assets/` を 1 回除く処理は残した。消すと、今は拒否している `Assets/../a` が `a` として通るため。
-  - 採った判断: `Assets/C:/a`・`./C:/a` のように、除いた後がドライブ名で始まる相対パスは無効にした。論理パスとして返すと、もう一度通したときに絶対パスや無効に変わるため。
+  - 外部ファイルの一覧は、`buffers` と `images` の `uri` からパスだけを求める（`CollectGltfExternalFilePaths`）。`mimeType` が PNG/JPEG 以外の画像も含む。glTF の読み込み側が受け付けない `uri`（`..` でモデルのフォルダより上を指すものや、ドライブ名・ルートから始まるものなど）は含めない。
+  - 旧 NVSKEL は、変換の途中でクリップ最適化のレポートを書くことがあるので、変換より前に比べる。glTF を解析できないときの `import_report=` の行と変換のエラーは今までどおり出る。
+  - `--skip-if-unchanged` で何も書かずに終わるときは、比べずに成功で終わる。`--generate` の指定があるものは範囲外で、動きは今までと同じ。
+- U2 URI の区切り文字（# と ?）を含む指定を、外部ファイルの名前と取り違えないようにする: 着地(直し 0 回)
+- Done: 差し戻しの直し。符号化していない `#` か `?` を含む `uri` は、glTF の読み込み側（`GltfBufferSet.cpp` の 106〜112 行、`GltfImageSource.cpp` の 258〜264 行）が拒否するので、外部ファイルの一覧に入れない。`{"uri":"#manifest.json"}` という未使用の画像があっても、同じ名前のマニフェストへ繰り返し焼ける。`%23` や `%3F` と書いたファイル名は、今までどおり上書きから守る。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0 で、`MeshCooker.cpp` のコンパイルと両方の exe のリンクまで通った（`.harness/runs/20261228-011131/verify-2.txt`）。`uri` の扱いはコードを読んで確かめ、cook は実行していない（`.harness/runs/20261228-011131/G17-GR81-RUNTIME-BUILDER-P1-U2-verify.txt`）。Game は `AssetCook` を使わないのでビルドしていない。
+- Next: ランナーの 2 回目の評価。
+- U3 外部ファイルとして集める URI の規則を、glTF の読み込み側と同じにする: 着地(直し 0 回)
+- Done: 2 回目の差し戻しの直し。外部ファイルとして集める `uri` の規則を、glTF の読み込み側と同じ `Gltf::IsValidRelativeBufferUri` にそろえた。`AssetCookWorkflow.md` にも、受け付けない `uri` の先は調べないことを足した。
+- 今のコードで (1)〜(5) を読み直した結果（`S` = `Tools/AssetCook/SingleAssetCook.cpp`、`M` = `Tools/AssetCook/MeshCooker.cpp`、`B` = `Library/Core/Private/Resource/GltfBufferSet.cpp`。cook は実行していない）:
+  - (1) 静的モデルの書き出しは 3 経路あり、`S:1053` と `S:1135` は `WriteModelPackages` の中の `S:674` で、残りは `S:1151` で、書き出しの前に比べる。入力は glTF/GLB 本体と、`M:5717` で `buffers` と `images` から集めたファイル。
+  - (2) 旧 NVSKEL は、変換と書き出しの前の `S:1312` で同じ関数を呼ぶ。
+  - (3) 同じファイルかの判定は `S:623` で今までの `SameModelFile`（`S:576`）を使う。(4) エラー文は `S:625`〜`S:628`。
+  - (5) 集める `uri` を狭めただけで、出力を作る処理と `CookerRevisions.h` は変えていない。
+- `uri` の扱い（受け付けないものは、先にファイルがあっても飛ばして cook を続ける）:
+  - `#manifest.json`: `M:5729` で復号前の `#` を見つけ、`M:5731` で飛ばす。
+  - `out%5Cmanifest.json`: `M:5735` で `\` に戻り、`B:30` で拒否されて `M:5740` で飛ばす。
+  - `./out/manifest.json` と `../out/manifest.json`: 点で終わる区間が `B:18` で拒否され、`M:5740` で飛ばす。
+  - `out//manifest.json`: 空の区間が `B:18` で拒否され、`M:5740` で飛ばす。
+  - `%23manifest.json` と `textures/a.png`: `M:5738` の検査を通り、`M:5751` で通常のファイルとして実在すれば `M:5753` で集める。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0（`.harness/runs/20261228-013924/verify-1.txt`）。`MeshCooker.cpp` のコンパイルと両方の exe のリンクは `.harness/runs/20261228-013924/G17-GR81-RUNTIME-BUILDER-P1-U3-verify.txt` の 902・916・917 行にある。
+- Next: ランナーの 3 回目の評価。
+- Notes: `../Textures/a.png` のようにモデルのフォルダより上を指す画像は、上書きから守る対象に入らない。読み込み側が受け付けない `uri` なので、守るなら読み込み側の対応と合わせて決める。

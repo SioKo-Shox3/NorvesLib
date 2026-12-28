@@ -11812,7 +11812,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
-- status: todo
+- status: done
 - after: G17-GR81-COOK-ENTRY
 - done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
   外部のバッファと画像として調べるのは、glTF の読み込み側が受け付ける URI（復号前に生の `#`・`?` が無く、復号後に `Gltf::IsValidRelativeBufferUri` が真）で、モデルのフォルダから解決して通常のファイルとして実在するものだけ。画像の `mimeType` や、材質が使っているかどうかでは外さない。受け付ける URI の先に実在するファイルなら、前回の cook の出力でも重なりとして止める。
@@ -11886,10 +11886,10 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
-- status: blocked
-- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- status: todo
+- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、`HitboxComponent` を外すと購読が残らない。行ができた後に外す場合と、行ができる前に外す場合の両方を満たす。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。Tick の途中に足して同じ Tick に外した場合も、`ObjectHeap` が持つ部品を含めて、その Tick の破棄の回収が終わった時点で購読が残らない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。`FootSplashComponent` は World のポインタを覚えず、部品の回収より先に World が破棄されても解放済みの World に触らない。(6) `World::ReleaseComponentRow` は、行の作成予約を取り消して部品を直接外すとき(`bUnlink` が真)に、持ち主がまだ付いている間に `OnRemovingFromOwnerOutsideWorld` を 1 回だけ呼ぶ。部分木ごと外すときの動きは変えない。`Component.h` の説明が実装と合っている。この通知を上書きしている既存の 6 部品が、World の中で呼ばれても問題ない。(7) (1)〜(6) をコードで追って確かめ、結果を `PROGRESS.md` に書く。ECS の行の作成に失敗してエラーのログが出た部品は対象外とする。(8) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md
+- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, Library/Core/Public/Component/Component.h, Library/Core/Private/Object/World.cpp, TASKS.md, PROGRESS.md
 - effort: high
 - from: G6-GR35-WETNESS-STATE-P3
 - notes: コードを読んで確かめた不具合。実行では確かめていない。
@@ -11901,7 +11901,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G12-GR105-MODEL-TEXTURE-COOK-P2: モデルの cook の文書 4 つを、外部画像も焼いて増分判定で照合する今の実装と、骨格モデルの基本色の出力名に合わせる
-- status: todo
+- status: done
 - done-when: 次の 4 つの文書が今の実装と一致する。コードは変えない。(1) `Docs/Architecture/ImportSettings.md` の「cook前の入力照合」の節が、指紋の計算で画像を復号する場合を形式ごとに説明する。nvmesh v0 は外部画像も読み、AO と金属度・粗さが別の画像なら 1 枚にまとめるために復号する。v1 の clustered は、ORM(AO・粗さ・金属度を 1 枚に詰めた画像)を決めるときと、BC7 で焼く不透明(OPAQUE)の材質の基本色のアルファを調べるときに復号する。旧 NVSKEL の骨格モデルは復号しない。(2) 同じ文書の「未変更モデルの再cook省略」の節が、照合する画像を「モデルの cook が出力する全画像(埋め込み画像、既定で焼く外部画像、合成などで作る派生画像)」と説明し、NVTEX の確認を「manifest の形式に対応する画素形式(BC7・BC5・RGBA8 など)と色空間」と説明する。「外部画像はもともと model cook の生成対象ではない」という記述を無くす。省略が成立したときも、その前の指紋の計算では画像を復号することがあると分かるように書く。nvmesh v0 に `--model-external-images=reference` を付けたときは、外部画像を焼かず、`--skip-if-unchanged` を付けても必ず焼き直すと書く。(3) `Docs/Architecture/CookOutputPlan.md` の「出力一覧」と `Docs/Architecture/CookCacheDecision.md` の「現要求と記録」が、静的モデルの期待出力を、本体、出力する全画像(外部画像と派生画像を含む。ImageIndex 順)、衝突形状(設定で求めたときだけ)の順と説明する。外部画像は依存にも入り、既定では追加の package にもなると書く。`--model-external-images=reference` に当たる指定がある nvmesh v0 では、外部画像は依存だけで package にならないと書く。(4) `Docs/Architecture/AssetImportPipeline.md` の「モデルの材質画像」の節で、`.opaque.rgba8` の説明に骨格モデルの例外を足す。基本色の RGB 係数が (1,1,1) でない材質では、係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出力し、不透明の材質ならその画像のアルファを 255 にそろえるので、その材質のための `.opaque.rgba8` は出さない。(5) 4 つの文書のほかの記述は、実装と合っていれば変えない。
 - verify: `git grep -n "model-external-images=reference" -- Docs/Architecture/ImportSettings.md`
 - verify: `git grep -n "model-external-images=reference" -- Docs/Architecture/CookOutputPlan.md`
