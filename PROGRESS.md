@@ -23225,3 +23225,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 範囲読みに `AssetSystem::TryResolveCookedRange` は使わない。Debug と RelWithDebInfo の既定の設定では、最初の 1 回に検証のためエントリ全体を読むため。パッケージの索引を直接読む。その代わり、動画の中身全体のハッシュは再生時に検証しない。
   - `Test/Modules/Audio` は既に消えていて、`FakeAudioBackend` も無い。試験は作らない決まりなので、`VideoPlaybackClockTest` は足さない。
+- U3 パッケージの索引から NVVID のフレームを範囲読みする読み手を足す: 着地(直し 0 回)
