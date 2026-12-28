@@ -23198,3 +23198,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 呼び手がワーカーかを調べるため、`paths` に無い `JobSystem.h`・`JobSystem.cpp` に `IsWorkerThread()` を足した。ほかの動きは変えていない。
   - `raw` の行でも、`entry_type` に Tex0・Aud0・Aud1・Vid0 を書いて `compression` を省くと無圧縮になる（以前は zstd）。
 - U10 展開をどのスレッドで行うかの約束を `PackageChunks.h` の `Decompress` の説明に書く: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS 判断役の決定の反映（run 20261228-081753 の反復 1、完了）
+- 決定（完了の条件 (3)）: 圧縮したエントリの展開は、通常はワーカーへ渡す。渡したジョブが 5 ms までに始まらなければ、取り消して、呼び出したスレッドで展開してよい。ワーカーが塞がっている理由（一時的な混雑か、常駐タスクによる占有か）は問わない。期限なしで待つと、`--job-workers=1` ではログの常駐タスクがワーカーを占めるので、読み込みが止まる。
+- Done:
+  - 統合ブランチを取り込んだ（2 回。`PROGRESS.md` の衝突は両方の追記を残した）。
+  - 上の約束を `Library/Core/Private/Asset/PackageChunks.h` の `Decompress` の説明に書いた。取り消したジョブが後から実行されず、読み込み先に書かないことも書いた。展開の動きは変えていない。
+- 証拠（`.harness/runs/20261228-081753/`）:
+  - `verify-debug-iter1-G12-GR111-ZSTD-CHUNKS.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game の全体のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `verify-debug-iter1-merge2-G12-GR111-ZSTD-CHUNKS.txt`: 2 回目の取り込みの後の差分ビルド。exit=0、4 つともリンクした。
+  - 展開と圧縮の指定の動作の記録は、前の実行の U7・U8・U9 の `*-verify.txt` と台本を同じ場所に写した。今回は動かし直していない。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み。
+- Next: ランナーの評価。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 全ワーカーが塞がっている間にゲームスレッドから圧縮した資産を読むと、約 5 ms の待ちと展開の時間がそのスレッドにかかる。
+  - 要起票: `Tools/PackageBenchmark` は無圧縮のパックしか作れず、読めない（`Main.cpp` の `Compression == None` の検査）。G12-GR111-PACK-BENCH-CHECK の (d)「圧縮あり・なしのパックの大きさと展開の時間」を測る機能が、どのタスクにも無い。

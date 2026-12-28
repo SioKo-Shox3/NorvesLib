@@ -7200,7 +7200,7 @@
 - notes: 設計はロードマップ 2539 行（形式の事実）と 2561 行（P2 書き側）。ロードマップの書く `Tools/AssetCook/Main.cpp:329` の `BuildSingleEntryPackage` は、今は `AssetCookOutput.cpp:274` にある（cook は一括の cook・管理のストア・トランザクションの仕組み（`CookBatchWorkers`・`CookManaged*`）に作り直されている）。一括の cook（G2-S6-ASSET-SET の C++ の一括の cook と増分の判定）の出力をパックへまとめるのは、spec の割り当てが決まってから一括の cook の設定に足す（このタスクでは CLI と試験まで）。NVTEX のミップのパックの中の範囲はエントリの先頭 + MipRecord の DataOffset で表せるので、VT のタイルの範囲読みがそのまま使える。AssetCook の大きな改修なので、単発の CLI と自己検証を壊さない（ロードマップ 2800 行）。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 圧縮（G12-GR111-ZSTD-CHUNKS）。
 
 ## G12-GR111-ZSTD-CHUNKS: パックのエントリを独立した zstd のチャンクで圧縮でき、任意の範囲の読みで重なるチャンクだけを展開し、zstd をライセンスつきで切り出す
-- status: todo
+- status: done
 - after: G12-GR111-PACK-WRITER
 - gr: GR111
 - done-when: (1) zstd を `Library/ThirdParty/zstd/`（upstream の原本・`LICENSE`・`UPSTREAM.json`（版・commit・sha256・SPDX）。`Library/ThirdParty/meshoptimizer` と同じ形）として切り出し、Core と AssetCook がそれを使う。TinyEXR の私有のラッパー（`Library/ThirdParty/tinyexr/deps/zstd`）は TinyEXR の中だけに残す。(2) NVPKG v1.1（VersionMinor = 1）: `Compression = Zstd` のエントリは 64 KiB〜1 MiB のチャンクごとに独立した zstd のフレームで保存し、エントリの先頭にチャンクの表（圧縮後のオフセットと大きさ）を持つ。`AssetPackageCompression` に Zstd を足す。パーサは VersionMinor 0 と 1 を受け、2 以上を拒否する。v1.0 のパックは今までどおり読める。ハッシュは保存したバイトに対する値のまま（v1 の定義）。(3) `IPackageSource` の範囲読みが、重なるチャンクだけを読んで展開する。壊れたチャンク（大きさの不整合・展開の失敗）はクラッシュせず失敗を返す。呼び出し元がワーカーでなく JobSystem が動いていれば、1 チャンクでも展開をジョブとしてワーカーへ渡す。呼び出し元がワーカーなら、その場で展開する。JobSystem が動いていないとき、提出を断られたとき、渡したジョブが短い期限（今は 5 ms）までに始まらないときは、ジョブを取り消して呼び出し元で展開してよい（一時的な混雑か常駐タスクによる占有かは問わない）。取り消したジョブは後から実行されず、読み込み先に書かない。この約束を `PackageChunks.h` の `Decompress` の説明に書く。(4) `PackWriter` と `--pack-spec` がエントリごとに圧縮を選べ、既定はメッシュ・シーン・Raw・スクリプトを Zstd、BC のテクスチャと音は無圧縮。(5) 統合ブランチを取り込んだ後の Debug で、AssetCook・ImpostorBaker・PackageBenchmark・Game がビルドできる。
