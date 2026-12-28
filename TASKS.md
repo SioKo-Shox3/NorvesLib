@@ -12124,3 +12124,28 @@ TASK にした理由（判断の根拠）:
   直し方の案: ナビ以外はすべて `CookSingleAsset`（同 3517 行）を通るので、種類ごとの関数へ分かれる前（3586 行付近）に比較を 1 つ置けば足りる。比較には既存の `MakeAbsolutePath` と `SameMaterialFile` が使える。`SameMaterialFile` は相対パスを絶対パスに直さないので、先に `MakeAbsolutePath` を通す。ナビは `RunNavCookCommand` から別に入るので、`NavCooker.cpp:800` 付近の生成元の記録との比較の隣に足す。
   モデルに衝突形状や埋め込み画像があるときに通る `WriteModelPackages` は、今もパッケージとマニフェストの重なりを拒む。ここは変えなくてよい。
   範囲の外: `--asset-set`、`--pack-spec`、草の場・散布・ナビ・raw・texture・音声の入力と出力先の重なり。試験は書かない・回さない。
+
+## G12-GR111-MANIFEST-INDEX-P1-P1-P1: `AssetCook` の単発の cook が、`--out` や `--manifest` の場所にフォルダがあるなどファイルを作れない指定のとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) 単発の cook が、最初の書き出しより前に `--out` と `--manifest` を調べる。次のどれかに当たれば、ファイルもフォルダも作らず、既存のファイルも変えず、0 以外で終わる。
+  (a) 指定した場所に、フォルダなど通常のファイルでないものが既にある。
+  (b) 親をたどる途中に、フォルダでないものがある（例: 既存のファイル `x.txt` に対する `--manifest x.txt/m.json`）。
+  (c) 一方がもう一方の親になっている（例: `--out a.nvpkg --manifest a.nvpkg/m.json` と、その逆）。どちらもまだ無い場合も含む。
+  (2) 対象は、`--kind raw`、`--kind texture`、`--kind model`（`--generate` の全種類、静的モデル、`CookSkeletalModelAsset` を通る骨格モデル）、`--kind audio`、`--kind world`（地形本体・草の場・散布・ナビ）。
+  (3) モデルの cook が `--out` から名前を作る埋め込み画像（`.img<番号>.nvpkg`）と衝突形状のパッケージも、その場所にフォルダなど通常のファイルでないものがあれば、本体のパッケージを書く前に同じように失敗する。
+  (4) エラー文は日本語で、問題のあるパスと、`--out` と `--manifest` のどちらを直せばよいかを示す。
+  (5) シンボリックリンクやジャンクションは、今の比較と同じくリンク先をたどってから判定する。通常のファイルを指すリンクは今までどおり使える。
+  (6) 今も同じ指定を拒む種類（`--kind material`・`--kind video`・`nvmesh.v1.mesh3d.pnt.u32.clustered`・骨格の v1 の形式・役割ファイルを使う cook）は、拒むままにする。エラー文は変わってもよい。
+  (7) 正しい出力先を指定したときの動きは変えない。まだ無いフォルダへの出力、既存のファイルへの上書き、出力のバイト列とマニフェストは今と同じにし、`CookerRevisions.h` の版は上げない。
+  (8) `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、(1) と (3) の指定では何も書かずに止まることを書く。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、検査の場所と種類ごとの最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G12-GR111-MANIFEST-INDEX-P1-P1
+- notes: 不具合は統合ブランチ b8d7b7d9d のコードを読んで確かめた。実行はしていない。
+  原因: `WriteRawOrTextureAsset`（`SingleAssetCook.cpp:258-259`）は、パッケージを書いた後で初めてマニフェストを開く。`m.json` がフォルダだと `WriteTextFile`（`AssetCookOutput.cpp:436`）で失敗し、そのときには既存の `a.nvpkg` は新しい中身に変わっている。直前の `SameSingleCookOutputFile`（同 2966 行）は、2 つが同じ場所かどうかしか見ない。
+  同じ形の箇所: `CookModelAsset` の通常の経路（1531 行）と `CookSkeletalModelAsset`（1818 行）も、既存のマニフェストを読まずに書く。音声・world・ナビは `BuildMergedManifestJson` が先に既存のマニフェストを読むので、マニフェストの場所がフォルダのときは今も書く前に止まる。ただし (b) と (c) では、マニフェストが「まだ無い」と扱われて書き出しへ進む。
+  直し方の案: `CookSingleAsset`（3697 行付近）とナビ（`NavCooker.cpp:798` 付近）が既に `SameSingleCookOutputFile` を呼んでいるので、その場所に足す。リンクをたどる処理は `ResolveSingleCookOutput`（524 行）にある。親が通常のファイルのとき、Windows は「パスが見つからない」（エラー番号 3）を返すので、今は未作成と扱われる。`CookCacheDecision.cpp` の `SafeTarget` と `Prefix` が同じ考え方の検査だが、ASCII のパスとローカルドライブに限るので、そのまま使うと今通る出力先が通らなくなる。
+  (3) は、`WriteModelPackages`（879 行）が全パッケージの出力先を渡す `NormalizeAndGuardOutputs`（720 行）に足せば、書き出しの前に調べられる。
+  範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスが出力先を変えた場合。2 つのファイルをまとめて置き換える仕組みへの変更。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
