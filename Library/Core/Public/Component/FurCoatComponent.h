@@ -29,8 +29,13 @@ namespace NorvesLib::Core::Component
         void OnOwnerDeactivated() override;
 
         // 雨と濡れ度の読み書きは GameThread で行う。有限の値は 0〜1 に収め、非有限の値は無視する。
-        /// 雨量は単位のない値で、既定は 0。
+        /// 雨量を手動で指定する。0 も含め、指定した値を環境の雨量より優先する。
         void SetRainRate(float rainRate);
+
+        /// 手動の指定を解除し、環境の雨量に戻す。
+        void ClearRainRateOverride();
+
+        /// 呼び出し時点で使う雨量を返す。手動の指定があればその値、なければ有効な環境の RainIntensity、どちらもなければ 0。
         float GetRainRate() const;
 
         /// 雨の当たり方。0 で当たらず、既定の 1 ですべて当たる。
@@ -85,6 +90,8 @@ namespace NorvesLib::Core::Component
         Rendering::CoatWetnessState m_WetnessState;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
         float m_OverheadRainExposure = 1.0f;
+        float m_ManualRainRate = 0.0f;
+        bool m_bRainRateOverridden = false;
         bool m_bWetnessFrozen = false;
 
         MotionHistory m_Motion;

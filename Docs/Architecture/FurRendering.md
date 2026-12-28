@@ -111,7 +111,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 毎 Tick、`PostPhysics` で `FurCoatComponent` が同じ Entity の最初のスキンに `W` を渡す。濡れ度を固定していなければ、渡す前に `AdvanceCoatWetness` で `W` を更新する。スキンがないときや毛の力を計算できないときも濡れ度は進む。更新に失敗したときは直前の値を使う。
 
-雨量 `RainRate`（既定 0）、雨の当たり方、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。GameThread でそれぞれ `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
+雨量 `RainRate`、雨の当たり方、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。手動で指定するときは GameThread でそれぞれ `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
 
 `FurCoatComponent` は雨の当たり方を 2 つの値で持つ。`GetRainExposure()` は `SetRainExposure` で渡した値を、`GetOverheadRainExposure()` は真上の遮蔽物から求めた値を返す。既定はどちらも 1 で、濡れ度の計算には小さい方を `RainExposure` として使う。0 なら雨は当たらず、1 ならすべて当たる。
 
@@ -136,11 +136,15 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 | 持ち主からの取り外し | 保つ | 1 に戻す | 未指定（−1） |
 | `EndPlay` | 0 に戻す | 1 に戻す | 未指定（−1） |
 
-どの操作でも雨量と固定の設定は保つ。再開時は停止中の時間を加えない。
+どの操作でも雨量の手動指定と濡れ度の固定設定は保つ。再開時は停止中の時間を加えない。
 
 ### 雨量と雨の当たり方の渡し方
 
-環境の雨量を自動で渡す処理はまだない。環境の状態を使う側が GameThread で `GEngine->GetEnvironment()` の `IsEnabled()` を確認する。有効なら `GetState().RainIntensity` をそのまま `SetRainRate` に渡す。どちらも 0〜1 なので換算は要らない。
+濡れ度を固定していないときは、毎 Tick の `PostPhysics` で `FurCoatComponent` が雨量を決める。`SetRainRate` で指定した雨量を環境の雨量より優先し、`SetRainRate(0)` も手動の指定として扱う。手動の指定がない場合は、環境が有効なら `GetState().RainIntensity` をそのまま使い、`GEngine` がないか環境が無効なら 0 を使う。
+
+`ClearRainRateOverride()` で手動の指定を解除すると、環境の雨量に戻る。`GetRainRate()` は呼び出した時点で使う雨量を返す。
+
+`World::Tick` の後の `PostTick` で環境が更新され、その後の `World::LateTick` で `PostPhysics` が実行される。そのため、毛の濡れ度の計算には同じフレームで更新された雨量を使う。
 
 真上の屋根や樹冠は `FurCoatComponent` が自動で判定する。使う側が判定結果を `SetRainExposure` に渡す必要はない。
 

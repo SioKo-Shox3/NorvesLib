@@ -3,6 +3,7 @@
 
 #include "Component/SkinnedMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Environment/EnvironmentSystem.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
 #include "Rendering/OverheadHeightMapMath.h"
@@ -80,13 +81,28 @@ namespace NorvesLib::Core::Component
     {
         if (std::isfinite(rainRate))
         {
-            m_WetnessEnvironment.RainRate = std::clamp(rainRate, 0.0f, 1.0f);
+            m_ManualRainRate = std::clamp(rainRate, 0.0f, 1.0f);
+            m_bRainRateOverridden = true;
         }
+    }
+
+    void FurCoatComponent::ClearRainRateOverride()
+    {
+        m_bRainRateOverridden = false;
     }
 
     float FurCoatComponent::GetRainRate() const
     {
-        return m_WetnessEnvironment.RainRate;
+        if (m_bRainRateOverridden)
+        {
+            return m_ManualRainRate;
+        }
+        if (!Engine::GEngine)
+        {
+            return 0.0f;
+        }
+        const auto& environment = Engine::GEngine->GetEnvironment();
+        return environment.IsEnabled() ? environment.GetState().RainIntensity : 0.0f;
     }
 
     void FurCoatComponent::SetRainExposure(float rainExposure)
@@ -254,6 +270,7 @@ namespace NorvesLib::Core::Component
         // スキンの有無や毛の力の計算に関係なく進める。更新に失敗した場合は現在値を使う。
         if (!m_bWetnessFrozen)
         {
+            m_WetnessEnvironment.RainRate = GetRainRate();
             auto environment = m_WetnessEnvironment;
             environment.RainExposure = std::min(environment.RainExposure, m_OverheadRainExposure);
             Rendering::AdvanceCoatWetness(m_WetnessState, dt, environment);
