@@ -11,8 +11,10 @@ namespace NorvesLib::Tools::AssetCook
     struct CookPreparedPlan
     {
         CookDecisionContext Context;
-        // モデルは本体、ImageIndex 順の内包画像、衝突形状の順。外部画像は依存にだけ入る。
+        // nvmesh は本体、外部画像も含めて出力するテクスチャ（ImageIndex 順）、衝突形状の順に並べる。
         Core::Container::VariableArray<CookPreparedOutput> Outputs;
+        // nvmesh v0 の出力に使う glTF の画像番号。レポートの照合にだけ使う。
+        Core::Container::VariableArray<uint32_t> CookedImages;
     };
     // 同じPrepare/BuildInventoryで読み取り専用の観測を作る。Skip/公開許可は決定しない。
     [[nodiscard]] bool PrepareCookOutputPlan(const SingleAssetCookRequest& request, uint64_t cookerRevision,

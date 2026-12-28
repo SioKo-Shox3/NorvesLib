@@ -71,6 +71,18 @@ namespace NorvesLib::Modules::Gameplay::Combat
         Super::EndPlay();
     }
 
+    void HitboxComponent::OnEcsRowDetaching()
+    {
+        DetachAnimator();
+        Super::OnEcsRowDetaching();
+    }
+
+    void HitboxComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        DetachAnimator();
+        Super::OnRemovingFromOwnerOutsideWorld();
+    }
+
     void HitboxComponent::ReleaseCombatState()
     {
         DetachAnimator();

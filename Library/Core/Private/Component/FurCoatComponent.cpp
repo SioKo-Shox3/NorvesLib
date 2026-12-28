@@ -5,8 +5,10 @@
 #include "Component/SkinnedMeshComponent.h"
 #include "Container/VariableArray.h"
 #include "Engine/Engine.h"
+#include "Environment/EnvironmentSystem.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
+#include "Rendering/OverheadHeightMapMath.h"
 #include "Rendering/Wind.h"
 
 #include <algorithm>
@@ -198,13 +200,28 @@ namespace NorvesLib::Core::Component
     {
         if (std::isfinite(rainRate))
         {
-            m_WetnessEnvironment.RainRate = std::clamp(rainRate, 0.0f, 1.0f);
+            m_ManualRainRate = std::clamp(rainRate, 0.0f, 1.0f);
+            m_bRainRateOverridden = true;
         }
+    }
+
+    void FurCoatComponent::ClearRainRateOverride()
+    {
+        m_bRainRateOverridden = false;
     }
 
     float FurCoatComponent::GetRainRate() const
     {
-        return m_WetnessEnvironment.RainRate;
+        if (m_bRainRateOverridden)
+        {
+            return m_ManualRainRate;
+        }
+        if (!Engine::GEngine)
+        {
+            return 0.0f;
+        }
+        const auto& environment = Engine::GEngine->GetEnvironment();
+        return environment.IsEnabled() ? environment.GetState().RainIntensity : 0.0f;
     }
 
     void FurCoatComponent::SetRainExposure(float rainExposure)
@@ -218,6 +235,11 @@ namespace NorvesLib::Core::Component
     float FurCoatComponent::GetRainExposure() const
     {
         return m_WetnessEnvironment.RainExposure;
+    }
+
+    float FurCoatComponent::GetOverheadRainExposure() const
+    {
+        return m_OverheadRainExposure;
     }
 
     void FurCoatComponent::SetWetness(float wetness)
@@ -434,6 +456,20 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
+    float FurCoatComponent::EvaluateOverheadRainExposure() const
+    {
+        const Entity* owner = GetOwner();
+        if (!owner || owner->IsPendingDestroy() || !owner->GetWorld() || !Engine::GEngine)
+        {
+            return 1.0f;
+        }
+
+        const Math::Vector3 position = owner->EvaluateWorldTransform().position;
+        Container::VariableArray<Rendering::SkyOccluderProxy> occluders;
+        Engine::GEngine->GetRenderWorld().CollectRainOccluders(position.x, position.z, occluders);
+        return Rendering::ComputeOverheadRainExposure(occluders, position.x, position.y, position.z);
+    }
+
     void FurCoatComponent::UpdateWetness(const Entity* owner, float dt)
     {
         if (m_ShakeSubscription)
@@ -443,6 +479,8 @@ namespace NorvesLib::Core::Component
         // シーンの読み込みなどで直接書かれた値も、固定や計算の前に整える。
         double wetness = SanitizeWetness(Wetness.Get());
         auto environment = m_WetnessEnvironment;
+        environment.RainRate = GetRainRate();
+        environment.RainExposure = std::min(environment.RainExposure, m_OverheadRainExposure);
         if (!m_bWetnessFrozen && Engine::GEngine)
         {
             const auto& coordinator = Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
@@ -540,6 +578,8 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::TickFurCoat(float dt)
     {
+        m_OverheadRainExposure = EvaluateOverheadRainExposure();
+
         // スキンの有無や毛の力の計算に関係なく濡れ度と身震いの時間を更新する。
         Entity* owner = GetOwner();
         UpdateWetness(owner, dt);
@@ -608,6 +648,7 @@ namespace NorvesLib::Core::Component
     {
         ResetFurCoat();
         m_WetnessEnvironment.RainExposure = 1.0f;
+        m_OverheadRainExposure = 1.0f;
         Component::OnEcsRowDetaching();
     }
 
@@ -615,6 +656,7 @@ namespace NorvesLib::Core::Component
     {
         ResetFurCoat();
         m_WetnessEnvironment.RainExposure = 1.0f;
+        m_OverheadRainExposure = 1.0f;
         Component::OnRemovingFromOwnerOutsideWorld();
     }
 
@@ -634,6 +676,7 @@ namespace NorvesLib::Core::Component
     {
         ResetFurCoat();
         m_WetnessEnvironment.RainExposure = 1.0f;
+        m_OverheadRainExposure = 1.0f;
         Component::EndPlay();
     }
 }

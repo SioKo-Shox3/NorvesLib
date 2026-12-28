@@ -19,21 +19,29 @@ bool g_VirtualTextureOrmEscaped = false;
 
 #ifdef NORVES_SPARSE_RESIDENCY_SHADING
 
-// sampler の式を各命令へ展開し、配列添字の一様でない印を届ける。色は呼び出し元の関数から返す。
-#define NORVES_RETURN_SPARSE_RESIDENT_LOD(TEX, UV, LOD) \
+// sampler の式を各命令へ展開し、配列添字の一様でない印を届ける。色と標本した段を呼び出し側へ返す。
+#define NORVES_SAMPLE_SPARSE_RESIDENT_LOD(TEX, UV, LOD, COLOR, LEVEL) \
 { \
     float maxLod = float(textureQueryLevels(TEX) - 1); \
-    float level = clamp(LOD, 0.0, maxLod); \
-    vec4 color = vec4(0.0); \
+    LEVEL = clamp(LOD, 0.0, maxLod); \
+    COLOR = vec4(0.0); \
     for (int step = 0; step < 16; ++step) \
     { \
-        int code = sparseTextureLodARB(TEX, UV, level, color); \
-        if (sparseTexelsResidentARB(code) || level >= maxLod) \
+        int code = sparseTextureLodARB(TEX, UV, LEVEL, COLOR); \
+        if (sparseTexelsResidentARB(code) || LEVEL >= maxLod) \
         { \
-            return color; \
+            break; \
         } \
-        level = min(floor(level) + 1.0, maxLod); \
+        LEVEL = min(floor(LEVEL) + 1.0, maxLod); \
     } \
+}
+
+// 色だけを呼び出し元の関数から返す。
+#define NORVES_RETURN_SPARSE_RESIDENT_LOD(TEX, UV, LOD) \
+{ \
+    vec4 color; \
+    float level; \
+    NORVES_SAMPLE_SPARSE_RESIDENT_LOD(TEX, UV, LOD, color, level); \
     return color; \
 }
 

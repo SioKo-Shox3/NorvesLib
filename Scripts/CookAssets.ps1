@@ -37,7 +37,8 @@
 #
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
 # 状態ファイルの前回の項目と出力パッケージ・論理パス・種類・変種を照合し、違いがあれば印が同じでも焼き直す。
-# 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
+# 対象外の項目が既存の manifest.json にあれば、その項目の行と、その項目から自動で作った埋め込み画像・衝突形状の行だけを引き継ぐ。
+# パッケージにも状態にも触れない。
 # 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
 # 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
 # manifest.json 自体が無ければ失敗する（先に全体をクックする）。
@@ -523,6 +524,16 @@ function Test-CookStateAssetMatch {
         (Test-OrdinalEqual $asset.variant $Variant)
 }
 
+function Test-CarriedPackage {
+    param([string]$RowPackage, [string]$CookedPackage)
+
+    if ($RowPackage -eq $CookedPackage) {
+        return $true
+    }
+    return $RowPackage.StartsWith($CookedPackage, [System.StringComparison]::Ordinal) -and
+        [regex]::IsMatch($RowPackage.Substring($CookedPackage.Length), '\A\.(?:collision|img[0-9]+)\.nvpkg\z')
+}
+
 function Invoke-CookEntry {
     param(
         [string]$SetName,
@@ -551,7 +562,7 @@ function Invoke-CookEntry {
     # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
-                ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
+                Test-CarriedPackage $_.cooked_package $CookedPackage
             })
         $carriedParent = $carried | Where-Object {
             ($_.cooked_package -eq $CookedPackage) -and
@@ -636,7 +647,7 @@ function Invoke-CookEntry {
         Write-Host "COOK_STAMP logical=$LogicalPath package=$CookedPackage status=$stampStatus"
         $script:untouchedCount++
         return @($script:PreviousAssets | Where-Object {
-                ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
+                Test-CarriedPackage $_.cooked_package $CookedPackage
             })
     }
 
@@ -895,7 +906,8 @@ foreach ($specFile in $specFiles) {
         }
     }
 
-    # モデル（glTF）。LOD の階層を持つ NVMESH v1 へ焼く。glTF が参照する画像は焼かない（textures に別に並べる）。
+    # モデル（glTF）。既定では LOD の階層を持つ NVMESH v1 へ焼く。
+    # lodgraph の外部画像は textures で別に焼くので、--model-external-images=reference で参照を残す。
     $models = @()
     if (Test-PropertyExists -Object $spec -Name "models") {
         if ($spec.models -isnot [System.Array]) {
@@ -995,6 +1007,9 @@ foreach ($specFile in $specFiles) {
             $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
             $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and
                 ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$')
+        }
+        elseif ($format -eq "nvmesh.v1.mesh3d.pnt.u32.lodgraph") {
+            $cookArguments += @("--model-external-images=reference")
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `

@@ -6003,6 +6003,11 @@ namespace NorvesLib::Core
                 m_PendingEntityCreates[slot].ComponentTarget = nullptr;
             }
             ++m_EcsBindingEpoch;
+            if (bUnlink)
+            {
+                // 行がないので OnEcsRowDetaching の代わりに、持ち主が付いている間に知らせる。
+                component.OnRemovingFromOwnerOutsideWorld();
+            }
             return;
         }
         const Ecs::EcsEntity row = component.m_EcsEntity;

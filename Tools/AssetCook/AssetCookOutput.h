@@ -78,6 +78,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint32_t MaterialSlotCount = 0;
     };
 
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture);
+
     inline const char* Utf8Text(const char8_t* text) noexcept
     {
         return reinterpret_cast<const char*>(text);

@@ -105,6 +105,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!model && !audio && (request.bNoSidecar || request.bRequireSidecar || !request.ImportSettingsOverridePath.empty()))
                 return Fail(error, "sidecar の指定は model、BVH リターゲット元を除く animation、audio でのみ使えます");
+            if (!model && (request.bUncompressedModelTextures || request.bReferenceExternalModelImages))
+                return Fail(error, "材質画像の指定は model でのみ使えます");
             const auto source=std::filesystem::absolute(request.InputPath).lexically_normal();
             VariableArray<uint8_t> rootBytes;
             if (!Read(source, rootBytes,
@@ -141,6 +143,14 @@ namespace NorvesLib::Tools::AssetCook
                 hash.Integer(std::bit_cast<uint64_t>(request.AssetSetEmission.NitsPerUnit));
             }
             hash.Integer(request.bNoSidecar);hash.Integer(request.bRequireSidecar);
+            if (request.bUncompressedModelTextures)
+            {
+                hash.Text("model_textures=rgba8");
+            }
+            if (request.bReferenceExternalModelImages)
+            {
+                hash.Text("model_external_images=reference");
+            }
             hash.Integer(!request.ImportSettingsOverridePath.empty());
             if (material)
             {
@@ -180,6 +190,8 @@ namespace NorvesLib::Tools::AssetCook
                 options.OverridePath = request.ImportSettingsOverridePath;
                 options.bDisabled = request.bNoSidecar;
                 options.bRequired = request.bRequireSidecar;
+                options.bUncompressedModelTextures = request.bUncompressedModelTextures;
+                options.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
                 const auto recordSidecar = [&](const auto& loaded)
                 {
                     if (loaded.Path.empty()) return true;

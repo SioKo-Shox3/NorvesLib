@@ -90,13 +90,15 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 
 `cook_report.md` でも形状の種類、数、寸法、凸包の頂点数と平面数、体積、比率、処理時間を確認できる。骨ごとの形に付いた関節名は JSON の `shapes` で確認する。
 
-各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの cook で出力する texture（埋め込み画像や外部画像から作るもの、合成した ORM を含む）、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
 
 計画時と一致した行では、材質の参照を集める。nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも照合で読んだ入力の glTF から、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。どちらの v0 でも、参照は照合で読んだ glTF/GLB 本体だけから求め、外部の `.bin` は読み直さない。そのため、cook の計画を立てた後に `.bin` だけが短くなったり、なくなったり、中身が変わったりしても、一覧は `.bin` が変わらないときと同じになる。参照を読めない場合も、その行だけ `null` になる。
 
-nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み画像から texture を作らない。骨格 v0 の cook はどの埋め込み画像からも texture を作らない。これらの画像も、同じ論理パスの texture が spec にも公開済みの manifest にもなければ、欠落として並ぶ。
+nvmesh v0 では出力に使った画像を glTF の画像番号で判別し、欠落に数えない。外部画像、1 枚の ORM にまとめた AO と金属度・粗さの画像、用途ごとに名前を分けて出力した画像も含む。
+
+nvmesh v0 の cook は発光（emissive）だけに使う埋め込み画像や外部画像からは texture を作らない。骨格 v0 ではどの画像からも texture を作らない。出力に使わなかった画像は論理パスで照合する。外部画像はモデルの論理パスのフォルダに URI をつなぎ、埋め込み画像はモデルの論理パスに `.img<画像番号>.png` または `.img<画像番号>.jpg` を付ける。一致する texture がなければ欠落として並ぶ。
 
 予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
 
@@ -299,7 +301,16 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 
 `CookedTextureFormatV0`（`Library/Core/Public/Asset/CookedTextureFormat.h`）の VersionMinor 1 は、v0.0 の上位互換で PixelFormat を足した版。
 ヘッダ・ミップ表のレイアウトと、ミップを全段（フルチェーン）必須とする規則は v0.0 と同じ。ローダーは v0.0 と v0.1 のどちらも読む。
-`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16・RGBA16F・RG16）は v0.2（下記）で書く。
+
+テクスチャのクックで `--usage` を付けずに `--format` だけを指定すると、形式名によって NVTEX の出力バージョンが決まる。
+`--asset-set` の spec で画像の `format` に指定した形式名も同じように扱う。
+
+| NVTEX の出力バージョン | 指定できる形式名 |
+| --- | --- |
+| v0.0（非圧縮の 4 形式） | `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` |
+| v0.2（BC と R16 の 5 形式） | `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` |
+
+`--usage` を指定すると、どの用途でも v0.2 で書く。
 
 | PixelFormat | 値 | 1 ブロック | ColorSpace |
 | --- | --- | --- | --- |
@@ -311,22 +322,34 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | R16UNorm | 8 | 1x1 画素・2 バイト | Linear のみ |
 | RGBA16F | 9 | 1x1 画素・8 バイト | Linear のみ（v0.1 以降） |
 | RG16UNorm | 10 | 1x1 画素・4 バイト | Linear のみ（v0.1 以降） |
+| BC3 | 11 | 4x4 画素・16 バイト | Linear / sRGB（v0.2 以降） |
+| BC6H | 12 | 4x4 画素・16 バイト | Linear のみ（v0.2 以降） |
 
 - BC1/BC4/BC5/BC7/R16UNorm/RGBA16F/RG16UNorm は VersionMinor 1 以降で有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
+- BC3 と BC6H は VersionMinor 2 以降でのみ有効。v0.0・v0.1 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
 - BC 形式のミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
-- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
+- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC3_UNORM`/`BC3_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC6H_UFLOAT`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
-- glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は RGBA8 のときだけ通す。BC は理由（`unsupported pixel format`）を返して失敗する。
+- nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
+  BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
+  1 層の RGBA8 は設定を適用した後の色空間が Linear なら、mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。読み替えが有効なら RGBA8 sRGB も分割できる。
+- 分割に失敗したときに `DebugAllowLooseFallback` が有効なら、どちらの経路でも元画像を読み、3 枚の R8 に分ける。nvmesh v0 は論理パスしか持たないため、ばらのファイルのルートを基準に元画像の場所を決める。
+  元画像がないか、読めないときはモデルの読み込みに失敗する。代用が無効なら分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+- v1 の clustered と骨格モデルは設定を適用した後の色空間で判定し、1 層の RGBA8 Linear か BC7 Linear だけを ORM として受け付ける。読み替えが有効なら BC7 sRGB も受け付ける。条件に合わない場合は `texture_profile` で読み込みに失敗し、元画像で代用しない。
 
 ## NVTEX v0.2（タイル配置）
 
 VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイル（64 KiB）ずつをファイルの範囲読みで取り出せるように、
 段のデータを標準ブロック形状のタイル単位に並べ、タイルの表を持つ。v0.0・v0.1 も引き続き読む。
-`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。
+`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。前節の BC と R16 の 5 形式を `--format` だけで指定した場合も v0.2 で書く。
 用途は `albedo`・`normal`・`orm`・`single`・`height16`・`hdr`・`rg16` を指定できる。
 
-- `--usage hdr`: EXR・HDR の浮動小数の入力を `nvtex.v0.2.rgba16f.linear` へ焼く。無圧縮で全ミップを持ち、ミップは線形の平均で作る。
+- `--usage albedo` に `--format bc3` を付けると `nvtex.v0.2.bc3.srgb` へ焼く。
+- `--usage orm` に `--format bc3` を付けると `nvtex.v0.2.bc3.linear` へ焼く。
+- `--usage hdr` は既定で EXR・HDR の浮動小数点データを BC6H（`nvtex.v0.2.bc6h.linear`）に圧縮する。
+  BC6H では入力に負の値が含まれるとクックに失敗する。RGB だけを保存するため、アルファは残らない。
+  `--format rgba16f` を付けたときだけ、無圧縮の `nvtex.v0.2.rgba16f.linear` へ焼く。どちらの形式でも全ミップを出力し、各ミップは線形空間で平均を取って作る。
 - `--usage rg16`: R・G を 16bit で保ち、`nvtex.v0.2.rg16.linear` へ焼く。
 - `--usage height16`: `nvtex.v0.2.r16.linear` へ焼く。浮動小数の入力には `--height-range <min>,<max>` が必須。
   2 数は有限で `min < max` とし、この範囲を 0..65535 へ正規化する。範囲外の入力は失敗する。
@@ -345,7 +368,7 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   | 4 | 128x128 | RGBA8 / RG16 | 128x128 |
   | 8 | 128x64 | BC1 / BC4 | 512x256 |
   | 8 | 128x64 | RGBA16F | 128x64 |
-  | 16 | 64x64 | BC5 / BC7 | 256x256 |
+  | 16 | 64x64 | BC3 / BC5 / BC6H / BC7 | 256x256 |
 
   どれも 64 KiB。デバイスが標準ブロック形状でないタイルを返す形式は、結び付けの側が VT を使わず全常駐で描く
   （`DeviceCapabilities` の `bStandardBlockShape`）。クックの形状を実行時に変える必要はない。
@@ -400,13 +423,13 @@ Prepared cooked loads must not produce `gltf_image_read`, `gltf_image_decode`, o
 
 ## Cooked Model Opt-In And Four-Entry Fixture
 
-`Scripts/RunCookedModelGameProfile.ps1` turns the model-local Silver fixture into one
-runtime root. It first uses `CookTextureAssetSet.ps1` for the three texture packages,
-then invokes `AssetCook` for the glTF model and aggregates the model fragment with the
-texture manifest. Before Game starts, the runner checks schema version `1` as a
-mathematical integer, exactly four entries, unique `logical_path|kind|variant` keys,
-normalized non-traversing package paths contained under the runtime root, package
-existence, exact model fields, and the exact three glTF image URI/logical-path matches.
+`Scripts/RunCookedModelGameProfile.ps1` は Silver のモデルと付属の画像を実行時に使う 1 つのルートディレクトリにまとめる。
+まず `CookTextureAssetSet.ps1` で画像 3 枚をそれぞれパッケージに焼く。次に `AssetCook` に `--model-external-images=reference` を付けて glTF モデルを焼く。
+この指定により、モデルのマニフェストにはモデル 1 件だけが入り、材質は先に焼いた 3 枚の論理パス（`Models/Rendering3DTestSilverGltf/textures/silver_*.png`）をそのまま参照する。
+画像のマニフェストにモデルの 1 件を加えると、合計 4 件になる。
+Game の起動前に、スクリプトはスキーマのバージョンが数値として整数の `1` で、項目がちょうど 4 件あり、`logical_path|kind|variant` の組み合わせに重複がないことを確認する。
+各パッケージのパスを正規化し、`..` を含まず実行時のルート内に収まることと、ファイルが存在することを確かめる。
+モデルの各項目が所定の値と一致し、glTF の画像 URI から求めた 3 つの論理パスがマニフェストの画像の論理パスと過不足なく一致することも確認する。
 
 Cooked model loading is deliberately opt-in:
 
@@ -486,6 +509,12 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 診断のみの場合は `AssetCook --inspect <model.gltf|model.glb>` を使います。
 元のmesh-local形状、画像の8/16bit整数統計、材質係数を表示し、sourceや設定fileを変更しません。
 単一mesh/primitiveの現行static profileが対象です。表示されるforward候補の符号と実寸は手動で決めてください。
+
+### モデルを単体で焼くときの出力先
+
+元のモデルや、そこから参照する外部のバッファ・画像と同じファイルを出力先に指定すると、何も書き出さずに失敗します。
+親フォルダを指す `..` を含むなど、glTF の読み込み側が受け付けない URI の参照先は調べません。
+モデル・埋め込み画像・衝突形状のパッケージの出力先が重なる場合は `--out` に、マニフェストの出力先が重なる場合は `--manifest` に別のパスを指定してください。
 
 ### 高密度の静的メッシュを修復してから焼く
 

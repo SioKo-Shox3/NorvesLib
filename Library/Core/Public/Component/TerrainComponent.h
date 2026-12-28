@@ -142,6 +142,7 @@ namespace NorvesLib::Core::Component
         Rendering::RenderResources* m_RenderResources = nullptr;
         World* m_World = nullptr;
         // Component を単独で外すと Outer が先に切れるため、所有者を World 内で引き直す。
+        // BeginPlay は ObjectId の割り当て前に呼ばれることがあるため、区画を置くときに記録する。
         uint64_t m_OwnerEntityId = 0;
         bool m_bEndingPlay = false;
         bool m_bLoadFailed = false;

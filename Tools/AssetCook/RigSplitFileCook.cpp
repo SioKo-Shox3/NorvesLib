@@ -174,6 +174,7 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                Detail::PrintModelTextureReport(image, texture);
                 RigSplitCookEntry entry;
                 entry.Payload = std::move(texture.NvtexBytes);
                 auto& r = entry.Reference;

@@ -36,9 +36,13 @@ def _unique_object(pairs):
     return result
 
 
+def _reject_json_constant(value):
+    raise ConfigError(f"JSON では定数 {value} を使えません。")
+
+
 def _parse_json(text):
     try:
-        return json.loads(text, object_pairs_hook=_unique_object)
+        return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as error:
         raise ConfigError(
             f"JSON の形式が正しくありません: {error.lineno} 行目、{error.colno} 列目"

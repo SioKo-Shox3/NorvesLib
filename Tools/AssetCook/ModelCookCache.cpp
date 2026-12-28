@@ -118,9 +118,49 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            const auto color=format==AnsiStringView("nvtex.v0.rgba8.srgb") ?
-                CookedTextureColorSpace::SRGB : CookedTextureColorSpace::Linear;
-            return texture.Texture.PixelFormat==CookedTexturePixelFormat::RGBA8UNorm && texture.Texture.ColorSpace==color;
+            CookedTexturePixelFormat pixel = CookedTexturePixelFormat::RGBA8UNorm;
+            CookedTextureColorSpace color = CookedTextureColorSpace::Linear;
+            if (format == AnsiStringView("nvtex.v0.rgba8.srgb"))
+            {
+                color = CookedTextureColorSpace::SRGB;
+            }
+            else if (format == AnsiStringView("nvtex.v0.rgba8.linear"))
+            {
+            }
+            else if (format == AnsiStringView("nvtex.v0.rg8.linear"))
+            {
+                pixel = CookedTexturePixelFormat::RG8UNorm;
+            }
+            else if (format == AnsiStringView("nvtex.v0.r8.linear"))
+            {
+                pixel = CookedTexturePixelFormat::R8UNorm;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc7.srgb"))
+            {
+                pixel = CookedTexturePixelFormat::BC7;
+                color = CookedTextureColorSpace::SRGB;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc5.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC5;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc7.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC7;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc4.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC4;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.r16.linear"))
+            {
+                pixel = CookedTexturePixelFormat::R16UNorm;
+            }
+            else
+            {
+                return false;
+            }
+            return texture.Texture.PixelFormat == pixel && texture.Texture.ColorSpace == color;
         }
     } // namespace
 

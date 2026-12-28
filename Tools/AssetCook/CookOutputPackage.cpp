@@ -177,6 +177,27 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     pixel = CookedTexturePixelFormat::R8UNorm;
                 }
+                else if (Equal(format, "nvtex.v0.2.bc7.srgb"))
+                {
+                    pixel = CookedTexturePixelFormat::BC7;
+                    color = CookedTextureColorSpace::SRGB;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc5.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC5;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc7.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC7;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc4.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC4;
+                }
+                else if (Equal(format, "nvtex.v0.2.r16.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::R16UNorm;
+                }
                 else
                 {
                     return Fail(error, "texture_format_unsupported");

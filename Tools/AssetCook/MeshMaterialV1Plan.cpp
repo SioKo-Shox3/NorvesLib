@@ -133,6 +133,17 @@ namespace NorvesLib::Tools::AssetCook
             out = static_cast<uint32_t>(value.AsNumber());
             return true;
         }
+        uint64_t RawImageHash(View domain, const MeshEmbeddedImage& image)
+        {
+            Hash raw;
+            raw.String(domain);
+            raw.Integer(static_cast<uint8_t>(image.Payload));
+            raw.Integer(image.Width);
+            raw.Integer(image.Height);
+            raw.String(image.Format);
+            raw.Data(image.GetBytes());
+            return raw.Value;
+        }
         struct Image
         {
             MeshEmbeddedImage Encoded;
@@ -148,11 +159,14 @@ namespace NorvesLib::Tools::AssetCook
             const std::filesystem::path& SourcePath;
             View LogicalPath;
             Array<Image> Cache;
+            MeshEmbeddedImage OpaqueAlbedo;
             Text& Error;
             const LoadedMeshMaterialV1Input* Loaded = nullptr;
+            bool bUncompressed = false;
             Images(const Core::JsonValue& root, const G::BufferSet& buffers, const std::filesystem::path& source,
-                   View logical, Text& error, const LoadedMeshMaterialV1Input* loaded)
-                : Root(root), Buffers(buffers), SourcePath(source), LogicalPath(logical), Error(error), Loaded(loaded)
+                   View logical, Text& error, const LoadedMeshMaterialV1Input* loaded, bool bUncompressed)
+                : Root(root), Buffers(buffers), SourcePath(source), LogicalPath(logical), Error(error), Loaded(loaded),
+                  bUncompressed(bUncompressed)
             {
                 // 選択材質の5role以下。返したpixel viewがCache移動で無効にならないよう先に確保する。
                 Cache.reserve(static_cast<size_t>(G::MaterialTextureRole::Count));
@@ -240,7 +254,46 @@ namespace NorvesLib::Tools::AssetCook
                 Cache.push_back(std::move(image));
                 return &Cache.back();
             }
-            bool Emit(const G::MaterialTextureReference& reference, MeshImageRole role, bool bSrgb, Text& path)
+            bool Decode(Image& image)
+            {
+                if (!image.bDecoded && !DecodeTextureRgba8(image.Encoded.GetBytes(), image.Decoded, Error))
+                {
+                    return false;
+                }
+                image.bDecoded = true;
+                return true;
+            }
+            bool EmitOpaqueAlbedo(const Image& image, Text& path)
+            {
+                const auto& decoded = image.Decoded;
+                if (Loaded && (!Loaded->ReserveDerived ||
+                               !Loaded->ReserveDerived(decoded.Pixels.size(), decoded.Width, decoded.Height,
+                                                       Loaded->ImageContext, Error)))
+                {
+                    Error = "albedo_output_limit";
+                    return false;
+                }
+                // 発光や ARM が同じ画像を使う場合も、元の画素はそのまま残す。
+                Bytes pixels = decoded.Pixels;
+                for (size_t i = 3; i < pixels.size(); i += 4)
+                {
+                    pixels[i] = 255;
+                }
+                if (!OpaqueAlbedo.SetRawRgba8(pixels, decoded.Width, decoded.Height))
+                {
+                    Error = "albedo_bake";
+                    return false;
+                }
+                OpaqueAlbedo.ImageIndex = OpaqueAlbedoImageBase + image.Encoded.ImageIndex;
+                OpaqueAlbedo.Roles = static_cast<uint8_t>(MeshImageRole::Albedo);
+                OpaqueAlbedo.Format = GetTextureUsageManifestFormat(TextureUsage::Albedo);
+                OpaqueAlbedo.LogicalPath = Text(LogicalPath) + ".img" + Number(image.Encoded.ImageIndex) + ".opaque.rgba8";
+                OpaqueAlbedo.SourceHash = RawImageHash("NorvesLib.NVMESH.opaque-albedo.v1", OpaqueAlbedo);
+                OpaqueAlbedo.SourceImages.push_back({MeshImageSourceRole::BaseColor, image.Mime, decoded.Width, decoded.Height});
+                path = OpaqueAlbedo.LogicalPath;
+                return true;
+            }
+            bool Emit(const G::MaterialTextureReference& reference, MeshImageRole role, Text& path, bool bOpaque = false)
             {
                 if (!reference.Present)
                 {
@@ -251,14 +304,33 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
-                const char* format = bSrgb ? "nvtex.v0.rgba8.srgb" : "nvtex.v0.rgba8.linear";
+                item->UsedRoles |= role == MeshImageRole::Albedo ? 1u : role == MeshImageRole::Normal ? 2u : 16u;
+                if (role == MeshImageRole::Albedo && bOpaque && !bUncompressed)
+                {
+                    if (!Decode(*item))
+                    {
+                        return false;
+                    }
+                    const auto& pixels = item->Decoded.Pixels;
+                    for (size_t i = 3; i < pixels.size(); i += 4)
+                    {
+                        if (pixels[i] != 255)
+                        {
+                            return EmitOpaqueAlbedo(*item, path);
+                        }
+                    }
+                }
+                const auto usage = role == MeshImageRole::Normal ? TextureUsage::Normal : TextureUsage::Albedo;
+                const char* format = bUncompressed
+                                         ? (usage == TextureUsage::Albedo ? "nvtex.v0.rgba8.srgb"
+                                                                          : "nvtex.v0.rgba8.linear")
+                                         : GetTextureUsageManifestFormat(usage);
                 if (item->bEmit && item->Encoded.Format != format)
                 {
                     Error = "image_role_color_space_conflict";
                     return false;
                 }
                 item->bEmit = true;
-                item->UsedRoles |= role == MeshImageRole::Albedo ? 1u : role == MeshImageRole::Normal ? 2u : 16u;
                 item->Encoded.Roles |= static_cast<uint8_t>(role);
                 item->Encoded.Format = format;
                 item->Encoded.LogicalPath = Text(LogicalPath) + ".img" + Number(item->Encoded.ImageIndex) +
@@ -266,7 +338,8 @@ namespace NorvesLib::Tools::AssetCook
                 path = item->Encoded.LogicalPath;
                 return true;
             }
-            bool Arm(const G::MaterialTextureReference& reference, G::MaterialTextureRole role, ArmImageView& view)
+            bool Arm(const G::MaterialTextureReference& reference, G::MaterialTextureRole role, ArmImageView& view,
+                     MeshImageSource& source)
             {
                 if (!reference.Present)
                 {
@@ -278,12 +351,14 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 image->UsedRoles |= static_cast<uint8_t>(1u << static_cast<unsigned>(role));
-                if (!image->bDecoded && !DecodeTextureRgba8(image->Encoded.GetBytes(), image->Decoded, Error))
+                if (!Decode(*image))
                 {
                     return false;
                 }
-                image->bDecoded = true;
                 view = {true, image->Decoded.Width, image->Decoded.Height, image->Decoded.Pixels};
+                source = {role == G::MaterialTextureRole::Occlusion ? MeshImageSourceRole::Occlusion
+                                                                    : MeshImageSourceRole::MetallicRoughness,
+                          image->Mime, image->Decoded.Width, image->Decoded.Height};
                 return true;
             }
         };
@@ -291,10 +366,12 @@ namespace NorvesLib::Tools::AssetCook
         {
             return policy.Mode == I::ArmMode::Texture || policy.Mode == I::ArmMode::Auto;
         }
-        bool AppendSettings(Hash& hash, const MeshMaterialV1Plan& plan, bool bHasMaterial, uint32_t materialIndex)
+        bool AppendSettings(Hash& hash, const MeshMaterialV1Plan& plan, bool bHasMaterial, uint32_t materialIndex,
+                            bool bUncompressed)
         {
-            hash.String("NorvesLib.NVMESH.material.v1");
+            hash.String("NorvesLib.NVMESH.material.v2");
             hash.Integer(1);
+            hash.String(bUncompressed ? "rgba8" : "bc");
             hash.Integer(GeometryClosureAlgorithmRevision);
             hash.Integer(std::bit_cast<uint64_t>(plan.Closure.MaximumBoundaryFraction));
             hash.Integer(bHasMaterial);
@@ -549,19 +626,22 @@ namespace NorvesLib::Tools::AssetCook
             return source.Textures[static_cast<size_t>(role)];
         };
         Text imageError;
-        Images images(root, buffers, sourcePath, logicalPath, imageError, loaded);
-        if (!images.Emit(texture(G::MaterialTextureRole::BaseColor), MeshImageRole::Albedo, true, plan.Textures[0]) ||
-            !images.Emit(texture(G::MaterialTextureRole::Normal), MeshImageRole::Normal, false, plan.Textures[1]) ||
-            !images.Emit(texture(G::MaterialTextureRole::Emissive), MeshImageRole::Emissive, true, plan.Textures[3]))
+        Images images(root, buffers, sourcePath, logicalPath, imageError, loaded, effective.bUncompressedModelTextures);
+        if (!images.Emit(texture(G::MaterialTextureRole::BaseColor), MeshImageRole::Albedo, plan.Textures[0],
+                         alpha == G::MaterialAlphaMode::Opaque) ||
+            !images.Emit(texture(G::MaterialTextureRole::Normal), MeshImageRole::Normal, plan.Textures[1]) ||
+            !images.Emit(texture(G::MaterialTextureRole::Emissive), MeshImageRole::Emissive, plan.Textures[3]))
         {
             return Fail(error, logicalPath, bHasMaterial, materialIndex, materialName, imageError.c_str());
         }
         ArmImageInputs arm;
-        if ((UsesImage(settings.Arm.Channels[0]) && !images.Arm(texture(G::MaterialTextureRole::Occlusion),
-                                                                G::MaterialTextureRole::Occlusion, arm.Occlusion)) ||
+        MeshImageSource occlusionSource{}, metallicRoughnessSource{};
+        if ((UsesImage(settings.Arm.Channels[0]) &&
+             !images.Arm(texture(G::MaterialTextureRole::Occlusion), G::MaterialTextureRole::Occlusion,
+                         arm.Occlusion, occlusionSource)) ||
             ((UsesImage(settings.Arm.Channels[1]) || UsesImage(settings.Arm.Channels[2])) &&
              !images.Arm(texture(G::MaterialTextureRole::MetallicRoughness), G::MaterialTextureRole::MetallicRoughness,
-                         arm.MetallicRoughness)))
+                         arm.MetallicRoughness, metallicRoughnessSource)))
         {
             return Fail(error, logicalPath, bHasMaterial, materialIndex, materialName, imageError.c_str());
         }
@@ -594,22 +674,25 @@ namespace NorvesLib::Tools::AssetCook
             }
             derived.ImageIndex = SyntheticArmImageIndex;
             derived.Roles = static_cast<uint8_t>(MeshImageRole::Arm);
-            derived.Format = "nvtex.v0.rgba8.linear";
+            derived.Format = effective.bUncompressedModelTextures ? "nvtex.v0.rgba8.linear"
+                                                                 : GetTextureUsageManifestFormat(TextureUsage::Orm);
             derived.LogicalPath = Text(logicalPath) + ".arm.rgba8";
-            Hash raw;
-            raw.String("NorvesLib.NVMESH.raw-arm.v1");
-            raw.Integer(static_cast<uint8_t>(derived.Payload));
-            raw.Integer(derived.Width);
-            raw.Integer(derived.Height);
-            raw.String(derived.Format);
-            raw.Data(derived.GetBytes());
-            derived.SourceHash = raw.Value;
+            derived.SourceHash = RawImageHash("NorvesLib.NVMESH.raw-arm.v1", derived);
+            // 同じ画像を兼用しても、実際に使った役割ごとに 1 件ずつ報告する。
+            if (analyzed.TextureMask & 1)
+            {
+                derived.SourceImages.push_back(occlusionSource);
+            }
+            if (analyzed.TextureMask & (2 | 4))
+            {
+                derived.SourceImages.push_back(metallicRoughnessSource);
+            }
             plan.Textures[2] = derived.LogicalPath;
         }
         Hash settingsHash, sourceHash;
         sourceHash.Value = gltfSourceHash;
-        if (!AppendSettings(settingsHash, plan, bHasMaterial, materialIndex) ||
-            !AppendSettings(sourceHash, plan, bHasMaterial, materialIndex))
+        if (!AppendSettings(settingsHash, plan, bHasMaterial, materialIndex, effective.bUncompressedModelTextures) ||
+            !AppendSettings(sourceHash, plan, bHasMaterial, materialIndex, effective.bUncompressedModelTextures))
         {
             return Fail(error, logicalPath, bHasMaterial, materialIndex, materialName, "canonical_settings");
         }
@@ -635,6 +718,10 @@ namespace NorvesLib::Tools::AssetCook
         if (analyzed.TextureMask)
         {
             plan.Images.push_back(std::move(derived));
+        }
+        if (images.OpaqueAlbedo.Payload == MeshImagePayload::RawRgba8)
+        {
+            plan.Images.push_back(std::move(images.OpaqueAlbedo));
         }
         plan.SourceHash = sourceHash.Value;
         // wire referenceのoffsetはwriterで決める。ここでは文字列長を仮束縛して全scalarを共有codecで検査する。

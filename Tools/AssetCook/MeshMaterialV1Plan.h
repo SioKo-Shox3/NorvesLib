@@ -60,6 +60,16 @@ namespace NorvesLib::Tools::AssetCook
                                                 const Core::AssetImport::ImportSettingsFileOptions* options,
                                                 MeshMaterialV1SetPlan& out, Core::Container::AnsiString& error);
     inline constexpr uint32_t SyntheticArmImageIndex = UINT32_MAX;
+    // 元画像は32ビット。ARM は UINT32_MAX、2^32 + 材質番号、既定材質は 2^33 を使う。
+    // 骨格の係数を焼いた基本色は 2^34 + 材質番号、既定材質は 3 × 2^33 を使う。
+    // 不透明にした基本色は 2^35 + 元画像番号とし、同じ元画像を使う材質で共有する。
+    inline constexpr uint64_t OpaqueAlbedoImageBase = uint64_t{1} << 35;
+    [[nodiscard]] inline constexpr uint64_t SourceAlbedoImageIndex(uint64_t index)
+    {
+        return index >= OpaqueAlbedoImageBase && index <= OpaqueAlbedoImageBase + UINT32_MAX
+                   ? index - OpaqueAlbedoImageBase
+                   : index;
+    }
     [[nodiscard]] bool PrepareMeshMaterialV1(const Core::JsonValue& root, const Core::Gltf::BufferSet& buffers,
                                              const std::filesystem::path& sourcePath,
                                              Core::Container::AnsiStringView logicalPath, bool bHasMaterial,

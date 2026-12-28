@@ -1,0 +1,10 @@
+{
+  "input": "../../../Assets/Models/Rendering3DTestSilverGltf/Rendering3DTestSilverGltf.gltf",
+  "logical": "bake_fixture",
+  "stages": ["bake"],
+  "settings": {
+    "bake": {
+      "target_triangles": 4000
+    }
+  }
+}

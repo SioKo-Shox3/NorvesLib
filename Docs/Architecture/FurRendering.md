@@ -111,7 +111,9 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 毎 Tick、`PostPhysics` で `FurCoatComponent` が同じ Entity の最初のスキンに `W` を渡す。濡れ度を固定していなければ、渡す前に `AdvanceCoatWetness` で `W` を更新する。スキンがないときや毛の力を計算できないときも濡れ度は進む。更新に失敗したときは直前の値を使う。
 
-雨量 `RainRate`（既定 0）、雨の当たり方 `RainExposure`（既定 1）、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。当たり方が 0 なら雨は当たらず、1 ならすべて当たる。GameThread で `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
+雨量 `RainRate`、雨の当たり方、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。手動で指定するときは GameThread でそれぞれ `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
+
+`FurCoatComponent` は雨の当たり方を 2 つの値で持つ。`GetRainExposure()` は `SetRainExposure` で渡した値を、`GetOverheadRainExposure()` は真上の遮蔽物から求めた値を返す。既定はどちらも 1 で、濡れ度の計算には小さい方を `RainExposure` として使う。0 なら雨は当たらず、1 ならすべて当たる。
 
 環境が有効なら、濡れ度を更新するときに現在の環境から風の設定を求める。無効なら描画側の風の設定を使う。持ち主の世界位置で水平風速 `WindSpeed`（m/s）を求め、風が無効なら風速は 0 とする。
 
@@ -130,6 +132,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 濡れる速さ `a`、乾く速さ `b`、身震いで水を振り落とす速さ `shakeRate` の単位は毎秒である。雨で濡れる速さの定数 `CoatWettingRatePerSecond`（0.1）も仮の値である。
 
 ```text
+RainExposure = min(GetRainExposure(), GetOverheadRainExposure())
 a = 0.1 × RainRate × RainExposure
 shakeRate = 1 / ShakeTimeConstantSeconds（身震い中）、それ以外は 0
 b = (1 + WindDryingScale × WindSpeed) × DryFactor / DryTimeConstantSeconds + shakeRate
@@ -138,7 +141,7 @@ Weq = a / (a + b)
 W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 ```
 
-`a` と `b` が一定の区間ごとに、区間の長さ `dt`（秒）を最後の式に入れて厳密解を求める。`a + b = 0` なら `W` は変わらない。無風で `DryFactor = 1`、身震いなし、係数が既定値のとき、雨量と当たり方がともに 1 なら平衡値 `Weq` は 12/13、どちらかが 0 なら 0 になる。
+`a` と `b` が一定の区間ごとに、区間の長さ `dt`（秒）を最後の式に入れて厳密解を求める。`a + b = 0` なら `W` は変わらない。無風で `DryFactor = 1`、身震いなし、係数が既定値のとき、雨量 `RainRate` と式の `RainExposure` がともに 1 なら平衡値 `Weq` は 12/13 になる。雨量、`SetRainExposure` で渡した値、真上の判定結果のいずれかが 0 なら、`Weq` は 0 になる。
 
 ### 身震いの始め方と止まり方
 
@@ -160,25 +163,46 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 
 `SetWetnessFrozen(true)` で固定するのは `W` だけである。固定中も窓の開閉、身震いの残り時間と予約の待ち時間は更新し、毎 Tick 今の濡れ度をスキンに渡す。既定は `false` で、固定を解除するとその時点の濡れ度から更新を再開する。
 
-| 操作 | 濡れ度 | 身震い | 雨の当たり方 | スキンの濡れ度 |
+| 操作 | 濡れ度 | 身震い | 雨の当たり方（設定値と真上の判定結果の両方） | スキンの濡れ度 |
 |---|---|---|---|---|
 | コンポーネントの無効化、持ち主の停止 | 保つ | 止める | 保つ | 未指定（−1） |
 | 持ち主からの取り外し | 保つ | 止める | 1 に戻す | 未指定（−1） |
 | `EndPlay` | 保つ | 止める | 1 に戻す | 未指定（−1） |
 
-表のどの操作でも身震いの予約は消え、雨量と固定の設定は保たれる。再開時は停止中の時間を加えない。
+表のどの操作でも身震いの予約は消え、雨量の手動指定と濡れ度の固定設定は保たれる。再開時は停止中の時間を加えない。
 
 ### 雨量と雨の当たり方の渡し方
 
-環境の雨量を自動で渡す処理はまだない。環境の状態を使う側が GameThread で `GEngine->GetEnvironment()` の `IsEnabled()` を確認する。有効なら `GetState().RainIntensity` をそのまま `SetRainRate` に渡す。どちらも 0〜1 なので換算は要らない。
+濡れ度を固定していないときは、毎 Tick の `PostPhysics` で `FurCoatComponent` が雨量を決める。`SetRainRate` で指定した雨量を環境の雨量より優先し、`SetRainRate(0)` も手動の指定として扱う。手動の指定がない場合は、環境が有効なら `GetState().RainIntensity` をそのまま使い、`GEngine` がないか環境が無効なら 0 を使う。
+
+`ClearRainRateOverride()` で手動の指定を解除すると、環境の雨量に戻る。`GetRainRate()` は呼び出した時点で使う雨量を返す。
+
+`World::Tick` の後の `PostTick` で環境が更新され、その後の `World::LateTick` で `PostPhysics` が実行される。そのため、毛の濡れ度の計算には同じフレームで更新された雨量を使う。
+
+真上の屋根や樹冠は `FurCoatComponent` が自動で判定する。使う側が判定結果を `SetRainExposure` に渡す必要はない。
+
+### 真上の屋根と樹冠
+
+濡れ度の固定中も、`FurCoatComponent` は毎 Tick の `PostPhysics` で持ち主の Entity の原点だけを調べる。`RenderWorld::CollectRainOccluders` は原点のワールド座標 (x, z) に掛かる次の遮蔽物だけを GameThread のデータから集める。RenderThread のデータは読まない。
+
+- 手置きの遮蔽物は `RegisterSkyOccluder` で登録した物のうち、雨を遮る印（`bBlocksRain`）がある物だけを集める。`SkyOccluderComponent` もこの関数で登録する。
+- 散布の遮蔽物は `ScatterSystem` がチャンクごとに公開する物のうち、読み込み時の設定で影を落とす MegaGeometry の種だけを集める。`ScatterSpeciesBinding::bCastShadow` が有効で、資産に `ScatterSpeciesFlagNoCastShadow` の印がないことが条件になる。Foliage の種、影を落とさない種、休眠中のチャンク、`ScatterSystem::SetInstanceHidden` で隠した個体は除く。
+
+散布の遮蔽物は `SetChunkDormant`、`PinChunk`、`UnpinChunk`、`SetDistanceResidency` で変わる。`ApplicationProcessor` はストリーミングの更新直後に、`PostTick` が終わるまでの変更をまとめて 1 回公開する。同じフレームの `PostPhysics` ではこの配列を使って雨の当たり方を判定する。`PostTick` が終わった後の固定ステップや `LateTick` での変更は次のフレームの判定に反映する。常駐中の遮蔽物を `SetInstanceHidden` で隠すと、その個体を除いた配列をその場で公開する。
+
+`ScatterSystem::GetMegaComponent` で得た部品の表示や影を直接変えても（`SetVisible`、`SetRangeVisible`、`SetCastShadow`）、集める遮蔽物は変わらない。メッシュの材質が地形かどうかも調べない。
+
+`ComputeOverheadRainExposure` は真上で最も高い天面と原点の高さを比べる。天面が原点より 0.15 m（`OverheadRainSurfaceBiasMeters`）を超えて高いときだけ 0 を返す。遮蔽物がない場合も含め、それ以外は 1 を返す。
+
+地面の濡れに使う雨の遮蔽マップ（`OverheadHeightMapPass`）は、手置きの遮蔽物に加えて描画メッシュの箱や境界球からも屋根を作る。散布の遮蔽物の配列は読まない。毛の判定とは使う遮蔽物もその形も異なる。例えば、遮蔽物を登録していない建物の下では、地面が濡れなくても毛は濡れることがある。建物に `SkyOccluderComponent` を付けると、毛の判定にもその遮蔽物を使う。
 
 ### 雨宿りの体積
 
 雨宿りの範囲を決める Entity に `ColliderComponent` を付けて形を設定し、`Game::Gameplay::RainShelterVolume` を追加する。この部品がコライダーをトリガーにする。毛のある側は `ColliderComponent` と `FurCoatComponent` を同じ Entity に付ける。別々の Entity に付けた場合は対象外になる。1 つの Entity に付ける `FurCoatComponent` は 1 つだけとし、複数付けた場合の動作は定めていない。
 
-毛のある側のコライダーが有効な体積と一つでも重なっている間は、雨の当たり方が 0 になる。すべての体積から外れると 1 に戻る。`RainShelterVolume` が `SetRainExposure` でこの値を書き込むため、使う側が別に設定した値は上書きされる。屋根や樹冠の判定を加える場合は、その結果を体積による値とは別に持ち、小さい方を渡す。
+`RainShelterVolume` は、毛のある側のコライダーが有効な体積と一つでも重なっている間は `SetRainExposure` に 0 を渡し、すべての体積から外れると 1 を渡す。使う側が同じ関数で設定した値は上書きされる。`FurCoatComponent` は真上の判定結果を別に保ち、体積の値と比べて小さい方を濡れ度の計算に使う。
 
-体積の Entity を停止すると、ほかの有効な体積と重なっていない相手の雨の当たり方は 1 に戻り、再開後も体積と重なっていれば次の更新からまた 0 になる。
+体積の Entity を停止すると、ほかの有効な体積と重なっていない相手には `SetRainExposure` で 1 を渡す。再開後も重なっていれば、次の更新から再び 0 を渡す。
 
 ### 画素ごとの濡れ
 
@@ -328,6 +352,8 @@ Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2
 「ファー材質の編集」の「濡れ度（試験用）」スライダーは、選んだスキンに有効な `FurCoatComponent` が濡れ度を渡しているときはその部品の濡れ度を、それ以外のときは選んだスキンの `P0` を変更する。ポーズ中でも変更は毛の見た目に反映される。
 
 時間による変化を見るには、`Game.exe --fur-debug --scene-view=fur-near --imgui` で起動し、「ファー材質の編集」の「円筒の毛」を見る。`--fur-wetness` も指定した場合は「濡れ度を固定する」のチェックを外す。
+
+画面の「雨の当たり方」には雨宿りの体積が設定した値（`GetRainExposure()`）だけが表示され、真上の判定結果は表示されない。
 
 1. 乾いた状態で「雨量」を 1 に上げると、「濡れ度」が上がる。
 2. 雨量を変えずに「雨宿りの体積を円筒に重ねる」にチェックを入れる。箱は画面に出ないが、「雨の当たり方」が 0 になり、濡れ度の上昇が止まって毛がゆっくり乾き始める。

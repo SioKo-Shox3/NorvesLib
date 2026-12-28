@@ -849,6 +849,7 @@ namespace NorvesLib::Core::Asset
             result.Texture.MipCount = mipCount;
             result.Texture.PixelFormat = pixelFormat;
             result.Texture.ColorSpace = colorSpace;
+            result.Texture.StoredColorSpace = colorSpace;
             result.Texture.PayloadHash = payloadHash;
             result.Texture.Mips = std::move(mips);
             result.Texture.VersionMinor = versionMinor;

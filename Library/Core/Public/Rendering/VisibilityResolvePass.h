@@ -7,14 +7,14 @@
 //   - 画素の中心を通るカメラの光線と三角形の平面の交点で、透視の補正つきの重心座標を求める。
 //     隣の画素（x+1、y+1）の光線でも交わらせて、位置・UV の解析的な微分（前進差分）を得る。
 //   - 法線（補間して正規化）・接線の基底・前のフレームの頂点から求めた速度を作り、GBuffer へ書く。
-//   - 材質ごとの形では、その材質のテクスチャ（アルベド・法線・金属度・粗さ・AO・高さ。ORM の 1 枚も）を dispatch ごとの
+//   - 材質ごとの形では、その材質のテクスチャ（アルベド・法線・金属度・粗さ・AO・高さ・発光。ORM の 1 枚も）を dispatch ごとの
 //     ディスクリプタセットへ束ね、ラスタの材質シェーダーと同じ標本・復号・POM の関数を、画面微分の代わりに三角形から求めた
 //     解析的な微分（textureGrad）で呼んで Albedo（インスタンスの色 × アルベド、α はテクスチャの α）・Normal（法線マップ適用後）・
 //     Material（金属度・粗さ・AO）を書く。VT（sparse）の材質は非常駐のタイルを読まず粗いミップへ逃げる。
 //     VT の要求（フィードバック）も、ラスタの材質シェーダーと同じ規則で要求のバッファへ書く（4×4 の巡回の 1 画素と、
-//     非常駐へ逃げた画素。欲しいミップは textureQueryLOD の代わりに解析的な微分から求める）。
+//     非常駐のため粗いミップを読んだ画素。欲しいミップは textureQueryLOD の代わりに解析的な微分から求める）。
 //     画面全体の直接 dispatch はテクスチャを束ねられないので、材質の定数（基本色・スカラー値）だけで書き、要求も書かない。
-//   - 発光（Emissive）は、材質の表の件の色度 × 輝度 × フレームのプリエクスポージャ（65504 で頭打ち）を、どちらの形でも書く。
+//   - 発光（Emissive）は色度 × 輝度 × フレームのプリエクスポージャ（65504 で頭打ち）。材質ごとの形では色度に発光テクスチャを掛ける。
 // GBuffer の形式・意味（Albedo.a、法線の格納、Velocity の式）は、ラスタの経路（gbuffer.frag）と同じ。
 //
 // 解決は 2 つの形で記録できる（VisibilityResolve::Record が dispatch の入力で選ぶ）。
@@ -72,6 +72,8 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t TILE_FLAG_TERRAIN_TIGHT_SHADOW = 16u;
         /** @brief スプラットの層を持つ地形の材質（配列の 4 枚と専用の並びを束ねる） */
         constexpr uint32_t TILE_FLAG_TERRAIN_SPLAT = 32u;
+        /** @brief 発光テクスチャが VT のとき、TILE_FLAG_SPARSE とともに立つ */
+        constexpr uint32_t TILE_FLAG_SPARSE_EMISSIVE = 64u;
         constexpr uint32_t TERRAIN_SPLAT_TEXTURE_COUNT = 4u;
         /** @brief シェーダーの ResolveTileParams::terrainSplat[12] の float の数 */
         constexpr uint32_t TERRAIN_SPLAT_PARAM_FLOATS = 48u;
@@ -255,6 +257,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t FeedbackNormal = 0;
         uint32_t FeedbackORM = 0;
         uint32_t FeedbackHeight = 0;
+        uint32_t FeedbackEmissive = 0;
         /**
          * @brief 地形の 3 層の混ぜ合わせ（MegaGeometry の地形の材質。VisibilityRasterPass::GetMaterialTerrainBlend から作る）
          *
