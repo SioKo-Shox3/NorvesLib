@@ -23462,3 +23462,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
 - U10 荒野と夜の集落の配置用の地図を、CookedOnly ではクック済みのバリアントだけから作る: 着地(直し 0 回)
 - U11 層のインポスターの画像 4 枚を AssetSystem から読む: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-094826、1 回目。判断役の判断で再開)
+
+- Done: 統合ブランチを取り込み、評価の差し戻し 2 件を直した(U9・U10・U11。直しは 0 回)。
+  - `Scripts/CookAssets.ps1` の `textures` の項目で、`cook_usage` の代わりに `format`(`nvtex.v0.rgba8.linear` だけ)を書けるようにした。`WastelandTerrain.json` に、`surface.png` の非圧縮のバリアント `placement` を足した。描画用の BC7 はそのまま。
+  - 荒野と夜の集落の配置用の地図は、`CookedOnly` では `placement` だけから作る。取得できなければ PNG を開かず、`WASTELAND_FOLIAGE_MASK_MISSING` の警告を出して、今までの「地図が無いとき」の扱いにする。
+  - 層のインポスターの画像 4 枚は `AssetSystem::ResolveAsset` を通す。`CookedOnly` で未登録なら `Failed` を返し、メッシュのまま描く。開発の既定では、未登録なら今までどおり同じ場所の NVTEX を読む。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U9-verify.txt`・`-U10-verify.txt`・`-U11-verify.txt`。U10 は Debug の Game、U11 は Debug の Game と ImpostorBaker のビルドが、それぞれの作業ツリーで exit=0。3 つを合わせた版と配布の構成のビルドはまだ回していない(U12 で回す)。
+- Next: U12(`AssetFallbackPolicy.md` の直しと、verify の 3 行のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
+- Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
