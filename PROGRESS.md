@@ -23701,3 +23701,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
 - Next: ランナーの評価。実装の残りは無い。
 - U6 各面のハッシュを manifest の動画の metadata に移し、書き直しても残す: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 4。評価の指摘を直して完了）
+- Done:
+  - 各フレームの Y・U・V の FNV-1a64 の保存先を、マニフェストの動画の行の `metadata.frame_hashes` に変えた。1 コマが `"<Y>:<U>:<V>"`（各 16 桁の 16 進）の 1 文字列で、表示順に並ぶ。反復 3 で足した package の 2 件目のエントリ `Vfh0` は廃止し、package は `Vid0` の 1 件に戻した。
+  - 同じマニフェストへ別の資産を cook しても、残る動画の行の `metadata` を原文のまま引き継ぐ。単発の cook の統合と、`--asset-set` の初回・差分更新の両方に入れた。`Library/Core` は変えていない（読み手は知らない欄を無視する）。
+  - `frame_hashes` が壊れている動画の行を残すときは、書き出す前に終了コード 1 で止まり、cook し直す動画の名前を表示する。その動画を cook し直せば直る。`--asset-set` の spec に載っている動画は、欄が無い・壊れているときに自動で cook し直す。
+  - `Docs/ThirdParty/Dav1d.md` と AssetCook の使い方の表示を、新しい保存先に合わせた。
+- 確かめ:
+  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify-4.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0。numstat は 2 通りで一致。
+  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U6-verify.txt`）:
+    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`frame_hashes` の 42 個の値が、付属の md5 と一致した画素から別に計算した値と全部一致。2 回目と、論理コアを 1 つに絞った cook は、package とマニフェストがバイト単位で一致。
+    - 1 つのマニフェストに動画 2 本・音声・材質を順に cook しても、2 本の値は変わらない。片方の動画を差し替えると、その動画の値だけが変わる。
+    - 欄が無い行は、別の資産を cook してもそのまま残る。壊れた欄 4 通りは終了コード 1 で、マニフェストも package も書かない。
+    - 復号できない入力 5 種は終了コード 1 で出力なし。`--verify-pack` は 3 件とも失敗 0 件。
+- Notes:
+  - 採った判断: 動画の cook の版は 5 のまま（`Vfh0` を含む版 5 の出力は、統合ブランチには入っていない）。
+  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かないので、値の読み書きの経路をコードで確かめた）。マニフェストは 1 コマあたり約 52 バイト増え、`--asset-set` ではマニフェスト全体の上限 16 MiB に含まれる。
+  - 上の反復 3 の `Vfh0` の説明は古い。ほかの既知の限界は反復 3 のまま。
+- Next: ランナーの評価。実装の残りは無い。
