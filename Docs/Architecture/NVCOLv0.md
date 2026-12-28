@@ -19,7 +19,7 @@ NVCOL v0 は、取り込み時にモデルへ当てはめた衝突形状（球�
 
 ## 実行時の読み込み
 
-GameThread で `LoadCollisionAsset(registry, assets, logicalPath)` を呼ぶと、クック済みの衝突形状を同期で読み込む。初回の読み込みでマニフェストに該当する `collision` の行がなければ、ばらのファイルを読まずに `NotCooked` を返す。
+GameThread で `LoadCollisionAsset(registry, assets, logicalPath)` を呼ぶと、クック済みの衝突形状を同期で読み込む。初回の読み込みでマニフェストに該当する `collision` の行がなければ、ばらのファイルを読まずに `NotCooked` を返す。`LoadCollisionAsset` は `InvalidPath` と `NotCooked` では警告を出さず、それ以外の失敗では `COLLISION_ASSET_LOAD_FAILED` を 1 回出す。
 
 `ResourceRegistry` のキーには `AssetPath::Normalize` で正規化した論理パスを使う。同じパスの形状が読み込み済みなら、ファイルを読まずに同じ `CollisionAssetResource` の共有ポインタを返す。`Unload()` 後も登録が残っていれば、同じリソースに形状を読み直す。読み込みに失敗すると、戻り値の `Resource` は null になり、登録簿に新しい項目は残らない。読み直しに失敗したリソースは空のままになる。
 
@@ -33,7 +33,7 @@ GameThread で `LoadCollisionAsset(registry, assets, logicalPath)` を呼ぶと�
 
 物理では骨に属さない形だけを使い、個体の位置・向き・等方拡大に合わせて配置する。凸包の頂点数が実行時の上限（64 頂点）を超える場合、その資産は使えない。ナビの足跡は NVSCT で手書きした形だけから作るため、資産を指定した種は対象外となる。
 
-資産を使えないときは種ごとに `SCATTER_COLLISION_ASSET_UNAVAILABLE` を 1 回だけ出し、その種には当たりを付けない。読み込みや形の検証に失敗した場合や、骨に属する形しかない場合は、散布を読み直すまで再試行しない。エンジンや資産システムの準備が済んでいない場合は、次のチャンク登録時に再試行する。散布を外すと、その散布が保持していた資産の共有ポインタを手放す。
+資産を使えないときはその種に当たりを付けず、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。散布側は `SCATTER_COLLISION_ASSET_UNAVAILABLE` を種ごとに 1 回記録する。読み込み側がすでに警告を出した場合は情報（`INFO`）、それ以外は警告（`WARNING`）として記録する。理由を問わず、散布を読み直すまで再試行しない。資産システムの準備が整う前に登録されたチャンクの種も同じ扱いになる。物理モジュールは、散布を外したときや散布の通知を受け取らなくなったときに、保持していた資産の共有ポインタを手放す。
 
 ## 座標と寸法
 

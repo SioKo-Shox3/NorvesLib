@@ -42,7 +42,6 @@ namespace NorvesLib::Modules::Physics
         {
             Core::Container::TSharedPtr<Core::Asset::CollisionAssetResource> Asset;
             bool bFailed = false;
-            bool bWarned = false;
         };
 
         const Core::Asset::CollisionAssetResource* ResolveCollisionAsset(Core::Scatter::ScatterHandle scatter,

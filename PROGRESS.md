@@ -23671,3 +23671,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: ナビの足跡は NVSCT に手で書いた形だけから作るので、資産を指定した種は入らない。当たりを付けられるのは、これまでどおり先頭の 64 種まで。
   - 見どころ: `Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
 - Next: ランナーの評価。実装の残りは無い。
+- U4 使えない資産を指定した種の警告を、種ごとに合計 1 回にする: 着地(直し 0 回)

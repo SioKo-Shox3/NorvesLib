@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
+#include "Math/ConvexGeometry.h"
 #include "Physics/ColliderSetBuilder.h"
 #include "Physics/ColliderShapeTransform.h"
 #include "Physics/PhysicsSurfaceName.h"
@@ -26,6 +27,26 @@ namespace NorvesLib::Modules::Physics
         bool IsFiniteVector(const Math::Vector3& value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+        }
+
+        bool DidCollisionAssetLoaderWarn(Core::Asset::CollisionAssetLoadStatus status)
+        {
+            using Status = Core::Asset::CollisionAssetLoadStatus;
+            switch (status)
+            {
+            case Status::Success:
+            case Status::InvalidPath:
+            case Status::NotCooked:
+                return false;
+            // LoadCollisionAsset が警告する状態では、散布側で重ねて警告しない。
+            case Status::InvalidManifest:
+            case Status::PackageFailed:
+            case Status::FormatMismatch:
+            case Status::ParseFailed:
+            case Status::RegistrationFailed:
+                return true;
+            }
+            return false;
         }
 
         bool BuildScatterCollider(const Core::Asset::CookedScatterCollisionShape& shape,
@@ -354,44 +375,51 @@ namespace NorvesLib::Modules::Physics
             return nullptr;
         }
 
-        const auto unavailable = [&](const char* reason, bool bFailed)
+        using Core::Logging::LogLevel;
+        const auto unavailable = [&](const char* reason, LogLevel level = LogLevel::Warning)
         {
             entry.Asset.reset();
-            entry.bFailed = bFailed;
-            if (!entry.bWarned)
-            {
-                entry.bWarned = true;
-                LOG_WARNING("SCATTER_COLLISION_ASSET_UNAVAILABLE scatter=%u species=%u path=%.*s reason=%s "
-                    "衝突形状の資産を使えないため、この種には当たりを付けません",
-                    scatter, species.Species, static_cast<int>(species.CollisionAsset.size()), species.CollisionAsset.data(), reason);
-            }
+            entry.bFailed = true;
+            NORVES_LOG(level, "General", "SCATTER_COLLISION_ASSET_UNAVAILABLE scatter=%u species=%u path=%.*s reason=%s "
+                "衝突形状の資産を使えないため、この種には当たりを付けません",
+                scatter, species.Species, static_cast<int>(species.CollisionAsset.size()), species.CollisionAsset.data(), reason);
             return nullptr;
         };
 
         if (m_Engine == nullptr)
         {
-            return unavailable("NoEngine", false);
+            return unavailable("NoEngine");
         }
         const auto assets = m_Engine->GetTerrainSystem().GetAssetSystem();
         if (!assets)
         {
-            return unavailable("NoAssetSystem", false);
+            return unavailable("NoAssetSystem");
         }
 
         auto loaded = Core::Asset::LoadCollisionAsset(Core::GEngine.GetResourceRegistry(), *assets, species.CollisionAsset);
         if (!loaded.Succeeded())
         {
-            return unavailable(Core::Asset::GetCollisionAssetLoadStatusName(loaded.Status), true);
+            const auto level = DidCollisionAssetLoaderWarn(loaded.Status) ? LogLevel::Info : LogLevel::Warning;
+            return unavailable(Core::Asset::GetCollisionAssetLoadStatusName(loaded.Status), level);
         }
         if (loaded.Resource->GetShapes().empty())
         {
-            return unavailable("NoShapes", true);
+            return unavailable("NoShapes");
         }
         Core::Container::VariableArray<StaticColliderDesc> probe;
         if (!BuildStaticColliderDescs(*loaded.Resource, Math::Transform::Identity, Core::Scene::DefaultPhysicsLayer,
             Core::Scene::AllPhysicsLayers, 0, probe))
         {
-            return unavailable("InvalidShape", true);
+            for (const auto& shape : loaded.Resource->GetShapes())
+            {
+                if (shape.Kind == Core::Asset::CookedCollisionShapeKind::Convex &&
+                    (loaded.Resource->GetConvexVertices(shape).size() > Math::ConvexHull::MaxVertexCount ||
+                     loaded.Resource->GetConvexPlanes(shape).size() > Math::ConvexHull::MaxPlaneCount))
+                {
+                    return unavailable("ConvexLimitExceeded");
+                }
+            }
+            return unavailable("InvalidShape");
         }
 
         entry.Asset = std::move(loaded.Resource);

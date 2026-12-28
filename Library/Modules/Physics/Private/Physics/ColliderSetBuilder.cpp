@@ -82,7 +82,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         bool PrepareLocalShape(const CollisionAssetResource& asset, const CookedCollisionShape& source,
-                               PreparedShape& shape, Math::Transform& pose)
+                               PreparedShape& shape, Math::Transform& pose, bool bWarnOnConvexLimit)
         {
             shape.Pose.position = source.Position;
             shape.Pose.rotation = source.Rotation;
@@ -108,12 +108,15 @@ namespace NorvesLib::Modules::Physics
                 const auto planes = asset.GetConvexPlanes(source);
                 if (vertices.size() > Math::ConvexHull::MaxVertexCount || planes.size() > Math::ConvexHull::MaxPlaneCount)
                 {
-                    NORVES_LOG_WARNING("Physics", "COLLISION_CONVEX_LIMIT_EXCEEDED path=%s vertices=%zu planes=%zu "
-                                       "maxVertices=%u maxPlanes=%u "
-                                       "取り込みの設定で凸包の頂点数を %u 以下にして焼き直してください。",
-                                       asset.GetResourcePath().c_str(), vertices.size(), planes.size(),
-                                       Math::ConvexHull::MaxVertexCount, Math::ConvexHull::MaxPlaneCount,
-                                       Math::ConvexHull::MaxVertexCount);
+                    if (bWarnOnConvexLimit)
+                    {
+                        NORVES_LOG_WARNING("Physics", "COLLISION_CONVEX_LIMIT_EXCEEDED path=%s vertices=%zu planes=%zu "
+                                           "maxVertices=%u maxPlanes=%u "
+                                           "取り込みの設定で凸包の頂点数を %u 以下にして焼き直してください。",
+                                           asset.GetResourcePath().c_str(), vertices.size(), planes.size(),
+                                           Math::ConvexHull::MaxVertexCount, Math::ConvexHull::MaxPlaneCount,
+                                           Math::ConvexHull::MaxVertexCount);
+                    }
                     return false;
                 }
 
@@ -160,7 +163,7 @@ namespace NorvesLib::Modules::Physics
         {
             PreparedShape shape;
             Math::Transform pose;
-            if (!PrepareLocalShape(asset, source, shape, pose))
+            if (!PrepareLocalShape(asset, source, shape, pose, false))
             {
                 return false;
             }
@@ -339,7 +342,7 @@ namespace NorvesLib::Modules::Physics
         for (size_t i = 0; i < shapes.size(); ++i)
         {
             Math::Transform pose;
-            if (!PrepareLocalShape(asset, shapes[i], prepared[i], pose) ||
+            if (!PrepareLocalShape(asset, shapes[i], prepared[i], pose, true) ||
                 !CanBuildWorldShape(prepared[i], owner, pose))
             {
                 return {Status::InvalidShape};
