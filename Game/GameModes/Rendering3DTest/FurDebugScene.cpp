@@ -5,7 +5,6 @@
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Animation/SkeletonResource.h"
 #include "Core/Public/Asset/AssetSystem.h"
-#include "Core/Public/Asset/SurfaceSampleTable.h"
 #include "Core/Public/Component/FurCoatComponent.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Engine/Engine.h"
@@ -50,62 +49,6 @@ namespace Game::GameModes
         {
             auto* coat = cylinder ? cylinder->GetComponent<Component::FurCoatComponent>() : nullptr;
             return coat && !coat->IsPendingDestroy() ? coat : nullptr;
-        }
-
-        Container::VariableArray<Skeletal::SurfaceSampleRecord> BuildCylinderSurfaceSamples(
-            const Container::VariableArray<Skeletal::SkeletalVertex>& vertices,
-            const Container::VariableArray<uint32_t>& indices)
-        {
-            Container::VariableArray<double> cumulativeAreas;
-            cumulativeAreas.reserve(indices.size() / 3);
-            double totalArea = 0.0;
-            for (size_t i = 0; i < indices.size(); i += 3)
-            {
-                const auto& p0 = vertices[indices[i]].Position;
-                const auto& p1 = vertices[indices[i + 1]].Position;
-                const auto& p2 = vertices[indices[i + 2]].Position;
-                const double ax = double(p1.X) - p0.X, ay = double(p1.Y) - p0.Y, az = double(p1.Z) - p0.Z;
-                const double bx = double(p2.X) - p0.X, by = double(p2.Y) - p0.Y, bz = double(p2.Z) - p0.Z;
-                const double cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-                totalArea += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
-                cumulativeAreas.push_back(totalArea);
-            }
-            if (totalArea <= 0.0)
-            {
-                return {};
-            }
-
-            constexpr uint32_t sampleCount = 4096;
-            constexpr uint32_t one = Skeletal::SurfaceSampleBarycentricOne;
-            Container::VariableArray<Skeletal::SurfaceSampleRecord> samples;
-            samples.reserve(sampleCount);
-            size_t triangle = 0;
-            for (uint32_t j = 0; j < sampleCount; ++j)
-            {
-                // 面積を等分した区間の中央を順にたどり、面積が 0 の三角形は飛ばす。
-                const double target = (j + 0.5) * totalArea / sampleCount;
-                while (cumulativeAreas[triangle] <= target)
-                {
-                    ++triangle;
-                }
-
-                // 正方形に分散させた点を対角線で折り返し、三角形の中に収める。
-                double b1 = 0.5 + j * 0.7548776662466927;
-                double b2 = 0.5 + j * 0.5698402909980532;
-                b1 -= std::floor(b1);
-                b2 -= std::floor(b2);
-                if (b1 + b2 > 1.0)
-                {
-                    b1 = 1.0 - b1;
-                    b2 = 1.0 - b2;
-                }
-                const auto q1 = static_cast<uint16_t>(std::lround(b1 * one));
-                const auto q2 = std::min(static_cast<uint32_t>(std::lround(b2 * one)), one - q1);
-                const size_t first = triangle * 3;
-                samples.push_back(Skeletal::PackSurfaceSampleRecord(indices[first], indices[first + 1],
-                    indices[first + 2], q1, static_cast<uint16_t>(q2), 0xffffffffu));
-            }
-            return samples;
         }
 
         void BuildCylinder(SkinnedMeshResource& mesh)
@@ -162,10 +105,8 @@ namespace Game::GameModes
                     indices.insert(indices.end(), {center, top ? a : b, top ? b : a});
                 }
             }
-            auto samples = BuildCylinderSurfaceSamples(vertices, indices);
             mesh.SetVertices(std::move(vertices));
             mesh.SetIndices(std::move(indices));
-            mesh.SetSurfaceSamples(std::move(samples));
         }
 
         Container::TSharedPtr<SkeletalAssetResource> CreateCylinderAsset()

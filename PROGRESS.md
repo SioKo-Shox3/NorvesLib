@@ -22271,3 +22271,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - ログの `time` が 2 秒になる時点から身震いの間、円筒の側面から外向きに水滴が飛ぶか。濡れ度が下がるにつれて減るか。
   - `--fur-wetness=0` では水滴が出ないか。
 - Next: ランナーの評価（危険地帯: Public API・Object の寿命）。続きは `G11-GR36-SHAKE-CHECK`。
+- U5 確認用の円筒に足した表面の標本と、そのための公開の口を取り除く: 着地(直し 0 回)
