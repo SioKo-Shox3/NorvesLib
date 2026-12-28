@@ -22244,3 +22244,30 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 骨 1 本の確認用の円筒に表面の標本の表を持たせる: 着地(直し 0 回)
 - U1 表面の点の選び方・位置と速度・放出の要求を決める純関数と、水滴の効果のデータを足す: 着地(直し 0 回)
 - U4 FurCoatComponent から毎フレーム水滴を計画し、GPU パーティクルの単発の放出へ積む: 着地(直し 1 回)
+
+## 2026-12-28 G11-GR36-DROPLETS（run 20261228-031842 の反復 1。完了）
+- Done: 濡れた毛の表面の点の速さと濡れ度から水滴の放出の要求を作り、毎フレーム GPU パーティクルへ渡すようにした。
+  - U2（269761a4c）: 毛の材質に領域マップの CPU の写し（`FurRegionMap`）を持たせ、UV から濡れやすさを引く `EvaluateFurWetSusceptibility` を足した。引き方はシェーダーと同じ。
+  - U3（e2c46a885）: `SkinnedMeshResource::SetSurfaceSamples` を足し、`--fur-debug` の円筒に表面の標本 4096 点を持たせた。
+  - U1（ade8e1438）: `CoatDroplets.h/.cpp`（点の選び方、位置と速度、`CoatDropletPlanner`、生存数の記録）と、効果のデータ `Assets/Vfx/CoatDroplet.vfx.json`（4、8、12 mm の 3 エミッタ、寿命 0.4〜1.0 秒、重力、画面の深度との衝突）を足した。
+  - U4（117a6a93d）: `FurCoatComponent` が `PostPhysics` の最後に放出の要求を作り、`RaiseGpuBurst` へ積む。設定 14 個をシーンに保存する。`FurRendering.md` と `TickStages.md` に説明を書いた。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が 117a6a93d で終了コード 0。変えたソース 6 本のコンパイルと `Game.exe` のリンクが出力に出ていて、警告は無い（`.harness/runs/20261228-031842/verify-G11-GR36-DROPLETS-1.txt`）。
+  - RelWithDebInfo の `AssetCook.exe --cook-vfx` で `CoatDroplet.vfx.json` を焼き、終了コード 0、948 バイト、3 エミッタ。欄の名前を壊した入力は `unknown_key` で拒否された（同じフォルダの `aux-coat-droplet-cook.txt`）。
+  - 次の点はコードを読んで確かめた。実行はしていない: 固定ステップの無いフレームでも直近の固定ステップの速度を使うこと、材質スロットの表が無い円筒でもスロット 0 の毛の材質を引けること、部品やエンジンを先に壊しても効果のシステムに触れないこと。
+  - 試験は作っていない。試験、Game の起動、撮影、GPU の計測も回していない（しない決まり）。
+- Notes（採った判断）:
+  - 領域マップは GPU にしか無く、濡れやすさを CPU で引けなかった。そのため `paths` の外の `FurTypes.h`、`MaterialTypes.h`、`RenderMaterialStore.cpp`、`FurMaterialAsset.cpp` を変えた。
+  - 水滴を人が見られる場面が無かったので、`paths` の外の `SkinnedMeshResource.h/.cpp` と `FurDebugScene.cpp` も変えた。後続の `G11-GR36-SHAKE-CHECK` もこの円筒を使う。
+  - 放出の型とシェーダーは変えず、要求した大きさに最も近いエミッタを選ぶ。粒の大きさは 3 段階になる。
+  - 固定ステップで動く持ち主は、位置の差をフレームの時間で割ると速さが揺れ、画面の更新が速いほど水滴が増える。固定ステップで進んだ分だけ、固定ステップの時間で割った速度に置き換えた。
+- Notes（限界）:
+  - 固定ステップの補正は移動だけに掛かり、回転には掛からない。
+  - 衝突は画面の深度だけを使うので、画面の外や物の裏の面には当たらない。
+  - 表面の標本の表が無いメッシュからは水滴が出ない。ログに `COAT_DROPLETS_NO_SAMPLES` が出る。
+  - 骨の少ない骨格では、体の一部だけの細かい揺れから水滴は出ない。
+  - 放出率や大きさなどの係数はすべて仮の値で、見た目では調整していない。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2` を起動する。
+  - ログの `time` が 2 秒になる時点から身震いの間、円筒の側面から外向きに水滴が飛ぶか。濡れ度が下がるにつれて減るか。
+  - `--fur-wetness=0` では水滴が出ないか。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。続きは `G11-GR36-SHAKE-CHECK`。
