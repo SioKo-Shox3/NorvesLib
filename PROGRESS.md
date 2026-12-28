@@ -23619,3 +23619,35 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 許容幅を計算誤差より小さく設定した掃引は、離れていても `IterationLimit` を返すことがある。物理の問い合わせは既定の許容幅 1e-4 で呼ぶので、通常の大きさの座標では当てはまらない。
 - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
 - Next: ランナーの評価。
+
+- U1 リンク先のフォルダが無い出力先を書き出す前に止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 リンク先のフォルダが無い出力先を、書き出す前に止める（run 20261228-094947 の反復 1。完了）
+- Done:
+  - 単発の cook の `--out`・`--manifest` で、リンク先のファイルを置くフォルダが無い場合と、途中のリンクやジャンクションの行き先のフォルダが無い場合は、何も書かずに「リンク先のフォルダがありません。」と直す引数を出して失敗する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、止まる指定・使える指定・直し方を書いた。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`）:
+  - リンクをたどる判定: 562〜569 行（途中のリンクの行き先が無い、行き先のドライブが無い）と 595〜605 行（リンク先のファイルを置くフォルダが無い）。
+  - エラーにする所: `CheckCookOutput` の 636〜639 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3063 行。3802 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795` で呼ぶ。
+  - 埋め込み画像と衝突形状: `WriteModelPackages` が全パッケージの場所を並べ、`NormalizeAndGuardOutputs` の 807 行で調べる。最初の書き出しは 1115 行。
+- 今までどおり通す指定（通常のファイルへのリンク、ファイルだけがまだ無いリンク、行き先のあるリンクの下、リンクを含まないまだ無いフォルダ）は、コードを読んで確かめた。もう一方の出力が作る予定のフォルダも、調べた時点で無ければ止まる。
+- 出力のバイト列・マニフェストの中身・`CookerRevisions.h` は変えていない。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-1.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0、エラー 0 件。numstat は 2 通りで一致。`Game` は `AssetCookLib` を使わないのでビルドしていない。
+- Notes: この PC の wine ではリンクの状態を調べられないので、リンクを使った実行はしていない。止める場合と通す場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U1-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
+- U2 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す（run 20261228-094947 の反復 2。完了）
+- Done:
+  - 評価の指摘を直した。`nvmesh.v1.mesh3d.pnt.u32.clustered` の単発の cook で、埋め込み画像か衝突形状のパッケージの場所が、フォルダの無い行き先を指すリンクのとき、「出力先「…」を使えません。リンク先のフォルダがありません。--out に別のパスを指定してください。」と出して止まる。これまでも何も書かずに止まっていたが、表示が `cook_cache: unsafe_output_target` だけだった。
+  - `Docs/Architecture/AssetCookWorkflow.md` に、この形式と動画では、リンク先があってもリンクを含む出力先を使えないことを足した。以前からの制限で、変えていない。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`。反復 1 の行番号はこれに置き換える）:
+  - リンクをたどる判定: 563〜570 行と 596〜606 行。エラーにする所: `CheckCookOutput` の 637〜640 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3125 行。3879 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795`。
+  - v1 の派生パッケージ: 3889 行の `PrepareCookOutputPlan` が失敗したときだけ、`DiagnoseMissingModelLinkDirectory`（1220 行）で調べ直す。該当するリンクが無ければ元のエラーを返す。
+  - ほかのモデルの派生パッケージ: `NormalizeAndGuardOutputs` の 815 行。最初の書き出しは 1131 行。
+- 同じ形の箇所: `ValidateSingleCookOutputs` を通るほかの種類には、派生パスを先に拒む検査は無い。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
+- Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
