@@ -345,21 +345,24 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             bAllSkip &= afterState.Records.size() == snap.ParsedState.Records.size();
-            // この時点で出力があるのは、作り直さない資産だけ。状態にない生成元の記録を補う。
+            // この時点で出力があるのは作り直さない資産だけ。生成元の記録は状態ファイルを優先する。
             Array<Core::Asset::AssetCookedReference> references;
             for (auto& owned : afterState.Records)
             {
                 for (auto& output : owned.Record.Outputs)
                 {
                     auto& row = output.Reference;
-                    if (!row.bHasProvenance && snap.bManifestParsed)
+                    if (snap.bManifestParsed)
                     {
                         auto found = snap.ParsedManifest.Resolve(row.LogicalPath, row.Kind, row.Variant);
-                        if (found.ShouldUseCooked() && found.Reference.bHasProvenance &&
-                            Detail::CookReferenceValues::SameReference(row, found.Reference))
+                        if (found.ShouldUseCooked() && Detail::CookReferenceValues::SameReference(row, found.Reference))
                         {
-                            row.Provenance = std::move(found.Reference.Provenance);
-                            row.bHasProvenance = true;
+                            row.PreservedMetadataJson = std::move(found.Reference.PreservedMetadataJson);
+                            if (!row.bHasProvenance && found.Reference.bHasProvenance)
+                            {
+                                row.Provenance = std::move(found.Reference.Provenance);
+                                row.bHasProvenance = true;
+                            }
                         }
                     }
                     if (bAllSkip)
