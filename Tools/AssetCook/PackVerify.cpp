@@ -6,6 +6,7 @@
 #include "Asset/PackageIndex.h"
 #include "Asset/PackageSource.h"
 #include "Container/Map.h"
+#include "Text/JsonDocument.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -103,6 +104,20 @@ namespace NorvesLib::Tools::AssetCook
             std::sort(jsonFiles.begin(), jsonFiles.end());
         }
 
+        bool HasCookedFields(const Core::JsonValue& root)
+        {
+            const auto assets = root.FindMember("assets");
+            for (size_t i = 0; i < assets.GetArraySize(); ++i)
+            {
+                const auto asset = assets.GetArrayElement(i);
+                if (asset.HasMember("cooked_package") || asset.HasMember("cooked_hash") || asset.HasMember("cooked_version"))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         void CollectReferences(const fs::path& path, PackReferences& packs, PackVerifyReport& report)
         {
             const auto name = PathText(path);
@@ -125,14 +140,30 @@ namespace NorvesLib::Tools::AssetCook
                 return;
             }
             const AnsiStringView text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            if (text.find("\"cooked_package\"") == AnsiStringView::npos)
+            // 目録の判定時だけ UTF-8 の BOM を読み飛ばす。
+            const bool bHasBom = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            auto jsonText = Detail::ToCoreString(bHasBom ? text.substr(3) : text);
             {
-                return;
+                Core::JsonDocument document;
+                if (!Core::JsonDocument::TryParse(jsonText, document))
+                {
+                    report.Failures.push_back(name + " を JSON として解析できません。");
+                    return;
+                }
+                // assets の項目名が壊れた目録も拾うため、原文の cooked_package も調べる。
+                if (!HasCookedFields(document.GetRoot()) && text.find("\"cooked_package\"") == AnsiStringView::npos)
+                {
+                    return;
+                }
             }
 
             ++report.ManifestCount;
+            if (bHasBom)
+            {
+                jsonText = Detail::ToCoreString(text);
+            }
             Core::Asset::AssetManifest manifest;
-            if (!manifest.LoadFromJsonText(Detail::ToCoreString(text), name))
+            if (!manifest.LoadFromJsonText(jsonText, name))
             {
                 report.Failures.push_back(name + " をマニフェストとして解析できません。");
                 return;
