@@ -12373,7 +12373,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードで確かめた不具合（起動はしていない）。`EnvironmentSystem.cpp:200–201` は `m_PresetLocation` から値を読む。続いて 232 行で `Enabled` を通知し、234 行の `RegisterTuning` が `EnvironmentTuning.h:234、269` で同じ `m_PresetLocation` からパスを求め直す。そのため、通知の中で置き場が替わると、読んだファイルと保存先が食い違う。直し方の案は、`Enable` の先頭でパスを 1 回だけ求め、読み込みと登録の両方に使うこと。登録を通知の前へ移す形は採らない。登録時に保存済みの値が反映されて `OverridePushed` などが `Enabled` より先に届き、(3) に反する。(2) も通知の後に登録する順番から起きる。`RegisterGroup` は登録済みの名前に null を返すので、外側の `RegisterTuning` が 3 つのポインタを null で上書きし、`UnregisterTuning` で外せなくなる。
 
 ## G18-GR99-TUNING-GROUPS-P2: 草の種別名が `dryness` や `trample` でも、その種別の調整項目を画面に登録する
-- status: todo
+- status: done
 - done-when: (1) 開発ビルドの `GrassTuning` で、草の種別ごとのグループ名が、共通の `grass_dryness`（枯れ方）と `grass_trample`（踏み倒し）のどちらとも重ならない。種別表とクック済みの草原の種別名が `dryness` か `trample` のときも、共通のグループと種別のグループの両方が登録される。登録簿は大文字と小文字を区別せずに名前を比べるので、`Dryness` のような名前でも重ならない。
   (2) `grass_dryness` と `grass_trample` の名前は変えない。種別のグループで登録できる種別名の長さの上限（今は 58 文字）を短くしない。
   (3) 画面に出す見出し・調整の項目・保存先のファイルと、その中の書き込む場所は変えない。種別名が `dryness` のとき、種別の値は `species` の中のその名前の要素へ、共通の枯れ方は最上位の `dryness` へ保存される。
