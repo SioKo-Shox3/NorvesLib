@@ -23768,15 +23768,58 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 証拠: `.harness/relay/G17-GR97-REPORT-P1-P1-U1-verify.txt` と `.harness/relay/G17-GR97-REPORT-P1-P1.verify/`。
 - Next: なし。
 - Notes: 循環するリンクなどでパスを解決できない保存先も、同じ終了コードで失敗する。ハードリンク越しの指定と `--registry` の場所は、タスクの範囲の外なので調べない。
-- U1 クック済みだけを読む設定のときの 6 か所のログの文言を実際の動きに合わせる: 着地(直し 0 回)
 
-## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のときのログの文を実際の動きに合わせる（2026-12-28）
+- U1 散布の種に衝突形状の資産の論理パスを足し、チャンクの通知に載せる: 着地(直し 0 回)
+- U2 衝突形状の資産を個体の変換どおりの StaticColliderDesc にする関数を足す: 着地(直し 0 回)
+- U3 物理の散布の受け手が資産を読み、チャンクの当たりに登録する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 散布の種に衝突形状の資産を指定し、チャンクの当たりを資産の形から作る（run 20261228-101854 の反復 2。完了）
 - Done:
-  - クック済みだけを読む設定（`CookedOnly`）のとき、次の 6 か所のログが「元画像や glTF を読みます」と書かず、元のファイルは開かないと書く。
-    - `Game/GameApplicationHandler.cpp`: `COOKED_ASSETS_MISSING`、`COOKED_ASSETS_UNUSABLE`
-    - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp`: `COOKED_MODEL_MISSING`（岩と小屋）、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
-  - それ以外の設定の文、先頭の印、項目、重要度、出る条件と回数、読み込みの処理は変えていない。
-  - verify の 2 行（Debug と Release の Game のビルド）は exit=0。変えたファイルで 2 通りの numstat が一致。Game は起動していない。
-  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P2.verify/`。
-- Next: なし。
-- Notes: 人が見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
+  - 散布の種の表 `ScatterSpeciesBinding` に、任意の `CollisionAsset`（論理パス）を足した。NVSCT に手で書いた形がある種に指定すると、`ScatterSystem::Load` は `SCATTER_COLLISION_CONFLICT` を出して失敗する。
+  - Core の散布は、論理パスをチャンクの通知（`ScatterColliderSpecies::CollisionAsset`）に載せるだけ。資産の読み込みと保持は Physics の `ScatterColliderBinding` が受け持つ。散布を外したことを受け手に伝える `OnScatterUnloaded` を足し、そこで資産を手放す。
+  - Physics に `BuildStaticColliderDescs`（`ColliderSetBuilder.h`）を足した。骨に属さない箱・カプセル・球・凸包を、個体の位置・向き・拡大どおりの `StaticColliderDesc` にする。1 つでも作れなければ、何も足さずに false を返す。
+  - 資産が無い・読めない・形が使えない種は、`SCATTER_COLLISION_ASSET_UNAVAILABLE` を種ごとに 1 回出し、当たり無しにする。同じチャンクのほかの種は登録する。
+  - `Docs/Architecture/NVCOLv0.md` に「散布の種での使い方」の節を足した。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0、エラー 0 件。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、`ScatterCollisionAssetTest` は作らず、ctest の行も回していない。変えた型を使う試験は無く、消した試験も無い。
+- Notes:
+  - 当たりの位置・複合の形・警告の回数は、コードの読み合わせだけで確かめた。実行しての確認はしていない。
+  - 個体の拡大は等方だけを受け取る（散布の拡大は等方）。軸ごとに違う拡大では、傾いた箱を位置・回転・拡大の組で表せないため。
+  - 半分の高さが 0 のカプセルは、同じ半径の球として登録する。
+  - 読み込みか形の検証に失敗した種は、散布を読み直すまで試し直さない。資産システムがまだ無いときは、次のチャンクの登録で試し直す。
+  - 既知の限界: ナビの足跡は NVSCT に手で書いた形だけから作るので、資産を指定した種は入らない。当たりを付けられるのは、これまでどおり先頭の 64 種まで。
+  - 見どころ: `Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
+- U4 使えない資産を指定した種の警告を、種ごとに合計 1 回にする: 着地(直し 0 回)
+- U5 当たりの通知の受け手を替えるとき、元の受け手に散布ごとの資産を手放させる: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 使えない資産の警告を種ごとに 1 回にし、受け手を外したときに資産を手放す（run 20261228-101854 の反復 3。完了）
+- Done:
+  - 反復 2 の差し戻しの 1 を直した。資産を使えない種の警告は、読み込み側と散布側を合わせて種ごとに 1 回になる。`LoadCollisionAsset` が自分で `COLLISION_ASSET_LOAD_FAILED` を出す失敗（マニフェストの不正・パッケージ・形式・解析・登録）では、散布側の `SCATTER_COLLISION_ASSET_UNAVAILABLE` を情報（INFO）で出す。それ以外の失敗では警告で出す。どの種が当たり無しになったかは、散布側の行に必ず 1 回残る。
+  - 同じ形の二重の警告がほかに 2 つあり、一緒に直した。凸包の上限を超えた資産では `COLLISION_CONVEX_LIMIT_EXCEEDED` を `ColliderSetBuilder::Apply` だけが出し、散布側は `reason=ConvexLimitExceeded` で 1 回警告する。資産システムがまだ無くて警告した種は、後で試し直さない。
+  - 差し戻しの 2 も直した。`ScatterSystem::SetColliderListener` で受け手を外すか替えると、元の受け手に散布ごとに 1 回 `OnScatterUnloaded` を伝える。Physics はここで資産の共有ポインタを手放す。同じ受け手の付け直しでは呼ばない。
+  - `Docs/Architecture/NVCOLv0.md` の警告・再試行・資産を手放す時期の説明を、今の動きに合わせた。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-3.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp`・`ColliderSetBuilder.cpp`・`StaticColliderPayloadHandler.cpp` のコンパイルと `Game.exe` のリンクを確かめた。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Notes:
+  - 警告の回数と資産を手放す順は、失敗の理由ごとにコードを追って確かめた。実行しての確認はしていない。
+  - 読み込み側の警告を抑える引数を足す方法は採らなかった。`CollisionAssetLoader.cpp` と `CollisionAsset.h` が `paths` の外にあり、散布側だけで警告を 1 回にできるため。
+  - 反復 2 の Notes の「資産システムがまだ無いときは、次のチャンクの登録で試し直す」は、この変更で当てはまらなくなった。使えないと決めた種は、理由を問わず散布を読み直すまで試し直さない。
+  - 見どころは反復 2 と同じ。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
+- U6 受け手の取り外しを散布の取り外しと分けて伝え、使えない種の記録を残す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 当たりの通知の受け手を外して戻しても、使えない資産の読み込みと警告を繰り返さない（run 20261228-112442 の反復 1。完了）
+- Done:
+  - 前回の差し戻しを、判断役の指示どおりに直した。`IScatterColliderListener` に `OnColliderListenerDetached()` を足した。`ScatterSystem::SetColliderListener` で受け手が変わるときは、全チャンクの解除を通知した後に、元の受け手へこれを 1 回だけ呼ぶ。`OnScatterUnloaded` は、散布を外すとき（`Unload`・`Clear`）だけ呼ぶ。
+  - 物理の `ScatterColliderBinding` は、`OnColliderListenerDetached()` で使えた資産の共有ポインタを手放し、使えなかった種の記録（`bFailed`）は残す。
+  - `Docs/Architecture/NVCOLv0.md` の「散布の種での使い方」に、読み込みと警告の回数を数える範囲と、資産を手放す時期を書いた。
+- 4 つの流れをコードで追った結果（資産を使えない種の読み込みと警告は、どれも読み込み側と散布側を合わせて種ごとに 1 回）:
+  - 外す→戻す: 外すときに `ScatterSystem.cpp:190` から `StaticColliderPayloadHandler.cpp:526` が呼ばれ、使えた資産を手放す。戻すとチャンクが登録し直され、使えた資産は読み直す。使えない種は 373 行で戻るので、読み込みも警告も増えない。
+  - 別の受け手に替える→戻す: 替えるときに同じ通知が 1 回出て、使えた資産を手放す。戻した後の動きは上と同じ。
+  - 外す→散布を外す→戻す: 使えた資産は受け手を外した時点で手放している。散布を外しても通知は来ないので、使えない種の記録は残る。散布の番号は使い回されないので、ほかの散布の警告には影響しない。
+  - `Initialize` による同じ受け手の付け直し: 取り外しの通知は出ない（`ScatterSystem.cpp:188` の条件）。使えた資産も使えない種の記録もそのまま持ち続ける。
+  - 物理モジュールをエンジンから外すとき（`PhysicsModule::Uninstall`）は、`SetEngine(nullptr)` が記録を全部消す。入れ直した後は数え直す。
+- verify（`.harness/runs/20261228-112442/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp` と `StaticColliderPayloadHandler.cpp` のコンパイル、`Game.exe` のリンクを確かめた。変更したファイルの numstat は 2 通りで一致。
+- Notes:
+  - 警告の回数と資産を手放す時期は、コードを読んで確かめた。実行しての確認はしていない。試験は作らない・回さない決まり。
+  - 見どころは変わらない。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。

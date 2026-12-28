@@ -1,4 +1,5 @@
 ﻿// NVSCT の mega と foliage を種ごとにまとめ、距離と共通の予算に従って常駐を切り替える。
+// 当たりの登録時に、種ごとに NVSCT の形か衝突形状の資産の論理パスを受け手に渡す。
 #include "Scatter/ScatterSystem.h"
 
 #include "Component/MegaGeometryScatterComponent.h"
@@ -184,6 +185,10 @@ namespace NorvesLib::Core::Scatter
                 }
             }
         }
+        if (m_ColliderListener != nullptr && m_ColliderListener != listener)
+        {
+            m_ColliderListener->OnColliderListenerDetached();
+        }
         m_ColliderListener = listener;
         for (const auto& scatter : m_Scatters)
         {
@@ -231,6 +236,28 @@ namespace NorvesLib::Core::Scatter
             data->Chunks.size() > std::numeric_limits<uint32_t>::max())
         {
             return kInvalidScatterHandle;
+        }
+        const auto findBinding = [bindings](const Container::AnsiString& name) -> const ScatterSpeciesBinding*
+        {
+            for (const auto& candidate : bindings)
+            {
+                if (candidate.Name == name)
+                {
+                    return &candidate;
+                }
+            }
+            return nullptr;
+        };
+        for (uint32_t speciesIndex = 0; speciesIndex < data->Species.size(); ++speciesIndex)
+        {
+            const auto& name = data->Species[speciesIndex].Name;
+            const auto* binding = findBinding(name);
+            if (binding != nullptr && !binding->CollisionAsset.empty() && !data->GetCollisionShapes(speciesIndex).empty())
+            {
+                LOG_WARNING_F("SCATTER_COLLISION_CONFLICT species=%s asset=%s NVSCT の当たりの形と衝突形状の資産は併用できません",
+                              name.c_str(), binding->CollisionAsset.c_str());
+                return kInvalidScatterHandle;
+            }
         }
         uint64_t totalInstances = 0;
         for (uint32_t chunk = 0; chunk < data->Chunks.size(); ++chunk)
@@ -285,15 +312,7 @@ namespace NorvesLib::Core::Scatter
                 scatter.ColliderSpeciesMask |= uint64_t{1} << speciesIndex;
             }
             species.RenderPath = source.RenderPath;
-            const ScatterSpeciesBinding* binding = nullptr;
-            for (const auto& candidate : bindings)
-            {
-                if (candidate.Name == source.Name)
-                {
-                    binding = &candidate;
-                    break;
-                }
-            }
+            const auto* binding = findBinding(source.Name);
             if (binding == nullptr)
             {
                 LOG_WARNING_F("散布の種に描画先がありません species=%s", source.Name.c_str());
@@ -322,6 +341,11 @@ namespace NorvesLib::Core::Scatter
             species.Priority = binding->Priority;
             species.bCastShadow = binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0;
             species.Chunks.resize(scatter.Data->Chunks.size());
+            if (speciesIndex < 64 && !binding->CollisionAsset.empty())
+            {
+                species.CollisionAsset = binding->CollisionAsset;
+                scatter.ColliderSpeciesMask |= uint64_t{1} << speciesIndex;
+            }
             auto& occluder = species.SkyOccluderDesc;
             occluder.bEnabled = source.SkyOccluderShape == 1u || source.SkyOccluderShape == 2u;
             occluder.Shape = source.SkyOccluderShape == 2u
@@ -854,6 +878,10 @@ namespace NorvesLib::Core::Scatter
                 {
                     UnregisterColliderChunk(*it, chunk);
                 }
+                if (m_ColliderListener != nullptr)
+                {
+                    m_ColliderListener->OnScatterUnloaded(handle);
+                }
                 World* const world = it->WorldPtr;
                 ReleaseEntities(*it);
                 m_bSkyOccludersDirty |= !it->SkyOccluderChunks.empty();
@@ -911,7 +939,8 @@ namespace NorvesLib::Core::Scatter
             }
             const auto& species = data.Species[speciesIndex];
             m_ColliderInstanceOffsets.push_back(m_ColliderInstances.size());
-            m_ColliderSpecies.push_back({speciesIndex, data.GetCollisionShapes(speciesIndex), {}});
+            m_ColliderSpecies.push_back({speciesIndex, data.GetCollisionShapes(speciesIndex), {},
+                                         scatter.Species[speciesIndex].CollisionAsset});
             auto hiddenIt = std::lower_bound(hidden.begin(), hidden.end(), speciesFirst);
             for (size_t index = 0; index < count; ++index)
             {
@@ -2347,6 +2376,10 @@ namespace NorvesLib::Core::Scatter
             for (uint32_t chunk = 0; chunk < scatter.Chunks.size(); ++chunk)
             {
                 UnregisterColliderChunk(scatter, chunk);
+            }
+            if (m_ColliderListener != nullptr)
+            {
+                m_ColliderListener->OnScatterUnloaded(scatter.Handle);
             }
             ReleaseEntities(scatter, false);
             m_bSkyOccludersDirty |= !scatter.SkyOccluderChunks.empty();

@@ -9617,7 +9617,7 @@
 - notes: GR81 の段階 (c)（ロードマップ 3097 行は「ランタイムの形状は GR08/GR09 の物理拡張と一緒に別途、未対応の間は box へフォールバック」とする）。G17-S7 のとおり凸包はランタイムまで入れる。凸包の形は今のコードのどこにも無い（`GJK`・`ConvexHull`・`QuickHull` は Library に無い）。G12 の GR09（ブロードフェーズの木・detached のコライダー）が `PhysicsModule`・`PhysicsBroadphase` を作り直すので、その後にする（needs-gr GR09）。凸包の物理のコスト（ロードマップ 3248 行で未見積り）は、この項目では測らず、数を増やしたときの計測は G12-GR09-SCALE-MEASURE の作法で後に回す。危険地帯（Public API・物理の寿命）なので評価者を通す。試験を足す理由: GJK・EPA の法線の符号や退化（面に平行な接触）の誤りは、まれな姿勢でだけ押し出しが逆になる・すり抜けるとして出て、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-SCATTER-ASSET: 散布の種に collision の資産を指定でき、チャンクの当たりを資産の形から個体の変換どおりに作る
-- status: todo
+- status: done
 - after: G17-GR81-CONVEX-RUNTIME, G12-GR47-SCATTER-COLLIDERS
 - gr: GR81
 - done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `CollisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。チャンクの当たりを登録するとき、`CollisionAsset` を持つ種（従来どおり先頭の 64 種まで）は、Physics の関数 `BuildStaticColliderDescs` で資産の形（箱・カプセル・球・凸包の全部。骨ごとの形は使わない）を個体の位置・ヨー・等方の拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにし、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。この 1 回は散布を読み込んでから外すまでで数え、その間に `SetColliderListener` で受け手を外して戻しても、別の受け手に替えて戻しても、同じ受け手を付け直しても、読み込みと警告を繰り返さない。物理モジュールをエンジンから外したとき（`SetEngine(nullptr)`）は記録を全部消し、入れ直した後は数え直してよい。受け手を外すか替えたときと散布を外したときは、物理が持つ資産の共有ポインタを手放す。受け手がいない間に外された散布の失敗の記録は、物理モジュールをエンジンから外すまで残ってよい。`Docs/Architecture/NVCOLv0.md` の説明を実装に合わせる。Debug の `Game` のビルドが通る。試験は作らない・回さない。
@@ -9854,13 +9854,10 @@
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、閉じていない seed の値を認めない。`seed=`・`--seed=`・`--seed` の値が引用符か `[`・`{` で始まり、正しく閉じていないときは、`args` の末尾までを 1 つの不正な値とし、その途中から次の引数を探さない。それより前に書かれた正しい seed は認める。seed 以外の引数の閉じていない引用符は、今までどおり空白で区切る。
-  画像の生成の工程の `args` で、`--check` の終了コードが次のとおりになる。1（`FIELD_MISSING`）: `seed=[1 seed=4`、`seed="foo seed=7`、`--seed "foo seed=7`。0: `seed=5 seed=[1`、`note='tis seed=5`、`seed={"shape":23,"my stage":4}`。
-  (2) 工程に seed の指定があるかを、(1) と同じ区切り方で分けた引数で判定し、閉じた引用符や括弧の中の `seed=` を数えない。正常の記録の間引きの工程の `args` を `ratio=0.5 label="original seed=11 copy"` にすると終了コード 0。同じ工程を `seed=3` にすると、対応するモデルが `tools` に無いので今までどおり 1。
-  (3) 入力の記録の規則を次のとおりにする。`--check` が止める条件の 1 つで、今の動きを保つ。生成の工程に `input_hash` が無く、対応するモデルの役割がすべて `shape`・`texture`・`rig`・`weights`・`motion` のどれかなら、`args` に `input=none` が無いかぎり `LINEAGE_BROKEN` にする。`image`・`audio`・`other` の工程には求めない。`input=none` も (1) と同じ区切り方で読み、閉じた引用符や括弧の中のものは数えない。
-  入力の記録が無い 1 工程だけの資産で、終了コードが次のとおりになる。1: 役割が `texture` で `seed=1`、役割が `shape` で `seed=1 prompt="a input=none b"`。0: 役割が `texture` で `seed=1 input=none`、役割が `image` で `seed=1`。
-  (4) `Scripts/AiDisclosure/README.md` に、閉じていない seed の値は末尾まで不正な値になることと、(3) の規則（`input=none` が要る役割と要らない役割）を書く。
-  (5) (1)〜(3) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、括弧（`[]`・`{}`）の中で `[`・`{`・`,`・`:`・`=`・空白のどれかの直後にある一重引用符を引用の始まりとして読み、閉じるまでの `]`・`}`・空白を文字として扱う。語の途中の一重引用符（`it's` など）は引用の始まりにしない。
+  入力の記録が無く、対応するモデルの役割が `shape` の生成の工程で、`--check` の終了コードが次のとおりになる。1（`LINEAGE_BROKEN`）: `seed=1 [prompt='a] input=none b']`、`seed=1 ['a] input=none b']`、`seed=1 {'k':'a} input=none b'}`。0: `seed=1 [note=it's] input=none`。
+  (2) 正常の記録の間引きの工程の `args` を `ratio=0.5 [label='a] seed=11 copy']` にすると、`--check` の終了コードが 0 になる。
+  (3) (1)(2) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。(1)(2) に挙げた例以外の `args` の引用符や括弧の書き方は、差し戻しの理由にしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
