@@ -29,6 +29,24 @@ namespace NorvesLib::Core::Vegetation
         float FarHeightFlatten = 0.0f; // 遠景の帯で草丈を潰す重み（0 は潰さない）
     };
 
+    // 読み込みと調整で、数値のキー・格納先・種別ごとの指定を示すビットを共有する。
+    struct GrassDrynessField
+    {
+        const char* Name;
+        float GrassDrynessResponse::*Member;
+        uint8_t OverrideBit;
+        const char* Label;
+    };
+
+    inline constexpr GrassDrynessField GrassDrynessFields[] = {
+        {"colorWeight", &GrassDrynessResponse::ColorWeight, 1u << 0, "枯れ色の割合"},
+        {"densityScale", &GrassDrynessResponse::DensityScale, 1u << 1, "密度の倍率"},
+        {"heightScale", &GrassDrynessResponse::HeightScale, 1u << 2, "草丈の倍率"},
+        {"bendAdd", &GrassDrynessResponse::BendAdd, 1u << 3, "曲がりの増加量"},
+        {"farColorWeight", &GrassDrynessResponse::FarColorWeight, 1u << 4, "遠景の枯れ色の割合"},
+        {"farHeightFlatten", &GrassDrynessResponse::FarHeightFlatten, 1u << 5, "遠景で草丈を低くする割合"}
+    };
+
     /**
      * @brief 草の種別ごとの形状・材質・応答。
      * 色は線形 RGB で保持し、JSON の色は sRGB の #RRGGBB から変換する。
@@ -56,12 +74,24 @@ namespace NorvesLib::Core::Vegetation
         float BladesPerSquareMeter = 400.0f; // 密度 1 のときの本数
         GrassLodPoint Lod[GrassLodPointCount]; // JSON で指定する場合は距離の昇順
         GrassDrynessResponse Dryness;
+        uint8_t DrynessOverrideMask = 0; // 共通値と同じでも、種別に書かれた項目は指定済み
     };
 
     /** @brief 配列の添字を種別 ID とする、最大 64 種の表。 */
     class GrassSpeciesTable
     {
     public:
+        GrassSpeciesTable() = default;
+        explicit GrassSpeciesTable(const GrassDrynessResponse& commonDryness)
+            : m_CommonDryness(commonDryness)
+        {
+        }
+
+        const GrassDrynessResponse& GetCommonDryness() const
+        {
+            return m_CommonDryness;
+        }
+
         // ID は 0..Count-1。範囲外は nullptr を返す。
         const GrassSpecies* Find(uint32_t speciesId) const;
         uint32_t GetCount() const;
@@ -71,6 +101,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         Container::VariableArray<GrassSpecies> m_Species;
+        GrassDrynessResponse m_CommonDryness;
     };
 
     // 失敗時は表を変更せず、指定されていれば理由を日本語で返す。

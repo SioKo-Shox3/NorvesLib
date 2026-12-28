@@ -1,0 +1,60 @@
+﻿{
+  "version": 1,
+  "sockets": [
+    {
+      "name": "Mouth",
+      "parent": "Head",
+      "position": [
+        0,
+        0.55,
+        0
+      ]
+    }
+  ],
+  "holdSlots": [
+    {
+      "name": "Mouth",
+      "capacity": 1,
+      "acceptTags": [
+        "Sword"
+      ]
+    }
+  ],
+  "attachProfiles": [
+    {
+      "name": "Along",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Side",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        -0.7071067811865475,
+        0.7071067811865475
+      ]
+    }
+  ],
+  "grip": {
+    "position": [
+      0,
+      0.05,
+      0
+    ]
+  }
+}

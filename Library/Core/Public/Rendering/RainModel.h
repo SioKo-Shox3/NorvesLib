@@ -73,7 +73,9 @@ namespace NorvesLib::Core::Rendering
     float MakeRainFogBoost(float intensity, const RainTuning& tuning);
 
     /// JSON を既定値に重ねて読み込む。解析失敗時は既定値を設定し、警告して false を返す。
-    bool TryLoadRainTuningFromJsonText(const Container::String& text, RainTuning& outTuning);
+    /// @param[out] pOutUsedFallback 指定時は最初に false を設定し、不正な入力で既知の欄を一つでも既定値に戻すと true にする。
+    bool TryLoadRainTuningFromJsonText(const Container::String& text, RainTuning& outTuning,
+        bool* pOutUsedFallback = nullptr);
 
     /// UTF-8 BOM を除いてファイルを読み込み、失敗時は警告して既定値を返す。
     RainTuning LoadRainTuningFile(const Container::String& utf8Path);

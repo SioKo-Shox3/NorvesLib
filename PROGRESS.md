@@ -23738,107 +23738,465 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
 
 - G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
-- U1 ライセンスの台帳と原文をそろえ、表記を作る台本を書く: 着地(直し 0 回)
-- U2 配布の一覧(入れるシーン・資産のセット・音・元のまま置くファイル)を書く: 着地(直し 0 回)
-- U3 配布の構成だけに install・CPack・ソースのパスを残さない指定を足す: 着地(直し 0 回)
 
-## G19-GR110-DIST-PACKAGE 途中(2026-12-28、run 20261228-110830、1 回目)
+- U1 必要な資産の有無の判定を 1 つの関数にまとめ、CookedOnly ではマニフェストの登録で決める: 着地(直し 0 回)
 
-- Done: 調査と、最初の 3 単位(U1〜U3。直しは 0 回)。
-  - ライセンスの台帳 `Docs/ThirdParty/licenses.json`(31 件。配布物に表記が要るもの 27 件)と、足りなかった原文(stb、TinyEXR の中の zstd、shaderc・glslang・SPIRV-Tools など)を足した。`Scripts/CollectThirdPartyLicenses.ps1` が原文をつないで `THIRD_PARTY_NOTICES.txt` を作る。`Library/ThirdParty` に台帳の無いフォルダがある、原文が無いか空、SDK のライブラリやフォントが台帳に無い、のどれかなら失敗で終わる。
-  - 配布の一覧 `Assets/Config/distribution.json` を足した。入れるのはランチャーと `rendering3dtest` だけ。クックするセット 3 つ、音のバンク 1 つ、元のまま置くファイル 55 件。
-  - 配布の構成(`-DNORVES_DISTRIBUTION_BUILD=ON`)だけに、install の規則・ZIP の設定・MSVC のランタイムの同梱・ソースツリーのパスを短くする指定を足した。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U1-verify.txt`〜`-U3-verify.txt`。配布の構成の Release の Game と AssetCook のビルドは exit=0。できた `Game.exe` をソースツリーのパスで探して 0 件。普段の構成の Ninja のファイル 9 件は変更の前後で一致。
-- Next: U4(組み立ての台本)と U5(中身の検査の台本)を同時に渡す。指示書は `.harness/relay/G19-GR110-DIST-PACKAGE-U4.brief.md`・`-U5.brief.md` に書いてある。その後に U6(文書と仕上げのビルド。指示書あり)。
-- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作らない。同じ検査を収集の台本自身が行う。
-- Notes: この PC に PowerShell は無い。公式の PowerShell 7.7.1 を `/tmp/dist-pwsh/ps/pwsh` に置いて(SHA-256 を配布元の値と照合)、台本の確かめに使っている。無くなっていたら同じ版を取り直す。Windows PowerShell 5.1・cl・Visual Studio の再頒布の DLL の収集は、この PC では動かしていない。
-- Notes: shaderc・glslang・SPIRV-Tools の原文は、この PC の SDK の写しに無かったので、SDK 1.4.309.0 に対応する upstream の版から取った。版と取得元は台帳に書いた。
-- Notes: `Assets/Data/disney.ns.bin` は `--raster-direct-brdf=neural` を付けたときだけ読み、無ければ通常の計算で描くので、配布の一覧に入れていない。
-- Notes: 要起票: 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、画面の後処理の設定(`Assets/PostProcess` の場所別・天候別の JSON)が読まれない。`PostProcessLayers` は資産の根を `AssetFileReader::GetCompiledDefaultAssetRoot()` から取り(`Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp:35`)、配布の構成ではこれが空の文字列を返す(`Library/Core/Private/Platform/RuntimePaths.cpp` の `GetDevelopmentAssetDirectory`)。根を設定し直す `PostProcessLayers::SetAssetRoot` を呼ぶ所は Library と Game のどこにも無い。
-- U4 配布物を組み立てる台本を書く: 着地(直し 1 回)
-- U5 配布物の中身を許可の一覧で検査する台本を書く: 着地(直し 1 回)
-- U6 配布の文書を書き、仕上げのビルドを回す: 着地(直し 0 回)
+## G19-GR110-COOKED-ONLY-P1 完了(2026-12-28、run 20261228-110934)
 
-## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、2 回目)
+- Done: U1(直し 0 回)。シーンに必要な資産があるかの判定を `Game/Scenes/SceneAssetAvailability.h` の `IsRequiredAssetAvailable` にまとめ、ランチャーのカードと、起動するシーンの `SCENE_ASSET_MISSING`・`missing_asset=` の両方から呼ぶようにした。
+  - クック済みだけを読む設定(`CookedOnly`)では、モデルと画像はマニフェストの登録の有無で決める。元のファイルの有無は見ない。マニフェストを読めていなければ「足りない」とする。それ以外の資産は今までどおりファイルの有無で決める。
+  - `CookedOnly` では、起動するシーンの判定をマニフェストの読み込みの後に移した。報告のほかの行は先に書き、足りない資産があれば末尾に `missing_asset=` の行を足して書き直す。マニフェストを読めずに終了する場合も、終了の前に報告する。
+  - `CookedOnly` でないときは、判定の方法・時期・ログと報告の書式を変えていない。
+  - `Docs/Architecture/AssetFallbackPolicy.md` に、設定ごとの判定の違いを書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P1-U1-verify.txt` と、着地後の版 69aa8b25e で回した `.harness/relay/G19-GR110-COOKED-ONLY-P1.verify/`。Debug の Game、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
 
-- Done: U4(直し 1 回)・U5(直し 1 回)・U6(直し 0 回)。これで 6 単位すべてが着地した。
-  - `Scripts/BuildDistribution.ps1` を足した。配布用のビルド、資産のクック、音声のパック、マニフェストの統合、シェーダーの変換、ライセンスの収集、`build_info.json`、配置、パックの検査、ZIP の作成を順に行う。元の画像やモデルが無い、`raw` で名指ししたファイルが無い、再頒布の DLL が無い、出力先に別のフォルダがある、のどれでも失敗で止まる。
-  - `Scripts/TestDistribution.ps1 -DistDir <dir> -ContentOnly` を足した。許可した以外のファイル、足りないファイル、開発機のソースツリーの絶対パスを調べる。起動の確かめは入っていない(G19-GR110-DIST-CHECK で足す)。
-  - `Docs/Architecture/Distribution.md` を足した。準備、組み立て方、止まったときの見方、シーンの足し方、依存する DLL 25 件、ライセンスの台帳の足し方、既知の制限、別の PC での確かめ方を書いた。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U4-verify.txt`〜`-U6-verify.txt` と、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)。画像 1 件と既定の音声・`raw` だけの一覧で、組み立てから ZIP まで exit=0(段 8 の DLL の確かめだけ省いた写し)。できたフォルダの検査で出た問題は、この PC に無い再頒布の DLL 4 件だけ。
-- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
-- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。Windows PowerShell 5.1 での実行、`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での通し、できた配布物の起動。
-- Notes: 採った判断。`param` の既定値で `$PSScriptRoot` を使わない(Windows PowerShell 5.1 で空になるおそれがあるため、本文で組み立てる)。`raw` でワイルドカードを使わずに書いた名前は、1 つずつ全部あることを求める。
-- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作っていない。同じ検査は `Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly` でできる(31 件、exit=0)。
-- Notes: 人が見るときの見どころ。Windows で文書のとおりに組み立て、別の場所へ写した `Game.exe` でランチャーが開き、`rendering3dtest`(天球・地面・球・岩)に入って戻れること。
-- U8 TinyEXR の NOTICE に足した zstd の説明文を日本語にする: 着地(直し 0 回)
-- U7 試験用の資産を配布物に入れず、骨格付きモデルのセットを組み立てられるようにする: 着地(直し 0 回)
+- U1 生成元の記録の道具のフォルダの中への保存を断る: 着地(直し 0 回)
 
-## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、3 回目。評価の差し戻し 2 件の直し)
+## G17-GR97-REPORT-P1-P1: 生成元の記録の道具のフォルダの中への保存を断る（2026-12-28）
+- Done:
+  - 保存先が道具のフォルダ `Scripts/Provenance` の中なら、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の `--out` と省略時の `<入力>.prov.json`、`provenance_report.py` の `--out-md` と `--out-json`。
+  - 判定は `provenance_common.py` の `validate_output_path` に置き、3 つのコマンドから呼ぶ。書き込みはリンクそのものを置き換えるので、リンクの先とリンク自体の場所の両方を調べる。
+  - `Docs/Architecture/AssetProvenance.md` に、このフォルダの中へは保存できないことを書いた。
+- 手で回した確かめ（`Scripts/Provenance` を一時フォルダへ写して実行）:
+  - 写しの `known_models.json` を保存先に指定すると、`normalize` は終了コード 1、`chain` は 1、`provenance_report.py` は `--out-md`・`--out-json` とも 2。前後で `known_models.json` を含む写しの全ファイルと登録簿の SHA-256 は変わらない。
+  - 相対パス、シンボリックリンク越し、フォルダの中にあって外を指すリンク、`chain` の保存先の省略でも同じように断る。`provenance_report.py` は片方だけがフォルダの中でも、もう片方を書かない。
+  - フォルダの外への保存は 3 つのコマンドとも終了コード 0 で、ファイルができる。`--dry-run` と標準出力への表示も終了コード 0。読むファイルや登録簿と同じ保存先は今までどおり断る。
+  - verify の 4 行はすべて exit=0。変えた 5 ファイルで 2 通りの numstat が一致。
+  - 証拠: `.harness/relay/G17-GR97-REPORT-P1-P1-U1-verify.txt` と `.harness/relay/G17-GR97-REPORT-P1-P1.verify/`。
+- Next: なし。
+- Notes: 循環するリンクなどでパスを解決できない保存先も、同じ終了コードで失敗する。ハードリンク越しの指定と `--registry` の場所は、タスクの範囲の外なので調べない。
 
-- Done: U7・U8(どちらも直し 0 回)。これで 8 単位すべてが着地した。
-  - 試験用の資産を配布物から外した。`Assets/Config/distribution.json` に、配布してはいけない試験用の資産のパスを並べる欄 `test_only` を足した。組み立ては段 1 で、中身の検査は `raw` で許可されていても、当たったものを並べて失敗にする。
-  - 外したのは `Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、`Assets/Textures/LookLuts/Identity.lut3d`(焼く台本に検査用と書いてあり、Game と Library のどこからも読まれない)の 3 つ。`Assets/Scenes`・`Assets/Scripts` は空のフォルダだけを置く。
-  - 資産セットの `skeletal` を、AssetCook がマニフェストに書く `model` として照合するようにした。同じ入力で、直す前は段 4 で止まり、直した後は段 10 まで通った。ほかの 7 種類は同じ名前で書かれることをコードで確かめた。
-  - `Library/ThirdParty/tinyexr/NOTICE` に足した説明 2 行を日本語にした。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U7-verify.txt`・`-U8-verify.txt`、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)と `.harness/relay/G19-GR110-DIST-PACKAGE.landed-check.txt`(ライセンスの台帳・中身の検査・台本の構文が exit=0)。
-- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
-- Notes: 採った判断。試験用の資産が `raw` のワイルドカードに当たったときは、黙って除かず失敗にする。そのフォルダでは、要るファイルを 1 つずつ名前で書く。
-- Notes: `Docs/Architecture/Distribution.md` の「ランチャーの資産が足りないの判定」は、統合ブランチに入っている実装(`Game/Scenes/SceneAssetAvailability.cpp`)に合わせて書いてある。このタスクのブランチだけを見ると、まだ元のファイルの有無で判定している。統合すると文書とコードがそろうので、直していない。
-- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。`skeletal` のセットは、この PC の wine で `AssetCook --asset-set` が動かないため、本物の AssetCook の 1 件ずつのクックで作ったパックとマニフェストで確かめた。残りは 2 回目の Notes のとおり。
-- U9 資産セットの元ファイルの照合漏れと、`raw` で PDB とシェーダーのソースが通る穴をふさぐ: 着地(直し 0 回)
+- U1 散布の種に衝突形状の資産の論理パスを足し、チャンクの通知に載せる: 着地(直し 0 回)
+- U2 衝突形状の資産を個体の変換どおりの StaticColliderDesc にする関数を足す: 着地(直し 0 回)
+- U3 物理の散布の受け手が資産を読み、チャンクの当たりに登録する: 着地(直し 0 回)
 
-## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-134229、1 回目。3 回目の評価の差し戻し 2 件の直し)
+## 2026-12-28 G17-GR81-SCATTER-ASSET 散布の種に衝突形状の資産を指定し、チャンクの当たりを資産の形から作る（run 20261228-101854 の反復 2。完了）
+- Done:
+  - 散布の種の表 `ScatterSpeciesBinding` に、任意の `CollisionAsset`（論理パス）を足した。NVSCT に手で書いた形がある種に指定すると、`ScatterSystem::Load` は `SCATTER_COLLISION_CONFLICT` を出して失敗する。
+  - Core の散布は、論理パスをチャンクの通知（`ScatterColliderSpecies::CollisionAsset`）に載せるだけ。資産の読み込みと保持は Physics の `ScatterColliderBinding` が受け持つ。散布を外したことを受け手に伝える `OnScatterUnloaded` を足し、そこで資産を手放す。
+  - Physics に `BuildStaticColliderDescs`（`ColliderSetBuilder.h`）を足した。骨に属さない箱・カプセル・球・凸包を、個体の位置・向き・拡大どおりの `StaticColliderDesc` にする。1 つでも作れなければ、何も足さずに false を返す。
+  - 資産が無い・読めない・形が使えない種は、`SCATTER_COLLISION_ASSET_UNAVAILABLE` を種ごとに 1 回出し、当たり無しにする。同じチャンクのほかの種は登録する。
+  - `Docs/Architecture/NVCOLv0.md` に「散布の種での使い方」の節を足した。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0、エラー 0 件。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、`ScatterCollisionAssetTest` は作らず、ctest の行も回していない。変えた型を使う試験は無く、消した試験も無い。
+- Notes:
+  - 当たりの位置・複合の形・警告の回数は、コードの読み合わせだけで確かめた。実行しての確認はしていない。
+  - 個体の拡大は等方だけを受け取る（散布の拡大は等方）。軸ごとに違う拡大では、傾いた箱を位置・回転・拡大の組で表せないため。
+  - 半分の高さが 0 のカプセルは、同じ半径の球として登録する。
+  - 読み込みか形の検証に失敗した種は、散布を読み直すまで試し直さない。資産システムがまだ無いときは、次のチャンクの登録で試し直す。
+  - 既知の限界: ナビの足跡は NVSCT に手で書いた形だけから作るので、資産を指定した種は入らない。当たりを付けられるのは、これまでどおり先頭の 64 種まで。
+  - 見どころ: `Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
+- U4 使えない資産を指定した種の警告を、種ごとに合計 1 回にする: 着地(直し 0 回)
+- U5 当たりの通知の受け手を替えるとき、元の受け手に散布ごとの資産を手放させる: 着地(直し 0 回)
 
-- Done: U9(直し 0 回)。これで 9 単位すべてが着地した。
-  - 組み立ての段 1 が `test_only`(配布してはいけない試験用の資産の一覧)と照合する欄に、資産セットの項目の `orm_occlusion`・`extra_sources`・`skeleton_path`・`role_profile`・`audio_path` を足した。
-  - `.pdb` とシェーダーのソース 14 種類(`.vert .frag .comp .geom .tesc .tese .glsl .slang .rgen .rmiss .rchit .rahit .rint .rcall`。大文字と小文字は区別しない)を、組み立ての段 1 では `raw` に当たっても拒み、中身の検査では許可や必須の条件に関係なく全ファイルから報告する。
-  - `Docs/Architecture/Distribution.md` の照合先・コピーできないもの・検査範囲・既知の制限・確認できた範囲を合わせた。
-- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
-  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセット: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。ほかの 4 欄、絶対パス、`.` を挟んだパスも段 1 で止まる。
-  - `Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合: 直す前は、段 1 が `debug.pdb` だけを報告し、中身の検査は終了コード 0。直した後は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。14 種類の全部と大文字の拡張子も両方が報告する。
-  - 既定の一覧: 直す前も後も段 1 を通り、段 2 の表示まで進む。仮の `Game.exe` とパックで作った配布フォルダの中身の検査は、既定の一覧で 91 ファイル、終了コード 0。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U9-verify.txt`、`.harness/runs/20261228-134229/landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。ライセンスの台帳の確かめ(`-CheckOnly`)は PowerShell 7.7.1 で 31 件、exit=0。
-- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
-- Notes: 採った判断。`audio_path` は完了条件の元ファイルの列挙には無いが、項目に直接書かれた論理パスなので照合に含めた。
-- Notes: 既知の制限。元ファイルの中からさらに参照されるファイル(glTF が読む画像や `.bin`、材質や地形の定義が指す画像など)は `test_only` と照合しない。セットを足す人が元ファイルを見て確かめる。
-- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
-- U10 マニフェストの論理パスは決まった書き方だけを認め、重なった `Assets/` でも試験用の資産を見つける: 着地(直し 0 回)
+## 2026-12-28 G17-GR81-SCATTER-ASSET 使えない資産の警告を種ごとに 1 回にし、受け手を外したときに資産を手放す（run 20261228-101854 の反復 3。完了）
+- Done:
+  - 反復 2 の差し戻しの 1 を直した。資産を使えない種の警告は、読み込み側と散布側を合わせて種ごとに 1 回になる。`LoadCollisionAsset` が自分で `COLLISION_ASSET_LOAD_FAILED` を出す失敗（マニフェストの不正・パッケージ・形式・解析・登録）では、散布側の `SCATTER_COLLISION_ASSET_UNAVAILABLE` を情報（INFO）で出す。それ以外の失敗では警告で出す。どの種が当たり無しになったかは、散布側の行に必ず 1 回残る。
+  - 同じ形の二重の警告がほかに 2 つあり、一緒に直した。凸包の上限を超えた資産では `COLLISION_CONVEX_LIMIT_EXCEEDED` を `ColliderSetBuilder::Apply` だけが出し、散布側は `reason=ConvexLimitExceeded` で 1 回警告する。資産システムがまだ無くて警告した種は、後で試し直さない。
+  - 差し戻しの 2 も直した。`ScatterSystem::SetColliderListener` で受け手を外すか替えると、元の受け手に散布ごとに 1 回 `OnScatterUnloaded` を伝える。Physics はここで資産の共有ポインタを手放す。同じ受け手の付け直しでは呼ばない。
+  - `Docs/Architecture/NVCOLv0.md` の警告・再試行・資産を手放す時期の説明を、今の動きに合わせた。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-3.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp`・`ColliderSetBuilder.cpp`・`StaticColliderPayloadHandler.cpp` のコンパイルと `Game.exe` のリンクを確かめた。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Notes:
+  - 警告の回数と資産を手放す順は、失敗の理由ごとにコードを追って確かめた。実行しての確認はしていない。
+  - 読み込み側の警告を抑える引数を足す方法は採らなかった。`CollisionAssetLoader.cpp` と `CollisionAsset.h` が `paths` の外にあり、散布側だけで警告を 1 回にできるため。
+  - 反復 2 の Notes の「資産システムがまだ無いときは、次のチャンクの登録で試し直す」は、この変更で当てはまらなくなった。使えないと決めた種は、理由を問わず散布を読み直すまで試し直さない。
+  - 見どころは反復 2 と同じ。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
+- U6 受け手の取り外しを散布の取り外しと分けて伝え、使えない種の記録を残す: 着地(直し 0 回)
 
-## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-135659、1 回目。4 回目の評価の差し戻し 1 件の直し)
+## 2026-12-28 G17-GR81-SCATTER-ASSET 当たりの通知の受け手を外して戻しても、使えない資産の読み込みと警告を繰り返さない（run 20261228-112442 の反復 1。完了）
+- Done:
+  - 前回の差し戻しを、判断役の指示どおりに直した。`IScatterColliderListener` に `OnColliderListenerDetached()` を足した。`ScatterSystem::SetColliderListener` で受け手が変わるときは、全チャンクの解除を通知した後に、元の受け手へこれを 1 回だけ呼ぶ。`OnScatterUnloaded` は、散布を外すとき（`Unload`・`Clear`）だけ呼ぶ。
+  - 物理の `ScatterColliderBinding` は、`OnColliderListenerDetached()` で使えた資産の共有ポインタを手放し、使えなかった種の記録（`bFailed`）は残す。
+  - `Docs/Architecture/NVCOLv0.md` の「散布の種での使い方」に、読み込みと警告の回数を数える範囲と、資産を手放す時期を書いた。
+- 4 つの流れをコードで追った結果（資産を使えない種の読み込みと警告は、どれも読み込み側と散布側を合わせて種ごとに 1 回）:
+  - 外す→戻す: 外すときに `ScatterSystem.cpp:190` から `StaticColliderPayloadHandler.cpp:526` が呼ばれ、使えた資産を手放す。戻すとチャンクが登録し直され、使えた資産は読み直す。使えない種は 373 行で戻るので、読み込みも警告も増えない。
+  - 別の受け手に替える→戻す: 替えるときに同じ通知が 1 回出て、使えた資産を手放す。戻した後の動きは上と同じ。
+  - 外す→散布を外す→戻す: 使えた資産は受け手を外した時点で手放している。散布を外しても通知は来ないので、使えない種の記録は残る。散布の番号は使い回されないので、ほかの散布の警告には影響しない。
+  - `Initialize` による同じ受け手の付け直し: 取り外しの通知は出ない（`ScatterSystem.cpp:188` の条件）。使えた資産も使えない種の記録もそのまま持ち続ける。
+  - 物理モジュールをエンジンから外すとき（`PhysicsModule::Uninstall`）は、`SetEngine(nullptr)` が記録を全部消す。入れ直した後は数え直す。
+- verify（`.harness/runs/20261228-112442/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp` と `StaticColliderPayloadHandler.cpp` のコンパイル、`Game.exe` のリンクを確かめた。変更したファイルの numstat は 2 通りで一致。
+- Notes:
+  - 警告の回数と資産を手放す時期は、コードを読んで確かめた。実行しての確認はしていない。試験は作らない・回さない決まり。
+  - 見どころは変わらない。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
 
-- Done: U10(直し 0 回)。これで 10 単位すべてが着地した。
-  - `Scripts/TestDistribution.ps1` は、マニフェストの `logical_path` を AssetCook が書く形だけ認める。欄が無い・文字列でない・空、`\` を含む、`/` で区切った部分に空か `.` か `..` がある、最初の部分が `Assets`(大文字と小文字は区別しない)、ドライブ名で始まる、のどれかに当たる行は、行の番号と値を添えて報告する。同じ行の `cooked_package` の検査は続ける。
-  - `Scripts/BuildDistribution.ps1` の段 1 は、論理パスの先頭に続く `Assets/` を全部除いてから 1 回だけ付けて、`test_only`(配布してはいけない試験用の資産の一覧)と照合する。`audio_path` も `logical_path` と同じく、空・`.`・`..` の部分を含むと段 1 で止まる。
-  - `Docs/Architecture/Distribution.md` の検査範囲・`test_only` の説明・確認できた範囲を合わせた。
-- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
-  - マニフェストの論理パスが `Scripts/M6Mover.as`・`Assets/Scripts/M6Mover.as`・`Scripts/./M6Mover.as`・`Scripts\M6Mover.as` のとき、直した後の中身の検査は 4 つとも終了コード 1。直す前は 2 つめと 3 つめが終了コード 0 で通っていた。
-  - ほかの誤った書き方を 14 行並べると 14 行すべてを報告する。`Textures/sample.png`・`Models/Assets/a.b.glb`・`AssetsExtra/a.png` のような正しい値は終了コード 0。
-  - 資産セットの論理パス `Assets/Assets/Scripts/M6Mover.as`: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。
-  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセットは段 1 で終了コード 1。`Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。
-  - 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は、91 ファイル、終了コード 0。
-  - 今ある資産セット 21 件の論理パス 678 件に、新しく止まるものは 0 件。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U10-verify.txt`、`.harness/runs/20261228-135659/u10-recheck.txt`・`landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。
-- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
-- Notes: 採った判断。`test_only` と照合するときは `Assets/` の大文字と小文字を区別せずに除き、マニフェストと照合するキーを作るときは区別して除く。AssetCook が `Assets/` だけを除いて書くので、キーをその出力とそろえるため。
-- Notes: エンジンなら読める `Assets/` 付きの論理パスも、中身の検査では失敗になる。AssetCook はこの形を書かないので、影響するのは手で書き換えたマニフェストだけ。
-- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
-- U11 前後に空白の付いた論理パスを組み立てで止め、中身の検査で欄の名前の大文字小文字と ASCII 以外の文字を報告する: 着地(直し 0 回)
+- U1 クック済みだけを読む設定のときの 6 か所のログの文言を実際の動きに合わせる: 着地(直し 0 回)
 
-## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-142500、1 回目。5 回目の評価の差し戻し 3 件の直し)
+## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のときのログの文を実際の動きに合わせる（2026-12-28）
+- Done:
+  - クック済みだけを読む設定（`CookedOnly`）のとき、次の 6 か所のログが「元画像や glTF を読みます」と書かず、元のファイルは開かないと書く。
+    - `Game/GameApplicationHandler.cpp`: `COOKED_ASSETS_MISSING`、`COOKED_ASSETS_UNUSABLE`
+    - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp`: `COOKED_MODEL_MISSING`（岩と小屋）、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
+  - それ以外の設定の文、先頭の印、項目、重要度、出る条件と回数、読み込みの処理は変えていない。
+  - verify の 2 行（Debug と Release の Game のビルド）は exit=0。変えたファイルで 2 通りの numstat が一致。Game は起動していない。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P2.verify/`。
+- Next: なし。
+- Notes: 人が見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
 
-- Done: U11(直し 0 回)。これで 11 単位すべてが着地した。
-  - `Scripts/BuildDistribution.ps1` の段 1 は、先頭か末尾に空白文字(`String.Trim()` が除く文字)の付いたパスを、理由と値を出して止める。`logical_path`・`audio_path`・音声バンクのクリップのどれにも効く。
-  - `Scripts/TestDistribution.ps1 -ContentOnly` は、欄の名前が大文字と小文字まで `logical_path` と一致しない行を「欄がない行」として報告する。値に印字できる ASCII(0x20〜0x7E)以外の文字を含む行も報告する。
-  - `Docs/Architecture/Distribution.md` の段 1 の説明・検査範囲・確認できた範囲を合わせた。
-- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
-  - (1) 資産セットの `logical_path` が ` Assets/Scripts/M6Mover.as`(先頭に半角の空白)、先頭に U+3000 を付けた `Assets/Scripts/M6Mover.as`、末尾に U+00A0 を付けた `Assets/Scripts/M6Mover.as`: 直す前は 3 つとも段 1 を通り、直した後は 3 つとも「パスの先頭または末尾に空白文字があります」と出て終了コード 1。先頭の U+00A0・U+0085、末尾の U+0020・U+3000・U+0085、`audio_path` の先頭の U+3000、音声バンクのクリップの末尾の U+00A0 も、同じ理由で段 1 で止まる。
-  - (2) 欄の名前が `LOGICAL_PATH` の行と `Logical_Path` の行: 直す前は終了コード 0、直した後は「assets[1].logical_path がありません」と出て終了コード 1。
-  - (3) 値が `Textures/例.png` の行と、JSON で `"Textures/x\u0001.png"` と書いた行: 直す前は終了コード 0、直した後は行の番号と値を出して終了コード 1。U+212A と U+007F を含む値も同じ。
-  - 正しいものは止めない: 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は 91 ファイル、終了コード 0。途中に空白や `~!` を含む値も終了コード 0。
-  - 今ある資産セットと音声バンクの論理パス 717 件に、新しく止まるものは 0 件。
-  - (4) Debug の AssetCook と Game のビルドは exit=0。
-  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U11-verify.txt`、`.harness/runs/20261228-142500/u11-recheck.txt`、着地後の版のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`。
-- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
-- Notes: 既知の限界。マニフェストの `cooked_package` の欄名と、組み立ての段 4 のマニフェストの読み取りは、大文字と小文字を区別しない。AssetCook は小文字で書くので、影響するのは手で書き換えたマニフェストだけ。
-- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
+- U1 出力のスキーマと検査の部品、許可するライセンスの表、描画用の重みの表を作る: 着地(直し 0 回)
+- U2 AI 由来の資産の記録・ライセンス・seed とモデル・系譜を調べる規則を作る: 着地(直し 0 回)
+- U3 申告の JSON と日英の Markdown を書き出す道具と、使い方の説明を作る: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 生成 AI の使用の申告を書き出し、記録の欠けを止める道具（run 20261228-090643 の反復 2。完了）
+
+- Done:
+  - `Scripts/ExportAiDisclosure.py` を作った。cook 済みのマニフェスト（複数可）から `AiDisclosure.json` と、日本語と英語を並べた `AiDisclosure.md` を書き出す。同じ入力なら、資産の順やマニフェストの分け方が違っても出力はバイト単位で同じ。
+  - `--check` は、記録の無い資産、許可していないライセンス、seed とモデルの欠け、たどれない加工の履歴、スキーマに合わない出力を見つけると、理由の一覧を出して終了コード 1 で止まる。そのときは前の出力に触らない。
+  - 許可するライセンスの表は `Scripts/AiDisclosure/license_allowlist.json`、描画用の学習済みの重みの表は `rendering_weights.json`、使い方は `README.md`（どれも同じフォルダ）。
+- 採った判断:
+  - 出所の記録には `derived_from` という欄が無い。マニフェストの `provenance` にある `inputs`・`postprocess`・`output_hash` のハッシュのつながりを履歴として読む。
+  - 記録の無い資産は AI 由来かどうか分からないので止める。人が作った資産は `origin` が `human_made` の記録を付ければ通る。
+  - 資産と、使ったモデル・道具の両方のライセンスを許可の表と照合する。資産の `commercial` は `yes` が要る。
+  - 名前が描画用の重みの表に合っても、記録に AI 由来とあれば普通の資産として検査し、件数に入れる。
+  - 決まりに従い、試験と fixture は作っていない。同じ場面は一時ファイルで道具を直接動かして確かめた。
+- 確かめ（`.harness/runs/20261228-090643/`）:
+  - `G19-GR122-AI-DISCLOSURE-U3-verify.txt`: 正常、出力の一致、失敗の場面、引数の誤り、出力の全文。JSON は `jsonschema` 3.2.0 でもスキーマに合う。
+  - 着地の前に別の入力でも回した。正常は終了コード 0。非商用のライセンス、`commercial` が `no`、間引きの未記録、seed の欠け、モデルの欠け、記録の無い資産はどれも 1 で、前の出力は変わらなかった。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の全体のビルドが exit=0、エラー 0 件（`Game.exe` と `AssetCook.exe` を含む）。`-verify-2.txt` の ctest の行は、試験を回さない決まりなので回していない。
+- 限界:
+  - 実物の素材の記録と Windows の Python では動かしていない。マニフェストは AssetCook と同じ欄を手で組んだもの。実際の申告に使う前に、G17-GR97-REPORT（run 20261228-081354 の反復 1）に書いた Windows での確かめを済ませる。
+  - 記録の内容が正しいか、マニフェストを通さずに同梱したファイルがあるかは調べない。
+- 人が決めること: 許可するライセンスの表の中身（初めの 5 つは例）、描画用の重みの申告での扱い、申告の最終の文面。ストアのフォームの今の項目は確認していない。
+- Next: ランナーの評価。実装の残りは無い。
+- G19-GR122-AI-DISCLOSURE 要起票: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）は `AssetCook --verify-pack` だけを呼び、`ExportAiDisclosure.py --check` を呼ばない。ロードマップ 3905 行は、この検査で頒布の前に止めることを求めている。今は人が別に回す必要がある。
+- U4 評価で見つかった 4 つの見逃し(モデルの記録・出荷するファイルとの食い違い・途切れた工程・空白だけの値)を止める: 着地(直し 1 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 評価で見つかった `--check` の見逃しを直す（run 20261228-090643 の反復 3。完了）
+
+- Done: `ExportAiDisclosure.py --check` が次の記録も止めるようになった。
+  - 生成の工程に対応するモデルが `tools` に無い（入力の有無を問わない）。`args` に `seed` がある行も生成の工程とみなすので、既知のモデルの表に無いモデルの消し忘れも止まる。
+  - `raw.v0` と `nvaud.v0.pcm16` の資産で、マニフェストの `source_hash` と記録の `output_hash` が違う。同じ資産が複数のマニフェストにあれば、すべて調べる。
+  - `output_hash` の無い工程と、出荷する資産までつながらない工程がある。
+  - モデル名、工程の道具の名前、記録と入力のパス、入力の種類、資産の論理パス・種類・バリアントが空白だけ。公式ページ・版・権利者の表示が空白だけなら、申告の JSON では `null` になる。
+  - マニフェストの資産に `format` か `source_hash` が無い（エンジンの読み込みでも必須の欄）。
+- 採った判断:
+  - 記録と出荷するファイルの照合は上の 2 形式だけにした。ほかの形式の `source_hash` には外部のファイルや取り込みの設定が混ざり、比べると正しい資産まで止まる。モデルやテクスチャは、AssetCook に `--strict-provenance` を付けて cook の時点で止める（`README.md` に書いた）。
+  - 生成 AI でない道具の乱数の値は、`seed` でなく `random_seed=3` のような名前で書けば対象外になる。
+- 確かめ（`.harness/runs/20261228-090643/`）:
+  - `G19-GR122-AI-DISCLOSURE-U4-repro.txt`: 評価で示された変更を同じ手順で再現し、どれも終了コード 1。正常の記録は 0。
+  - `G19-GR122-AI-DISCLOSURE-U4-verify.txt`: 正常の出力は 2 回とも同じで、直す前の版ともバイト単位で同じ。前回の確かめに使ったマニフェスト 21 件は、終了コードも標準エラーも直す前と同じ。`provenance.py` を実際に回して作った記録（入力が 2 つの焼き込みを含む）は 0。
+  - `G19-GR122-AI-DISCLOSURE-iter3-verify-1.txt`: Debug の全体のビルドが exit=0、エラー 0 件（`Game.exe` と `AssetCook.exe` を含む）。ctest の行は、試験を回さない決まりなので回していない。
+- 限界:
+  - `tools` と `seed` の両方が抜けた、既知の表に無いモデルの工程は、ふつうの加工と見分けられない。
+  - `inputs` にだけ書かれた素材は、どの工程で使ったかまでは調べない。
+  - 実物の素材の記録と Windows の Python では動かしていない（反復 2 の記録のとおり）。
+- Next: ランナーの評価。実装の残りは無い。
+- U5 別モデルの保存先の名前・加工後の画像・途切れた最終工程の 3 つの見逃しを止める: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE `--check` に残っていた 3 つの見逃しを直す（run 20261228-100559 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が次の記録も止めるようになった。
+  - 工程に対応するモデルが `tools` に無く、別のモデルの `file` の親フォルダにだけその工程の名前がある（`FIELD_MISSING`）。既知のモデルの表に無い名前で seed が無くても止まる。
+  - AI 由来の資産で、`source_hash` と記録の `output_hash` が違う（`LINEAGE_BROKEN`）。照合する形式を 2 つから、完了の条件 (3) の 10 形式に広げた。
+  - 最後の加工の工程に `input_hash` が無く、元の生成画像とつながらない（`LINEAGE_BROKEN`）。加工の段数を問わない。
+  - 検査で止まる条件と、記録だけでは判定できない範囲を `Scripts/AiDisclosure/README.md` に書いた。
+- 完了の条件 (5) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 正常の記録（2 回の出力がバイト単位で同じ。直す前の版の出力とも同じ） | 0 |
+  | AI の素材を副入力に使った焼き込み | 0 |
+  | `provenance.py` の `chain` で作った入力 2 つの焼き込み | 0 |
+  | モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像 | 0 |
+  | 非商用のライセンス | 1 |
+  | 間引きの未記録 | 1 |
+  | seed の欠け | 1 |
+  | 記録の無い資産 | 1 |
+  | `tools` から UniRig を消し、別のモデルの親フォルダだけに UniRig がある | 1 |
+  | `nvtex.v0.r8.linear` で `source_hash` が違う（残りの 9 形式も同じ） | 1 |
+  | 最後の工程に `input_hash` が無い（加工が 1 段、2 段、3 段、4 段） | 1 |
+
+- 確かめ（`.harness/runs/20261228-100559/`）:
+  - `G19-GR122-AI-DISCLOSURE-U5-verify.txt`: 上の場面の全出力（加工の 4 段は次のファイル）。これまでの確かめに使ったマニフェスト 63 件は、終了コードも標準エラーも直す前と同じ。
+  - `G19-GR122-AI-DISCLOSURE-U5-repro.txt`: 着地の前に、評価で示された 3 件と上の場面を別に作った入力 17 件で回し直し、すべて期待どおり。終了コード 1 の場面では何も書き出されない。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0（`AssetCook.exe` を出力、エラー 0 件）。`-verify-2.txt`: `--help` が exit=0。
+  - 試験は決まりに従い、作っていない・回していない。
+- 限界（この道具では調べない。`README.md` に書いた）:
+  - 記録の内容が事実と違う場合。
+  - `tools` にも seed にも手がかりが無い、既知の表に無いモデルの工程。
+  - 副入力をどの工程で使ったか。
+  - 10 形式以外で、記録した後にファイルが変わった場合。AssetCook に `--strict-provenance` を付け、cook のときに止める。
+  - 実物の素材の記録と Windows の Python では動かしていない（run 20261228-090643 の反復 2 の記録のとおり）。
+- Next: ランナーの評価。実装の残りは無い。
+- U6 第三者の資産のライセンス・記録の無い描画用の重み・正しくない seed・名前が unknown のモデルの見逃しを止める: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 第三者の資産・描画用の重み・正しくない seed の見逃しを直す（run 20261228-105341 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が次の記録も止めるようになった。
+  - 記録の無い描画用の重み（`RECORD_MISSING`）。重みを分けるのは出力の集計のときだけにし、検査は全資産に掛ける。重みは今までどおり別の見出しに「要確認」で並び、件数に入らない。
+  - 第三者の資産（`third_party`）で、ライセンスが許可の表に無いか `commercial` が `yes` でないもの。人が作った資産（`human_made`）で `commercial` が `no` のもの（`LICENSE_NOT_ALLOWED`）。
+  - 正しくない seed（`FIELD_MISSING`）。値を引用符や括弧の終わりまで読み、有限の数値、`none`、有限の数値だけの JSON の配列かオブジェクトのどれかだけを認める。
+  - 名前が `unknown` か `null` のモデル（`FIELD_MISSING`）。大文字と小文字、前後の空白は区別しない。
+  - `Scripts/AiDisclosure/README.md` と許可の表の説明を、この規則に合わせた。
+- 完了の条件 (5) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した。終了コード 1 の場面では何も書き出されない）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 正常の記録（重みに `third_party` で許可の表にあるライセンスの記録を付けたもの。2 回の出力がバイト単位で同じ。直す前の版の出力とも同じ。重みは件数に入らない） | 0 |
+  | AI の素材を副入力に使った焼き込み | 0 |
+  | `provenance.py` の `chain` で作った入力 2 つの焼き込み | 0 |
+  | モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像 | 0 |
+  | `human_made` で `Custom`・`unknown` の資産 | 0 |
+  | `third_party` で `CC0-1.0`・`yes` の資産 | 0 |
+  | `seed={"shape":23,"my stage":4}` | 0 |
+  | 非商用のライセンスの AI 由来の資産 | 1 |
+  | `third_party` で `CC-BY-NC-4.0`・`no` の資産 | 1 |
+  | `third_party` で `CC0-1.0`・`unknown` の資産 | 1 |
+  | `human_made` で `commercial` が `no` の資産 | 1 |
+  | 記録の無い資産 | 1 |
+  | 記録の無い描画の重み | 1 |
+  | 間引きの未記録 | 1 |
+  | seed の欠け、`seed=[ ]`、`seed=" "`、`seed=[null]` | 1 |
+  | 名前が `unknown` のモデル | 1 |
+  | `tools` から UniRig を消し、別のモデルの親フォルダだけに UniRig がある | 1 |
+  | `nvtex.v0.r8.linear` で `source_hash` が違う | 1 |
+  | 最後の工程に `input_hash` が無い（加工が 1 段、2 段、3 段） | 1 |
+
+- 確かめ（`.harness/runs/20261228-105341/`）:
+  - `G19-GR122-AI-DISCLOSURE-U6-verify.txt`: 上の場面の全出力。これまでの確かめに使ったマニフェスト 120 件は、描画用の重みに記録を足して直す前の版と比べ、終了コードがすべて同じ。標準エラーが違うのは、理由の文を直した 4 件だけ。
+  - `G19-GR122-AI-DISCLOSURE-U6-repro.txt`: 着地の前に、差し戻しの 3 件と上の場面を別に作った入力 75 件で回し直し、すべて期待どおり。着地の後の版でも同じ結果。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0（`AssetCook.exe` を出力）。`-verify-2.txt`: `--help` が exit=0。
+  - 変えたのは Python と説明だけで、C++ は変えていない。試験は決まりに従い、作っていない・回していない。
+- 採った判断:
+  - 配列とオブジェクトの中の数値は、引用符で囲んだもの（`seed=["17"]`）を認めない。`none` は小文字だけを認める。
+  - ほかの引数の引用符や括弧の中に書かれた `seed=5`（例 `prompt="seed=5 style"`）は、seed と数えない。
+- 人が見ること:
+  - 第三者の素材に CC-BY-4.0 などを使うなら、作者が許可の表に足す。
+  - 描画用の重み（`Assets/Data/disney.ns.bin` など）は、マニフェストに載せるなら出所の記録と再配布の条件を確かめる。
+- 限界（この道具では調べない。`README.md` に書いた）: 記録の内容が事実と違う場合、手がかりの無い既知の表に無いモデルの工程、副入力をどの工程で使ったか、10 形式以外で記録した後に変わったファイル。実物の素材の記録と Windows の Python では動かしていない。
+- Next: ランナーの評価。実装の残りは無い。
+- U7 閉じていない seed の値を末尾まで不正とし、引用符や括弧の中の `seed=` と `input=none` を数えない: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 閉じていない seed と、引用符の中の `seed=`・`input=none` の読み方を直す（run 20261228-114501 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が、工程の `args` を次のように読むようになった。
+  - seed の値の引用符や括弧が閉じていなければ、`args` の末尾までを 1 つの不正な値とする。その途中にある `seed=4` などは数えない。前に書いた正しい seed は有効なまま。
+  - 生成の工程かどうかと、入力なしの宣言（`input=none`）も、同じ区切り方で分けた引数で判定する。ほかの引数の、閉じた引用符や括弧の中の `seed=` と `input=none` は数えない。
+  - 入力の記録が無い生成の工程に `input=none` を求める規則は変えていない。
+  - `Scripts/AiDisclosure/README.md` に、閉じていない seed の扱いと、`input=none` が要る役割・要らない役割を書いた。
+- 完了の条件 (1)〜(3) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した。終了コード 1 の場面では何も書き出されない）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 画像の生成の工程で `seed=[1 seed=4` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `seed="foo seed=7` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `--seed "foo seed=7` | 1（`FIELD_MISSING`） |
+  | 同じ工程で `seed=5 seed=[1` | 0 |
+  | 同じ工程で `note='tis seed=5` | 0 |
+  | 同じ工程で `seed={"shape":23,"my stage":4}` | 0 |
+  | 間引きの工程で `ratio=0.5 label="original seed=11 copy"` | 0 |
+  | 間引きの工程で `seed=3` | 1（`FIELD_MISSING`） |
+  | 入力の記録が無い 1 工程で、役割が `texture`、`seed=1` | 1（`LINEAGE_BROKEN`） |
+  | 同じく `shape`、`seed=1 prompt="a input=none b"` | 1（`LINEAGE_BROKEN`） |
+  | 同じく `texture`、`seed=1 input=none` | 0 |
+  | 同じく `image`、`seed=1` | 0 |
+
+- 確かめ（`.harness/runs/20261228-114501/`）:
+  - `G19-GR122-AI-DISCLOSURE-U7-verify.txt`: 上の場面を含む 48 件がすべて期待どおり。これまでの確かめに使ったマニフェスト 208 件を直す前の版と比べ、変わったのは閉じていない seed の 2 件だけ（0 から 1。期待どおり）。正常の記録の出力は直す前とバイト単位で同じ。
+  - `G19-GR122-AI-DISCLOSURE-U7-repro.txt`: 別に作った入力 24 件が、着地の前と後の版のどちらでも期待どおり。乱数で作った `args` 45 万件の区切り方も、仕様から別に書いた処理と一致した。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0（`AssetCook.exe` を出力、エラー 0 件）。`-verify-2.txt`: `--help` が exit=0。
+  - 変えたのは Python と説明だけで、C++ は変えていない。試験は決まりに従い、作っていない・回していない。
+- 採った判断: 引用符や括弧は、引数の先頭か最初の `=` の直後から始まるものだけを囲みとして読む（今までと同じ）。語の途中の引用符は囲みと見なさない。
+- 人が見ること: 文章だけから作った 3D・テクスチャ・骨格・動きは、記録の `args` に `input=none` が無いと止まる。`provenance.py normalize` にはこれを書く引数が無いので、作者が `.prov.json` に手で書き足す。記録を作り直したら、もう一度書き足す。
+- 限界: 画像・音・その他の生成の工程では、入力の記録が抜けていても止まらない。`normalize` が出す「欠けた欄」で確かめる。
+- Next: ランナーの評価。実装の残りは無い。
+- U8 括弧の中の一重引用符も引用として読み、その中の `]`・`}`・空白で引数を切らない: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 括弧の中の一重引用符を引用として読むように直す（run 20261228-122443 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が工程の `args` を読むとき、括弧（`[]`・`{}`）の中の一重引用符も引用として扱うようになった。
+  - `[`・`{`・`,`・`:`・`=`・空白の直後にある一重引用符を引用の始まりとし、閉じるまでの `]`・`}`・空白は文字として読む。引用の中に書かれた `input=none` や `seed=` を、別の引数と取り違えない。
+  - `it's` のように語の途中にある一重引用符は、今までどおり文字として読む。
+  - `Scripts/AiDisclosure/README.md` の「seed と引数の読み方」に、この読み方を書いた。
+- 完了の条件 (1)(2) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した。終了コード 1 の場面では何も書き出されない）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 入力の記録が無い `shape` の工程で `seed=1 [prompt='a] input=none b']` | 1（`LINEAGE_BROKEN`） |
+  | 同じ工程で `seed=1 ['a] input=none b']` | 1（`LINEAGE_BROKEN`） |
+  | 同じ工程で `seed=1 {'k':'a} input=none b'}` | 1（`LINEAGE_BROKEN`） |
+  | 同じ工程で `seed=1 [note=it's] input=none` | 0 |
+  | 正常の記録の間引きの工程で `ratio=0.5 [label='a] seed=11 copy']` | 0 |
+
+- 確かめ（`.harness/runs/20261228-122443/`）:
+  - `G19-GR122-AI-DISCLOSURE-U8-verify.txt`: 上の場面と、前回の完了の条件の 12 例を含む 24 件がすべて期待どおり。前回までの確かめに使ったマニフェスト 257 件は、終了コードも標準エラーも直す前の版と同じ。正常の記録の出力もバイト単位で同じ。
+  - `G19-GR122-AI-DISCLOSURE-U8-repro.txt`: 別に作った入力 24 件（上の場面と前回の 12 例を含む）が、取り込んだ後の版ですべて期待どおり。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0。`-verify-2.txt`: `--help` が exit=0。
+  - 変えたのは Python と説明だけで、C++ は変えていない。試験は決まりに従い、作っていない・回していない。
+- 採った判断: 括弧の中の引用が閉じていなければ、囲み全体が閉じていないものとして扱う（二重引用符と同じ）。seed の値なら末尾まで不正な値になり、ほかの引数なら次の空白で区切る。
+- 人が見ること: 前回の記録と同じ。文章だけから作った 3D・テクスチャ・骨格・動きは、作者が `.prov.json` の `args` に `input=none` を手で書き足す。
+- Next: ランナーの評価。実装の残りは無い。
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-130456 の反復 2、統合ブランチの取り込み）
+- Done: `feature/scene-launcher` を取り込み、衝突した 2 ファイルを両側の変更を残す形で解いた。機能の追加や変更はしていない。
+  - `FurDebugScene.cpp`: 衝突は include の並びだけ。毛の力とファー材質の調整値の登録と、統合ブランチの身震いの予約・濡れ度の記録を両方残した。
+  - `EnvironmentSystem.cpp`: `Enable` の先頭で調整値の登録を外す処理を残した。雨と雨のしぶきの設定を環境データの置き場から読む 2 行は、両側で同じ文だった。
+  - 衝突せずに混ざった `FurMaterialAsset`・`HoldSlotComponent`・`RenderingCoordinator` も両側の差分を読み、変更の箇所と役割が重ならないことを確かめた。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-130456/verify-G18-GR99-TUNING-GROUPS-merge-1.txt`・`-merge-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Next: 無し。
+- Notes: 人が見るときの見どころは反復 1 の記録と同じ。
+- U1 登録簿に、機能が既に読む JSON を正本にするグループと変更の通知を足す: 着地(直し 0 回)
+- U3 アニメーションの確認の場面のソケットの設定を JSON のファイルへ出し、姿勢の補正の二重の読み込みをなくす: 着地(直し 0 回)
+- U4 環境の時計を任意の時刻で止める開発用の口を足す: 着地(直し 0 回)
+## 2026-12-27 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 1、途中）
+- Done（U1・U3・U4）:
+  - 登録簿に、機能が既に読む JSON を正本にするグループを足した。保存は値の変わった項目のバイトだけを差し替え、壊れたファイル・無いキー・重複したキーでは書かない。値を変えたときに機能へ知らせる口も足した。
+  - アニメーションの確認の場面のソケットと保持の設定を `Assets/Gameplay/AnimationDebugSockets.json` に出した（値は埋め込みと同じ）。姿勢の補正のファイルを 2 回開くのをやめた。
+  - `EnvironmentSystem` に、時計を任意の時刻で止める開発用の口 `HoldClock`・`ReleaseClock` を足した。
+- 確かめ: 3 つとも Debug の Game が Game.exe のリンクまで終了コード 0。U4 は Release の Core も終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-U1-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`）。試験とアプリの起動は決まりにより回していない。
+- Next: 残りの U5〜U11 の指示書は `.harness/relay/G18-GR99-TUNING-GROUPS-U*.brief.md` に書いてある。次の反復で U5〜U10 を同時に渡し、最後に U11（画面と全体のビルド）を渡す。
+  - 書き戻す先のファイルが無かったので、paths の外に `Assets/Gameplay/AnimationDebugSockets.json` を 1 つ作り、`Docs/Architecture/AnimationRuntime.md` に名前を 1 行足した。
+  - 専用の JSON が無い値（踏み倒しの形・毛の力・霧の歩・雲の影）と、時刻と天候の固定は `Assets/Tuning` に置く。
+  - 描画パスだけが持つ定数（草の生成の距離・踏み倒しの戻る速さ）、Entity ごとの局所霧、天候のプリセットの編集は登録しない。
+- U5 歩様と旋回の設定を登録する: 着地(直し 0 回)
+- U6 足 IK・傾き・ばねと、ソケットのオフセットを登録する: 着地(直し 1 回)
+- U7 時刻と天候の固定・雨・雨のしぶきの予算を登録する: 着地(直し 1 回)
+## 2026-12-27 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 2、途中）
+- Done（U5・U6・U7）:
+  - 歩様と旋回の 28 項目を `locomotion` に登録した。保存先は Component が読んだ移動の設定の JSON。再読込は今の `TextAssetReloadTracker` だけが行う。
+  - アニメーションの確認の場面の足 IK・傾き・背骨・視線・ばねを `pose_modifiers` に、保持の位置と回転を `hold_profiles` に登録した。保存先は読み込んだサイドカー。手で JSON を写す手順の説明を `AnimationRuntime.md` から外した。
+  - `EnvironmentSystem` に、時刻と天候の固定 `environment`、雨 `rain`、雨のしぶきの予算 `rain_splash` を登録した（開発ビルドだけ）。
+- 確かめ: 3 つとも Debug の Game が Game.exe のリンクまで終了コード 0。U7 は Release の Core も終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-U5-verify.txt`・`-U6-verify.txt`・`-U7-verify.txt`）。試験とアプリの起動は決まりにより回していない。
+- Next: 次の反復で U8（草）・U9（ファー）・U10（霧）を同時に渡し、最後に U11（画面から変更を知らせる処理と全体のビルド）を渡す。U11 が入るまでは、画面のスライダーを動かしても機能の値は変わらない。
+  - 傾きの重みは合計が 1 でないと受け付けられないので、1 つ動かすとほかの関節を比を保って縮め、合計を 1 にそろえる。
+  - 傾きの重み・背骨の揺れ・視線・ばねの範囲は、検証の規則より狭い、手で動かせる幅にした。今の値はすべて範囲に入る。
+  - 足 IK の `ground` の値は、場面が最初に作る地面の問い合わせに写されていて変えても効かないので登録していない。
+  - 姿勢の補正の値を動かすと補正を作り直すので、動かしている間はばねの揺れと足の固定が毎回やり直しになる。
+- U8 草の種別と踏み倒しの形を登録する: 着地(直し 0 回)
+- U10 霧の歩と雲の影を登録する: 着地(直し 0 回)
+- U9 ファーの材質(濡れの応答を含む)と毛の力を登録する: 着地(直し 0 回)
+- U11 調整の画面で、変更の通知・保存先の表示・再読込の可否を扱い、全体をビルドする: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 3、完了）
+- Done（U8〜U11）:
+  - 草の種別ごとの 10 項目を `grass_<種別名>`、枯れ方の 6 項目を `grass_dryness` に登録した。保存先は `Assets/Vegetation/GrassSpecies.json`。草を押す形の半径と強さは `grass_trample`（`Assets/Tuning`）。
+  - ファーの材質の 21 項目（濡れの応答を含む）を `fur` に登録した。保存先は `Assets/Materials/Fur/phantom.furmat.json`。毛の力の 6 項目は `fur_coat`（`Assets/Tuning`）。
+  - 霧の歩と雲の影を `fog`（`Assets/Tuning`）に登録した。「上書きする」を入れたときだけ、描画へ渡す直前に値を差し替える。既定は切。
+  - 調整の画面は、値を変えたら機能へ知らせ、保存先のファイルを表示し、再読込できないグループではボタンを押せなくした。これで反復 2 までに登録したグループも画面から効く。
+- 確かめ: Debug の Game が Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS.verify/verify-1.txt`）。Release は、U10 までを入れた版の Game がリンクまで終了コード 0。その版にあった `FurDebugScene.cpp` の変更は捨てたので、取り込んだ版をあらためて Release でコンパイルし、終了コード 0（`.harness/runs/20261227-223954/release-fur-obj.txt`）。試験は作らず回していない。done-when (3) の試験のケースと `Docs/Testing.md` の 3 点も、試験を作らない決まりにより書いていない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Notes（採った判断と限界）:
+  - 専用の JSON を保存するときは、登録した項目のうちファイルと値が違うものを全部書く。別の画面や外のエディターで同じファイルを直したときは、先に「再読込」を押さないと、画面が持つ前の値に戻る。ファー材質の編集画面は別の材質を持つので、2 つの画面を並べて使うときも同じ。
+  - `fog` は Game が保存先を決める前に登録されるので、最初のグループとして登録するときだけ、描画の側が同じ `Assets/Tuning` を指定する。
+  - 草の値を動かしている間は、変わるたびに草の描画データと空の遮蔽を作り直す。保持の位置と回転は、変わるたびに 0.1 秒の補間を始め直す。
+  - 草の色と `trampleResponse` は登録していない。色は登録簿に合う型が無く、`trampleResponse` は今の描画で使われていない。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルド）:
+  - Grassland: `grass_wet_grass` の草丈や曲がりを動かすと草が変わる。保存しても `GrassSpecies.json` のほかのキーと並びが残る。
+  - Rendering3DTest のファーの確認の場面: `fur` の長さ・傾き・濡れの応答と `fur_coat` の硬さで、円筒の毛が変わる。
+  - Rendering3DTest のアニメーションの確認の場面: `pose_modifiers` と `hold_profiles` で姿勢と持ち物の位置が変わる。
+  - 天候と時刻を使う場面: `environment` の「時刻を止める」で太陽が止まり、外すと続きから動く。`rain` で雨、`fog` で霧の歩と雲の影が変わる。
+- U13 専用の JSON へは編集した項目だけを書き戻し、草の変更を描画へ渡す: 着地(直し 0 回)
+- U14 編集していない回転と成分を、画面が書き換えないようにする: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 4、評価の差し戻しの直し）
+- Done（U13・U14）:
+  - 草の種別表を変えたら、その場で描画データを出し直すようにした。これまでは表だけが変わり、描画には前の値が残っていた。
+  - 専用の JSON の保存は、最後に読み込んだ値か保存した値から変えた項目だけを書く。外のエディターで直した別の項目は、ファイルの値のまま残る。そのときは結果の欄に、画面へ取り込むには「再読込」を押すことを出す。
+  - 専用の JSON の保存では、登録の範囲で値を丸めない。既存の画面で入れた 3 m のような値も、機能の検査を通ればそのまま保存する。有限でない値は断る。
+  - 雨と雨のしぶきの検査は、今の値との比較をやめ、保存する JSON に書いた値が既定値に置き換わらずに読めるかを確かめる形にした。
+  - 保持の回転は、回転を編集したときだけ正規化する。調整の画面の範囲の丸めは、動かした成分だけに掛ける。
+- 確かめ: Debug の Game は、取り込んだ後の作業ツリーで Game.exe のリンクまで終了コード 0（`.harness/runs/20261227-223954/verify-G18-GR99-TUNING-GROUPS-iter4-1.txt`）。同じ内容の単位の作業ツリーで、Debug と Release の Game がどちらもリンクまで終了コード 0（同じ場所の `verify-G18-GR99-TUNING-GROUPS-iter4-debug-release.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Notes（採った判断と限界）:
+  - 反復 3 の Notes にある「ファイルと値が違うものを全部書く。先に再読込を押さないと前の値に戻る」は、この直しで無くなった。
+  - 同じ項目を画面と外のエディターの両方で変えたときは、画面の値で上書きする。
+  - 「読み込んだときの値へ戻す」の戻り先は、登録したときの値のまま。再読込や保存では変わらない。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルド）:
+  - Grassland: 地形が出た後に `grass_wet_grass` の草丈や曲がりを動かすと、すぐに草が変わる。
+  - Rendering3DTest のアニメーションの確認の場面: 保持の位置だけを変えて保存すると、`AnimationDebugSockets.json` の回転の行は変わらない。
+- U15 専用の JSON の保存で、編集していない項目のキーの欠けを許し、読み込みの上限を超える書き込みを断る: 着地(直し 0 回)
+- U16 草の枯れ方の共通の値と、種別ごとの指定を分ける: 着地(直し 0 回)
+- U17 天候の固定を、後から積まれた上書きより優先させる: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-012821 の反復 1、判断役の指示で残り 4 件の直し）
+- Done（U15〜U17）:
+  - 専用の JSON の保存は、編集していない項目のキーがファイルに無くても断らない。編集した項目のキーが無いときは、キーを足さず、項目名と「先に JSON にキーを追加する」ことを示して断る。必須のキーの欠けは機能側の検査が断り、書く所が無いときもこの検査を通す。雨と雨のしぶきの検査も、ファイルに無いキーを照合から外した。
+  - 移動の設定は 64 KiB、ソケットと保持は 1 MiB を超えるとき、BOM を含む書き込む全バイト数で、ファイルを置き換える前に断る。
+  - 草の種別表に、共通の枯れ方の値と、種別ごとに指定した項目の印を残した。`grass_dryness` は共通の値を表示し、動かした項目だけを、その項目の指定が無い種別に反映する。種別ごとの指定は、ファイルでも描画でも変わらない。
+  - 天候を固定している間は、後から積まれた上書き（起動引数・カットシーン）より固定した値が優先される（開発ビルドだけ）。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-012821/verify-G18-GR99-TUNING-GROUPS-1.txt`・`-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Notes（採った判断と限界）:
+  - 姿勢の補正のファイルにも 1 MiB の上限を渡した。`AnimationDebugScene.cpp` の起動時の読み込みが 1 MiB を超えるファイルを断るので、ソケットと同じ不具合が起きるため。
+  - ファイルに無いキーを画面で編集しても保存できない。保存したいときは、先に JSON へキーを書く。
+  - 種別ごとに指定した枯れ方の値は「草の枯れ方」の欄では変えられない。JSON を直接直して「再読込」を押す。枯れ色は今までどおり画面でも再読込でも変わらない。
+  - 固定した天候は、起動した瞬間の濡れの復元の計算には入らない。画面と描画に使う濡れは固定した値になる。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルド）:
+  - 天候と時刻を使う場面: `--clock --rain=0.2 --imgui` で起動し、「天候を固定する」を入れて雨の強さを 0.8 にして保存する。同じ引数で起動し直しても、雨は 0.8 の強さで降る。
+  - Grassland: `GrassSpecies.json` の `wet_grass` にだけ `"dryness": { "heightScale": 0.4 }` を書いて起動し、「草の枯れ方」の草丈の倍率を動かすと、`wet_grass` は変わらず、ほかの種別だけ変わる。
+- U18 名前や型で探す配列の要素が無いときも、キーが無いのと同じに扱う: 着地(直し 0 回)
+- U19 雨の設定の保存で、画面に出していない欄も照合する: 着地(直し 0 回)
+- U20 ソケットと保持のファイルの保存で、場面が開くときの 3 つの検査をすべて通す: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-021329 の反復 1、判断役の指示で残り 3 件の直し）
+- Done（U18〜U20）:
+  - 専用の JSON の保存で、名前や型で探す配列の要素が 1 件も無いときも、キーが無いのと同じに扱う。その要素の項目を編集していなければほかの項目を保存でき、編集していれば項目名を示して断る。複数の要素の一致・書式の不正は今までどおり断る。姿勢の補正も同じ処理で直った。
+  - ソケットと保持のファイルの保存は、場面を開くときと同じ 3 つの検査（ソケット・保持スロット・取り付けの設定）をすべて通したときだけ書き込む。骨格が取れないときは断る。保持スロットの JSON を検査するだけの関数 `HoldSlotComponent::ParseSlotsJson` を足し、`ApplySlotsJson` もこれを使う。`ApplySlotsJson` の結果は変わらない。
+  - 雨の設定の保存で、画面に出していない `near.fadeZeroMeters`・`near.fadeFullMeters`・`near.fallSpeedVariation`・`near.colorScale` も、書いた値が既定値に置き換わらずに読めるかを確かめる。これで読み込みが知っている 22 欄をすべて照合する。雨のしぶきの 6 欄は元からすべて照合していた。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-021329/verify-G18-GR99-TUNING-GROUPS-1.txt`・`-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まりなので、実際の保存の操作は確かめていない。
+- Notes（採った判断と限界）:
+  - 評価の指摘 3（元のファイルの値の組が不正でも、保存する内容が正しければ保存される）は、判断役の決定と今の完了条件に従い、直していない。保存を断るかは、編集した値を入れた後の内容で決める。
+  - 確認の場面が使う特定の名前（ソケットとスロットの `Mouth` など）が残っているかは、保存のときに調べない。外でその名前を変えると、保存はできても、場面を開くときに取り付けに失敗する。
+  - 外で要素を消した後の「再読込」は、登録した項目が欠けているので今までどおり断る。画面の一覧をファイルに合わせるには、場面を開き直す。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルド）:
+  - Rendering3DTest のアニメーションの確認の場面: `AnimationDebugSockets.json` の `attachProfiles` から `Along` を外で消し、`Side` の位置だけを変えて保存すると、保存できて `Along` は戻らない。`holdSlots` の `capacity` を外で 0 にすると、保存は断られ、ファイルは変わらない。
+  - 雨の場面: `RainTuning.json` の `near.fadeZeroMeters` を外で 2 にすると、`rain` の保存は断られ、ファイルは変わらない。
+- U21 雨と雨のしぶきの保存を、読み込みの関数が既定値へ戻したかどうかで判定する: 着地(直し 0 回)
+- U22 専用の JSON の保存で、編集した値は元の値を読まずに置き換える: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-115733 の反復 1、判断役の指示で残り 2 件の直し）
+- Done（U21・U22）:
+  - 雨と雨のしぶきの保存は、読み込みの関数が「書かれた値を使えず既定値へ戻した欄があったか」を返し、1 件でもあれば断って元のファイルを残す。範囲外・型の違い・配列の長さの違い・大小関係の不正が対象で、画面に出していない欄も含む。ファイルの値を単精度に丸めて比べる処理は消した。読み込んだ値・戻り値・警告は変わらない。
+  - 専用の JSON の保存は、編集した項目（3 成分の値は編集した成分）を、元の値の型や中身を見ずに画面の値へ置き換える。元の値が単精度で同じになるときも置き換える。3 成分の値の元が 3 要素の配列でなければ、値全体を画面の 3 成分に置き換える。型・サイズの上限・機能側の検査は、置き換えた後の内容に対して行う。
+  - `HoldSlotComponent.cpp` に残っていた英語のコメントを日本語に直した。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-115733/verify-G18-GR99-TUNING-GROUPS-1.txt`・`-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まりなので、実際の保存の操作は確かめていない。
+- 完了条件の例 3 つをコードの流れで追った結果:
+  - `near.activeFractionMax` を外で `1.00000001` にし、画面で `near.opacityMax` だけを `0.5` にして保存: 読み込みの範囲の検査（倍精度）が上限 1 を超えたと判定して印が付き、保存は断られる。ファイルは書かれない。
+  - `near.opacityMax` を外で `"bad"` にし、画面で `0.35` から `0.5` にして保存: 元の値を読まずに `0.5` へ置き換わり、置き換えた後の内容が検査を通って保存される。
+  - 画面に `0.9` で読み込まれた `near.activeFractionMax` を外で `1.00000001` にし、画面で `1.0` にして保存: `1` へ置き換わり、検査を通って保存される。
+- Notes（採った判断と限界）:
+  - 編集したかどうかは、最後に読み込んだか保存したときの画面の値との違いで決める。不正な値が既定値として画面に出ている欄は、画面で別の値に変えるかファイルを直すまで、そのファイルの保存が断られる。
+  - 編集した項目の値が元と同じでも、`1.0` が `1` になるように書き方だけが変わることがある。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルドで雨の場面）:
+  - 上の例 3 つを `Assets/Data/Environment/RainTuning.json` で試す。1 つ目は「機能側の検査で値を受け付けられなかった」と出てファイルが変わらず、残りの 2 つは保存できる。
+- U23 雨と雨のしぶきの設定を、読んだファイルと同じ場所へ保存する: 着地(直し 0 回)
+- U24 名前で要素を選ぶ保存先で、名前の中の記号を場所の区切りとして読まない: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-130456 の反復 1、判断役の指示で残り 1 件の直し）
+- Done（U23・U24）:
+  - 名前で要素を選ぶ保存先（ソケットの保持のプロファイル・姿勢の補正の脚とばねと関節・草の種別）で、名前の中の `=`・`[`・`]`・`.`・`\` を場所の区切りとして読まず、名前の全文が一致する要素だけを書き換える。`[キー=名前]` は `TuningGroup::MakeSelector` だけが作り、名前の中の `\` と `]` の前に `\` を付ける。読む側は最初の `=` でキーと名前を分け、付けた `\` を外して比べる。
+  - 雨と雨のしぶきの設定は、環境データの置き場（`m_PresetLocation`）から読み、読んだファイルと同じ場所へ保存する。再読込も同じファイルを読む。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-130456/verify-G18-GR99-TUNING-GROUPS-1.txt`・`-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まりなので、実際の保存の操作は確かめていない。
+- 完了条件の例 2 つをコードの流れで追った結果:
+  - `Along` を `Side].extra[0` に変え、`Side` に `extra` を足した場合: 場所の指定は `attachProfiles[name=Side\].extra[0].position` になり、`\]` は名前の一部として読む。名前の全文が一致する最初のプロファイルの `position[0]` だけが `0.5` になり、`Side` の `extra` は変わらない。
+  - `Along` を `Front[L]=a` に変えた場合: 場所の指定は `attachProfiles[name=Front[L\]=a].position` になる。名前の中の `[` と 2 つ目の `=` では断らず、そのプロファイルの `position[0]` だけが `0.5` になる。
+- Notes（採った判断と限界）:
+  - 場所の指定の `\` の後に `\` と `]` 以外の文字が続くときは、書式の不正として保存を断る。`MakeSelector` で作った指定では起きない。
+  - 草の種別名はグループの名前にも使うので、英数字・`_`・`-` 以外を含む種別は今までどおり画面に登録されない。
+  - 雨の保存先は、統合ブランチの `EnvironmentSystem::Enable` の読み込み 2 行と同じ文にそろえた。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルドの Rendering3DTest のアニメーションの確認の場面）:
+  - 上の例 2 つを `Assets/Gameplay/AnimationDebugSockets.json` で試し、位置の X を変えたプロファイルの行だけが変わる。
+
+- G18-GR99-TUNING-GROUPS 要起票: 開発ビルドで雨としぶきの設定をディレクトリ A と B に用意し、`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` 通知中に `SetPresetRoot(B)` を呼ぶ。雨またはしぶきの値を変更して保存すると、A から読み込んだ設定の変更が B のファイルに書き込まれる（`EnvironmentSystem.cpp:200–201、232–234`、`EnvironmentTuning.h:234、269`）。
+- G18-GR99-TUNING-GROUPS 要起票: 草原のクック済みデータと種別表で種別名を `dryness` にそろえると、`Game/Debug/GrassTuning.cpp:236、251` で共通設定と種別設定の登録名が `grass_dryness` に重なり、その種別の調整項目が登録されません。
+
+- U1 草の種別グループの名前の接頭辞を変える: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P2（run 20261228-135455 の反復 1）
+- Done: 草の種別ごとの調整グループの名前を `"grass_" + 種別名` から `"grass-" + 種別名` に変えた（`Game/Debug/GrassTuning.cpp`）。種別名が `dryness` や `trample` でも、共通のグループと種別のグループの両方が登録される。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` がどちらも exit=0（`.harness/relay/G18-GR99-TUNING-GROUPS-P2.verify/verify-1.txt`・`verify-2.txt`）。`GrassTuning.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は、どちらも 2 行追加・1 行削除で一致。試験は作らず回していない。アプリの起動での確かめもしていない。
+- 完了条件をコードで追った結果:
+  - (1) 種別のグループ名は 6 文字目が必ず `-`、共通の `grass_dryness`・`grass_trample` は 6 文字目が `_`。登録簿の `FindGroup` は大文字と小文字だけを同じとみなすので、種別名が `dryness`・`Dryness`・`trample` のどれでも重ならない。種別表とクック済みの草原のどちらから来た種別も、同じ 1 か所で登録する。
+  - (2) 共通の 2 つの名前は変えていない。接頭辞は 6 文字のままで、`ValidName` の上限は 64 文字なので、種別名の上限は 58 文字のまま。`-` は使える文字に入っている。
+  - (3) 見出し（`草 <種別名>`）・項目・保存先（種別表のファイル）は変えていない。種別名が `dryness` のとき、種別の値は `species[name=dryness].<項目>`、共通の枯れ方は `dryness.<項目>` へ保存される。
+- Next: このタスクに残りは無い。
+- 人が見るときの見どころ: 開発ビルドの草のある場面で「調整値」の窓を開き、「草の枯れ方」「草の踏み倒し」と、種別ごとの「草 <種別名>」が並ぶこと。
+
+- U1 雨としぶきの調整値を、Enable が読んだファイルへ保存する: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1（run 20261228-135454 の反復 1）
+- Done（U1）: `EnvironmentSystem::Enable` は、雨と雨のしぶきの設定ファイルのパスを先頭で 1 回だけ求め、読み込みと調整項目の登録（保存先と再読込元）の両方に使う。開発ビルドでは `Enable` の呼び出しに通し番号を付け、`Enabled` の通知から戻ったときに番号が進んでいれば、外側の `Enable` は登録しない。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-135454/verify-G18-GR99-TUNING-GROUPS-P1-1.txt`・`-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果:
+  - (1) `SetPresetRoot(A)` → `Enable` → 通知の中で `SetPresetRoot(B)` か `SetPresetLocation`: 登録に渡すのは通知の前に求めた A のパスなので、保存と再読込は A に対して行い、B は書き換えない。`RegisterTuning` は置き場を見ない。次の `Enable` は先頭でパスを求め直すので、B から読んで B へ保存する。
+  - (2) 通知の中で `Enable`: 内側が番号を進めて `environment`・`rain`・`rain_splash` を登録する。外側は番号が違うので登録せず、内側のポインタが残る。その後の `Disable` で 3 つとも登録簿から外れる。通知の中で `Disable` だけを呼ぶと、番号は同じでも `RegisterTuning` の先頭の有効かどうかの検査で戻り、何も登録しない。
+  - (3) 登録は今までどおり `Enabled` の通知の後なので、保存済みの値による固定の通知はその後に届く。置き場を替えなければ、パスは変更前と同じ。Release で変わるのは、パスをいったん変数に置くことだけで、読むファイルも順番も同じ。
+- Next: なし。
+- Notes: 通知の中で `Disable` の後に `Enable` を呼んだ場合も、内側の登録を使う。
+- G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存した状態で `Enable` を呼び、`OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`environment` の登録の途中で登録が外された後も `RegisterTuning` が続き、無効なのに `rain` と `rain_splash` が登録されたまま残る。同じ通知の中で `Enable` を呼ぶと、外側が `pRain`・`pSplash` を null で上書きし、`Disable` で外せなくなる（`EnvironmentTuning.h` の `RegisterTuning`、`TuningRegistry.cpp:780–796`。コードで追っただけで、起動はしていない）。
+
+- G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存し、時計が動く設定で `Enable` を呼ぶ。登録中の最初の `OverridePushed` 通知で `Disable` を呼ぶと、無効化後も `rain` と `rain_splash` が登録される。同じ通知で `Enable` を一度だけ呼び直すと、その後の `Disable` で両方を解除できない（`EnvironmentTuning.h:230–268`、変更前からの不具合）。

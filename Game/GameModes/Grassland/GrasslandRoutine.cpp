@@ -673,7 +673,7 @@ namespace Game::GameModes
             return true;
         }
 
-        bool CreateGrassField(GameModeContext& ctx)
+        bool CreateGrassField(GameModeContext& ctx, Component::GrassFieldComponent*& outComponent)
         {
             Entity* field = ctx.ScopeRef.SpawnObject<Entity>();
             if (field == nullptr)
@@ -704,6 +704,7 @@ namespace Game::GameModes
                 LOG_ERROR("grassland: 草の場の Component を追加できませんでした");
                 return false;
             }
+            outComponent = component;
             return true;
         }
 
@@ -952,7 +953,8 @@ namespace Game::GameModes
         }
 
         ApplyEnvironment(ctx);
-        if (!CreateTerrain(ctx, data) || !CreateGrassField(ctx) || !CreateRunningBody(ctx, data, pose))
+        Component::GrassFieldComponent* grassField = nullptr;
+        if (!CreateTerrain(ctx, data) || !CreateGrassField(ctx, grassField) || !CreateRunningBody(ctx, data, pose))
         {
             ctx.EngineRef.GetScatterSystem().Unload(data.m_Scatter);
             ctx.EngineRef.GetScatterSystem().Unload(data.m_Forest);
@@ -1062,6 +1064,8 @@ namespace Game::GameModes
         {
             LOG_ERROR("grassland: 風の確認用の木を作れませんでした");
         }
+        data.m_GrassTuning.Register(*grassField,
+            data.m_pRunningBody->GetComponent<Component::WorldFieldInteractorComponent>());
         return GameModeEnterResult::Succeeded;
     }
 
@@ -1312,6 +1316,7 @@ namespace Game::GameModes
         data.m_bHeroCreationAttempted = false;
 #endif
         data.m_Rig.Leave(ctx);
+        data.m_GrassTuning.Unregister();
         if (data.m_pRunningBody != nullptr)
         {
             // 除去が予約になる場合も、その場で形を空にして次のシーンへ持ち越さない。

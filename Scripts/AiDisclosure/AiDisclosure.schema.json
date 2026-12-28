@@ -1,0 +1,155 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "生成 AI の使用申告",
+  "type": "object",
+  "required": ["schema", "generation", "summary", "models", "assets", "unrecorded_assets", "rendering_weights"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 1, "description": "申告の書式の版。"},
+    "generation": {
+      "description": "生成 AI を使う時点。",
+      "type": "object",
+      "required": ["pre_generated", "runtime"],
+      "additionalProperties": false,
+      "properties": {
+        "pre_generated": {"type": "boolean", "description": "事前に生成 AI で作った資産を含むかどうか。"},
+        "runtime": {"const": false, "description": "実行時には生成 AI を使わない。"}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["ai_assets", "by_category", "unrecorded_assets"],
+      "additionalProperties": false,
+      "properties": {
+        "ai_assets": {"$ref": "#/definitions/count"},
+        "by_category": {
+          "description": "分類ごとの資産数。複数の分類に当てはまる資産はそれぞれに数える。",
+          "type": "object",
+          "required": ["image", "3d", "motion", "audio", "other"],
+          "additionalProperties": false,
+          "properties": {
+            "image": {"$ref": "#/definitions/count"},
+            "3d": {"$ref": "#/definitions/count"},
+            "motion": {"$ref": "#/definitions/count"},
+            "audio": {"$ref": "#/definitions/count"},
+            "other": {"$ref": "#/definitions/count"}
+          }
+        },
+        "unrecorded_assets": {"$ref": "#/definitions/count"}
+      }
+    },
+    "models": {
+      "description": "資産の生成に使ったモデル。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "version", "license", "page", "categories", "assets"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "version": {"type": ["string", "null"]},
+          "license": {"$ref": "#/definitions/licenseId"},
+          "page": {"$ref": "#/definitions/page"},
+          "categories": {
+            "description": "このモデルで生成したものの分類。",
+            "type": "array",
+            "items": {"$ref": "#/definitions/category"},
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "assets": {"type": "integer", "minimum": 1, "description": "このモデルを使った資産の数。"}
+        }
+      }
+    },
+    "assets": {
+      "description": "全部または一部を生成 AI で作った資産。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["logical_path", "kind", "variant", "origin", "categories", "license", "models"],
+        "additionalProperties": false,
+        "properties": {
+          "logical_path": {"$ref": "#/definitions/logicalPath"},
+          "kind": {"$ref": "#/definitions/kind"},
+          "variant": {"$ref": "#/definitions/variant"},
+          "origin": {"enum": ["ai_generated", "mixed"], "description": "資産の生成元。"},
+          "categories": {
+            "description": "生成したものの分類。使った道具の記録がなければ空でもよい。",
+            "type": "array",
+            "items": {"$ref": "#/definitions/category"},
+            "uniqueItems": true
+          },
+          "license": {
+            "description": "資産自体のライセンス。",
+            "type": "object",
+            "required": ["id", "commercial", "attribution"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/licenseId"},
+              "commercial": {"enum": ["yes", "no", "unknown"], "description": "商用利用の可否。"},
+              "attribution": {"type": ["string", "null"], "description": "著作者名などの表示内容。"}
+            }
+          },
+          "models": {
+            "description": "この資産の生成に使ったモデルの名前。",
+            "type": "array",
+            "items": {"$ref": "#/definitions/name"}
+          }
+        }
+      }
+    },
+    "unrecorded_assets": {
+      "description": "生成元の記録がない資産。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["logical_path", "kind", "variant"],
+        "additionalProperties": false,
+        "properties": {
+          "logical_path": {"$ref": "#/definitions/logicalPath"},
+          "kind": {"$ref": "#/definitions/kind"},
+          "variant": {"$ref": "#/definitions/variant"}
+        }
+      }
+    },
+    "rendering_weights": {
+      "description": "描画に使う学習済みの重み。生成 AI の件数には含めない。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "page", "review", "assets"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "page": {"$ref": "#/definitions/page"},
+          "review": {"const": "required", "description": "申告での扱いは作者の確認が必要。"},
+          "assets": {
+            "description": "この重みに該当する資産。",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["logical_path", "kind", "variant", "license"],
+              "additionalProperties": false,
+              "properties": {
+                "logical_path": {"$ref": "#/definitions/logicalPath"},
+                "kind": {"$ref": "#/definitions/kind"},
+                "variant": {"$ref": "#/definitions/variant"},
+                "license": {"$ref": "#/definitions/licenseId"}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "count": {"type": "integer", "minimum": 0, "description": "資産の数。"},
+    "category": {"enum": ["image", "3d", "motion", "audio", "other"]},
+    "name": {"type": "string", "minLength": 1},
+    "page": {"type": ["string", "null"], "description": "配布ページの URL。"},
+    "licenseId": {"type": ["string", "null"], "description": "ライセンスの識別子。"},
+    "logicalPath": {"type": "string", "minLength": 1, "description": "マニフェストにある資産の論理パス。"},
+    "kind": {"type": "string", "minLength": 1, "description": "資産の種類。"},
+    "variant": {"type": "string", "minLength": 1, "description": "同じ論理パスの資産を区別する名前。"}
+  }
+}
