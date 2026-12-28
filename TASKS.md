@@ -12329,7 +12329,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
 
 ## G19-GR110-DIST-PACKAGE-P1: 画面の後処理の設定（`Assets/PostProcess` の JSON）を、開発機のソースの場所ではなく、起動時に決めた資産のフォルダから読む
-- status: todo
+- status: done
 - after: G19-GR110-DIST-PACKAGE
 - gr: GR110
 - done-when: (1) `PostProcessLayers` のコンストラクタが、資産の根を `GEngine.GetRuntimePaths().GetAssetRoot()` から取る。場所の表（`locations.pplocations.json`）・天候の表（`weather.ppmap.json`）・名前付きのプロファイル（`<名前>.ppprofile.json`）の 3 種類が、どれもこの根の下の `PostProcess/` から読まれる。
