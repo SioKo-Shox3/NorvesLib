@@ -24311,3 +24311,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 浮動小数の画像の復号と NVTEX の書き出しを、ほかの cook から使える関数にする: 着地(直し 0 回)
 - U3 照明のパスが cook 済みの環境を先に使う: 着地(直し 0 回)
 - U4 AssetCook に環境の cook を足す: 着地(直し 1 回)
+- U5 `CookAssets.ps1 -IncludeEnvironment` と手順の文書、仕上げの確かめ: 着地(直し 0 回)

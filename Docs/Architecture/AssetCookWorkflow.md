@@ -399,6 +399,64 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   `ReadCookedTextureTile`・`ReadCookedTextureMipTail`（表が示す範囲だけを `AssetFileReader::ReadRange` で読む）。パッケージの中の .nvtex は
   baseOffset（エントリのペイロードの位置）を渡す。範囲読みはペイロードのハッシュを検証しない（本体を読まないため）。
 
+## 環境マップの cook
+
+起動画面の環境マップを一覧の資産と一緒に焼くには、リポジトリのルートで次のコマンドを実行します。
+`-IncludeEnvironment` を付けると、`CookAssets.ps1` が一覧の処理後に `Assets/Textures/Atmosphere/grasslands_sunset_4k.hdr` を焼きます。
+一覧の JSON に項目を追加する必要はありません。
+
+```powershell
+.\Scripts\CookAssets.ps1 `
+  -AssetCookExe .\build\Tools\AssetCook\RelWithDebInfo\AssetCook.exe `
+  -IncludeEnvironment
+```
+
+- 全体を焼くときに `-IncludeEnvironment` を省くと、前回登録した環境マップも `manifest.json` から外れます。パッケージのファイルは残ります。
+- `-OnlyLogicalPath` で対象を絞るには、既存の `manifest.json` が必要です。原画が登録済みなら `-IncludeEnvironment` を省いても、
+  原画の論理パスが指定に合えば変更があったときだけ焼き、対象外なら既存の 3 行を引き継ぎます。
+  未登録の環境マップは `-IncludeEnvironment` を付けたときだけ加えます。この場合は対象外でも `cooked_missing_untargeted` を出して処理します。
+- `-OnlyLogicalPath Textures/Atmosphere/grasslands_sunset_4k.hdr` に `-Force` を加えると焼き直し、`-CheckStamps` を加えると印だけを照合します。
+  どちらも登録済みか `-IncludeEnvironment` を付けた環境マップが対象です。
+
+### 環境マップを単体で焼く
+
+正距円筒図法の画像には `--kind environment`、`--format nvenv.v0.equirect`、`--entry-type Tex0` を組み合わせます。
+次の例ではほかの資産の行を残して、指定したマニフェストに環境マップの 3 行を登録します。
+
+```powershell
+.\build\Tools\AssetCook\RelWithDebInfo\AssetCook.exe `
+  --input Assets/Textures/Atmosphere/grasslands_sunset_4k.hdr `
+  --out build/CookedAssets/Environment/grasslands_sunset_4k.nvpkg `
+  --manifest build/CookedAssets/manifest.json `
+  --logical Textures/Atmosphere/grasslands_sunset_4k.hdr `
+  --kind environment --format nvenv.v0.equirect --entry-type Tex0 `
+  --entry grasslands_sunset_4k.nvtex --variant default
+```
+
+3 行とも `cooked_package` は `Environment/grasslands_sunset_4k.nvpkg`、`variant` は `default` です。
+
+| 画像 | パッケージ内のエントリ名 | マニフェストの論理パス |
+| --- | --- | --- |
+| 原画（BC6H） | `grasslands_sunset_4k.nvtex` | `Textures/Atmosphere/grasslands_sunset_4k.hdr` |
+| 拡散照度（RGBA16F） | `grasslands_sunset_4k.nvtex.diffuse` | `Textures/Atmosphere/grasslands_sunset_4k.hdr.diffuse` |
+| 鏡面のプリフィルタ（RGBA16F） | `grasslands_sunset_4k.nvtex.prefilter` | `Textures/Atmosphere/grasslands_sunset_4k.hdr.prefilter` |
+
+AssetCook は原画を浮動小数で読み込み、RGB に輝度倍率を掛けます。拡散照度と鏡面のプリフィルタの計算に使うのは、BC6H に圧縮する前の画像です。
+背景には圧縮した原画のミップ 0 を使うため、HDR を直接読んだ場合と比べて量子化による小さな差が出ます。
+`CookAssets.ps1` は `-Quality` を指定したときだけ AssetCook に `--quality` を渡します。BC6H の圧縮には指定にかかわらず DirectXTex の既定の品質を使います。
+
+### 実行時に使う画像
+
+各行の `metadata.luminance_scale_nits` は原画に掛けた輝度倍率、`metadata.ibl_version` は環境照明の計算方法のバージョンです。
+AssetCook で `--luminance-scale-nits` を省くと、実行時と同じ既定値（`LightingPassSettings` の `EnvironmentLuminanceScaleNits`）を使います。
+
+`LightingPass` は 3 枚すべてを読み込んで GPU に転送できたときだけ、焼いた環境マップを使います。
+登録がなければ警告を出さずに HDR から読み込みます。登録があっても、輝度倍率か計算方法のバージョンが実行時と違う場合は
+警告を 1 回出して HDR から読み込みます。読み込みや転送に失敗した場合も同様です。HDR から計算した結果がキャッシュにあれば再利用します。
+
+パストレーサーはパッケージとは別に元の `.hdr` を読むため、焼いた後も元のファイルを残してください。
+AssetCook は `.exr` も焼けますが、実行時に元の画像から読み直せるのは `.hdr` だけです。
+
 ## Direct Runtime Contract
 
 The direct Silver workflow loads texture assets through the runtime manifest and package files before creating RHI textures. For cooked-ready entries the expected runtime profile stages are:
