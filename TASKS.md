@@ -12358,3 +12358,29 @@ TASK にした理由（判断の根拠）:
   - `PostProcessLayers.cpp` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - やらないこと: `GetCompiledDefaultAssetRoot` の関数そのものの削除、`VulkanDevice.cpp:3231` の開発用の診断の変更、後処理の値の変更、試験の追加、Game の起動。
   - 人が後で見るところ: 配布物を起動し、ログの出る構成（RelWithDebInfo）で `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
+
+## G18-GR99-TUNING-GROUPS-P1: 環境を有効にした通知の中で設定の置き場を替えても、雨としぶきの調整値を、読み込んだ元のファイルへ保存する
+- status: todo
+- done-when: (1) 開発ビルドの `EnvironmentSystem::Enable` で、雨と雨のしぶきの調整項目の保存先と再読込元が、その `Enable` が値を読んだファイルと必ず同じになる。`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` の通知の中で `SetPresetRoot(B)` か `SetPresetLocation` を呼んでも、保存と再読込は A のファイルに対して行い、B のファイルは書き換えない。次に `Enable` を呼んだときは、B から読んで B へ保存する。
+  (2) `Enabled` の通知の中で `Enable` をもう一度呼んだ場合は、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` をそのまま使い、外側の `Enable` は登録し直さない。その後の `Disable` で 3 つとも登録簿から外れる。通知の中で `Disable` を呼んだ場合は、今と同じく何も登録しない。
+  (3) `Enabled` の通知は、今と同じく、調整項目の登録で起きうる通知（保存済みの値による時刻や天候の固定）より先に届く。通知の中で置き場を替えない普通の使い方と、Release の動きは変えない。
+  (4) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Environment/EnvironmentSystem.cpp, Library/Core/Private/Environment/EnvironmentTuning.h, Library/Core/Public/Environment/EnvironmentSystem.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS
+- notes: コードで確かめた不具合（起動はしていない）。`EnvironmentSystem.cpp:200–201` は `m_PresetLocation` から値を読む。続いて 232 行で `Enabled` を通知し、234 行の `RegisterTuning` が `EnvironmentTuning.h:234、269` で同じ `m_PresetLocation` からパスを求め直す。そのため、通知の中で置き場が替わると、読んだファイルと保存先が食い違う。直し方の案は、`Enable` の先頭でパスを 1 回だけ求め、読み込みと登録の両方に使うこと。登録を通知の前へ移す形は採らない。登録時に保存済みの値が反映されて `OverridePushed` などが `Enabled` より先に届き、(3) に反する。(2) も通知の後に登録する順番から起きる。`RegisterGroup` は登録済みの名前に null を返すので、外側の `RegisterTuning` が 3 つのポインタを null で上書きし、`UnregisterTuning` で外せなくなる。
+
+## G18-GR99-TUNING-GROUPS-P2: 草の種別名が `dryness` や `trample` でも、その種別の調整項目を画面に登録する
+- status: todo
+- done-when: (1) 開発ビルドの `GrassTuning` で、草の種別ごとのグループ名が、共通の `grass_dryness`（枯れ方）と `grass_trample`（踏み倒し）のどちらとも重ならない。種別表とクック済みの草原の種別名が `dryness` か `trample` のときも、共通のグループと種別のグループの両方が登録される。登録簿は大文字と小文字を区別せずに名前を比べるので、`Dryness` のような名前でも重ならない。
+  (2) `grass_dryness` と `grass_trample` の名前は変えない。種別のグループで登録できる種別名の長さの上限（今は 58 文字）を短くしない。
+  (3) 画面に出す見出し・調整の項目・保存先のファイルと、その中の書き込む場所は変えない。種別名が `dryness` のとき、種別の値は `species` の中のその名前の要素へ、共通の枯れ方は最上位の `dryness` へ保存される。
+  (4) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Game/Debug/GrassTuning.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS
+- notes: コードで確かめた不具合（起動はしていない）。`GrassTuning.cpp:236` が `grass_dryness` を先に登録し、251 行が種別を `"grass_" + 種別名` で登録する。登録簿の `RegisterGroupImpl` は登録済みの名前を断るので、種別名が `dryness` だとその種別の項目が出ない。`trample` も、先に登録される 74 行の `grass_trample` と重なる。直し方の案は、種別の接頭辞を同じ長さの `grass-` に変えること。長さの上限が変わらず、共通の 2 つの名前とも重ならない。種別のグループの保存先は種別表のファイルなので、グループ名を変えても保存済みの値は失われない。`grass_trample` はグループ名が `Assets/Tuning` のファイル名になるので変えない。種別どうしの名前が大文字と小文字の違いだけのときと、英数字・`_`・`-` 以外を含む種別名の扱いは、このタスクでは変えない。
