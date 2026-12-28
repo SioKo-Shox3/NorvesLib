@@ -6,6 +6,7 @@
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
+#include "RHI/RHIErrors.h"
 #include "Rendering/VirtualTextureRequestSet.h"
 #include "Thread/Mutex.h"
 
@@ -377,20 +378,28 @@ namespace NorvesLib::Core::Rendering
                 try
                 {
                     created[i].Buffer = m_Device->CreateBuffer(desc);
+                    if (!created[i].Buffer)
+                    {
+                        LOG_ERROR("VirtualTextureFeedbackRing: バッファを作れなかった bytes=%llu",
+                                  static_cast<unsigned long long>(bytes));
+                        return false;
+                    }
+                    // 常時写像する（host-coherent なので flush は要らない）
+                    created[i].Mapped = created[i].Buffer->Map(0, 0);
+                }
+                catch (const RHI::DeviceLostError &)
+                {
+                    throw;
                 }
                 catch (const std::exception &exception)
                 {
-                    LOG_ERROR("VirtualTextureFeedbackRing: バッファの作成が例外で失敗した: %s", exception.what());
-                    created[i].Buffer.reset();
-                }
-                if (!created[i].Buffer)
-                {
-                    LOG_ERROR("VirtualTextureFeedbackRing: バッファを作れなかった bytes=%llu",
-                              static_cast<unsigned long long>(bytes));
+                    if (m_Device->IsDeviceLost())
+                    {
+                        throw;
+                    }
+                    LOG_ERROR("VirtualTextureFeedbackRing: バッファを作成または写像できません reason=%s", exception.what());
                     return false;
                 }
-                // 常時写像する（host-coherent なので flush は要らない）
-                created[i].Mapped = created[i].Buffer->Map(0, 0);
                 if (created[i].Mapped == nullptr)
                 {
                     LOG_ERROR("VirtualTextureFeedbackRing: バッファを写像できなかった");

@@ -8,11 +8,9 @@
 #endif
 
 #include "PathTracing/PathTracingCommon.glsl"
+#define NORVES_PATH_HIT 1
 #include "PathTracing/PathTracingScene.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
-#include "Common/SparseResidencySampling.glsl"
-
-layout(set = 0, binding = 8) uniform sampler2D materialTextures[PATH_MATERIAL_TEXTURE_CAPACITY];
 
 layout(location = 0) rayPayloadInEXT PathPayload payload;
 hitAttributeEXT vec2 hitBarycentrics;
@@ -21,25 +19,7 @@ hitAttributeEXT vec2 hitBarycentrics;
 const uint MESH3D_VERTEX_BYTES = 32u;
 
 // bit31 はアルベドでは平均の色の面、法線では2チャンネル、金属度では ORM の印。
-// bit30 は sparse（VT）の印。下位30ビットがテクスチャ配列番号。
 const uint TEXTURE_FLAG_BIT = 0x80000000u;
-const uint TEXTURE_SPARSE_BIT = 0x40000000u;
-const uint TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
-
-vec4 SampleMaterialTexture(uint textureIndex, vec2 uv)
-{
-    // レイトレーシング段には画面微分がないため、LOD 0を標本化する。
-    // 配列への一様でない参照を各標本命令の位置で行う。
-    uint index = textureIndex & TEXTURE_INDEX_MASK;
-#ifdef NORVES_SPARSE_RESIDENCY_SHADING
-    // VT は、常駐していないタイルを読まず、常駐している粗いミップへ逃げる。
-    if ((textureIndex & TEXTURE_SPARSE_BIT) != 0u)
-    {
-        NORVES_RETURN_SPARSE_RESIDENT_LOD(materialTextures[nonuniformEXT(index)], uv, 0.0);
-    }
-#endif
-    return textureLod(materialTextures[nonuniformEXT(index)], uv, 0.0);
-}
 
 vec4 SampleAverageAlbedo(uint textureIndex, vec2 uv)
 {
@@ -158,7 +138,7 @@ void main()
     {
         samples = DecodePbrMaterialTextureSamples(
             SampleAverageAlbedo(instance.textures.x, uv),
-            SampleMaterialTexture(instance.textures.y & ~TEXTURE_FLAG_BIT, uv),
+            NORVES_SAMPLE_PATH_TEXTURE(instance.textures.y, uv, instance.virtualTextureFeedback.y),
             0.0, instance.baseColor.a, 1.0, bNormalTwoChannel);
     }
     else
@@ -168,17 +148,18 @@ void main()
         if (bHasORM)
         {
             materialSample = DecodePbrOrmSample(
-                SampleMaterialTexture(instance.textures.z & ~TEXTURE_FLAG_BIT, uv));
+                NORVES_SAMPLE_PATH_TEXTURE(instance.textures.z, uv, instance.virtualTextureFeedback.z));
         }
         else
         {
-            materialSample = vec3(SampleMaterialTexture(instance.textures.z, uv).r,
-                                  SampleMaterialTexture(instance.textures.w, uv).r,
-                                  1.0);
+            materialSample = vec3(
+                NORVES_SAMPLE_PATH_TEXTURE(instance.textures.z, uv, instance.virtualTextureFeedback.z).r,
+                NORVES_SAMPLE_PATH_TEXTURE(instance.textures.w, uv, instance.virtualTextureFeedback.w).r,
+                1.0);
         }
         samples = DecodePbrMaterialTextureSamples(
-            SampleMaterialTexture(instance.textures.x, uv),
-            SampleMaterialTexture(instance.textures.y & ~TEXTURE_FLAG_BIT, uv),
+            NORVES_SAMPLE_PATH_TEXTURE(instance.textures.x, uv, instance.virtualTextureFeedback.x),
+            NORVES_SAMPLE_PATH_TEXTURE(instance.textures.y, uv, instance.virtualTextureFeedback.y),
             materialSample.x,
             materialSample.y,
             materialSample.z,

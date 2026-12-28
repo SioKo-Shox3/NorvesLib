@@ -93,6 +93,11 @@ namespace NorvesLib::Core::Rendering
             const PreparedTextureAsset &prepared,
             const char *role = "main_render",
             uint32_t requestId = 0);
+        // 世代やキャッシュを参照せず、準備済みの画像を全常駐で登録する。呼び手が登録を所有する。
+        [[nodiscard]] TextureHandle UploadPreparedTextureUncached(
+            const PreparedTextureAsset &prepared,
+            const char *role,
+            uint32_t requestId);
         [[nodiscard]] bool TrySplitPreparedCookedTextureMip0RGBA8UNormLinear(
             const PreparedTextureAsset &prepared,
             PreparedCookedTextureMip0RGBA8UNormLinearSplit &outSplit,

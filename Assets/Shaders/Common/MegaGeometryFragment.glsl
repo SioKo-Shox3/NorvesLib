@@ -48,7 +48,7 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 terrainParams[10]; // 地形の 3 層の混ぜ合わせ（Common/TerrainLayerBlend.glsl の TerrainBlendParams。layers.x が 0 なら 1 層の材質）
     vec4 shadingParams; // x=P0, y=P1, z=albedo.a を 1 にするか（1/0）, w=被覆率の乗数（負は未指定）
     vec4 vertexAnimTime; // FS では読まない
-    vec4 specularAAParams; // x=鏡面の AA の強さ, y=NormalScale, z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）, w=予約の 0
+    vec4 specularAAParams; // x=鏡面の AA の強さ, y=NormalScale, z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale、4=発光が VT）, w=発光の VT 要求パラメータ（0 は要求なし）
     ViewClearanceData viewClearance; // 印の付いた区間だけ値が入り、ほかは全 0
 } mvp;
 
@@ -173,6 +173,8 @@ void main()
     float hasHeightMap = mvp.pomParams.y;
     bool bVirtualTexture = mvp.materialParams.z > 0.5;
     uint materialTextureFlags = uint(mvp.specularAAParams.z + 0.5);
+    bool bSampleEmissive = (materialTextureFlags & 1u) != 0u;
+    bool bVirtualEmissive = (materialTextureFlags & 4u) != 0u;
     float displacementUVSpacing = mvp.frameParams.z;
 
     // 画面微分を使う量（高さ・各層の標本ミップと POM の後の UV の勾配）は、デバッグ表示の早期 return（描画ごとの UBO の値で分かれる）や
@@ -207,6 +209,11 @@ void main()
     MaterialTextureFootprint footprint = QueryMaterialTextureFootprint(
         albedoTexture, normalTexture, metallicTexture, roughnessTexture, aoTexture, texCoord,
         mvp.materialParams.x > 0.5, bVirtualTexture || displacementUVSpacing > 0.0);
+    float emissiveLod = 0.0;
+    if (bVirtualEmissive && bSampleEmissive)
+    {
+        emissiveLod = textureQueryLOD(emissiveTexture, texCoord).y;
+    }
 
     if (debugPayloadSupported > 0.5)
     {
@@ -229,9 +236,13 @@ void main()
         mvp.materialParams.x > 0.5, mvp.materialParams.y > 0.5, bVirtualTexture);
     // ディザで画素を間引く前に、POM の後の UV で発光テクスチャを標本する。
     vec3 emissiveTextureColor = vec3(1.0);
-    if ((materialTextureFlags & 1u) != 0u)
+    if (bSampleEmissive)
     {
-        emissiveTextureColor = texture(emissiveTexture, texCoord).rgb;
+        bool bEmissiveEscaped;
+        emissiveTextureColor = SampleMaterialTextureTracked(emissiveTexture, texCoord, footprint, emissiveLod,
+                                                            bVirtualEmissive, bEmissiveEscaped).rgb;
+        WriteVirtualTextureFeedback(emissiveTexture, texCoord, DecodeVirtualTextureFeedbackParam(mvp.specularAAParams.w),
+                                    bEmissiveEscaped, emissiveLod);
     }
     // 地形の材質は、砂・土・岩肌の 3 層をワールドの位置から標本して傾斜・高さ・ノイズで混ぜ、法線もワールドの向きで得る
     // （上の 1 層の標本は VT の要求にだけ使う）
@@ -334,7 +345,7 @@ void main()
 
     // 発光: Y=1 の色度 × 輝度（nits）にプリエクスポージャを掛けて書く（gbuffer.frag と同じ）
     vec3 emissiveChromaticity = fragEmissiveColor.rgb;
-    if ((materialTextureFlags & 1u) != 0u)
+    if (bSampleEmissive)
     {
         emissiveChromaticity *= emissiveTextureColor;
     }

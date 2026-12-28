@@ -85,11 +85,12 @@ namespace NorvesLib::Core::ResourceIO
         {
             if (entry.Handle == handle)
             {
-                if (entry.ExternalLeaseCount > 0)
+                if (entry.ExternalLeaseCount == 0)
                 {
-                    --entry.ExternalLeaseCount;
+                    return {true, Rendering::ModelHandle::Invalid()};
                 }
-                return {true, Rendering::ModelHandle::Invalid()};
+                --entry.ExternalLeaseCount;
+                return {true, Rendering::ModelHandle::Invalid(), entry.ExternalLeaseCount == 0};
             }
         }
 
@@ -111,6 +112,23 @@ namespace NorvesLib::Core::ResourceIO
         Rendering::ModelHandle handleToRelease = retiredIt->second.Handle;
         m_Retired.erase(retiredIt);
         return {true, handleToRelease};
+    }
+
+    void ModelHandleCache::DetachUnusedCurrentIf(Rendering::ModelHandle handle, const Delegate<bool>& tryQueueRelease)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        for (auto it = m_Current.begin(); it != m_Current.end(); ++it)
+        {
+            if (it->second.Handle == handle)
+            {
+                if (it->second.ExternalLeaseCount == 0 && tryQueueRelease.InvokeIfBound())
+                {
+                    // 二重の解放を管理外のモデルと区別するため、ID は残す。
+                    m_Current.erase(it);
+                }
+                return;
+            }
+        }
     }
 
     ModelCacheHandleBatch ModelHandleCache::DrainAll()

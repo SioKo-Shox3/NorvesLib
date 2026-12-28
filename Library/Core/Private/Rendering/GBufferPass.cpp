@@ -1182,7 +1182,7 @@ namespace NorvesLib::Core::Rendering
             float shadingModel[4]; // x=GBuffer の ID、y=cutoff、z=切り抜き方式（0/1/2）、w=Hash の位相
             float vertexAnimInstanceParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
             float vertexAnimTime[4];
-            float specularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）、w=予約の 0
+            float specularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）、w=発光の VT 要求パラメータ（0 は要求なし）
             float vertexAnimMaterial0[4];
             float vertexAnimMaterial1[4];
             ViewClearanceGpuData viewClearance;
@@ -1503,9 +1503,14 @@ namespace NorvesLib::Core::Rendering
                 : ResolveTexture(matHeight, m_DefaultBlackTexture);
             RHI::TexturePtr emissiveTex = ResolveTexture(matEmissive, m_DefaultWhiteTexture);
 
-            // 張るテクスチャに sparse（VT）が1枚でもあれば、シェーダーは常駐しないタイルを読まず粗いミップへ逃げる。
-            uboData.frameParams[2] =
-                AnySparseTexture(albedoTex, normalTex, metallicTex, roughnessTex, aoTex, heightTex) ? 1.0f : 0.0f;
+            // 発光は標本するときだけ判定し、毛の殻ではアルベドだけを VT の対象にする。
+            const RHI::ITexture* sampledEmissive = !bFurShell && (materialTextureFlags & 1u) != 0u ? emissiveTex.get() : nullptr;
+            const bool bVirtualTexture = bFurShell
+                ? AnySparseTexture(albedoTex)
+                : AnySparseTexture(albedoTex, normalTex, metallicTex, roughnessTex, aoTex, heightTex, sampledEmissive);
+            uboData.frameParams[2] = bVirtualTexture ? 1.0f : 0.0f;
+            uboData.specularAAParams[3] = static_cast<float>(
+                ResolveVirtualTextureFeedbackParam(textures, matEmissive, sampledEmissive, feedbackTarget));
             // アルベドが VT のとき、シェーダーがこのフレームの要求を書く（24bit 以下の整数は float に正確に載る）
             uboData.frameParams[3] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(textures, matAlbedo, albedoTex.get(), feedbackTarget));

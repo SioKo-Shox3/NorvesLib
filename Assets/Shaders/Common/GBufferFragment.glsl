@@ -55,7 +55,7 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 shadingModel; // x=GBuffer のシェーディングモデル ID, y=切り抜き閾値 cutoff（0〜1）, z=切り抜き方式（0=なし、1=Test、2=Hash）, w=Hash の位相（0〜7、TAA のジッタの番号）
     vec4 vertexAnimInstanceParams; // FS では読まない。
     vec4 vertexAnimTime; // FS では読まない。
-    vec4 specularAAParams; // x=鏡面の AA の強さ, y=NormalScale, z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）, w=予約の 0
+    vec4 specularAAParams; // x=鏡面の AA の強さ, y=NormalScale, z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）, w=発光の VT 要求パラメータ（0 は要求なし）
     vec4 vertexAnimMaterial0; // FS では読まない。
     vec4 vertexAnimMaterial1; // FS では読まない。
     ViewClearanceData viewClearance; // 視界の確保の遮蔽物のディザ（印の付いた材質だけ値が入る。印の無い材質は全 0）
@@ -153,16 +153,26 @@ void main()
     MaterialTextureFootprint footprint = QueryMaterialTextureFootprint(
         albedoTexture, normalTexture, metallicTexture, roughnessTexture, aoTexture, texCoord,
         mvp.pomParams.z > 0.5, bVirtualTexture);
+    bool bHasEmissiveTexture = (materialTextureFlags & 1u) != 0u;
+    float emissiveLod = 0.0;
+    if (bVirtualTexture && bHasEmissiveTexture)
+    {
+        emissiveLod = textureQueryLOD(emissiveTexture, texCoord).y;
+    }
 
     // テクスチャサンプリング × オブジェクトカラー（POM補正済みUV使用）
     PbrMaterialTextureSamples textureSamples = SamplePbrMaterialTextures(
         albedoTexture, normalTexture, metallicTexture, roughnessTexture, aoTexture, texCoord, footprint,
         mvp.pomParams.z > 0.5, mvp.pomParams.w > 0.5, bVirtualTexture);
-    // discard より前に、POM の後の UV で発光テクスチャを標本する。
+    // 画素を破棄する前に発光を標本し、粗いミップへ移った場合も元のミップを要求する。
     vec3 emissiveSample = vec3(1.0);
-    if ((materialTextureFlags & 1u) != 0u)
+    if (bHasEmissiveTexture)
     {
-        emissiveSample = texture(emissiveTexture, texCoord).rgb;
+        bool bEmissiveEscaped;
+        emissiveSample = SampleMaterialTextureTracked(emissiveTexture, texCoord, footprint, emissiveLod,
+                                                       bVirtualTexture, bEmissiveEscaped).rgb;
+        WriteVirtualTextureFeedback(emissiveTexture, texCoord, DecodeVirtualTextureFeedbackParam(mvp.specularAAParams.w),
+                                    bEmissiveEscaped, emissiveLod);
     }
     // VT のフィードバック: POM の後の UV で欲しいタイルの要求を書く（VT のテクスチャごとに表の番号を持つ）。
     // 高さだけは POM の前の元の UV で書く。
@@ -272,7 +282,7 @@ void main()
     // 発光のプリエクスポージャ後の値とシェーディングパラメータ P1 を書く。
     // 発光は Y=1 の色度 × 輝度（nits）にプリエクスポージャを掛ける（Lighting は露出を掛けずに足す）。
     vec3 emissiveChromaticity = fragEmissiveChromaticityAndLuminanceNits.rgb;
-    if ((materialTextureFlags & 1u) != 0u)
+    if (bHasEmissiveTexture)
     {
         emissiveChromaticity *= emissiveSample;
     }

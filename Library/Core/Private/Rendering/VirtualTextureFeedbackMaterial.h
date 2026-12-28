@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-// 材質のパス（GBuffer・MegaGeometry・Forward）が、VT の要求（フィードバック）を書くシェーダーへ渡すものをそろえる共通部分。
+// 材質を扱う各パスが、VT の要求（フィードバック）を書くシェーダーへ渡すものをそろえる共通部分。
 // 要求のバッファの binding は、対応するデバイスでだけ descriptor のレイアウトに足す（シェーダーも NORVES_VT_FEEDBACK のときだけ使う）。
 
 #include "RHI/DeviceCapabilities.h"
@@ -20,13 +20,14 @@ namespace NorvesLib::Core::Rendering
         return device != nullptr && device->GetCapabilities().SupportsVirtualTextureFeedback();
     }
 
-    /** @brief 要求のバッファの binding（書き込み可の storage buffer。フラグメント段）をレイアウトへ足す */
-    inline void AddVirtualTextureFeedbackBinding(RHI::DescriptorSetDesc &desc, uint32_t bindingIndex)
+    /** @brief 指定したシェーダー段が要求を書き込むバッファの binding をレイアウトへ足す */
+    inline void AddVirtualTextureFeedbackBinding(RHI::DescriptorSetDesc& desc, uint32_t bindingIndex,
+                                                RHI::ShaderStage stages = RHI::ShaderStage::Pixel)
     {
         RHI::DescriptorBinding binding;
         binding.binding = bindingIndex;
         binding.type = RHI::ResourceBindType::RWBuffer;
-        binding.stages = RHI::ShaderStage::Pixel;
+        binding.stages = stages;
         desc.bindings.push_back(binding);
     }
 
@@ -42,7 +43,7 @@ namespace NorvesLib::Core::Rendering
     }
 
     /**
-     * @brief 材質の UBO に載せる、VT のフィードバックのパラメータ（シェーダーの WriteVirtualTextureFeedback の param）
+     * @brief 材質ごとに渡す VT のフィードバックのパラメータ（シェーダーの WriteVirtualTextureFeedback の param）
      *
      * 材質のテクスチャ 1 枚（アルベド・法線・ORM・高さ。1 枚ごとに呼ぶ）が VT（sparse）で、このフレームの要求のバッファが
      * あるときだけ 0 でない値を返す。0 のときシェーダーは何も書かない。要求のテクスチャの番号はそのテクスチャの VT の表の添字、
