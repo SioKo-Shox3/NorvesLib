@@ -9669,7 +9669,7 @@
   `output_hash` はロードマップでは「単一ファイル入力なら manifest の source_hash と一致する」とするが、今の source_hash は取り込み設定・方針の hash を連結した値（`MeshCooker.cpp:2352-2365`）なので、入力の主ファイルのバイトの FNV-1a64 と比べる。UNCERTAIN: provenance だけの変更でマニフェストを書き直す経路が管理 store の増分の判定（`CookCacheDecision`）に無ければ、その資産の再 cook で代え、cooked のバイトが同じことを試験で確かめる形にしてよい（どちらにしたかを PROGRESS.md に書く）。危険地帯（アセットの形式）なので評価者を通す。試験を足す理由: 記録を更新したのにマニフェストが古いまま、再生成したのに記録が古いまま、のどちらも黙って起き、申告の誤りとして配布の後に出る。
 
 ## G17-GR97-REPORT: マニフェストから生成 AI の使用の申告とライセンスの監査の一覧を出し、生成の記録から provenance を作って登録簿で工程の鎖をつなぐ道具を作る
-- status: todo
+- status: blocked
 - after: G17-GR97-COOK-INPUT
 - gr: GR97
 - done-when: (1) `Scripts/Provenance/provenance_report.py`（標準ライブラリだけ）: 1 つ以上のマニフェストを読み、(a) 申告の一覧（資産ごとの origin・使ったモデルの名前・版・ライセンス・用途の区分〔tools の role から 美術・3D・モーション・音〕・生成日）、(b) 監査の一覧（ライセンスごとの件数と資産、旗: 非商用・不明・地域の条項・帰属の表示が要る・training_data の unverified と terms-apply・provenance 無し）を Markdown と JSON で出す。旗があれば終了コード 1、`--allow <json>`（logical_path と旗の組の許可リスト）で個別に外す。
