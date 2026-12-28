@@ -4,6 +4,7 @@
 #include "GrassFieldCooker.h"
 #include "NavCooker.h"
 #include "MeshCooker.h"
+#include "PackSpecCook.h"
 #include "PackVerify.h"
 #include "RigRetargetCook.h"
 #include "RigSplitFileCook.h"
@@ -687,6 +688,15 @@ namespace
         std::cerr
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
             << "       AssetCook --verify-pack <dir>  (配布フォルダのパックとマニフェストを検査)\n"
+            << "       AssetCook --pack-spec <spec.json> --runtime-root <dir> [--source-root <dir>] [--manifest <file>]\n"
+            << "         version は 1。packs に name と unit（world_cell、terrain_tile、character、shared）を指定します。\n"
+            << "         assets に pack、kind（raw、texture、model、audio）、source_path、logical_path、format、entry_name を指定します。\n"
+            << "         variant を省略すると default_variant（既定は default）を使います。entry_type は省略できます。\n"
+            << "         texture は usage があれば format を省略できます。別々の元画像には source_path の代わりに orm_sources を使います。\n"
+            << "         texture の任意項目は quality、flip_normal_y、height_range、require_16bit です。\n"
+            << "         model には generate、fallback_min_triangles、dag_root_max_clusters、model_textures、model_external_images も指定できます。\n"
+            << "         model と audio には import_settings と sidecar（required、none）も指定できます。\n"
+            << "         マニフェストは今回の spec の参照だけで作り直します。既存の参照は引き継ぎません。\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
             << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
@@ -842,6 +852,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int packExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunPackSpecCommand(argc, argv, packExitCode))
+    {
+        return packExitCode;
+    }
     int verifyExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunPackVerifyCommand(argc, argv, verifyExitCode))
     {
