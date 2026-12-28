@@ -255,8 +255,7 @@ namespace NorvesLib::Core::Component
             m_ScheduledShakeDurationSeconds = durationSeconds;
             return;
         }
-        double& remaining = m_bAnimationUpdated ? m_ShakeAtIntervalEndSeconds : m_ShakeRemainingSeconds;
-        remaining = std::max(remaining, static_cast<double>(durationSeconds));
+        m_ShakeAtIntervalEndSeconds = std::max(m_ShakeAtIntervalEndSeconds, static_cast<double>(durationSeconds));
     }
 
     double FurCoatComponent::GetShakeRemainingSeconds() const
@@ -283,7 +282,6 @@ namespace NorvesLib::Core::Component
             tick.GroupRuns[static_cast<size_t>(ETickGroup::Animation)] = [](Component& component, float)
             {
                 auto& coat = static_cast<FurCoatComponent&>(component);
-                coat.m_bAnimationUpdated = true;
                 if (const auto* animator = coat.BindEvents())
                 {
                     // 配送中に別の購読者が Animator を止めると更新秒数が消えるため、先に記録する。
@@ -523,7 +521,6 @@ namespace NorvesLib::Core::Component
         advanceTo(dt);
         m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, m_ShakeAtIntervalEndSeconds);
         m_ShakeAtIntervalEndSeconds = 0.0;
-        m_bAnimationUpdated = false;
         if (m_ShakeDelaySeconds > 0.0)
         {
             m_ShakeDelaySeconds -= end;
@@ -590,7 +587,6 @@ namespace NorvesLib::Core::Component
     void FurCoatComponent::ResetFurCoat()
     {
         UnbindEvents();
-        m_bAnimationUpdated = false;
         m_ShakeRemainingSeconds = 0.0;
         m_ShakeAtIntervalEndSeconds = 0.0;
         m_ShakeDelaySeconds = 0.0;
