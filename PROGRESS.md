@@ -23787,3 +23787,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `Docs/Architecture/Distribution.md` の「ランチャーの資産が足りないの判定」は、統合ブランチに入っている実装(`Game/Scenes/SceneAssetAvailability.cpp`)に合わせて書いてある。このタスクのブランチだけを見ると、まだ元のファイルの有無で判定している。統合すると文書とコードがそろうので、直していない。
 - Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。`skeletal` のセットは、この PC の wine で `AssetCook --asset-set` が動かないため、本物の AssetCook の 1 件ずつのクックで作ったパックとマニフェストで確かめた。残りは 2 回目の Notes のとおり。
 - U9 資産セットの元ファイルの照合漏れと、`raw` で PDB とシェーダーのソースが通る穴をふさぐ: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-134229、1 回目。3 回目の評価の差し戻し 2 件の直し)
+
+- Done: U9(直し 0 回)。これで 9 単位すべてが着地した。
+  - 組み立ての段 1 が `test_only`(配布してはいけない試験用の資産の一覧)と照合する欄に、資産セットの項目の `orm_occlusion`・`extra_sources`・`skeleton_path`・`role_profile`・`audio_path` を足した。
+  - `.pdb` とシェーダーのソース 14 種類(`.vert .frag .comp .geom .tesc .tese .glsl .slang .rgen .rmiss .rchit .rahit .rint .rcall`。大文字と小文字は区別しない)を、組み立ての段 1 では `raw` に当たっても拒み、中身の検査では許可や必須の条件に関係なく全ファイルから報告する。
+  - `Docs/Architecture/Distribution.md` の照合先・コピーできないもの・検査範囲・既知の制限・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセット: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。ほかの 4 欄、絶対パス、`.` を挟んだパスも段 1 で止まる。
+  - `Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合: 直す前は、段 1 が `debug.pdb` だけを報告し、中身の検査は終了コード 0。直した後は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。14 種類の全部と大文字の拡張子も両方が報告する。
+  - 既定の一覧: 直す前も後も段 1 を通り、段 2 の表示まで進む。仮の `Game.exe` とパックで作った配布フォルダの中身の検査は、既定の一覧で 91 ファイル、終了コード 0。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U9-verify.txt`、`.harness/runs/20261228-134229/landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。ライセンスの台帳の確かめ(`-CheckOnly`)は PowerShell 7.7.1 で 31 件、exit=0。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。`audio_path` は完了条件の元ファイルの列挙には無いが、項目に直接書かれた論理パスなので照合に含めた。
+- Notes: 既知の制限。元ファイルの中からさらに参照されるファイル(glTF が読む画像や `.bin`、材質や地形の定義が指す画像など)は `test_only` と照合しない。セットを足す人が元ファイルを見て確かめる。
+- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
