@@ -8995,7 +8995,7 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G14-GR127-VIDEO-RUNTIME: 動画の再生の Domain（デコードのスレッド・時計・フレームの待ち行列・状態）と、音声の再生の位置を足す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-COOK, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G12-GR111-PACKAGE-READ, G12-GR111-MANIFEST-INDEX, G12-GR111-PACK-WRITER, G12-GR111-ZSTD-CHUNKS
 - gr: GR127
 - needs-gr: GR72, GR111

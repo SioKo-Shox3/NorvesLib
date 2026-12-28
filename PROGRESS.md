@@ -23401,3 +23401,67 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 
 - G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。
+
+- U1 音声のボイスが再生した標本数を返す口を足す: 着地(直し 0 回)
+- U2 Video の土台（ビルド定義・公開の型・デコーダの口・模様を返すデコーダ）を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 音声の再生位置と動画モジュールの土台（run 20261228-084115 の反復 1、途中）
+- Done:
+  - 音声の `IAudioService`・`IAudioBackend` に `GetVoicePlayedSamples` を足した。XAudio2 は `SamplesPlayed` を返し、最後のバッファを再生し終えた後（値が 0 に戻る）は失敗を返す。Null のバックエンドは時計が無いので常に失敗を返す。
+  - `Library/Modules/Video` に `NorvesVideoDomain` を足した。中身は、状態と失敗の理由、YUV420 の面の大きさ、コマ番号と時刻の換算、デコーダの口 `IVideoDecoder`、決まった模様を返す `FakeVideoDecoder`。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U1-verify.txt`・`-U2-verify.txt`。Debug の `NorvesModule_Audio` と `NorvesVideoDomain` のビルドが exit=0。
+- Next: 範囲読み（U3）・待ち行列（U4）・時計と音声のボイス（U5）を同時に渡す。続けて復号のスレッド（U6）、再生の状態とモジュール（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 範囲読みに `AssetSystem::TryResolveCookedRange` は使わない。Debug と RelWithDebInfo の既定の設定では、最初の 1 回に検証のためエントリ全体を読むため。パッケージの索引を直接読む。その代わり、動画の中身全体のハッシュは再生時に検証しない。
+  - `Test/Modules/Audio` は既に消えていて、`FakeAudioBackend` も無い。試験は作らない決まりなので、`VideoPlaybackClockTest` は足さない。
+- U3 パッケージの索引から NVVID のフレームを範囲読みする読み手を足す: 着地(直し 0 回)
+- U4 復号したフレームの置き場と待ち行列を足す: 着地(直し 0 回)
+- U5 基準の時計（AudioClock・FrameClock）と動画の音声のボイスの持ち主を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 範囲読み・待ち行列・時計（run 20261228-084115 の反復 2、途中）
+- Done:
+  - `VideoStreamReader`: パッケージの索引から動画のエントリを引き、NVVID のヘッダと索引だけを読む。以後は指定の 1 フレームのバイト列だけを読む。
+  - `VideoFrame`・`VideoFrameQueue`: 4〜6 枚の置き場を使い回す。目標の時刻以下の最新の 1 枚を返し、追い越されたフレームを捨てて数える。最後の参照が外れると置き場へ戻る。
+  - `IMasterClock`（`AudioClock`・`FrameClock`）と `VideoAudioTrack`: 音声の再生の標本数を動画の時刻に直す。音声の終わりや装置の喪失では失敗を返すので、呼び手が `FrameClock` に替える。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U3-verify.txt`・`-U4-verify.txt`・`-U5-verify.txt`。単位ごとに Debug の `NorvesVideoDomain` のビルドが exit=0。3 つを合わせたビルドは U6 の確かめで通す。
+- Next: 復号のスレッド（U6）、続けて再生の状態とモジュールの登録（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 待ち行列に満杯かどうかを問う口が無いので U6 で足す。時計の種類の型は公開の状態で返すため、U7 で `VideoTypes.h` へ移す。
+  - 実際の再生での音と映像のずれ、停止と返却が重なったときの動きは、動かして確かめていない。
+- U6 読み込みと復号を行う専用のスレッドを足す: 着地(直し 0 回)
+- U7 再生の状態・時計の切り替え・VIDEO_PROFILE の行と、モジュールの登録を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 復号のスレッド・再生の状態・モジュール（run 20261228-084115 の反復 3・4、完了）
+- Done:
+  - `VideoDecodeWorker`: 専用のスレッド 1 本で、索引と音声の用意、1 フレームずつの範囲読み、復号、待ち行列への投入を行う。停止の要求は待たずに返り、停止で終わったときは失敗にしない。
+  - `IVideoPlayer`・`VideoPlayer`: `Open`・`Play`・`Pause`・`Resume`・`Skip`・`Close` と、準備中・準備済み・再生中・一時停止・終了・スキップ・失敗の状態。音声の時計を基準にし、音声が無い・作れない・途中で使えなくなったときは、最後の時刻から `FrameClock` で続ける。`Skip` はその場でボイスを破棄し、次の Tick で復号のスレッドの終わりを待つ。
+  - `NorvesModule_Video`（`IVideoModule`・`RegisterVideoModule`・`FindVideoModule`）。フォーカスの喪失と最小化の間は、音声と同じように時計を止める。
+  - 開発ビルドだけ、新しいフレームを出すたびに `VIDEO_PROFILE pts= samples= dropped= repeated= clock= target_us=` の行を出す。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-final-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-syntax-release.txt`: Release と RelWithDebInfo の設定での Video の 9 ファイルの構文検査。すべて exit=0、警告 0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U7-verify.txt`: Release では `VIDEO_PROFILE` の行と数える変数がコンパイルされない。
+- 回していないもの: 試験（作らない・回さない決まり。`VideoPlaybackClockTest` は作っていない）と、Game の起動。Release の全体のビルド。音と映像のずれ、装置の喪失時の切り替え、スキップ直後の開き直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - Game にはまだ登録していないので、画面で見る所は無い。登録するときは、音声のモジュールを動画より先に登録する（終了は逆順なので、ボイスを先に破棄できる）。
+  - デコーダを渡さずに登録すると、`Open` は `DecoderUnavailable` で失敗する。
+  - `Skip` の次の Tick と `Close` は、復号中の 1 フレームと読み込み中の 1 フレームが終わるまでゲームスレッドで待つ。
+  - `repeated` は、フォーカスの喪失や最小化で時計を止めている間の Tick も数える。`VIDEO_PROFILE` で反復を調べるときは、その間を除いて読む。
+- U8 音声の時計への切り替え・ボイスの破棄の再試行・記録の数え方を直す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 評価の指摘の直し（run 20261228-084115 の反復 5、完了）
+- Done:
+  - 音声を鳴らし始めた更新から、音声の位置（音声の開始時刻 + 再生した標本数）でフレームを選ぶ。更新が遅れて音声の開始時刻を大きくまたいでも、映像が音声より先に進まない。音声の位置を取れなければ、使っていた `FrameClock` のまま続ける。
+  - 停止に失敗したボイスのハンドルを保持し、動画モジュールの Tick のたびに破棄をやり直す。隔離されたボイスと無効になったハンドルは、これまでどおり手放す。動画モジュールの終了時に残っていれば、後から終了する音声モジュールに破棄を任せる。
+  - `VIDEO_PROFILE` の `samples` は、フレームを選んだ時刻の計算に使った標本数をそのまま出す。
+  - `repeated` は、再生中に直前の表示を保った更新だけを数える。フォーカスの喪失や最小化の間と、最初の表示の前は数えない（反復 3・4 の Notes にある `repeated` の注意は、もう当てはまらない）。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: 取り込み後の Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-iter5-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U8-verify.txt`: 変えた 5 つの .cpp の Release の構文検査が exit=0。Release の前処理の結果に `VIDEO_PROFILE` と計測用の変数は 0 件。指摘された 4 つの場面の動きを、コードの行で追った記録もある。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動、Release の全体のビルド。音と映像のずれと、停止に失敗したときのやり直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - 前の動画のボイスを破棄できないまま次の動画の準備が終わると、次の動画は音声なしで再生する。
