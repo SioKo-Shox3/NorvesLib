@@ -22545,7 +22545,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `--asset-set` は `--provenance <file>` を受けない（資産ごとに spec で指定する）。
   - 試験と smoke（`AssetCookProvenanceSmoke`）は、試験を作らない決まりに従って作っていない。
 - `paths` に無いのに変えたファイル: 記録を要求に載せて運ぶための `SingleAssetCook.h`・`AssetCookLegacyOptions.h`・`RigSingleCook.cpp`、一括 cook の引数とレポートのための `TextureAssetSetCli.cpp`・`TextureAssetSetCook.h`・`CookManagedOutputs.h`、独自に引数を読む単体の入口の `RigSplitCook.h`・`RigSplitFileCli.cpp`・`RigSplitFileCook.cpp`・`RigRetargetCli.cpp`・`SkeletalRoleFileCli.cpp`・`SkeletalRoleFileCook.cpp`・`NavCooker.cpp`（すべて `Tools/AssetCook/`）、レポートの欄の説明の `Docs/Architecture/AssetCookWorkflow.md`。
-- Next: verify の 3 行目の扱いを判断役が決めた後、ランナーの評価。実装の残りは無い。
+- 判断役の決定を受けた直し（run 20261228-045828 の反復 4）:
+  - `TASKS.md` の `verify` を `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行にした。元の 3 行目が呼ぶ `Test/Tools/AssetCookCliParityTest.py` は試験をやめる決定で消えていて必ず落ち、残りの行も消えた試験を名指ししていたため。
+  - `TASKS.md` の `paths` を実際に変えたファイルに合わせた。上の「`paths` に無いのに変えたファイル」を足し、作っていない smoke の雛形と `Test/Core/Asset/` の 3 件を外した。
+  - 統合ブランチを取り込み（衝突は `PROGRESS.md` だけで、両方の記述を残した）、取り込んだ後のコードで新しい `verify` を回した。exit=0、エラーと警告は 0 件。出力は `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-merged.txt`。
+- Next: ランナーの評価。実装の残りは無い。
 - 要起票: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` は、入力の内容から変更の有無を自分で判定して `AssetCook` の呼び出しを省く。判定に `.prov.json` を含めないので（`CookAssets.ps1:955–969` は `.import.json` だけを足す）、cook した後に `.prov.json` だけを変えて再実行しても、マニフェストの記録が古いまま残る（コードから確認。実行はしていない）。
 
 - U1 検証済みのエントリでは、分割リグの読み込みが中身のハッシュを計算し直さない: 着地(直し 0 回)
