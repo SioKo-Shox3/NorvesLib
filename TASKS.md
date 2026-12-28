@@ -11987,3 +11987,17 @@ TASK にした理由（判断の根拠）:
   - 注意: 今の `OnDetached`・`OnReleased` は、`Finalize` からの解除では持ち主とのつながりが切れた後に届く。直した後は、行を外す処理の途中に届く。今の受け手は `ScriptBindingsEntity.cpp` の `SocketEventSource`（キューに積むだけ）だけで、`HoldSlotComponent` の通知を購読しているコードは無い。
   - 直すのはこの部品だけ。`Entity`・`World`・`HoldSlotComponent`・`ObjectHeap` の動きと、World のポインタを覚えるほかの部品は変えない。
   - 危険地帯（Object の寿命）なので評価者を通す。試験は足さない（決まり）。
+
+## G12-GR105-MODEL-VT-RUNTIME-P2: 材質の画像の非同期の読み込みで、最初の取り消しの確認の中で設定が変わっても、呼び出した時点の設定で読み方を決める
+- status: todo
+- done-when: この項目の VT は仮想テクスチャ(要るタイルだけを GPU に載せるテクスチャ)、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。(1) `TextureResources::LoadMaterialTextureAsync` が、`request.IsCancelled` を最初に呼ぶより前に設定を 1 回だけ読み、その値と `request.bPreferVirtualTexture` で VT を試すかを決める。その後は設定を読み直さない。(2) 最初の `IsCancelled` の中で設定を有効から無効に変えて `false` を返すと VT を試し、無効から有効に変えて `false` を返すと全常駐で読む。(3) 最初の `IsCancelled` が `true` を返したときは、今と同じく VT も全常駐の画像も作らず、無効なハンドルを 1 回だけ通知する。(4) `callback` が空のときに何もしないこと、`IsCancelled` を呼ぶ回数と時点、VT を使えないときに全常駐へ戻す規則、`VT_FALLBACK` の警告の出方は変えない。(5) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Rendering/RenderResources.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G12-GR105-MODEL-VT-RUNTIME
+- notes: 統合ブランチの 92e8eb44f のコードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `RenderResources.cpp:558` が呼び手の `IsCancelled` を呼び、その後の 564 行で設定を読む。`IsCancelled` の中で `SetMaterialVirtualTextureEnabled(false)` を呼んで `false` を返すと、呼び出した時点では有効だったのに、VT を試さず全常駐で読む。`RenderResources.h:147-148` の「呼び出し時の設定を使う」という説明と食い違う。
+  - 今の呼び手は `Rendering3DTestRoutine.cpp:267` だけで、その `IsCancelled` は印を返すだけなので、今の画面ではこの不具合は表に出ない。公開の関数の動きを説明どおりにするための直し。
+  - 直し方: 設定の読み取りを、`callback.IsBound()` の確認の後、最初の `IsCancelled` の呼び出しの前へ移し、ローカルの変数に持つ。ヘッダの説明は直した後の動きと合うので変えない。
+  - 同じ設定を読むほかの入口（`ModelAssetLoader.cpp:158`、`GLTFAnalyzer.cpp:1339`・`1354`、`ModelAssetRuntime.cpp:170`、`AssetPreviewReloadModel.cpp:181`）は変えない。
+  - 危険地帯（資産の読み込み）なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
