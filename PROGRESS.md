@@ -22407,3 +22407,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
   - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
 - U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)
+- 反復 4（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの後半）:
+  - `Tools/PackageBenchmark` で、登録と起動の旧方式を、JSON の解析から線形の登録の終わりまで通す 1 つの処理にした。旧の時間に、新しい索引を作る時間は入らない。登録は同じ文の解析から、起動はファイルを読み始めてから、旧と新のどちらも同じ所までを 1 つの時計で測る。
+  - 資産の読み込みは、`lookup`・`read`・`copy`・`hash`・`parse` の 5 段を、1 件の処理の中で 1 本の時計を区切って測り、1 件あたりの平均を書く。引き算や足し算で作った値は無い。段ごとの処理が返す中身・読んだバイト数・検証したバイト数は、1 件ごとに本物の `ResolveAsset` と照らし合わせ、違えば失敗で終わる。
+  - `Scripts/RunAssetPackBenchmark.ps1` の表を新しい JSON に合わせた。
+- Done: 差し戻しの指摘 3・4。指摘 1〜5 と、完了条件の (1)・(2)・(3)・(5) がそろった。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-U6-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U6-verify-G12-GR111-MANIFEST-INDEX.txt`: 全部の単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick-U6.json`（50 資産、0.9 秒）と `asset-pack-benchmark-default-U6.json`（既定の 2000 資産・200 パック・10000 参照・3 回、31.8 秒）: RelWithDebInfo の PackageBenchmark を wine で動かした結果。どちらも exit=0 で、5 段の合計は `total_ms` と一致した。索引で 1 件を引くときに見る枠は、2000 参照で平均 1.444、10000 参照で平均 1.189。`asset-pack-benchmark-quick.json` は直す前の古い形式。
+- まだ確かめていないこと: `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個の鍵が 2 つの JSON にあることだけ照らし合わせた。
+- Next: ランナーの評価。
+- Notes:
+  - 旧のパック全体の読み込みは、道具の中では旧版どおり線形の走査でマニフェストを引く。参考の `asset_system_per_asset_ms` は今の `AssetSystem` を測るので、引くのは索引になる。2 つの差にはこの違いも入る。
+  - `--repeat` が偶数のときは、中央の 2 回のうち長い方を使う。平均を取ると、実際に測った 1 回の値でなくなるため。
+  - 反復 2 の見どころ（Windows で台本を `-Quick` で回す）は同じ。表は、登録・起動・解決の旧と新、読み込みの 1 件あたりの内訳、読んだバイト数の 3 つになった。
