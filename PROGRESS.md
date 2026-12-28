@@ -21798,3 +21798,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - 既知の限界:
   - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
+- U1 画像が manifest に無いとき、準備の結果が持つ元画像の場所で読む: 着地(直し 0 回)
