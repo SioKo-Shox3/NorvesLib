@@ -12418,3 +12418,26 @@ TASK にした理由（判断の根拠）:
   - 直し方: 同じ関数の `logical_path` の検査が、見つけた欄の `Name` を `-ceq` で比べている。この比べ方を小さな関数にまとめ、ほかの欄にも使う。ほかの必須の欄は今まったく調べていないので、同じ指摘を繰り返さないよう一度に直す。
   - 範囲の外: ハッシュ・種別・形式などの値の検査（組み立ての段 9 の `AssetCook --verify-pack` が調べる）、`BuildDistribution.ps1` のマニフェストの読み取り、エンジンと AssetCook の変更、試験の追加、Game の起動。
   - `TestDistribution.ps1` は UTF-8（BOM 付き）・CRLF、`Distribution.md` は LF なので、行末を変えない。Windows PowerShell 5.1 でも動く書き方にする。
+
+## G18-GR99-TUNING-GROUPS-P1-P1-P1: 調整値の「再読込」「既定へ戻す」で届く通知の中で環境を無効にしても、解除済みの調整項目のグループを読み書きしない
+- status: todo
+- done-when: (1) 開発ビルドで「天候を固定する」をオンにして保存し、「調整値」の画面の「再読込」で届く `OnChanged` の `OverridePushed` の通知の中で `EnvironmentSystem::Disable` を呼んでも、`TuningGroup::Reload` と `TuningImGuiView.cpp` の `DrawGroup` は、通知から戻った後に解除済みの `TuningGroup` を読み書きしない。監視の基準の更新（`RefreshWatchBaseline`）は、今と同じく再読込の後に行われる。
+  (2) 天候を固定した状態で「既定へ戻す」を押し、届いた `OverridePopped` の通知の中で `Disable` を呼んだ場合も、`DrawGroup` は解除済みのグループを読み書きしない。「保存」と、項目の値を変えたときの通知の後も同じ。どの場合も ImGui の `PushID`・`PopID` と `BeginDisabled`・`EndDisabled` の対は崩れない。
+  (3) `TuningRegistry::RefreshWatchBaseline` が全グループのファイルを照合している途中で、読み込みの通知からグループが解除されたり登録し直されたりしても、変わった後の `m_Groups` を古い反復子や参照でたどらない。照合は、残っているグループの全部に対して終わる。
+  (4) (1)〜(3) の通知の中で `Disable` の代わりに `Enable` を一度だけ呼び直した場合も、解除済みのグループを読み書きせず、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` がそのまま残る。
+  (5) 通知の中でグループを解除しない普通の使い方では、画面の並び・ボタン・項目・保存先・保存と再読込の結果を変えない。ただし、ボタンの操作の結果が画面に出るのは次のフレームからでよい。Release の動きも変えない。
+  (6) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/Public/Debug/TuningRegistry.h, Game/Debug/TuningImGuiView.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS-P1-P1
+- notes: 統合ブランチの bb9f31082 のコードを追って確かめた不具合（起動はしていない）。今のリポジトリに `EnvironmentSystem::OnChanged` の購読者は無く、公開の口を使う側が通知の中で `Disable`・`Enable` を呼ぶと起きる。元のタスクは `TuningRegistry` の変更と、再読込の途中での解除を範囲の外にしていた。
+  - 共通の原因: `Disable` は `UnregisterTuning` から `TuningRegistry::UnregisterGroup` を呼び、`m_Groups.erase` がその場でグループを破棄する。
+  - P1 の原因: `TuningGroup::Reload`（`TuningRegistry.cpp:902–909`）は、`Load` の中の `NotifyChanged`（973 行）から戻った後に、メンバの `m_pRegistry` を読む。直し方の案は、`Load` を呼ぶ前に `m_pRegistry` をローカル変数へ写すこと。`Load` が false を返す経路は通知を出さないので、`m_ContentHash` の比較は今のままでよい。
+  - P2 の原因: `DrawGroup`（`TuningImGuiView.cpp:187–227`）は、`ResetToDefaults` の後に `CanReload()`・`GetLastResult()`・項目の描画でグループを読む。`Reload` の後も `GetLastResult()` 以降で同じことが起きるので、P1 だけを直しても画面の側に残る。直し方の案は、押されたボタンを覚えておき、すべて描き終えた後に操作を行い、その後はグループに触らないこと。値の変更の通知とボタンの操作が同じフレームに重なる場合も、先の通知で解除されたグループに後の操作をしない。
+  - (3) の原因: `RefreshWatchBaseline`（1386–1392 行）は `m_Groups` を範囲 for で回しながら `Load` を呼ぶ。監視の間隔より前に `environment.tuning.json` が書き換えられ、その間に別のグループの保存・再読込・解除が重なると、ここで `environment` の通知が届き、`Disable` が回している最中の `m_Groups` から要素を消す。直し方の案は、登録と解除のたびに進む通し番号を持ち、`Load` の後に番号が変わっていたら先頭からやり直すこと。`Load(true, true)` は中身のハッシュが同じなら何もしないので、やり直しても二重に通知しない。`Poll`（1405–1412 行）は `Load` の直後に `break` するので、今のままでよい。
+  - グループの生死をポインタの比較で見分けない。登録し直したグループが同じ番地を使うと区別できない。
+  - `NotifyChanged` で変更時の処理の写しを取って呼ぶ形にしない。`FurDebugScene.cpp:324` の処理は前の値を自分の中に持つので、写しを呼ぶと更新が失われる。
+  - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `EnvironmentSystem` と `EnvironmentTuning.h` の変更、通知のたびに `Enable` を呼び続ける購読者への対策、専用の JSON を持つグループの再読込の処理（`TuningSource::Reload`）の変更、試験の追加、Game の起動。
