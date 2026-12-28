@@ -21739,3 +21739,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `SkyOccluderComponent` の無い建物の下では、地面は濡れないのに毛は濡れることがある（完了の条件で求めないと決めた違い。`FurRendering.md` にも書いた）。
   - 反復 1・2 の既知の限界のうち、文書とコメントが古いという点は今回で無くなった。ほかは変わらない。
 - U4 散布の休眠と常駐の変更を、ストリーミングの更新の直後にまとめて公開し、同じフレームの毛の判定に効かせる: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-011613 の反復 1、差し戻しの直し、完了）
+- Done:
+  - 散布のチャンクを休眠させた直後や再開した直後に、毛の雨よけの判定が 1 フレーム古い遮蔽物を読む不具合を直した。`ApplicationProcessor` が、ストリーミングの更新の直後に `ScatterSystem::PublishSkyOccluders` を 1 回呼ぶ。そこまでの休眠と常駐の変更（`SetChunkDormant`・`PinChunk`・`UnpinChunk`・`SetDistanceResidency`）は、同じフレームの `PostPhysics` の判定に効く。ゲーム内ポーズ中の側にも同じ呼び出しを入れた。
+  - `PublishSkyOccluders` は中身を変えずに public にした。チャンクを切り替えるたびには公開しない。変更が無いフレームはすぐ戻る。
+  - `SetChunkDormant`・`CollectRainOccluders` の説明、`FurRendering.md`、`TickStages.md` に、変更が効く時期を書いた。
+  - 統合ブランチを取り込み、G6-GR35-WETNESS-STATE-P2 と競合した所は両方の変更を残した。濡れ度は、雨量に `GetRainRate()`、当たり方に `SetRainExposure` の値と真上の判定の小さい方を使って進む。
+- 証拠: af87cef01 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。1137 段の全体のビルドで、コンパイラのエラーと警告は 0 件（`.harness/runs/20261228-011613/G6-GR35-WETNESS-STATE-P1-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードと更新の順を読んで確かめただけ。
+- 人が見るときの見どころ: 反復 1・2 に書いたものと同じ。1 フレームの差なので、目で見て分かる変化は無い。
+- Next: ランナーの評価。
+- 既知の限界:
+  - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
