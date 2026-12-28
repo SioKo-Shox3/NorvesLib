@@ -75,7 +75,7 @@ Manifest strings must be ASCII without control bytes. Decoded control characters
 | 項目を開けたが `nvtex` の解析に失敗 | `SuccessCooked` / `CookedTextureParseFailed` | `SuccessCooked` / `DebugLooseFallback` | `SuccessCooked` / `CookedTextureParseFailed` |
 | 絶対パスを指定 | `InvalidRequest` / `AbsolutePathUnsupported` | `InvalidRequest` / `AbsolutePathUnsupported` | `InvalidRequest` / `AbsolutePathUnsupported` |
 | 絶対パスなどを従来のテクスチャ読み込みに直接渡す | 元画像を開く | 元画像を開く | 開かずに失敗 |
-| `GLTFAnalyzer` で glTF を直接読む | 直接読み込みを許可 | 直接読み込みを許可 | 直接読み込みは失敗。非同期のモデル要求はクック済みの経路へ渡す |
+| `GLTFAnalyzer` でモデルを読む | glTF を直接読める | glTF を直接読める | 直接読み込みは失敗。非同期の要求は `GLTFAnalyzer` が管理し、ワーカーがクック済みのモデルだけを読む |
 
 登録済みの項目を開けない場合の状態名は両方に共通です。パッケージを読めなければ `CookedPackageReadFailed`、解析できなければ `CookedPackageParseFailed`、項目がなければ `CookedEntryMissing`、ハッシュが一致しなければ `CookedEntryHashMismatch` です。
 `DebugAllowLooseFallback` でこの失敗から元ファイルに切り替えると、`ResolveAsset` は読み込み元を `AssetResolveSource::DebugLooseFallback` とし、ログ用に失敗の種類、論理パス、パッケージ、項目名、理由を残します（`RequiresExplicitLog()`）。未読・未登録時の読み込み元は `Loose` です。
@@ -106,7 +106,7 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 | ランチャーの縮小画像 | 元のまま | `LauncherView.cpp` | `Textures/Launcher/*.png` |
 | 地形の高さの格子、地表の分類 PNG、遠景・材質・配置の定義 | 元のまま | `TerrainHeightField.cpp`、`TerrainMaterialDesc.cpp`、`TerrainPlacementGround.cpp` | `Terrain/` などの JSON と参照先の `height.r32`、`surface.png`、配置用のバイナリ |
 | レベル編集のマーカーと塗った範囲 | 元のまま | `LevelEditOperations.cpp`、`LevelPaintMask.cpp` | レベルごとに指定した JSON とマスクの PNG |
-| 球の形状を実行時に作るための高さ PNG | 元のまま | `Rendering3DTestRoutine.cpp` | `Textures/CobbleStoneFloor/cobblestone_floor_09_disp_4k.png` |
+| Rendering3DTest の大きな球の形状（`model`） | クック済みのモデルだけ。高さ PNG は読まない | `Rendering3DTestRoutine.cpp` | `cooked_package` が指すパッケージ内（論理パスは `Assets/Models/BigCobbleSphere/BigCobbleSphere.generated`） |
 | 層のインポスター（遠くの物体を画像で表す仕組み） | JSON は元のまま。画像はクック済みの単独ファイル | `LayerImpostorAsset.cpp` | メッシュ名に対応する `*.impostor.json` と同じディレクトリに、定義が指す4枚の NVTEX |
 | サウンドバンクとミキサーの JSON | 元のまま（`raw`） | `SoundSystem.cpp`、`AudioMixerDomain.cpp` | `Audio/Banks/`、`Audio/Mixer.json` |
 | 足音、環境音、音声イベントの定義 | 元のまま（`raw`） | `GameAudioInputs.cpp`、`AudioSmokeAmbience.cpp` | `Audio/Footsteps.json`、`Audio/Ambience/`、`Audio/Events.json` |
@@ -122,6 +122,8 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 | AI の移動・知覚・行動の設定 | 元のまま | `AIModule.cpp`、`SteeringArchetype.cpp`、`LocomotionProfileCache.cpp`、`PerceptionTuning.cpp`、`AnimalArchetype.cpp` | `AI/NavProfiles.json` と各設定の参照先 |
 | ゲームプレイの定義とカットシーン | 元のまま | `GameplayModule.cpp`、`CombatDataLoader.cpp`、`GripTuningLoader.cpp`、`EnemyDefinition.cpp`、`GameCutsceneLibrary.cpp` | `Gameplay/`、`Combat/` など指定の JSON、`Cutscenes/*.cutscene.json` |
 | 区画の一覧、静的な衝突形状、メッシュの一覧 | 元のまま | `GrasslandRoutine.cpp`、`StaticColliderPayloadHandler.cpp`、`MegaStressRoutine.cpp` | `World/*.cells.json`、参照先の衝突形状 JSON、`AssetSets/MegaStressMeshes.json` |
+
+大きな球の形状を作る高さ画像（`Textures/CobbleStoneFloor/cobblestone_floor_09_disp_4k.png`）は、`Assets/AssetSets/Rendering3DTestStartupMaterials.json` で指定する材質用テクスチャの元画像でもあります。材質用にはクック済みのテクスチャを配布し、元の PNG は同梱しません。
 
 地形の高さ PNG にはクック時だけ使うものもあります。`TerrainSpecs/Grassland/GrasslandTerrain.json` の `height_source` で指定した PNG は `Tools/AssetCook/HeightfieldImport.cpp` が読みます。実行時の `TerrainHeightField::LoadGrid` が読むのは JSON と高さの格子データです。地表の分類用の PNG は `TerrainSurfaceMask::Load` が直接読みます。
 
@@ -152,16 +154,24 @@ Game の起動時に `ReloadConfiguredAssetManifest` が失敗した場合、元
 
 モデルの材質を処理する `ModelStaging.cpp` は上記の3つの失敗でも元画像の場所が分かれば代用を試せます。ただし `CookedOnly` では `DecodeImageFile` が元画像を開く前に拒否します。glTF の画像 URI が `data:` で始まる場合は画像を準備しません。
 
-`CookedOnly` では `GLTFAnalyzer::LoadModelAsync` が要求を `MegaGeometry.LoadModelAsync` に渡し、取り消しも `CancelModelLoad` から同じ読み込み先に渡します。同期の `LoadModel` や `AnalyzeSkeletal` など、glTF を直接開く処理は `CanReadGltfFile` で失敗します。
+`CookedOnly` では、同期の `LoadModel` や `AnalyzeSkeletal` などが glTF を直接開こうとすると、`CanReadGltfFile` が読み込みを拒否します。
 
-### Game が元ファイルを直接開く箇所
+`CookedOnly` で `GLTFAnalyzer::LoadModelAsync` を呼ぶと、`GLTFAnalyzer` は指定されたパスをモデルの論理パスとして扱い、要求を自分の待ち行列に入れます。要求を受けた時点で `MegaGeometryResources::GetModelAssetSystem` から `AssetSystem` を取得し、読み込みが完了するまで保持します。ワーカースレッドはこの `AssetSystem` を使い、`ModelAssetLoader.cpp` の `LoadCookedModelForWorker` でクック済みのモデルを読みます。
 
-- Sandbox で `--skinned-crowd` に 1〜10000 を指定すると、`SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は `Assets/Models/M9Skinned/ValidU8Float.gltf` を直接読み、一時ファイルを作ります。`CookedOnly` ではその後の `AnalyzeSkeletal` が失敗し、群れは表示されません。
-- Rendering3DTest の `PrepareBigSphereMeshData` は、クック済みの球を取得できない場合、または `--rendering3dtest-big-sphere-source=runtime` か `--no-cooked-textures` を指定した場合に `BuildBigSphereMegaData` を呼びます。`CookedOnly` でも高さ PNG を直接開き、読めなければ凹凸のない球を作ります。
-- Debug と RelWithDebInfo の AssetPreview では、ファイル監視が有効で `AssetCook` が見つかると、配置後と再読み込み時に `AssetPreviewReloadSource.cpp` が元の glTF / GLB を直接読んで依存先を調べます。`FileChangeWatcher.cpp` は監視対象に加えた外部画像も開いてハッシュを計算します。`CookedOnly` でもこの処理は動きます。
+要求を個別に取り消す処理も、すべて取り消して終了を待つ処理も、glTF を直接読むときと共通です。読み込みの完了処理と保留件数の数え方も同じです。
+
+`GLTFAnalyzer` は要求を `MegaGeometry().LoadModelAsync` に渡さないため、読み込んだモデルは `MegaGeometry` のキャッシュに入りません。モデルを受け取った側は、使い終わったら `ReleaseModel` で返します。
+
+### Game が元ファイルを開く条件
+
+開発の構成の既定では、次の条件で Game が元ファイルを直接開きます。`CookedOnly` では各処理が元ファイルを開く前にモードを確認します。
+
+- Sandbox で `--skinned-crowd` に 1〜10000 を指定すると、`SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は `Assets/Models/M9Skinned/ValidU8Float.gltf` を読み、一時ファイルを作ります。`CookedOnly` では glTF を読む前に失敗を返します。一時ファイルは作らず、群れも表示されません。
+- Rendering3DTest の `PrepareBigSphereMeshData` は、クック済みの大きな球を取得できないときに `BuildBigSphereMegaData` を呼び、高さ PNG から球を作ります。PNG を読めなければ凹凸のない球を作ります。`--rendering3dtest-big-sphere-source=runtime` または `--no-cooked-textures` を指定すると、クック済みの球を探さずに実行時に球を作ります。`CookedOnly` ではクック済みの球だけを読みます。実行時に球を作る指定があれば、警告を出して無視します。クック済みの球を読み込めなければエラーを記録し、高さ PNG を開かずに低ポリゴンの仮の球を残します。
+- Debug と RelWithDebInfo の AssetPreview では、ファイル監視が有効で `AssetCook` が見つかると、配置後と再読み込み時に `AssetPreviewReloadSource.cpp` が元の glTF / GLB を読んで依存先を調べます。`FileChangeWatcher.cpp` は監視対象の外部画像も開いてハッシュを計算します。`CookedOnly` では `AssetPreviewReloader::Start` が `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` を記録し、監視を始めません。監視のために元の glTF / GLB や画像を開くこともありません。
 
 ## Ownership
 
 `AssetManifest` owns metadata only. It does not own package objects, file bytes, decoded images, or RHI resources.
 
-元ファイルへの切り替えは `AssetSystem` と各読み込み処理が判断します。`AssetFileReader` や `Platform::ReadFileBytes`、`Platform::OpenFileUtf8` を直接呼ぶ処理には `CookedOnly` による一律の制限はかかりません。
+元ファイルへの切り替えは `AssetSystem` と各読み込み処理が判断します。`AssetFileReader` や `Platform::ReadFileBytes`、`Platform::OpenFileUtf8` 自体には `CookedOnly` による一律の制限はかかりません。上記の Game の3か所では、呼び出し側がモードを判定して元ファイルの読み込みを防ぎます。

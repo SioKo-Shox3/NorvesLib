@@ -23115,3 +23115,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U8(文書の直しと、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
 - Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
 - Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
+- U8 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
