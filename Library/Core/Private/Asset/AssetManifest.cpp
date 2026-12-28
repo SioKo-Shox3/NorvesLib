@@ -9,8 +9,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cctype>
-#include <charconv>
 #include <cstdio>
 #include <new>
 #include <string>
@@ -245,13 +243,25 @@ namespace NorvesLib::Core::Asset
             }
 
             auto &skeletal = reference.SkeletalMetadata;
-            if (!metadata.IsObject() ||
-                !TryReadUInt32Member(metadata, "vertex_count", skeletal.VertexCount) ||
-                !TryReadUInt32Member(metadata, "index_count", skeletal.IndexCount) ||
-                !TryReadUInt32Member(metadata, "joint_count", skeletal.JointCount) ||
-                !TryReadUInt32Member(metadata, "clip_count", skeletal.ClipCount))
+            if (!metadata.IsObject())
             {
-                return "skeletal metadata is incomplete or invalid";
+                return "骨格付きモデルの metadata はオブジェクトで指定してください。";
+            }
+            if (!TryReadUInt32Member(metadata, "vertex_count", skeletal.VertexCount))
+            {
+                return "骨格付きモデルの頂点数（vertex_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "index_count", skeletal.IndexCount))
+            {
+                return "骨格付きモデルの索引数（index_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "joint_count", skeletal.JointCount))
+            {
+                return "骨格付きモデルの関節数（joint_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "clip_count", skeletal.ClipCount))
+            {
+                return "骨格付きモデルのクリップ数（clip_count）が未指定か不正です。";
             }
             const bool bHasSubmesh = metadata.HasMember("submesh_count");
             const bool bHasSlots = metadata.HasMember("material_slot_count");
@@ -298,122 +308,107 @@ namespace NorvesLib::Core::Asset
             return nullptr;
         }
 
-        void AppendJsonString(const Container::String &value, Container::AnsiString &json)
+        void AppendJsonCharacter(Container::AnsiString &json, uint32_t scalar)
         {
-            json.push_back('"');
-            // JsonDocument が検証した文字を UTF-16 の単位ごとにエスケープする。
-            (void)TextDetail::ForEachUnicodeScalar<Container::String::value_type>(
-                {value.data(), value.size()}, [&json](uint32_t scalar)
+            if (scalar < 0x80)
+            {
+                json.push_back(static_cast<char>(scalar));
+                return;
+            }
+
+            constexpr char Hex[] = "0123456789abcdef";
+            const auto encoded = TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
+            for (size_t i = 0; i < encoded.Count; ++i)
+            {
+                json += "\\u";
+                for (int shift = 12; shift >= 0; shift -= 4)
                 {
-                    if (scalar >= 0x20 && scalar < 0x7f)
+                    json.push_back(Hex[(encoded.Units[i] >> shift) & 0xf]);
+                }
+            }
+        }
+
+        // 検証済みの原文を一度だけたどる。キーは原文から復号せず、同じ位置の解析済みの名前を使う。
+        void PreserveFields(const Container::String &text, const JsonValue &root, const JsonValue &assets,
+                            Container::VariableArray<AssetCookedReference> &references)
+        {
+            size_t rootMember = 0;
+            size_t assetIndex = 0;
+            size_t memberIndex = 0;
+            size_t depth = 0;
+            bool inAssets = false;
+            bool inString = false;
+            bool escaped = false;
+            Container::AnsiString *output = nullptr;
+
+            (void)TextDetail::ForEachUnicodeScalar<Container::String::value_type>(
+                {text.data(), text.size()}, [&](uint32_t ch)
+                {
+                    // 最初の assets を読み終えたら、同名の配列が続いても参照を更新しない。
+                    if (assetIndex == references.size())
                     {
-                        if (scalar == '"' || scalar == '\\')
-                        {
-                            json.push_back('\\');
-                        }
-                        json.push_back(static_cast<char>(scalar));
                         return;
                     }
-
-                    constexpr char Hex[] = "0123456789abcdef";
-                    const auto encoded = TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
-                    for (size_t i = 0; i < encoded.Count; ++i)
+                    if (inString)
                     {
-                        json += "\\u";
-                        for (int shift = 12; shift >= 0; shift -= 4)
+                        if (!escaped && ch == '"')
                         {
-                            json.push_back(Hex[(encoded.Units[i] >> shift) & 0xf]);
+                            inString = false;
+                        }
+                        escaped = !escaped && ch == '\\';
+                    }
+                    else if (TextDetail::IsJsonWhitespace(ch))
+                    {
+                        return;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = true;
+                    }
+                    else if (depth == 1 && ch == ':')
+                    {
+                        inAssets = root.GetMemberName(rootMember++) == TEXT("assets");
+                    }
+                    else if (inAssets && depth == 3 && ch == ':')
+                    {
+                        // 各資産の直下だけを対象にし、値の中の同名のキーや重複はそのまま残す。
+                        auto &reference = references[assetIndex];
+                        const auto &name = assets.GetArrayElement(assetIndex).GetMemberName(memberIndex++);
+                        if (name == TEXT("metadata") && reference.PreservedMetadataJson.empty() &&
+                            !FindMetadataReader(reference))
+                        {
+                            output = &reference.PreservedMetadataJson;
+                        }
+                        else if (name == TEXT("provenance") && reference.ProvenanceJson.empty())
+                        {
+                            output = &reference.ProvenanceJson;
+                        }
+                        return;
+                    }
+                    else if (inAssets && depth == 3 && (ch == ',' || ch == '}'))
+                    {
+                        output = nullptr;
+                        if (ch == '}')
+                        {
+                            ++assetIndex;
+                            memberIndex = 0;
+                            --depth;
                         }
                     }
+                    else if (ch == '{' || ch == '[')
+                    {
+                        ++depth;
+                    }
+                    else if (ch == '}' || ch == ']')
+                    {
+                        --depth;
+                    }
+
+                    if (output)
+                    {
+                        AppendJsonCharacter(*output, ch);
+                    }
                 });
-            json.push_back('"');
-        }
-
-        bool AppendPreservedJson(const JsonValue &value, Container::AnsiString &json)
-        {
-            switch (value.GetType())
-            {
-            case JsonType::Object:
-            case JsonType::Array:
-            {
-                const bool object = value.IsObject();
-                const size_t count = object ? value.GetObjectSize() : value.GetArraySize();
-                json.push_back(object ? '{' : '[');
-                for (size_t i = 0; i < count; ++i)
-                {
-                    if (i != 0)
-                    {
-                        json.push_back(',');
-                    }
-                    if (object)
-                    {
-                        AppendJsonString(value.GetMemberName(i), json);
-                        json.push_back(':');
-                    }
-                    if (!AppendPreservedJson(object ? value.GetMemberValue(i) : value.GetArrayElement(i), json))
-                    {
-                        return false;
-                    }
-                }
-                json.push_back(object ? '}' : ']');
-                break;
-            }
-            case JsonType::String:
-                AppendJsonString(value.AsString(), json);
-                break;
-            case JsonType::Number:
-            {
-                const double number = value.AsNumber();
-                constexpr double IntegerLimit = 9007199254740992.0;
-                if (value.IsIntegerLiteral() && (number <= -IntegerLimit || number >= IntegerLimit))
-                {
-                    return false;
-                }
-                // 負のゼロは整数に変換すると符号が消える。
-                char digits[32];
-                const auto result = value.IsIntegerLiteral() && number != 0.0
-                    ? std::to_chars(digits, digits + sizeof(digits), static_cast<int64_t>(number))
-                    : std::to_chars(digits, digits + sizeof(digits), number);
-                json.append(digits, static_cast<size_t>(result.ptr - digits));
-                break;
-            }
-            case JsonType::Boolean:
-                json += value.AsBool() ? "true" : "false";
-                break;
-            case JsonType::Null:
-                json += "null";
-                break;
-            case JsonType::Invalid:
-                break;
-            }
-            return true;
-        }
-
-        void PreserveFields(const JsonValue &asset, bool preserveMetadata, AssetCookedReference &reference)
-        {
-            bool preserveProvenance = true;
-            for (size_t i = 0; i < asset.GetObjectSize(); ++i)
-            {
-                const auto &name = asset.GetMemberName(i);
-                const JsonValue value = asset.GetMemberValue(i);
-                Container::AnsiString *json = nullptr;
-                if (preserveMetadata && name == TEXT("metadata"))
-                {
-                    json = &reference.PreservedMetadataJson;
-                    preserveMetadata = false;
-                }
-                else if (preserveProvenance && name == TEXT("provenance"))
-                {
-                    json = &reference.ProvenanceJson;
-                    preserveProvenance = false;
-                }
-
-                if (json && !AppendPreservedJson(value, *json))
-                {
-                    json->clear();
-                    reference.bHasUnrepresentableInteger = true;
-                }
-            }
         }
 
         bool IsValidLogicalManifestPath(Container::AnsiStringView input, Container::AnsiString &outNormalized)
@@ -681,7 +676,7 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
-        return LoadFromDocument(document);
+        return LoadFromDocument(document, jsonText);
     }
 
     AssetManifestResolveResult AssetManifest::Resolve(Container::AnsiStringView logicalPath,
@@ -757,7 +752,7 @@ namespace NorvesLib::Core::Asset
         return decision;
     }
 
-    bool AssetManifest::LoadFromDocument(const JsonDocument &document)
+    bool AssetManifest::LoadFromDocument(const JsonDocument &document, const Container::String &jsonText)
     {
         const JsonValue root = document.GetRoot();
         if (!root.IsObject())
@@ -782,6 +777,7 @@ namespace NorvesLib::Core::Asset
 
         auto table = Container::MakeShared<ReferenceTable>();
         table->Reserve(assetsValue.GetArraySize());
+        bool hasPreservedFields = false;
         for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
         {
             const JsonValue assetValue = assetsValue.GetArrayElement(index);
@@ -856,7 +852,8 @@ namespace NorvesLib::Core::Asset
                     return false;
                 }
             }
-            PreserveFields(assetValue, reader == nullptr, reference);
+            hasPreservedFields = hasPreservedFields || assetValue.HasMember("provenance") ||
+                                 (!reader && assetValue.HasMember("metadata"));
 
             reference.SourceHashHex = sourceHashText;
             reference.CookedHashHex = cookedHashText;
@@ -868,6 +865,10 @@ namespace NorvesLib::Core::Asset
             }
         }
 
+        if (hasPreservedFields)
+        {
+            PreserveFields(jsonText, root, assetsValue, table->References);
+        }
         m_ReferenceTable = std::move(table);
         m_ParseStatus = AssetManifestParseStatus::Success;
         m_ParseError.clear();

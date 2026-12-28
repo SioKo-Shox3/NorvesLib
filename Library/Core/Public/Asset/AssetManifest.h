@@ -145,7 +145,6 @@ namespace NorvesLib::Core::Asset
         // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
         Container::AnsiString PreservedMetadataJson;
         Container::AnsiString ProvenanceJson;
-        bool bHasUnrepresentableInteger = false;
     };
 
     struct AssetManifestResolveResult
@@ -228,7 +227,7 @@ namespace NorvesLib::Core::Asset
                                                                                Container::AnsiStringView reason = {});
 
     private:
-        bool LoadFromDocument(const JsonDocument &document);
+        bool LoadFromDocument(const JsonDocument &document, const Container::String &jsonText);
         void SetParseFailure(AssetManifestParseStatus status, Container::AnsiStringView message);
 
         AssetManifestParseStatus m_ParseStatus = AssetManifestParseStatus::ParseError;

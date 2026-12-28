@@ -1185,27 +1185,50 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Asset::AssetCookedReference* removeKey)
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
-        if (manifest.IsLoaded())
+        const size_t existingCount = manifest.IsLoaded() ? manifest.GetReferenceCount() : 0;
+        if (incoming.size() > std::numeric_limits<size_t>::max() - existingCount)
         {
-            if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
-            {
-                error = "manifest reference count overflow";
-                return false;
-            }
-            references.reserve(manifest.GetReferenceCount() + incoming.size());
-            for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
-            {
-                const auto& reference = manifest.GetReference(index);
-                if (!IsReplacedManifestReference(reference, incoming) &&
-                    !(removeKey && HasSameManifestKey(reference, *removeKey)))
-                {
-                    references.push_back(reference);
-                }
-            }
+            error = "manifest reference count overflow";
+            return false;
         }
+        references.reserve(existingCount + incoming.size());
         for (const auto& reference : incoming)
         {
             references.push_back(reference);
+        }
+        for (size_t index = 0; index < existingCount; ++index)
+        {
+            const auto& existing = manifest.GetReference(index);
+            if (removeKey && HasSameManifestKey(existing, *removeKey))
+            {
+                continue;
+            }
+            const auto replacement = std::find_if(incoming.begin(), incoming.end(), [&](const auto& candidate)
+            {
+                return HasSameManifestKey(existing, candidate);
+            });
+            if (replacement == incoming.end())
+            {
+                references.push_back(existing);
+                continue;
+            }
+
+            // 出所は元データに、保持したメタデータは出力の形式と内容にも依存する。
+            auto& updated = references[replacement - incoming.begin()];
+            if (updated.SourceHash != existing.SourceHash)
+            {
+                continue;
+            }
+            if (updated.ProvenanceJson.empty())
+            {
+                updated.ProvenanceJson = existing.ProvenanceJson;
+            }
+            if (updated.Format == existing.Format && updated.CookedHash == existing.CookedHash &&
+                !updated.bHasSkeletalMetadata && !updated.bHasRigSplitMetadata && !updated.bHasVideoMetadata &&
+                updated.PreservedMetadataJson.empty())
+            {
+                updated.PreservedMetadataJson = existing.PreservedMetadataJson;
+            }
         }
         return SerializeCookedManifestReferences(references, outJson, error);
     }
@@ -1214,16 +1237,6 @@ namespace NorvesLib::Tools::AssetCook::Detail
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> input,
         NorvesLib::Core::Container::AnsiString& outJson, std::string& error)
     {
-        for (const auto& reference : input)
-        {
-            if (reference.bHasUnrepresentableInteger)
-            {
-                error = Utf8Text(u8"アセット「");
-                error += ToStdString(reference.LogicalPath);
-                error += Utf8Text(u8"」の metadata または provenance に絶対値が 2^53 以上の整数があり、正確に書き戻せません。");
-                return false;
-            }
-        }
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references(
             input.begin(), input.end());
         std::sort(references.begin(), references.end(), [](const auto& left, const auto& right)
