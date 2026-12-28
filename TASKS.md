@@ -7544,7 +7544,7 @@
 - notes: 要件 `#### GR52` の受け入れ確認の撮影と性能（要件 5201・5202 行）。雨は G7 の GR58。雨・霧・SunGap の場面の置き方は grassland のシーンの設定で、Game の共有のファイルは触らない。コードは grassland の設定以外変えない（直す必要が出たら新しい項目を提案する）。ロードマップ 1997 行。
 
 ## G11-GR36-WETNESS-DYNAMICS: 毛の濡れ度に、風と環境で速さの変わる乾きと、身震いの間だけ速く下がる厳密解を足し、身震いの窓イベントと呼び出しで動かす
-- status: todo
+- status: done
 - after: G3-GR11-FOOT-CONTACT-SOURCE, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G6-GR34-COAT-SCENE, G6-GR35-WETNESS-STATE
 - gr: GR36
 - needs-gr: GR11, GR34, GR35, GR46, GR49
