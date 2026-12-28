@@ -23804,3 +23804,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の制限。元ファイルの中からさらに参照されるファイル(glTF が読む画像や `.bin`、材質や地形の定義が指す画像など)は `test_only` と照合しない。セットを足す人が元ファイルを見て確かめる。
 - Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
 - U10 マニフェストの論理パスは決まった書き方だけを認め、重なった `Assets/` でも試験用の資産を見つける: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-135659、1 回目。4 回目の評価の差し戻し 1 件の直し)
+
+- Done: U10(直し 0 回)。これで 10 単位すべてが着地した。
+  - `Scripts/TestDistribution.ps1` は、マニフェストの `logical_path` を AssetCook が書く形だけ認める。欄が無い・文字列でない・空、`\` を含む、`/` で区切った部分に空か `.` か `..` がある、最初の部分が `Assets`(大文字と小文字は区別しない)、ドライブ名で始まる、のどれかに当たる行は、行の番号と値を添えて報告する。同じ行の `cooked_package` の検査は続ける。
+  - `Scripts/BuildDistribution.ps1` の段 1 は、論理パスの先頭に続く `Assets/` を全部除いてから 1 回だけ付けて、`test_only`(配布してはいけない試験用の資産の一覧)と照合する。`audio_path` も `logical_path` と同じく、空・`.`・`..` の部分を含むと段 1 で止まる。
+  - `Docs/Architecture/Distribution.md` の検査範囲・`test_only` の説明・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - マニフェストの論理パスが `Scripts/M6Mover.as`・`Assets/Scripts/M6Mover.as`・`Scripts/./M6Mover.as`・`Scripts\M6Mover.as` のとき、直した後の中身の検査は 4 つとも終了コード 1。直す前は 2 つめと 3 つめが終了コード 0 で通っていた。
+  - ほかの誤った書き方を 14 行並べると 14 行すべてを報告する。`Textures/sample.png`・`Models/Assets/a.b.glb`・`AssetsExtra/a.png` のような正しい値は終了コード 0。
+  - 資産セットの論理パス `Assets/Assets/Scripts/M6Mover.as`: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。
+  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセットは段 1 で終了コード 1。`Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。
+  - 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は、91 ファイル、終了コード 0。
+  - 今ある資産セット 21 件の論理パス 678 件に、新しく止まるものは 0 件。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U10-verify.txt`、`.harness/runs/20261228-135659/u10-recheck.txt`・`landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。`test_only` と照合するときは `Assets/` の大文字と小文字を区別せずに除き、マニフェストと照合するキーを作るときは区別して除く。AssetCook が `Assets/` だけを除いて書くので、キーをその出力とそろえるため。
+- Notes: エンジンなら読める `Assets/` 付きの論理パスも、中身の検査では失敗になる。AssetCook はこの形を書かないので、影響するのは手で書き換えたマニフェストだけ。
+- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
