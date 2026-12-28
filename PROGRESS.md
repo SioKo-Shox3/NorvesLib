@@ -24337,3 +24337,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
 - U1 マニフェストの必須の欄の名前を大文字と小文字まで調べる: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE-P2 完了(2026-12-28、run 20261228-144609、1 回目)
+- Done: 配布フォルダの検査(`Scripts/TestDistribution.ps1 -ContentOnly`)が、`Assets/manifest.json` の必須の欄の名前を大文字と小文字まで調べるようにした。根の `version`・`assets` と、各行の 10 個の欄が対象。足りない欄は 1 行に複数あっても全部示し、終了コード 1 で終わる。`Docs/Architecture/Distribution.md` の「フォルダの検査範囲」にも書いた。
+- 確かめ: 一時フォルダの仮の配布フォルダ(マニフェスト 2 行)を、直す前と後の台本で 49 通り調べた(PowerShell 7.7.1、Linux)。
+
+  | マニフェスト | 直す前 | 直した後 |
+  |---|---|---|
+  | 正しいもの | 0「68 ファイル、合計 951 バイトを確認しました。」 | 0、同じ表示 |
+  | `COOKED_PACKAGE` | 0、同じ表示 | 1「assets[0].cooked_package にパックのパスがありません。」 |
+  | `kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version` を 1 つずつ大文字 | どれも 0、同じ表示 | どれも 1「assets[0].<欄の名前> がありません。」 |
+  | 根の `version` を大文字 | 0、同じ表示 | 1「version がありません。」 |
+  | 根の `assets` を大文字 | 0、同じ表示 | 1「assets がありません。」と、パックが許可されていないという報告 |
+  | 1 行で `cooked_package`・`kind`・`logical_path`・`cooked_version` を大文字 | 1、`logical_path` だけ | 1、4 つとも |
+
+  - `cooked_package` の値の誤り 4 通りと `logical_path` の値の誤り 8 通りは、前後で終了コードも表示も同じ。
+  - verify(Debug の AssetCook のビルド)は exit=0。変えたファイルの numstat は 2 通りとも一致。C++ は変えていないので Game はビルドしていない。
+  - 証拠: `.harness/runs/20261228-144609/G19-GR110-DIST-PACKAGE-P2-U1.txt`、`.harness/relay/G19-GR110-DIST-PACKAGE-P2.verify/verify-1.txt`。
+- Next: なし。
+- Notes: 採った判断。根がオブジェクトでないマニフェストもエラーにした。直す前は、正しいマニフェストを配列で包んだものが検査に通っていた。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での動作。5.1 で使える構文だけで書いた。

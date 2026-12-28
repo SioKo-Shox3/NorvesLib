@@ -12399,7 +12399,7 @@ TASK にした理由（判断の根拠）:
   - やらないこと: `TuningRegistry` の変更、画面の「再読込」やファイルの監視による再読込の途中でグループが解除される場合の扱い、通知のたびに `Enable` を呼び続ける購読者への対策、試験の追加、Game の起動。
 
 ## G19-GR110-DIST-PACKAGE-P2: 配布フォルダの検査で、マニフェストの必須の欄の名前が大文字と小文字まで合わないときにエラーにする
-- status: todo
+- status: done
 - after: G19-GR110-DIST-PACKAGE
 - gr: GR110
 - done-when: (1) `Scripts/TestDistribution.ps1 -ContentOnly` が、`Assets/manifest.json` の `cooked_package` の名前が大文字と小文字まで一致しない行（例 `COOKED_PACKAGE`）を、欄が無い行として `assets[番号].cooked_package` の形で報告し、終了コード 1 になる。
