@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 namespace NorvesLib::Modules::Physics
 {
     namespace
@@ -150,6 +151,42 @@ namespace NorvesLib::Modules::Physics
         if (!valid)
             return false;
         out = result;
+        return true;
+    }
+    bool BuildConvexWorldShape(const Core::Container::TSharedPtr<const Math::ConvexHull>& hull,
+                               const Math::Transform& owner, const Math::Transform& local, PhysicsShapeProxy& out)
+    {
+        Math::Transform prepared;
+        if (!Core::Container::IsValid(hull) || !PrepareColliderLocalPose(local, prepared))
+        {
+            return false;
+        }
+        const double ownerNorm = NormSquared(owner.rotation);
+        if (!Finite(owner.position) || !Finite(owner.scale) || !std::isfinite(ownerNorm) || ownerNorm <= 0)
+        {
+            return false;
+        }
+        // 所有者が回転すると、つぶれた凸包にも単精度の丸めで厚さが生じ、変換後の検査では見分けられない。
+        if (owner.scale.x == 0.0f || owner.scale.y == 0.0f || owner.scale.z == 0.0f)
+        {
+            return false;
+        }
+
+        const Vector3 translation = owner.TransformPoint(prepared.position);
+        const Vector3 axes[3] =
+        {
+            owner.TransformVector(prepared.rotation * Vector3::UnitX),
+            owner.TransformVector(prepared.rotation * Vector3::UnitY),
+            owner.TransformVector(prepared.rotation * Vector3::UnitZ)
+        };
+        auto world = Core::Container::MakeShared<Math::ConvexHull>();
+        if (!Math::ConvexHull::Transform(*hull, translation, axes, *world))
+        {
+            return false;
+        }
+
+        out.Shape = EPhysicsProxyShape::Convex;
+        out.Convex = std::move(world);
         return true;
     }
     bool BuildHeightFieldWorldShape(

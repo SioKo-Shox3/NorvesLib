@@ -151,6 +151,7 @@ namespace NorvesLib::Modules::Physics
         EPhysicsResult SetColliderCapsule(ColliderComponent& component, float radius, float halfHeight);
         EPhysicsResult SetColliderHeightField(ColliderComponent& component,
             Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> heightField);
+        EPhysicsResult SetColliderConvex(ColliderComponent& component, Core::Container::TSharedPtr<const Math::ConvexHull> hull);
         EPhysicsResult SetColliderSurface(ColliderComponent& component, Core::Container::StringView name);
         void ResolveColliderSurface(ColliderComponent& component) const;
         void RefreshColliderSurfaces();

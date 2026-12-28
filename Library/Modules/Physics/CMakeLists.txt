@@ -21,6 +21,8 @@ set(PHYSICS_PRIVATE_SOURCES
     Private/Physics/CharacterMover.cpp
     Private/Physics/ColliderShapeTransform.h
     Private/Physics/ColliderShapeTransform.cpp
+    Private/Physics/ConvexHeightFieldContact.h
+    Private/Physics/ConvexHeightFieldContact.cpp
     Private/Physics/ColliderComponent.cpp
     Private/Physics/ColliderSetBuilder.cpp
     Private/Physics/StaticAabbTree.h

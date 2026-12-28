@@ -618,6 +618,27 @@ namespace NorvesLib::Modules::Audio::Private
                 return AudioResult::Success;
             }
 
+            AudioResult GetVoicePlayedSamples(VoiceHandle handle, uint64_t& outSamples) const override
+            {
+                outSamples = 0;
+                const ActiveVoiceRecord* record = Resolve(handle);
+                if (record == nullptr)
+                {
+                    return AudioResult::StaleHandle;
+                }
+                if (!CanControlVoice(record->State))
+                {
+                    return AudioResult::InvalidState;
+                }
+                uint64_t samples = 0;
+                if (m_Backend->GetVoicePlayedSamples(handle, samples) != AudioResult::Success)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                outSamples = samples;
+                return AudioResult::Success;
+            }
+
             AudioOcclusionUpdater& GetOcclusionUpdater()
             {
                 return m_Occlusion;
