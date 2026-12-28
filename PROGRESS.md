@@ -23143,3 +23143,73 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 記録のファイルがまだ無い場所も、出力先にすると失敗する。そこへマニフェストを書くと、次の実行で記録として読んでしまうため。
   - cook の途中で記録のファイルが変わったかは再確認しない（単体の cook の多くの種類と同じ）。文書にも書いた。
 - Next: ランナーの評価。
+
+- U1 zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置き、Core がリンクする: 着地(直し 0 回)
+- U2 NVPKG v1.1 の形式の定義と、索引の読み取りを足す: 着地(直し 0 回)
+- U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
+- U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)
+- U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
+- U5 資産の解決・`Package`・範囲読みが、圧縮したエントリを展開して返す: 着地(直し 0 回)
+- U7 `--pack-spec` がエントリごとに圧縮を選び、種別の既定を使う。全体を通して確かめる: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS パックのエントリの zstd 圧縮（run 20261228-063825 の反復 1〜4、完了）
+- Done:
+  - zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置いた（`LICENSE`・`UPSTREAM.json` つき。ライセンスは BSD-3-Clause を採る）。Core と AssetCook が使う。TinyEXR の中の zstd は変えていない。
+  - NVPKG v1.1 を足した。圧縮したエントリは、先頭にチャンクの表を持ち、展開後 256 KiB ごとに独立した zstd のフレームで保存する。読み手は VersionMinor 0 と 1 を受け、2 以上を断る。ハッシュは保存したバイトに対する値のまま。
+  - 範囲読みは、重なるチャンクだけを読んで展開する。展開は JobSystem のワーカーで行う。資産の全体読み・範囲読み・`FileStream::Package` のどれも、展開した中身を返す。
+  - `--pack-spec` の資産の行に `compression`（`none`・`zstd`）を足した。モデルの行には、生成される画像と衝突形状を名前ごとに選ぶ `generated_compression` もある。省略すると、テクスチャ・音・動画のエントリ（Tex0・Aud0・Aud1・Vid0）は無圧縮、ほかは zstd。
+  - `--verify-pack` は、圧縮の表と全チャンクの展開も確かめる。
+- 証拠（`.harness/runs/20261228-063825/`）:
+  - `verify-debug-G12-GR111-ZSTD-CHUNKS.txt`: 全単位を入れた後の Debug の AssetCook のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-ZSTD-CHUNKS-U7-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 既定のまま焼いた 9 件のパックは、エントリごとの圧縮が既定どおりで、展開した中身が圧縮前と一致。
+    - 全件を `none` にしたパックとマニフェストは、圧縮を足す前の書き手の出力とバイト単位で一致（VersionMinor は 0）。
+    - 壊したパック 11 件（チャンクの中身、表の大きさ・位置・件数、展開後の大きさ、版）は、`--verify-pack` も読み手も落ちずに失敗を返す。
+    - 範囲読みは、両端の 1 バイト、チャンクの境、乱数の 512 件が元と一致。JobSystem を起動しない場合と、ワーカー 4 本・8 スレッドの同時読みの両方。1 バイトの読みで読むのは 1 チャンク分だけ。
+    - 単発の CLI の 47 件と、無圧縮のパックの検査 62 件は前と同じ結果。
+  - `G12-GR111-ZSTD-CHUNKS-U7-lead.txt`: `clustered` 形式の静的モデルを含むパックを、既定と `none` の両方で焼いて `--verify-pack` が exit=0。
+  - 台本は `G12-GR111-ZSTD-CHUNKS-U7-scripts/`。作業中の置き場 `/tmp/zstd-chunks-check/`（4.2 GB）は、評価が済めば消してよい。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み（メッシュのページ・ナビとテクスチャのタイル）。
+- Next: ランナーの評価。大きさと時間の比べは G12-GR111-PACK-BENCH-CHECK。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 採った判断: 圧縮したエントリが 1 件も無いパックは v1.0 のまま書く。圧縮の水準は 9（大きさと時間は未測）。BC でないテクスチャも既定は無圧縮。行の `compression` は本体だけに効く。
+  - 圧縮したメッシュのページも範囲読みできるように、`paths` に無い公開ヘッダ 5 件（`AssetFileReader.h`・`AssetReadRequest.h`・`AssetResolveResult.h`・`AssetSystem.h`・`PackageIndex.h`）も変えた。
+  - 骨格・メッシュ・クリップを別々に持つ形式（`nvskel.v1.*`）は、索引のハッシュを展開後の中身のハッシュとして使う（`RigSplitAssetLoader.cpp:108`）。今は圧縮して書く道具が無いので問題は出ない。この形式を圧縮できるようにするときは、先にここを直す。
+  - 圧縮の指定を変えて焼き直すと `cooked_hash` も変わる。地形の `cooked_hash` を記録している配置の地面のデータは、同じマニフェストから作り直す必要がある。
+- U8 ワーカーの外からの展開を JobSystem のワーカーへ渡す: 着地(直し 0 回)
+- U9 圧縮の既定を `PackWriter` に置き、モデルから出るエントリも名前ごとに選べる: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS 評価の指摘の直し（run 20261228-063825 の反復 5、完了）
+- Done:
+  - 展開をワーカーへ渡すようにした。呼び手がワーカーでなく、ワーカーが動いていれば、1 チャンクでもジョブとして渡して待つ。ワーカーの上から読んだときは、その場で展開する。
+  - モデルから生成される画像と衝突形状の圧縮を、`--pack-spec` のモデルの行の `generated_compression`（書き出すエントリ名 → `none`・`zstd`）で選べるようにした。その行から書き出されない名前を書くと、パックを書く前にエラーで止まる。
+  - `PackWriter` で圧縮を省略すると、種別ごとの既定を使うようにした（Raw・メッシュなどは zstd）。`None` の明示とは区別する。単発の CLI は `None` を明示し、出力は変わらない。
+- 証拠（`.harness/runs/20261228-063825/`）:
+  - `verify-debug-iter5-G12-GR111-ZSTD-CHUNKS.txt`: 両方の変更を入れた後の Debug の AssetCook のビルド。exit=0、エラー・警告 0。
+  - `G12-GR111-ZSTD-CHUNKS-U8-verify.txt`: Debug の Game と AssetCook、RelWithDebInfo の AssetCook のビルドが exit=0。RelWithDebInfo の Core を使う確認用のプログラムを wine で動かした結果も入っている。
+    - ワーカー 4 本で 1 バイトの読みを 200 回: ワーカーの処理が 200 件増え、CPU 時間は呼び手が 10 ms、全体が 200 ms。13 チャンクの全体の読みを 200 回では、20 ms と 1,920 ms。
+    - ワーカーを全部塞いだとき、8 スレッドの同時読み、読んでいる間の JobSystem の停止 48 回のどれでも、止まらずに元と同じ中身を返す。壊したパック 11 件は失敗を返す。
+  - `G12-GR111-ZSTD-CHUNKS-U9-verify.txt`: 既定のパックと全件 `none` のパックは前回とバイト単位で一致。生成されるエントリの指定 4 通りが指定どおりで、展開した中身も一致。誤った指定 12 件は exit=1 で、今ある出力を書き換えない。単発の CLI 47 件も前と一致。
+  - 台本は `G12-GR111-ZSTD-CHUNKS-U8-scripts/` と `-U9-scripts/`。作業中の置き場 `/tmp/zstd-chunks-check/`（7.2 GB）は、評価が済めば消してよい。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み。
+- Next: ランナーの評価。
+- Notes:
+  - 採った判断: 渡したジョブが 5 ms のうちに始まらなければ、取り消して呼び手が展開する。ログの常駐タスクはワーカーを 1 本占め続けるので、`--job-workers=1` では空きのワーカーが無く、待ち続けると止まるため。この場合だけは、ワーカーの外で展開する。
+  - 呼び手がワーカーかを調べるため、`paths` に無い `JobSystem.h`・`JobSystem.cpp` に `IsWorkerThread()` を足した。ほかの動きは変えていない。
+  - `raw` の行でも、`entry_type` に Tex0・Aud0・Aud1・Vid0 を書いて `compression` を省くと無圧縮になる（以前は zstd）。
+- U10 展開をどのスレッドで行うかの約束を `PackageChunks.h` の `Decompress` の説明に書く: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS 判断役の決定の反映（run 20261228-081753 の反復 1、完了）
+- 決定（完了の条件 (3)）: 圧縮したエントリの展開は、通常はワーカーへ渡す。渡したジョブが 5 ms までに始まらなければ、取り消して、呼び出したスレッドで展開してよい。ワーカーが塞がっている理由（一時的な混雑か、常駐タスクによる占有か）は問わない。期限なしで待つと、`--job-workers=1` ではログの常駐タスクがワーカーを占めるので、読み込みが止まる。
+- Done:
+  - 統合ブランチを取り込んだ（2 回。`PROGRESS.md` の衝突は両方の追記を残した）。
+  - 上の約束を `Library/Core/Private/Asset/PackageChunks.h` の `Decompress` の説明に書いた。取り消したジョブが後から実行されず、読み込み先に書かないことも書いた。展開の動きは変えていない。
+- 証拠（`.harness/runs/20261228-081753/`）:
+  - `verify-debug-iter1-G12-GR111-ZSTD-CHUNKS.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game の全体のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `verify-debug-iter1-merge2-G12-GR111-ZSTD-CHUNKS.txt`: 2 回目の取り込みの後の差分ビルド。exit=0、4 つともリンクした。
+  - 展開と圧縮の指定の動作の記録は、前の実行の U7・U8・U9 の `*-verify.txt` と台本を同じ場所に写した。今回は動かし直していない。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み。
+- Next: ランナーの評価。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 全ワーカーが塞がっている間にゲームスレッドから圧縮した資産を読むと、約 5 ms の待ちと展開の時間がそのスレッドにかかる。
+  - 要起票: `Tools/PackageBenchmark` は無圧縮のパックしか作れず、読めない（`Main.cpp` の `Compression == None` の検査）。G12-GR111-PACK-BENCH-CHECK の (d)「圧縮あり・なしのパックの大きさと展開の時間」を測る機能が、どのタスクにも無い。

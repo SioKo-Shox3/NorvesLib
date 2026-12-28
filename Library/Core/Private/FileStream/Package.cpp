@@ -1,4 +1,5 @@
 #include "FileStream/Package.h"
+#include "Asset/PackageChunks.h"
 #include "FileStream/FileStream.h"
 #include "Logging/LogMacros.h"
 #include "Object/Reflection.h"
@@ -298,7 +299,7 @@ namespace NorvesLib::FileStream
 
             if (headerSize != HeaderSize ||
                 versionMajor != VersionMajor ||
-                versionMinor != VersionMinor ||
+                (versionMinor != VersionMinor && versionMinor != VersionMinorCompressed) ||
                 endianMarker != EndianMarker ||
                 entryRecordSize != EntryRecordSize ||
                 declaredPackageSize != static_cast<uint64_t>(packageSize) ||
@@ -356,7 +357,8 @@ namespace NorvesLib::FileStream
                 const uint64_t nameOffset64 = ReadLe64(data, recordOffset + EntryOffset::NameOffset);
                 const uint32_t nameSize32 = ReadLe32(data, recordOffset + EntryOffset::NameSize);
                 const uint32_t type = ReadLe32(data, recordOffset + EntryOffset::Type);
-                const uint32_t compression = ReadLe32(data, recordOffset + EntryOffset::Compression);
+                const auto compression = static_cast<Core::Asset::AssetPackageCompression>(
+                    ReadLe32(data, recordOffset + EntryOffset::Compression));
                 const uint32_t entryFlags = ReadLe32(data, recordOffset + EntryOffset::Flags);
                 const uint64_t dataOffset64 = ReadLe64(data, recordOffset + EntryOffset::DataOffset);
                 const uint64_t storedSize64 = ReadLe64(data, recordOffset + EntryOffset::StoredSize);
@@ -365,10 +367,9 @@ namespace NorvesLib::FileStream
                 const uint64_t entryReserved0 = ReadLe64(data, recordOffset + EntryOffset::Reserved0);
 
                 if (nameSize32 == 0 ||
-                    compression != static_cast<uint32_t>(Core::Asset::AssetPackageCompression::None) ||
+                    !Core::Asset::IsValidPackageEntrySize(versionMinor, compression, storedSize64, uncompressedSize64) ||
                     entryFlags != 0 ||
                     entryReserved0 != 0 ||
-                    storedSize64 != uncompressedSize64 ||
                     !IsAligned(dataOffset64, alignment))
                 {
                     return false;
@@ -423,7 +424,7 @@ namespace NorvesLib::FileStream
                 PackageEntry entry;
                 entry.Name = name;
                 entry.Type = type;
-                entry.Compression = Core::Asset::AssetPackageCompression::None;
+                entry.Compression = compression;
                 entry.DataOffset = dataOffset;
                 entry.StoredSize = storedSize;
                 entry.UncompressedSize = static_cast<size_t>(uncompressedSize64);
@@ -859,6 +860,13 @@ namespace NorvesLib::FileStream
 
         // AssetCook の自己検証ではこの Blob を解析に渡してファイル内部のハッシュまで確かめるため、
         // MarkPackageVerified で検証済みの印を付けない。
+        if (matchedEntry.Compression != Core::Asset::AssetPackageCompression::None)
+        {
+            const Core::Asset::AssetPackageEntryLocation location{
+                matchedEntry.Compression, matchedEntry.DataOffset, matchedEntry.StoredSize, matchedEntry.UncompressedSize};
+            return Core::Asset::DecompressPackageEntry(
+                {storage->data() + matchedEntry.DataOffset, matchedEntry.StoredSize}, location);
+        }
         return Core::Asset::AssetBlob::FromOwnedRange(storage, matchedEntry.DataOffset, matchedEntry.StoredSize, sourcePath);
     }
 

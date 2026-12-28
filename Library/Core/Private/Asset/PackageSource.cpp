@@ -1,4 +1,5 @@
 ﻿#include "Asset/PackageSource.h"
+#include "PackageChunks.h"
 #include "Platform/PlatformFile.h"
 #include <algorithm>
 #include <cstring>
@@ -30,6 +31,108 @@ namespace NorvesLib::Core::Asset
             HANDLE m_Handle;
         };
     } // namespace
+
+    PackageEntrySource::PackageEntrySource(Container::TSharedPtr<const IPackageSource> package,
+                                            const AssetPackageEntryLocation& location,
+                                            Container::TUniquePtr<const PackageChunkTable> chunks) noexcept
+        : m_Package(std::move(package)), m_DataOffset(location.DataOffset), m_Size(location.UncompressedSize),
+          m_Chunks(std::move(chunks)) {}
+
+    PackageEntrySource::~PackageEntrySource() = default;
+
+    Container::TSharedPtr<PackageEntrySource> PackageEntrySource::Open(
+        Container::TSharedPtr<const IPackageSource> package, const AssetPackageEntryLocation& location)
+    {
+        if (!package || !IsValidPackageEntrySize(AssetPackageFormatV1::VersionMinorCompressed, location.Compression,
+                                                 location.StoredSize, location.UncompressedSize))
+        {
+            return {};
+        }
+        const uint64_t packageSize = package->GetSize();
+        if (location.DataOffset > packageSize || location.StoredSize > packageSize - location.DataOffset)
+        {
+            return {};
+        }
+
+        try
+        {
+            Container::TUniquePtr<PackageChunkTable> chunks;
+            if (location.Compression == AssetPackageCompression::Zstd)
+            {
+                using AssetPackageZstdFormat::TableHeaderSize;
+                uint8_t header[TableHeaderSize];
+                if (!package->ReadRange(location.DataOffset, TableHeaderSize, header))
+                {
+                    return {};
+                }
+                const size_t tableSize = PackageChunkTable::GetRequiredSize(header, location);
+                if (tableSize == 0)
+                {
+                    return {};
+                }
+
+                Container::TUniquePtr<uint8_t[]> table(new uint8_t[tableSize]);
+                std::memcpy(table.get(), header, TableHeaderSize);
+                if (tableSize > TableHeaderSize &&
+                    !package->ReadRange(location.DataOffset + TableHeaderSize, tableSize - TableHeaderSize,
+                                        table.get() + TableHeaderSize))
+                {
+                    return {};
+                }
+                chunks = PackageChunkTable::Parse({table.get(), tableSize}, location);
+                if (!chunks)
+                {
+                    return {};
+                }
+            }
+
+            Container::TUniquePtr<PackageEntrySource> owned(
+                new PackageEntrySource(std::move(package), location, std::move(chunks)));
+            return Container::TSharedPtr<PackageEntrySource>(std::move(owned));
+        }
+        catch (...)
+        {
+            return {};
+        }
+    }
+
+    uint64_t PackageEntrySource::GetSize() const noexcept
+    {
+        return m_Size;
+    }
+
+    bool PackageEntrySource::ReadRange(uint64_t offset, size_t size, uint8_t* dst) const
+    {
+        if (offset > m_Size || size > m_Size - offset || (size != 0 && dst == nullptr))
+        {
+            return false;
+        }
+        if (size == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (!m_Chunks)
+            {
+                return m_Package->ReadRange(m_DataOffset + offset, size, dst);
+            }
+
+            PackageChunkTable::Range range;
+            if (!m_Chunks->GetRange(offset, size, range))
+            {
+                return false;
+            }
+            Container::TUniquePtr<uint8_t[]> frames(new uint8_t[range.StoredSize]);
+            return m_Package->ReadRange(m_DataOffset + range.StoredOffset, range.StoredSize, frames.get()) &&
+                   m_Chunks->Decompress(offset, size, {frames.get(), range.StoredSize}, dst);
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
 
     MemoryPackageSource::MemoryPackageSource(AssetBlob blob) : m_Blob(std::move(blob)) {}
 

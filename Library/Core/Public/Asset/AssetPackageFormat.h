@@ -74,7 +74,19 @@ namespace NorvesLib::Core::Asset
 
     enum class AssetPackageCompression : uint32_t
     {
-        None = 0
+        /** @brief 無圧縮。v1.0 と v1.1 で元のバイト列をそのまま保存する。 */
+        None = 0,
+        /** @brief v1.1 でチャンクごとに独立した zstd フレームを保存する。無圧縮のエントリと混在できる。 */
+        Zstd = 1
+    };
+
+    /** @brief エントリの圧縮方式と、パッケージ先頭からの保存位置、保存時と展開後のバイト数。 */
+    struct AssetPackageEntryLocation
+    {
+        AssetPackageCompression Compression = AssetPackageCompression::None;
+        uint64_t DataOffset = 0;
+        uint64_t StoredSize = 0;
+        uint64_t UncompressedSize = 0;
     };
 
     namespace AssetPackageFormatV1
@@ -84,6 +96,7 @@ namespace NorvesLib::Core::Asset
 
         inline constexpr uint16_t VersionMajor = 1;
         inline constexpr uint16_t VersionMinor = 0;
+        inline constexpr uint16_t VersionMinorCompressed = 1;
         inline constexpr uint32_t EndianMarker = 0x01020304u;
         inline constexpr uint32_t MinimumAlignment = 8;
 
@@ -132,6 +145,44 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t Reserved0 = 56;         // uint64, reserved zero
         }
     }
+
+    /**
+     * @brief NVPKG v1.1 の Zstd エントリの保存形式。表の整数はすべてリトルエンディアン。
+     *
+     * パッケージ先頭から DataOffset バイトの位置に表のヘッダを置き、直後に ChunkCount 件の
+     * レコードを展開順に並べる。ChunkSize は展開後の 1 チャンクのバイト数で、64 KiB 以上 1 MiB 以下の 2 の累乗。
+     * ChunkCount は UncompressedSize を ChunkSize で割って端数を切り上げた値とする。
+     * UncompressedSize が 0 なら ChunkCount は 0 で、表のヘッダだけを保存する。
+     *
+     * 各レコードの CompressedOffset は表のヘッダ先頭を起点とするバイト位置。
+     * 最初のフレームは TableHeaderSize + ChunkCount × ChunkRecordSize の位置から始まり、
+     * 各チャンクの独立した zstd フレームが表の順に隙間なく続く。
+     * 最後のレコードの CompressedOffset と CompressedSize の和が StoredSize になる。
+     * 各フレームは展開すると ChunkSize バイトになり、最後だけは残りのバイト数に合わせて短くできる。
+     * PayloadHash は表のヘッダからフレームまで、保存した StoredSize バイト全体の FNV-1a 64 ビット値。
+     */
+    namespace AssetPackageZstdFormat
+    {
+        inline constexpr uint32_t MinimumChunkSize = 64 * 1024;
+        inline constexpr uint32_t MaximumChunkSize = 1024 * 1024;
+        inline constexpr uint32_t DefaultChunkSize = 256 * 1024;
+        inline constexpr size_t TableHeaderSize = 16;
+        inline constexpr size_t ChunkRecordSize = 16;
+
+        namespace TableHeaderOffset
+        {
+            inline constexpr size_t ChunkSize = 0;  // uint32
+            inline constexpr size_t ChunkCount = 4; // uint32
+            inline constexpr size_t Reserved = 8;   // uint64、予約値は 0
+        } // namespace TableHeaderOffset
+
+        namespace ChunkRecordOffset
+        {
+            inline constexpr size_t CompressedOffset = 0; // uint64
+            inline constexpr size_t CompressedSize = 8;   // uint32、フレームのバイト数
+            inline constexpr size_t Reserved = 12;        // uint32、予約値は 0
+        } // namespace ChunkRecordOffset
+    } // namespace AssetPackageZstdFormat
 
     [[nodiscard]] constexpr uint64_t ComputeAssetPackagePayloadHash(const uint8_t *data, size_t size) noexcept
     {
