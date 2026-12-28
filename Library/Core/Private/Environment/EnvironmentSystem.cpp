@@ -717,7 +717,17 @@ namespace NorvesLib::Core::Environment
                 return true;
             }
         }
-        m_Overrides.push_back(OverrideEntry{scope, sanitizedTarget});
+#if NORVES_BUILD_DEVELOPMENT
+        // 調整画面で固定した天候を最後に適用するため、新しい上書きは固定の直前に入れる。
+        if (!m_Overrides.empty() && m_Overrides.back().Scope == TuningWeatherOverrideScope)
+        {
+            m_Overrides.insert(m_Overrides.end() - 1, OverrideEntry{scope, sanitizedTarget});
+        }
+        else
+#endif
+        {
+            m_Overrides.push_back(OverrideEntry{scope, sanitizedTarget});
+        }
         RebuildEffective();
         Notify(EEnvironmentChange::OverridePushed);
         return true;
