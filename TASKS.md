@@ -12397,3 +12397,24 @@ TASK にした理由（判断の根拠）:
   - (3) の理由: 時計が動かない設定では `HoldClock` が false を返し、`ApplyEnvironmentTuning` の戻り値も false になる。天候の固定の通知の中で `Disable` が呼ばれると、`NotifyChanged` が解除済みのグループの `m_LastResult` に書き込む。案は、`m_EnableSerial` を `Disable` でも進め、`ApplyEnvironmentTuning` が `HoldClock`・`ReleaseClock`・`PushOverride` から戻るたびに番号を比べ、変わっていれば残りを行わず true を返すこと。グループのポインタの比較は、同じ番地が使い回されると見分けられないので使わない。
   - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - やらないこと: `TuningRegistry` の変更、画面の「再読込」やファイルの監視による再読込の途中でグループが解除される場合の扱い、通知のたびに `Enable` を呼び続ける購読者への対策、試験の追加、Game の起動。
+
+## G19-GR110-DIST-PACKAGE-P2: 配布フォルダの検査で、マニフェストの必須の欄の名前が大文字と小文字まで合わないときにエラーにする
+- status: todo
+- after: G19-GR110-DIST-PACKAGE
+- gr: GR110
+- done-when: (1) `Scripts/TestDistribution.ps1 -ContentOnly` が、`Assets/manifest.json` の `cooked_package` の名前が大文字と小文字まで一致しない行（例 `COOKED_PACKAGE`）を、欄が無い行として `assets[番号].cooked_package` の形で報告し、終了コード 1 になる。
+  (2) エンジンが各行で必須とする残りの欄（`kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version`）と、根の `version`・`assets` も、欄が無いか名前の大文字と小文字が違えば、欄の名前を示して報告し、終了コード 1 になる。1 行に問題が複数あれば全部を報告する。
+  (3) `logical_path` の検査と、`cooked_package` の値の検査（`Cooked/` 以下の `.nvpkg` を指すか、そのファイルがあるか）の結果は今と変わらない。名前が正しいマニフェストは今と同じく終了コード 0 になる。
+  (4) 一時フォルダに作った仮の配布フォルダで、正しいマニフェスト、`COOKED_PACKAGE` にしたもの、(2) の欄を 1 つずつ大文字にしたものを手で検査し、直す前と後の終了コードと表示を `PROGRESS.md` に書く。
+  (5) `Docs/Architecture/Distribution.md` の「フォルダの検査範囲」に、必須の欄の名前を大文字と小文字まで調べることを書く。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/TestDistribution.ps1, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-DIST-PACKAGE
+- notes: 統合ブランチの 87d60960f のコードを読んで確かめた。配布フォルダを使った再現はまだしていない。
+  - 原因: `TestDistribution.ps1` の `Read-Packages` は `$asset.PSObject.Properties['cooked_package']` と `$asset.cooked_package` で欄を引く。PowerShell のこの引き方は大文字と小文字を区別しない。PowerShell 7 で `COOKED_PACKAGE` と書いた JSON を読ませると、どちらの引き方でも値が取れた。根の `ASSETS` も `$manifest.assets` で配列として取れた。
+  - 影響: エンジンの `AssetManifest::LoadFromDocument`（`Library/Core/Private/Asset/AssetManifest.cpp` の 876〜889 行）は、必須の欄が 1 つでも無いとマニフェスト全体の読み込みを失敗にする。検査に通った配布物で、クック済みの資産が 1 つも引けなくなる。
+  - 起きる条件: AssetCook は小文字で書くので、手で書き換えたマニフェストに限られる。
+  - 直し方: 同じ関数の `logical_path` の検査が、見つけた欄の `Name` を `-ceq` で比べている。この比べ方を小さな関数にまとめ、ほかの欄にも使う。ほかの必須の欄は今まったく調べていないので、同じ指摘を繰り返さないよう一度に直す。
+  - 範囲の外: ハッシュ・種別・形式などの値の検査（組み立ての段 9 の `AssetCook --verify-pack` が調べる）、`BuildDistribution.ps1` のマニフェストの読み取り、エンジンと AssetCook の変更、試験の追加、Game の起動。
+  - `TestDistribution.ps1` は UTF-8（BOM 付き）・CRLF、`Distribution.md` は LF なので、行末を変えない。Windows PowerShell 5.1 でも動く書き方にする。
