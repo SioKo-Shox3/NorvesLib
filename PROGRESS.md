@@ -21604,3 +21604,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
 - U1 雨を遮る遮蔽物を GameThread から読む口を足し、毛の濡れの当たり方を屋根の判定と体積の小さい方にする: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-000805 の反復 1、完了）
+- Done:
+  - `RenderWorld::CollectRainOccluders(x, z, out)` を足した（GameThread 専用。中身は `RenderingCoordinator`）。指定した水平位置に掛かる「雨を遮る遮蔽物」を、手置きの登録と、散布のチャンクの遮蔽物の GameThread 側の保持から集める。散布はチャンクの外接矩形で先に絞るので、全部の遮蔽物を毎回は調べない。
+  - `FurCoatComponent` は PostPhysics の Tick で、Entity の世界位置の真上に屋根や樹冠があるかを `ComputeOverheadRainExposure` で求める。結果は `SetRainExposure` の値とは別に持ち（`GetOverheadRainExposure()` で読める）、小さい方を濡れ度の計算に使う。`SetRainExposure`・`GetRainExposure` と `RainShelterVolume` は変えていない。真上に何も無く、体積の外にいるときの当たり方は今までどおり 1。
+- 証拠: 7605aa45b で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。コンパイラのエラーと警告は 0 件で、変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクが出力にある（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 今のシーンには、毛のある物の真上に雨を遮る遮蔽物を置いたところが無いので、見た目は変わらない。確かめるときは、Rendering3DTest を `--fur-debug` で起動して雨量を上げ、毛のある円筒の真上に `SkyOccluderComponent`（箱。`bBlocksRain` は既定で有効）を付けた Entity を置く。濡れ度の上昇が止まり、外すとまた上がる。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - 散布の遮蔽物には雨を遮る印がどこでも立っていないので、印で絞ると樹冠が 1 つも残らない。雨の遮蔽マップは散布の岩や木を印に関係なく描いているので、読む口でも散布の分は全部を雨を遮る物として返す（印は返す写しにだけ付ける）。手置きの分は印で絞る。
+- 既知の限界:
+  - 雨の遮蔽マップは、通常のメッシュの箱と MegaGeometry の境界球も屋根として描く。毛の判定が見るのは、完了条件にある手置きと散布の遮蔽物だけなので、遮蔽物を登録していない建物の下では、地面は濡れないのに毛は濡れる。建物に `SkyOccluderComponent` を付ければそろう。
+  - 散布の遮蔽物は種ごとに指定した楕円体か箱で、マップが使う境界球とは形が違う。樹冠の縁では、地面と毛の判定が少しずれる。
+  - `--fur-debug` の画面の「雨の当たり方」は体積の値だけを表示する（`Game/` は対象のパスの外）。
+  - `Docs/Architecture/FurRendering.md` の「雨量と雨の当たり方の渡し方」と、`OverheadHeightMapMath.h` の `ComputeOverheadRainExposure` の説明は、対象のパスの外なので前のまま。
