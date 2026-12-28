@@ -22821,3 +22821,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:955–969,654–681` でモデルを一度 cook し、隣の `.prov.json` の `license.id` だけを変更して同じ引数で再実行すると、前回のマニフェストに古い値が残ります。
 - G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略され、マニフェストの記録が更新されません。
+
+## 2026-12-28 G17-GR97-COOK-INPUT に統合ブランチを取り込む（run 20261228-063840 の反復 1、完了）
+
+- Done: 統合ブランチ `feature/scene-launcher`（2534e11a3）を取り込み、`Main.cpp` と `SingleAssetCook.cpp` の衝突を解いた。
+  - 統合ブランチは、cook の中身を「バイト列を返す関数」（`CookRawPayload`・`CookTexturePayload`・`CookMeshPayload`・`CookSkeletalModelPayload`・`CookAudioPayload`）と書き出しに分けていた。主ファイルの照合と、地形の spec を書き込み禁止で開いておく処理は、分かれた後の読み込みと変換の関数へ移した。記録の転記は書き出し側に残した。
+  - 省略した資産の記録の更新、衝突形状だけの焼き直し・削除のときの記録の更新は、新しい `WriteModelPackages` の引数に合わせて残した。
+  - 統合ブランチで増えた `CookAssetPayloads` は、要求に記録が付いていれば同じように照合し、返す全部の資産に写す。
+  - 記録のファイルを出力で上書きしない確認は、出力先を使う `CookSingleAsset` に置いた。
+- 確かめ（`.harness/runs/20261228-063840/`）:
+  - `G17-GR97-COOK-INPUT-merge-build.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0。コンパイルのエラーと警告は 0 件（freetype の CMake の非推奨の警告が 1 件）。
+  - `G17-GR97-COOK-INPUT-relwithdebinfo-build.txt`: RelWithDebInfo の `AssetCook` が exit=0。
+  - `G17-GR97-COOK-INPUT-merge-run.txt`（台本は `merge_check.py`）: その exe を wine で動かし、77 件すべて想定どおり。raw・テクスチャ・音声・静的モデル・内包画像つきのモデル・骨格モデル・地形の区画で、転記・欠けと食い違いの警告・2 つの中止・記録ファイルの上書きの拒否を見た。内包画像つき・骨格・衝突形状つきのモデルで、記録だけを変えた 2 回目にパッケージが変わらず記録だけが新しくなることも見た。raw の照合後の差し替えは exit=1 で出力なし。
+  - raw・音声・静的モデル・衝突形状・地形の区画のパッケージの SHA-256 は、取り込み前の確かめの値と同じ。`--pack-spec` と `--verify-pack` も成功する。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
+- Next: ランナーの評価。実装の残りは無い。
+- G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` は生成元の記録を読まない。手順: spec の `source_path` が指す `data.bin` の隣に正しい `data.bin.prov.json` を置いて `--pack-spec` を回すと、exit=0 で、マニフェストに `provenance` が 1 件も入らず、`PROVENANCE_MISSING` の警告も出ない（`G17-GR97-COOK-INPUT-merge-run.txt` の pack の「観察」）。配布用のパックのマニフェストから申告とライセンスの一覧を作れない。

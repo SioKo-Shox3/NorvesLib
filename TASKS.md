@@ -9655,7 +9655,7 @@
   「段階をまたぐ注意」4434 行の「GR97 は GR96・GR78 だけに依存し、GR128・GR127・GR122 が待っているので G2 の終わりへ移す案」に合わせ、G5・G6・G12 を待たない（needs-gr は GR96 だけ）。危険地帯（アセットロード・Public API）なので評価者を通す。試験を足す理由: 書き手の 1 つが provenance を落とすと、申告の一覧から資産が黙って消え、配布の前まで気づけない。`AssetCookCliParity` の既存の 79 出力の基準（provenance の無い入力）は変えない。
 
 ## G17-GR97-COOK-INPUT: cook の入力に provenance を付ける 3 つの口（ソースの隣の .prov.json・asset-set の spec・単体の CLI）と、欠け・食い違いの警告と失敗を作る
-- status: doing
+- status: done
 - after: G17-GR97-MANIFEST, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR78, GR96
