@@ -11951,7 +11951,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合は統合ブランチの 458e7d064 のコードを読んで確かめた。`SingleAssetCook.cpp:2701-2704` は用途の指定が無いとき `IsSupportedTextureCookFormat` で調べ、`ParseTextureFormat` の無圧縮の 4 形式以外を `unsupported texture --format` で落とす。spec v2 の `assets` には用途（`usage`）の欄が無いので、圧縮を選ぶ手段は `format` しかない。cook の本体（`CookTextureToNvtex`、`TextureCooker.cpp:1750`）と出力の検査（`CookOutputPackage.cpp:180-199`）は、この 5 形式に対応済み。元のタスクの `--texture-formats bc` が出す spec を cook できるようにする直しで、新しい形式は足さない。`after` は、(4)(5) で直す警告と記述が元のタスクのブランチにあるため。やらないこと: BC3・BC6H・RGBA16F・RG16 を asset-set で受けること、spec への欄の追加、Blender の起動、試験。
 
 ## G6-GR35-WETNESS-STATE-P6: 雨の遮蔽マップに描く MegaGeometry の物の屋根を、既定の ±1 m の球ではなく、メッシュの実寸の箱から作る
-- status: todo
+- status: done
 - effort: high
 - done-when: (1) `MegaMeshGPUData`(`Library/Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h`)に、メッシュ全体のローカルの箱(`BoundingBox`)と、それが有効かどうかの印を足す。`MegaGeometryResourceStore::CreateMegaMesh` が、GPU へ送る頂点(LOD 階層を実行時に作ったときは作った後の頂点)の位置から求めて入れる。頂点が無い・位置が有限でないときは無効にする。(2) `OverheadHeightMapPass::CollectOccluders` の MegaGeometry の側は、`proxy.WorldBounds` を読まない。(1) の箱と `proxy.WorldTransform` を `MakeOverheadBoxFromLocalBounds` に渡し、通常のメッシュと同じ形の箱を遮蔽物にする。箱が無効か、`MakeOverheadBoxFromLocalBounds` が失敗した物(厚みが 0 など)は、通常のメッシュと同じく遮蔽物にしない。(3) 窓の外の物を先に飛ばす判定も `proxy.WorldBounds` ではなく、メッシュの境界(`TotalBounds` か (1) の箱)を `proxy.WorldTransform` で移した範囲で行う。原点が窓の外にあっても、実際の範囲が窓に掛かる物は遮蔽物に入る。(4) 非表示・影を落とさない物・地形の材質の物を除く条件と、通常のメッシュ・手置きの遮蔽物の扱いは変えない。`MegaGeometryProxy::WorldBounds` の値と、それを読むほかの処理(影・レイトレーシング・物の照会)も変えない。(5) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
