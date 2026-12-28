@@ -131,9 +131,10 @@ v1 の clustered と骨格モデルでは既定で AO を取り込まない。�
 骨格モデルで焼いた NVTEX の上限は 1 枚あたり 128 MiB、モデル全体で 512 MiB。展開した RGBA8 の画素は 1 枚あたり 64 MiB、派生画像を含むモデル全体で 1 GiB が上限となる。
 
 v1 の clustered と骨格モデルで OPAQUE 材質の基本色を BC7 で焼くとき、アルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。
+ただし、骨格モデルで基本色の RGB 係数が (1,1,1) でない材質には、係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出力する。N は元の glTF の材質番号を表す。OPAQUE 材質ではアルファをすべて 255 にそろえ、この材質用の `.opaque.rgba8` は別に出力しない。
 v1 の clustered に `--model-textures=rgba8` を付けると、元の画素のまま出力する。この場合、OPAQUE 材質の基本色にアルファが 255 でない画素があると、読み込み時に画像を拒否する（`opaque_albedo_alpha_requires_shader_support`）。
 骨格モデルは `--model-textures=rgba8` を受け付けず、基本色を常に BC7 で焼く。
-MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
+MASK 材質では元の画像のアルファを保つ。v0 と lodgraph では基本色の画素を変えない。
 
 nvmesh v0、v1 の clustered、骨格モデルでは、1 層の BC7 Linear の ORM を分けずに 1 枚のまま材質の `ORMTexture` に入れる。glTF を直接読む場合も同じ扱いになる。
 nvmesh v0 を読む場合と glTF を直接読む場合は、1 層の RGBA8 Linear の ORM を AO・粗さ・金属度の 3 枚の R8 に分ける。v1 の clustered と骨格モデルでは材質が使う成分だけを R8 に分ける。

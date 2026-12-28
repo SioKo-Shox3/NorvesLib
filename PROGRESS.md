@@ -21813,3 +21813,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--model-external-images=reference` で焼いた nvmesh v0 のモデルを、画像を manifest に載せず元画像だけ置いて読むと、画像付きで表示される。ランチャーの各シーンの見た目を変える変更は入れていない。
 - Next: ランナーの評価。
 - Notes: 残りの作業は無い。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY。
+
+- U1 モデルの cook の文書 4 つを、外部画像も焼く今の実装に合わせる: 着地(直し 1 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 1、完了）
+- Done:
+  - `ImportSettings.md` に、指紋の計算で画像を復号する場合を形式ごとに書いた。増分判定で照合する画像の範囲、NVTEX の確認の中身、`--model-external-images=reference` を付けた nvmesh v0 は必ず焼き直すことも、実装に合わせた。
+  - 同じ節の、省略が成立したら package と manifest を書かないという説明も実装と違っていたので直した。衝突形状だけが更新の対象なら、その package と manifest を書き換える。
+  - `CookOutputPlan.md` と `CookCacheDecision.md` の期待出力を、本体、全画像、衝突形状の順にした。外部画像も既定では package になる。
+  - `AssetImportPipeline.md` に、骨格モデルで係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出す場合を足した。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。
+- U2 評価の差し戻し 3 点を文書に反映する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 2、完了）
+- Done: 評価の指摘 3 点を実装と照らし、文書に反映した。
+  - `AssetImportPipeline.md`: MASK 材質は「元の画像を使う」ではなく「元の画像のアルファを保つ」とした。骨格モデルでは MASK 材質にも係数を焼き込んだ画像を使うことがあるため。
+  - `ImportSettings.md`: `--model-textures=rgba8` で行わないのは、基本色のアルファを調べるための復号だけとした。同じ画像を ORM にも使うなら復号する。
+  - `CookOutputPlan.md` と `CookCacheDecision.md`: 期待出力の全画像に、外部画像と派生画像（合成した ORM、`.opaque.rgba8` など）を含むと書いた。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。

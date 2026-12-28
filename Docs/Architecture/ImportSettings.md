@@ -515,11 +515,16 @@ fitではmesh-node scaleを考慮し、対象外のfieldと拒否時の既存出
 
 ## cook前の入力照合
 
-`FingerprintModelCookSource` はJSON/container、buffers、設定の検証とhash計算だけを行う。
-本cookと同じ元source全量/BOM・外部buffer全量（宣言後余剰を含む）・正規化設定を使用し、
-設定file選択のhelperも共通化する。staticでは同じ材質参照resolverからembedded画像の
-index/論理path/format/source hashを取り出し、すべて所有metadataにする（画像bytesは返さない）。
-geometryの展開・変換・cluster化・画像decode・package生成は行わない。
+`FingerprintModelCookSource` は JSON、コンテナ、バッファ、設定を検証し、入力の指紋を計算する。
+通常の cook と同じ方法で設定ファイルを選び、正規化した設定を使う。
+ハッシュの計算には BOM を含む入力ファイル全体と、宣言した長さを超える分も含む外部バッファ全体を使う。
+
+- nvmesh v0 では材質が参照する画像を調べ、既定では外部画像も読む。AO と金属度・粗さが別の画像なら、両方を復号して ORM（AO・粗さ・金属度を 1 枚に詰めた画像）を作る。AO の画像しかない場合は、AO を復号し、粗さと金属度の係数を使って ORM を作る。ただし、どちらの場合も `--model-external-images=reference` を指定し、AO の画像か金属度・粗さの画像のどちらかが外部画像なら、ORM を作らず、画像も復号しない。AO と金属度・粗さが同じ画像の場合や、金属度・粗さの画像しかない場合は復号しない。
+- nvmesh v1 の clustered では外部画像も読み、ORM に使う AO と金属度・粗さの画像を復号する。OPAQUE 材質の基本色を BC7 で焼く場合は、基本色の画像も復号してアルファを調べる。`--model-textures=rgba8` を指定すると、基本色のアルファを調べるための復号は行わない。ただし、同じ画像を ORM にも使う場合は、ORM を決めるために復号する。
+- 旧 NVSKEL の骨格モデルでは材質が参照する画像を特定せず、復号もしない。
+
+静的モデルでは通常の cook と同じ方法で出力する全画像を特定し、各画像の index、論理パス、形式、source hash だけを結果に保存して返す。画像のバイト列は返さない。
+どの形式でも形状の展開・変換・クラスタ化や package の生成は行わない。
 そのため成功は入力modelのcook可能性を保証せず、cache missなら通常cookの検証が必要。
 失敗時は既存結果を保持する。sourceと設定は安定したfilesystemを前提とし、競合変更のatomic snapshotではない。
 
@@ -532,12 +537,19 @@ native実行でのhash同値確認は別途必要。
 modelの `--skip-if-unchanged` は上記preflightの後、既存manifestの同じlogical_path/kind/variantを照合する。
 source hashだけでなくformat・entry name/type・cooked version・要求package pathも一致が必要。
 実packageを全量読み、NVPACK構造/entry hash/実payload hashとNVMESH/NVSKELの内部構造を確認する。
-embedded画像は期待される全画像のmanifest/source hash/format/default variant/派生package pathを同様に検査し、
-NVTEX内部構造とRGBA8/colorspaceも確認する。画像やmodelが欠損/破損していればmissとして通常cookへ戻す。
-外部画像はもともとmodel cookの生成対象ではないため、この単体cache照合には含めない。
+モデルの cook が出力する全画像（埋め込み画像、既定で焼く外部画像、合成などで作る派生画像）を照合する。
+派生画像には合成した ORM やアルファを 255 にそろえた `.opaque.rgba8` がある。
+各画像について、manifest の source hash、形式、variant（`default`）、画像番号から決まる package のパスを照合する。
+NVTEX の内部構造に加え、manifest の形式に対応する画素形式（BC7・BC5・RGBA8 など）と色空間を確認する。
+画像やモデルが欠けているか破損していれば、通常の cook に戻る。
 
-hit時だけ `AssetCook skipped unchanged model` を表示して終了コード0を返す。
-geometry cook/cluster/画像decode/package書込/manifest書込は行わず、更新時刻も維持する。
+nvmesh v0 に `--model-external-images=reference` を指定すると、外部画像は焼かない。
+この場合は `--skip-if-unchanged` を付けても指紋を計算する前に照合を打ち切り、モデルを必ず焼き直す。
+
+モデルの再 cook を省略するときは `AssetCook skipped unchanged model` を表示する。
+省略が決まる前に、上の節で述べた指紋の計算で画像を復号することがある。
+形状の cook とクラスタ化は行わない。衝突形状も更新する必要がなければ、package と manifest には書き込まず、更新時刻を保ったまま終了コード 0 を返す。
+衝突形状の package だけが古いか欠けていれば、その package と manifest を書き換え、衝突形状が不要になった場合は manifest から参照だけを削除する。
 miss時の既存manifest保護や出力path衝突規約は従来のcookへ引き継ぐ。
 FNV64と安定したfilesystemを前提とするcache照合であり、競合変更/攻撃的hash衝突への認証機構ではない。
 
