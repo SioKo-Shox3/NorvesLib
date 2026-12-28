@@ -23080,3 +23080,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
 - U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
 - U3 テクスチャの読み込みを CookedOnly に従わせる: 着地(直し 0 回)
+- U4 glTF の直読みと、モデルの材質画像の直読みを CookedOnly で止める: 着地(直し 0 回)

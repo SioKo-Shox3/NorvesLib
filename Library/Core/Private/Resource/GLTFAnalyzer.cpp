@@ -11,6 +11,7 @@
 #include "Resource/ImportSettingsHash.h"
 #include "Resource/ImportTransform.h"
 #include "Resource/VertexTangentGeneration.h"
+#include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
 #include <limits>
 #include "Resource/SkeletalGltfDecode.h"
@@ -176,6 +177,25 @@ namespace NorvesLib::Core::ResourceIO
         String ResolveAssetPath(const String& path)
         {
             return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(path);
+        }
+
+        bool UseCookedModelsOnly()
+        {
+            const auto mode = Asset::SelectAssetFallbackMode(
+                NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model,
+                Asset::AssetFallbackMode::FailOnCookedFailure);
+            return mode == Asset::AssetFallbackMode::CookedOnly;
+        }
+
+        bool CanReadGltfFile(const String& path)
+        {
+            if (UseCookedModelsOnly())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みのデータだけを読む設定のため、glTF を直接読みません。%s", path.c_str());
+                return false;
+            }
+            return true;
         }
 
         bool IsAbsoluteLikePath(const String& path)
@@ -889,6 +909,11 @@ namespace NorvesLib::Core::ResourceIO
                                uint32_t requestId,
                                const AssetImport::ImportSettingsFileOptions* importOptions = nullptr)
         {
+            if (!CanReadGltfFile(resolvedGltfPath))
+            {
+                return false;
+            }
+
             auto totalStartTime = LoadProfileNow();
             VariableArray<uint8_t> sourceBytes;
             if (!ModelStaging::ReadBinaryFile(resolvedGltfPath, sourceBytes, role, requestId, "gltf_source_read"))
@@ -1324,7 +1349,8 @@ namespace NorvesLib::Core::ResourceIO
     {
         const String resolvedPath = ResolveAssetPath(gltfPath);
         Container::VariableArray<uint8_t> sourceBytes;
-        if (!ModelStaging::ReadBinaryFile(resolvedPath, sourceBytes, "skeletal", 0, "gltf_skeletal_source_read"))
+        if (!CanReadGltfFile(resolvedPath) ||
+            !ModelStaging::ReadBinaryFile(resolvedPath, sourceBytes, "skeletal", 0, "gltf_skeletal_source_read"))
         {
             Skeletal::SkeletalGltfDecodeResult result;
             result.Status = Skeletal::SkeletalGltfDecodeStatus::FileReadFailed;
@@ -1351,6 +1377,26 @@ namespace NorvesLib::Core::ResourceIO
                                           Rendering::ModelLoadResourceContext resources,
                                           Delegate<void, Rendering::ModelHandle> callback)
     {
+        if (UseCookedModelsOnly())
+        {
+            if (!IsAsyncAssetLoadAdmissionOpen())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer", "モデルの読み込み受付が終了しています。%s", gltfPath.c_str());
+                return 0;
+            }
+
+            // キャッシュにあれば、この呼び出しの中でコールバックが実行される。
+            const uint32_t requestId = resources.MegaGeometry.LoadModelAsync(gltfPath, std::move(callback));
+            if (requestId == 0)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みモデルの読み込み要求が拒否されました。"
+                                 "Assets/ で始まる論理パスとマニフェストの設定を確認してください。%s",
+                                 gltfPath.c_str());
+            }
+            return requestId;
+        }
+
         const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
         AsyncModelLoadKey key{ResolveAssetPath(gltfPath), bUseMaterialVirtualTexture};
         {
@@ -1569,6 +1615,15 @@ namespace NorvesLib::Core::ResourceIO
     {
         if (requestId == 0)
         {
+            return;
+        }
+
+        if (UseCookedModelsOnly())
+        {
+            if (Engine::GEngine)
+            {
+                Engine::GEngine->GetRenderResources().MegaGeometry().CancelModelLoad(requestId);
+            }
             return;
         }
 
