@@ -22769,3 +22769,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 NVPKG v1.1 の形式の定義と、索引の読み取りを足す: 着地(直し 0 回)
 - U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
 - U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)
+- U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
