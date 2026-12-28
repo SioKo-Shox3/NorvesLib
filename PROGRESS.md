@@ -22531,3 +22531,31 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: Debug の Game・AssetCook と Release の Game のビルドがどちらも終了コード 0。ハッシュの回数はコードを読んで確かめた（実行はしていない）。
 - Next: ランナーの評価。
 - Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。
+
+- U1 レポートの保存に失敗しても、復旧や保存済みを示す結果をそのまま返す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST-P1（run 20261228-054404 の反復 1、完了）
+
+- Done: `--asset-set` の cook が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` で終わり、レポートの保存にも失敗したとき（保存の途中の例外を含む）、`CookTextureAssetSetWithOutcome` が結果を `Error` に替えずに返す。`error` は `<元の理由>; report: <保存の理由>`。
+- 確かめ: Debug と RelWithDebInfo の AssetCook のビルドがどちらも終了コード 0。
+- `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合の流れ（コードを読んで確かめた。実行はしていない）:
+  1. `CookManagedUpdate.cpp` の `UpdateImpl` は、公開した pending が残ると理由に `; pending_preserved` を足して `NeedsRecovery` を返す。`CookImpl` はそれをそのまま返す。
+  2. `WriteCookBatchReport` は `.reports` があるのを見て `ManagedStoreNative::Directory` を呼ぶ。通常のファイルなので属性の検査で落ち、`cook_managed_store: type_reparse_or_identity` で失敗する。
+  3. `CookTextureAssetSetWithOutcome` は保存の理由を後ろに足し、`NeedsRecovery` を返す。
+  4. `TextureAssetSetCli.cpp` は `--recover --runtime-root <directory>` の案内を stderr に出し、続けて `reject` が両方の理由を出して終了コードを 1 にする。
+  - `StorePublishedButError` は「published store preserved」、`CommittedButError` は「committed state preserved」の案内を同じ流れで出す。
+- 変えていないもの: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき、`BudgetExceeded`（終了コード 2）、`Busy`・`Conflict`・`Error`（保存にも失敗すると `Error`）。
+- Next: ランナーの評価。
+- Notes: レポートを書くのは spec v2 だけなので、この変更で表示が変わるのも spec v2 の `--asset-set` だけ。
+- U2 レポートの保存に失敗した理由が空のとき、理由を補う: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST-P1（run 20261228-054404 の反復 2、完了）
+
+- Done: 差し戻しの指摘を直した。`NeedsRecovery`・`StorePublishedButError`・`CommittedButError` で終わり、レポートの保存が理由を設定せずに失敗したとき、`CookTextureAssetSetWithOutcome` が `cook_report: レポートの保存先を確認できませんでした` を補う。`error` の `; report: ` の後ろが空にならない。
+- 理由が空のまま失敗する経路は、`CookBatchReport.cpp` の 438 行（既存の `.reports` を開けたが、`RuntimeRoot` の親フォルダの直下にあると確認できない）の 1 つだけ（コードを読んで確かめた。実行はしていない）。
+- 確かめ: Debug と RelWithDebInfo の AssetCook のビルドがどちらも終了コード 0。
+- Next: ランナーの評価。
+- Notes: ほかの結果の表示は完了条件 (4) に従って変えていない。
+- 要起票: `WriteCookBatchReport` は、既存の `.reports` が `RuntimeRoot` の親フォルダの直下にあると確認できないとき（`CookBatchReport.cpp` 438 行）、理由を設定せずに失敗する。cook が成功した後にこうなると、CLI の `AssetCook error: ` の後ろが空になる。予算超過と `Busy`・`Conflict`・`Error` でも保存に失敗した理由が空になる（コードを読んで確かめた。実行はしていない）。
+
+- G17-GR97-MANIFEST-P1 要起票: spec v2 の cook 成功後、`CookBatchReport.cpp:438` で既存の `.reports` を開けても `N::Direct(parent, reports)` が偽になると、CLI にレポートの保存失敗の理由が表示されない。
