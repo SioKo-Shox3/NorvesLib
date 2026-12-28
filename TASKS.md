@@ -10216,7 +10216,7 @@
 - notes: 設計はロードマップ 3647 行（■設計 3）とリスク 4155〜4156 行。決めたこと: cooked だけの既定は Release 一律でなく配布の構成（G19-GR110-RUNTIME-PATHS の `NORVES_DISTRIBUTION_BUILD`）だけ。理由は同じタスクの notes (a)（普通の Release を build の下から動かすため。AGENTS.md の絶対規則 8）。GR111（G12）が同じ所（`Library/Core/Private/Asset`・`TextureAssetLoader.cpp`）を作り直すので、その 2 つの実装のタスクの後にする（ロードマップ 4156 行）。`AssetKind` は足さない。危険地帯（資産の読み込み）なので評価者を通す。試験を足す理由: 反証する契約は「配布ではばらの資産を一つも開かない」。破れると開発機ではばらの元の資産が在るので気づけず、配布先でだけ欠けるか、黙って元の資産を読む。やらないこと: 配布物の組み立てと検査（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-DIST-PACKAGE: 配布物を組み立てる台本・CPack の ZIP・サードパーティのライセンスの台帳と表記の生成・配布物の中身の検査を作る
-- status: todo
+- status: blocked
 - after: G19-GR110-RUNTIME-PATHS, G19-GR110-COOKED-ONLY, G19-GR106-SHADER-BUNDLE, G19-GR112-BUILD-INFO, G12-GR111-PACK-WRITER, G12-GR111-ZSTD-CHUNKS
 - gr: GR110
 - done-when: (1) ライセンスの台帳 `Docs/ThirdParty/licenses.json`（名前・版・SPDX・原文のパス・役割 runtime-linked|tool-only|test-only|asset）と `Scripts/CollectThirdPartyLicenses.ps1`（runtime-linked と asset の原文をつないで `THIRD_PARTY_NOTICES.txt` を作る）がある。台帳は `Library/ThirdParty` の全ディレクトリ、TinyEXR の中の私有の zstd、`Assets/Fonts` のフォント 3 つ、Vulkan SDK から静的にリンクされる shaderc・glslang・SPIRV-Tools、Vulkan のヘッダを含む。原文の無かった stb・私有の zstd・shaderc 系は原文のファイルを足し、版と取得元を台帳に書く。
