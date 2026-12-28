@@ -3,6 +3,7 @@
 #include "AssetPackageStore.h"
 #include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetPath.h"
+#include "Engine/NorvesEngine.h"
 #include "FileStream/Package.h"
 
 #include <chrono>
@@ -135,7 +136,7 @@ namespace NorvesLib::Core::Asset
 
         AssetResolveResult ResolveCookedFailure(AssetResolveResult result,
                                                 const AssetFileReader &reader,
-                                                const AssetResolveRequest &request,
+                                                AssetFallbackMode fallbackMode,
                                                 AssetCookedFailureKind failureKind,
                                                 AssetResolveStatus failureStatus,
                                                 Container::AnsiStringView failureReason)
@@ -147,7 +148,7 @@ namespace NorvesLib::Core::Asset
             result.FallbackDecision = AssetManifest::DecideCookedFailureFallback(
                 result.CookedReference,
                 failureKind,
-                request.FallbackMode,
+                fallbackMode,
                 failureReason);
 
             if (!result.FallbackDecision.ShouldUseLoose())
@@ -249,6 +250,8 @@ namespace NorvesLib::Core::Asset
         }
 
         result.NormalizedLogicalPath = normalizedLogicalPath;
+        const AssetFallbackMode fallbackMode = SelectAssetFallbackMode(
+            GEngine.GetAssetFallbackPolicy(), request.Kind, request.FallbackMode);
 
         const AssetManifestResolveResult manifestResult = m_Manifest.Resolve(normalizedLogicalPath,
                                                                              request.Kind,
@@ -270,6 +273,21 @@ namespace NorvesLib::Core::Asset
 
         if (manifestResult.ShouldUseLooseFallback())
         {
+            if (fallbackMode == AssetFallbackMode::CookedOnly)
+            {
+                const bool bManifestMissing = manifestResult.Status == AssetManifestResolveStatus::LooseFallbackManifestMissing;
+                result.Status = bManifestMissing ? AssetResolveStatus::InvalidManifest : AssetResolveStatus::CookedEntryMissing;
+                result.Reason = bManifestMissing ? "マニフェストが読み込まれていません。" : "指定のバリアントが登録されていません。";
+                result.Reason += "クック済みだけを読む設定なので、元のファイルでは代用しません。論理パス「";
+                result.Reason += normalizedLogicalPath;
+                result.Reason += "」、バリアント「";
+                result.Reason += request.Variant;
+                result.Reason += "」";
+                result.FallbackDecision.Action = AssetFallbackAction::Fail;
+                result.FallbackDecision.LogicalPath = normalizedLogicalPath;
+                result.FallbackDecision.Reason = result.Reason;
+                return result;
+            }
             return ResolveLooseInto(std::move(result), m_LooseFileReader, normalizedLogicalPath, AssetResolveSource::Loose);
         }
 
@@ -288,7 +306,7 @@ namespace NorvesLib::Core::Asset
         result.Entry = opened.Entry;
         if (!opened.Succeeded())
         {
-            return ResolveCookedFailure(std::move(result), m_LooseFileReader, request,
+            return ResolveCookedFailure(std::move(result), m_LooseFileReader, fallbackMode,
                                         opened.FailureKind, opened.Status, opened.Reason);
         }
         result.Status = opened.Status;
@@ -509,8 +527,9 @@ namespace NorvesLib::Core::Asset
         }
         if (m_PackageReadMode == AssetPackageReadMode::WholeFile || !manifest.ShouldUseCooked())
         {
+            // 範囲読みでは、元のファイルでの代用が許されていてもパッケージの失敗理由をそのまま返す。
             const AssetResolveResult resolved =
-                ResolveAsset(logicalPath, kind, variant, AssetFallbackMode::FailOnCookedFailure);
+                ResolveAsset(logicalPath, kind, variant, AssetFallbackMode::CookedOnly);
             return TryMakeCookedRange(resolved, outRange, pOutReason);
         }
         const AssetCookedOpenResult opened = OpenCookedEntryInternal(manifest.Reference, UINT64_MAX, false);

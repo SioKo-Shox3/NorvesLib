@@ -23070,3 +23070,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
   - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
   - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
+- U1 読み方の指定に CookedOnly を足し、AssetSystem がばらを読まないようにする: 着地(直し 0 回)
