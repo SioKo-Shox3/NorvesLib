@@ -22525,3 +22525,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 単体の cook の入口で記録を読み、今回の出力の全エントリに書く: 着地(直し 1 回)
 - U6 asset-set の入口で記録を決め、警告・中止・レポートに出す: 着地(直し 0 回)
 - U7 文書を書き、仕上げの確かめを回す: 着地(直し 1 回)
+
+## G17-GR97-COOK-INPUT（2026-12-28）
+
+- Done: 生成元の記録（`provenance`）を cook の入力に付けられるようにした。口は 3 つ: ソースの隣の `<ソースのファイル名>.prov.json`、単体の CLI の `--provenance <file>`、asset-set の spec v2 の `provenance` か `provenance_ref`。明示した指定が隣のファイルより優先する。
+  - 欠けは `PROVENANCE_MISSING`、`output_hash` と主ファイルの食い違いは `PROVENANCE_STALE` の警告を入力 1 件に 1 回出す。`--require-provenance`・`--strict-provenance` を付けると、何も書かずに終了コード 1 で止まる。
+  - 記録は `source_hash`・パッケージのバイト・増分の判定の指紋に入れない。一括 cook では記録のファイルを依存の一覧（`CookDependencySnapshot::Files`）に入れ、採取のたびに読んだ時のままかを照合する。
+  - `cook_report.json/.md` の各行に `present` と `stale` を出す（省いた行と、記録が理由の中止の行にも出る）。
+  - 骨格の分割・リターゲット・BVH と役割の指定・ナビの入口でも同じ 3 つの指定を受ける。
+- 確かめ（証拠は `.harness/relay/` の下）:
+  - `G17-GR97-COOK-INPUT-U7-verify.txt`: Debug の `AssetCook`・`ImpostorBaker`・`Game` と RelWithDebInfo の `AssetCook` のビルドが exit=0、コンパイルの警告 0 件（freetype の CMake の非推奨の警告が 1 件）。
+  - 同じファイル: RelWithDebInfo の `AssetCook` を wine で動かし、静的モデル・音声・骨格モデル・`--rig-split`・`--retarget-clip`・`--bvh`・ナビの 7 経路で、全エントリへの転記、記録の有無でパッケージの SHA-256 が同じこと、`--require-provenance` の中止（exit=1・出力なし）を確かめた。静的モデルで `--strict-provenance` の中止も見た。
+  - `G17-GR97-COOK-INPUT-U3-verify.txt`: 静的モデルの `--provenance` の優先、`.prov.json` だけを変えた `--skip-if-unchanged` の 2 回目でパッケージが変わらずマニフェストの記録だけが新しくなること。
+  - `G17-GR97-COOK-INPUT.verify/`: タスクの verify は 1 行目（ビルド）が exit=0、2 行目（ctest）は回さない決まり、3 行目は `Test/Tools/AssetCookCliParityTest.py` が無いため exit=2。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の警告・中止・レポート・記録だけの更新はコードとの照合だけ。
+- 採った判断:
+  - 記録だけの変更は再 cook で代えず、マニフェストのエントリを書き直す形にした。一括 cook では `CookManagedUpdate.cpp` が、単体では `SingleAssetCook.cpp` が、作り直さない資産の記録を入力の記録に置き換える。入力に記録が無ければ今ある記録を残す。
+  - 記録は入口で 1 度だけ読む。音声・テクスチャなど一部の単体の cook は、処理中に記録のファイルが変わっても失敗にせず、最初に読んだ記録を書く。変えた記録は次の実行で入る。どの入口が再確認するかは `AssetProvenance.md` に表で書いた。
+  - `--asset-set` は `--provenance <file>` を受けない（資産ごとに spec で指定する）。
+  - 試験と smoke（`AssetCookProvenanceSmoke`）は、試験を作らない決まりに従って作っていない。
+- `paths` に無いのに変えたファイル: 記録を要求に載せて運ぶための `SingleAssetCook.h`・`AssetCookLegacyOptions.h`・`RigSingleCook.cpp`、一括 cook の引数とレポートのための `TextureAssetSetCli.cpp`・`TextureAssetSetCook.h`・`CookManagedOutputs.h`、独自に引数を読む単体の入口の `RigSplitCook.h`・`RigSplitFileCli.cpp`・`RigSplitFileCook.cpp`・`RigRetargetCli.cpp`・`SkeletalRoleFileCli.cpp`・`SkeletalRoleFileCook.cpp`・`NavCooker.cpp`（すべて `Tools/AssetCook/`）、レポートの欄の説明の `Docs/Architecture/AssetCookWorkflow.md`。
+- Next: verify の 3 行目の扱いを判断役が決めた後、ランナーの評価。実装の残りは無い。
+- 要起票: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` は、入力の内容から変更の有無を自分で判定して `AssetCook` の呼び出しを省く。判定に `.prov.json` を含めないので（`CookAssets.ps1:955–969` は `.import.json` だけを足す）、cook した後に `.prov.json` だけを変えて再実行しても、マニフェストの記録が古いまま残る（コードから確認。実行はしていない）。
