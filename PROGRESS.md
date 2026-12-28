@@ -23350,3 +23350,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 出力のスキーマと検査の部品、許可するライセンスの表、描画用の重みの表を作る: 着地(直し 0 回)
 - U2 AI 由来の資産の記録・ライセンス・seed とモデル・系譜を調べる規則を作る: 着地(直し 0 回)
 - U3 申告の JSON と日英の Markdown を書き出す道具と、使い方の説明を作る: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 生成 AI の使用の申告を書き出し、記録の欠けを止める道具（run 20261228-090643 の反復 2。完了）
+
+- Done:
+  - `Scripts/ExportAiDisclosure.py` を作った。cook 済みのマニフェスト（複数可）から `AiDisclosure.json` と、日本語と英語を並べた `AiDisclosure.md` を書き出す。同じ入力なら、資産の順やマニフェストの分け方が違っても出力はバイト単位で同じ。
+  - `--check` は、記録の無い資産、許可していないライセンス、seed とモデルの欠け、たどれない加工の履歴、スキーマに合わない出力を見つけると、理由の一覧を出して終了コード 1 で止まる。そのときは前の出力に触らない。
+  - 許可するライセンスの表は `Scripts/AiDisclosure/license_allowlist.json`、描画用の学習済みの重みの表は `rendering_weights.json`、使い方は `README.md`（どれも同じフォルダ）。
+- 採った判断:
+  - 出所の記録には `derived_from` という欄が無い。マニフェストの `provenance` にある `inputs`・`postprocess`・`output_hash` のハッシュのつながりを履歴として読む。
+  - 記録の無い資産は AI 由来かどうか分からないので止める。人が作った資産は `origin` が `human_made` の記録を付ければ通る。
+  - 資産と、使ったモデル・道具の両方のライセンスを許可の表と照合する。資産の `commercial` は `yes` が要る。
+  - 名前が描画用の重みの表に合っても、記録に AI 由来とあれば普通の資産として検査し、件数に入れる。
+  - 決まりに従い、試験と fixture は作っていない。同じ場面は一時ファイルで道具を直接動かして確かめた。
+- 確かめ（`.harness/runs/20261228-090643/`）:
+  - `G19-GR122-AI-DISCLOSURE-U3-verify.txt`: 正常、出力の一致、失敗の場面、引数の誤り、出力の全文。JSON は `jsonschema` 3.2.0 でもスキーマに合う。
+  - 着地の前に別の入力でも回した。正常は終了コード 0。非商用のライセンス、`commercial` が `no`、間引きの未記録、seed の欠け、モデルの欠け、記録の無い資産はどれも 1 で、前の出力は変わらなかった。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の全体のビルドが exit=0、エラー 0 件（`Game.exe` と `AssetCook.exe` を含む）。`-verify-2.txt` の ctest の行は、試験を回さない決まりなので回していない。
+- 限界:
+  - 実物の素材の記録と Windows の Python では動かしていない。マニフェストは AssetCook と同じ欄を手で組んだもの。実際の申告に使う前に、G17-GR97-REPORT（run 20261228-081354 の反復 1）に書いた Windows での確かめを済ませる。
+  - 記録の内容が正しいか、マニフェストを通さずに同梱したファイルがあるかは調べない。
+- 人が決めること: 許可するライセンスの表の中身（初めの 5 つは例）、描画用の重みの申告での扱い、申告の最終の文面。ストアのフォームの今の項目は確認していない。
+- Next: ランナーの評価。実装の残りは無い。
+- G19-GR122-AI-DISCLOSURE 要起票: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）は `AssetCook --verify-pack` だけを呼び、`ExportAiDisclosure.py --check` を呼ばない。ロードマップ 3905 行は、この検査で頒布の前に止めることを求めている。今は人が別に回す必要がある。
