@@ -23071,3 +23071,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
   - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
 - U1 読み方の指定に CookedOnly を足し、AssetSystem がばらを読まないようにする: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623)
+
+- Done: U1。読み方の指定 `CookedOnly` と、プロセス全体の指定(`GEngine` のメンバ `AssetFallbackPolicy`)を足し、`AssetSystem::ResolveAsset` が texture・model・audio でばらを開かないようにした。開発の構成(Debug の Game・AssetCook)と配布の構成(Release の Core)のビルドが通った。
+- Next: U2(起動引数 `--asset-fallback`)・U3(テクスチャの読み込み)・U4(glTF の直読みと材質画像の直読み)を同時に渡し、その後 U5(種別ごとの文書と仕上げのビルド)。計画とブリーフは `.harness/relay/` にある。
+- Notes: `paths` に無いファイルも最小限だけ変える。`NorvesEngine.h/.cpp` は、シングルトンを作らず `GEngine` に持たせる決まり(絶対規則 3)のため。`TextureAssetTypes.h`・`TextureAssetResolver.cpp` は、テクスチャ側の指定が `AssetFallbackMode` の写しで、計画を作る所がここだけのため。`ModelStaging.cpp` は、モデルの材質の元画像を開く所がここだけのため。
+- Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
