@@ -23144,3 +23144,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - cook の途中で記録のファイルが変わったかは再確認しない（単体の cook の多くの種類と同じ）。文書にも書いた。
 - Next: ランナーの評価。
 - U1 単発の cook で --out と --manifest が同じファイルなら何も書かずに失敗させる: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1（run 20261228-082900 の反復 1。完了）
+- Done: `AssetCook` の単発の cook が、`--out` と `--manifest` に同じファイルを指定されたとき、何も書かずに日本語の理由を出して終了コード 1 で終わるようにした（U1、e1f4d8f55）。`Docs/Architecture/AssetCookWorkflow.md` に「単発の cook の出力先」の節を足した。
+- 差分とコードを読んで確かめたこと（実行ファイルは動かしていない。行番号は e1f4d8f55 の `Tools/AssetCook/` の下）:
+
+  | 種類 | 比較 | 最初の書き出し |
+  |---|---|---|
+  | raw・texture | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:258` |
+  | model（`--generate` の全種類と静的モデル） | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:1434`。パッケージを複数書くときは `936`、マニフェストだけを直すときは `773` か `953` |
+  | model（骨格。`CookSkeletalModelAsset`） | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:1721`。クリップのレポートを書くときは `98`、マニフェストだけを直すときは `773` |
+  | audio | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2417` |
+  | world 地形本体 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2824` |
+  | world 草の場 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2642` |
+  | world 散布 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2709` |
+  | world ナビ | `NavCooker.cpp:810` | `NavCooker.cpp:879` |
+
+  - 比較は種類ごとの関数へ分かれる前（3605 行）にある。その前の処理は、引数と要求の検査、生成元の記録の読み込みだけで、何も書かない。
+  - 両方を絶対パスにして正規化してから比べる。Windows では大文字小文字を区別せず、両方が在れば同じ実体かも調べる。パスを確かめられないときも止まる。
+  - 今も拒む種類はそのまま。material・video・`nvmesh.v1.mesh3d.pnt.u32.clustered` は新しい比較で先に止まる。骨格の v1 の形式（`RigSingleCook.cpp:520`）と役割ファイルの cook（`SkeletalRoleFileCook.cpp:161`）は、書き出す前に `CookCacheDecision.cpp` の `GuardTargets` が拒む（`output_alias_or_prefix`）。
+  - 比較に使う絶対パスは別の変数に入れ、cook に渡すパスは変えていない。違うファイルを指定したときの処理は同じで、`CookerRevisions.h` も変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が exit=0（`.harness/runs/20261228-082900/verify-1-G12-GR111-MANIFEST-INDEX-P1-P1.txt`）。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes: 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
+- Next: ランナーの評価。
