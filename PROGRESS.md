@@ -23673,3 +23673,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 - U4 使えない資産を指定した種の警告を、種ごとに合計 1 回にする: 着地(直し 0 回)
 - U5 当たりの通知の受け手を替えるとき、元の受け手に散布ごとの資産を手放させる: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 使えない資産の警告を種ごとに 1 回にし、受け手を外したときに資産を手放す（run 20261228-101854 の反復 3。完了）
+- Done:
+  - 反復 2 の差し戻しの 1 を直した。資産を使えない種の警告は、読み込み側と散布側を合わせて種ごとに 1 回になる。`LoadCollisionAsset` が自分で `COLLISION_ASSET_LOAD_FAILED` を出す失敗（マニフェストの不正・パッケージ・形式・解析・登録）では、散布側の `SCATTER_COLLISION_ASSET_UNAVAILABLE` を情報（INFO）で出す。それ以外の失敗では警告で出す。どの種が当たり無しになったかは、散布側の行に必ず 1 回残る。
+  - 同じ形の二重の警告がほかに 2 つあり、一緒に直した。凸包の上限を超えた資産では `COLLISION_CONVEX_LIMIT_EXCEEDED` を `ColliderSetBuilder::Apply` だけが出し、散布側は `reason=ConvexLimitExceeded` で 1 回警告する。資産システムがまだ無くて警告した種は、後で試し直さない。
+  - 差し戻しの 2 も直した。`ScatterSystem::SetColliderListener` で受け手を外すか替えると、元の受け手に散布ごとに 1 回 `OnScatterUnloaded` を伝える。Physics はここで資産の共有ポインタを手放す。同じ受け手の付け直しでは呼ばない。
+  - `Docs/Architecture/NVCOLv0.md` の警告・再試行・資産を手放す時期の説明を、今の動きに合わせた。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-3.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0。`ScatterSystem.cpp`・`ColliderSetBuilder.cpp`・`StaticColliderPayloadHandler.cpp` のコンパイルと `Game.exe` のリンクを確かめた。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Notes:
+  - 警告の回数と資産を手放す順は、失敗の理由ごとにコードを追って確かめた。実行しての確認はしていない。
+  - 読み込み側の警告を抑える引数を足す方法は採らなかった。`CollisionAssetLoader.cpp` と `CollisionAsset.h` が `paths` の外にあり、散布側だけで警告を 1 回にできるため。
+  - 反復 2 の Notes の「資産システムがまだ無いときは、次のチャンクの登録で試し直す」は、この変更で当てはまらなくなった。使えないと決めた種は、理由を問わず散布を読み直すまで試し直さない。
+  - 見どころは反復 2 と同じ。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
