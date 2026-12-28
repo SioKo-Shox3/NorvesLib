@@ -185,6 +185,13 @@ namespace NorvesLib::Core::Scatter
                 }
             }
         }
+        if (m_ColliderListener != nullptr && m_ColliderListener != listener)
+        {
+            for (const auto& scatter : m_Scatters)
+            {
+                m_ColliderListener->OnScatterUnloaded(scatter.Handle);
+            }
+        }
         m_ColliderListener = listener;
         for (const auto& scatter : m_Scatters)
         {

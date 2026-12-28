@@ -127,7 +127,8 @@ namespace NorvesLib::Core::Scatter
     public:
         virtual ~IScatterColliderListener() = default;
         virtual void OnScatterColliderChunk(const ScatterColliderChunkEvent& event) = 0;
-        /// 散布を外すとき、全チャンクの解除を通知した後に 1 回呼ぶ。受け手は散布ごとの資産をここで手放せる。
+        /// 散布を外すときや受け手を替えるか外すときは、全チャンクの解除を通知した後に散布ごとに 1 回呼ぶ。
+        /// 受け手はここで散布ごとの資産を手放せる。同じ受け手を付け直すときは呼ばない。
         virtual void OnScatterUnloaded(ScatterHandle scatter)
         {
             (void)scatter;
@@ -170,6 +171,7 @@ namespace NorvesLib::Core::Scatter
         void SetBudget(const ScatterBudget& budget);
         const ScatterBudget& GetBudget() const;
         /// 借用する受け手を付け替え、登録中のチャンクを引き継ぐ。
+        /// 受け手が変わるときは、読み込み中の散布ごとに元の受け手の OnScatterUnloaded を呼ぶ。
         void SetColliderListener(IScatterColliderListener* listener);
         IScatterColliderListener* GetColliderListener() const;
         /// 負・非有限は受け付けず、0 なら次の照合で当たりをすべて解除する。

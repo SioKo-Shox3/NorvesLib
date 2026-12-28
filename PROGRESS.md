@@ -23672,3 +23672,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 見どころ: `Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
 - Next: ランナーの評価。実装の残りは無い。
 - U4 使えない資産を指定した種の警告を、種ごとに合計 1 回にする: 着地(直し 0 回)
+- U5 当たりの通知の受け手を替えるとき、元の受け手に散布ごとの資産を手放させる: 着地(直し 0 回)
