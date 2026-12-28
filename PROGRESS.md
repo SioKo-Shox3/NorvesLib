@@ -23241,3 +23241,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 実際の再生での音と映像のずれ、停止と返却が重なったときの動きは、動かして確かめていない。
 - U6 読み込みと復号を行う専用のスレッドを足す: 着地(直し 0 回)
 - U7 再生の状態・時計の切り替え・VIDEO_PROFILE の行と、モジュールの登録を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 復号のスレッド・再生の状態・モジュール（run 20261228-084115 の反復 3・4、完了）
+- Done:
+  - `VideoDecodeWorker`: 専用のスレッド 1 本で、索引と音声の用意、1 フレームずつの範囲読み、復号、待ち行列への投入を行う。停止の要求は待たずに返り、停止で終わったときは失敗にしない。
+  - `IVideoPlayer`・`VideoPlayer`: `Open`・`Play`・`Pause`・`Resume`・`Skip`・`Close` と、準備中・準備済み・再生中・一時停止・終了・スキップ・失敗の状態。音声の時計を基準にし、音声が無い・作れない・途中で使えなくなったときは、最後の時刻から `FrameClock` で続ける。`Skip` はその場でボイスを破棄し、次の Tick で復号のスレッドの終わりを待つ。
+  - `NorvesModule_Video`（`IVideoModule`・`RegisterVideoModule`・`FindVideoModule`）。フォーカスの喪失と最小化の間は、音声と同じように時計を止める。
+  - 開発ビルドだけ、新しいフレームを出すたびに `VIDEO_PROFILE pts= samples= dropped= repeated= clock= target_us=` の行を出す。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-final-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-syntax-release.txt`: Release と RelWithDebInfo の設定での Video の 9 ファイルの構文検査。すべて exit=0、警告 0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U7-verify.txt`: Release では `VIDEO_PROFILE` の行と数える変数がコンパイルされない。
+- 回していないもの: 試験（作らない・回さない決まり。`VideoPlaybackClockTest` は作っていない）と、Game の起動。Release の全体のビルド。音と映像のずれ、装置の喪失時の切り替え、スキップ直後の開き直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - Game にはまだ登録していないので、画面で見る所は無い。登録するときは、音声のモジュールを動画より先に登録する（終了は逆順なので、ボイスを先に破棄できる）。
+  - デコーダを渡さずに登録すると、`Open` は `DecoderUnavailable` で失敗する。
+  - `Skip` の次の Tick と `Close` は、復号中の 1 フレームと読み込み中の 1 フレームが終わるまでゲームスレッドで待つ。
+  - `repeated` は、フォーカスの喪失や最小化で時計を止めている間の Tick も数える。`VIDEO_PROFILE` で反復を調べるときは、その間を除いて読む。
