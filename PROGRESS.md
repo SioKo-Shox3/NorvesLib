@@ -21887,3 +21887,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 片付ける前に `Assets/` を 1 回除く処理は残した。消すと、今は拒否している `Assets/../a` が `a` として通るため。
   - 採った判断: `Assets/C:/a`・`./C:/a` のように、除いた後がドライブ名で始まる相対パスは無効にした。論理パスとして返すと、もう一度通したときに絶対パスや無効に変わるため。
+- U1 MegaGeometry のメッシュに実寸の箱を持たせ、雨の遮蔽物をその箱から作る: 着地(直し 0 回)
