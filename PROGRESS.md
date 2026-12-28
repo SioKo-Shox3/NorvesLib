@@ -23213,3 +23213,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 全ワーカーが塞がっている間にゲームスレッドから圧縮した資産を読むと、約 5 ms の待ちと展開の時間がそのスレッドにかかる。
   - 要起票: `Tools/PackageBenchmark` は無圧縮のパックしか作れず、読めない（`Main.cpp` の `Compression == None` の検査）。G12-GR111-PACK-BENCH-CHECK の (d)「圧縮あり・なしのパックの大きさと展開の時間」を測る機能が、どのタスクにも無い。
+- U1 音声のボイスが再生した標本数を返す口を足す: 着地(直し 0 回)

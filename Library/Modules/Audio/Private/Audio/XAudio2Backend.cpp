@@ -126,6 +126,7 @@ namespace NorvesLib::Modules::Audio::Private
             float ReverbRightGain = 1.0f;
             Core::Container::TUniquePtr<XAudio2VoiceCallback> Callback;
             bool bStreaming = false;
+            bool bEndOfStreamSubmitted = false;
             Core::Container::VariableArray<uint8_t> ChunkSlots;
             uint32_t ChunkSlotBytes = 0;
             uint32_t NextChunkSlot = 0;
@@ -371,6 +372,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
                 record.bStreaming = desc.bStreaming;
+                record.bEndOfStreamSubmitted = false;
                 record.BusDestination = destination;
                 record.OutputBus = outputBus;
                 record.ReverbSendGain = hasReverbSend ? desc.ReverbSendGain : 0.0f;
@@ -439,9 +441,12 @@ namespace NorvesLib::Modules::Audio::Private
                     // クリップ全体のループは、末尾ちょうどの明示長を避けて文書化された長さ0で指定する。
                     buffer.LoopLength = bufferDesc.LoopBeginFrame == 0 && loopLength == totalFrames ? 0 : loopLength;
                 }
-                return SUCCEEDED(record->Voice->SubmitSourceBuffer(&buffer))
-                    ? AudioResult::Success
-                    : AudioResult::BackendFailure;
+                if (FAILED(record->Voice->SubmitSourceBuffer(&buffer)))
+                {
+                    return AudioResult::BackendFailure;
+                }
+                record->bEndOfStreamSubmitted = true;
+                return AudioResult::Success;
             }
 
             AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
@@ -470,6 +475,10 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::BackendFailure;
                 }
+                if (bEndOfStream)
+                {
+                    record->bEndOfStreamSubmitted = true;
+                }
                 record->NextChunkSlot = (record->NextChunkSlot + 1) % kAudioStreamQueueDepth;
                 return AudioResult::Success;
             }
@@ -485,6 +494,25 @@ namespace NorvesLib::Modules::Audio::Private
                 XAUDIO2_VOICE_STATE state{};
                 record->Voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
                 outCount = state.BuffersQueued;
+                return AudioResult::Success;
+            }
+
+            AudioResult GetVoicePlayedSamples(VoiceHandle handle, uint64_t& outSamples) override
+            {
+                outSamples = 0;
+                const XAudio2VoiceRecord* record = Resolve(handle);
+                if (record == nullptr)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                XAUDIO2_VOICE_STATE state{};
+                record->Voice->GetState(&state, 0);
+                // 終端の再生後は SamplesPlayed が 0 に戻る。途中でキューが空になっただけなら累計は有効。
+                if (record->bEndOfStreamSubmitted && state.BuffersQueued == 0)
+                {
+                    return AudioResult::BackendFailure;
+                }
+                outSamples = state.SamplesPlayed;
                 return AudioResult::Success;
             }
 

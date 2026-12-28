@@ -118,6 +118,12 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Success;
     }
 
+    AudioResult NullAudioBackend::GetVoicePlayedSamples(VoiceHandle, uint64_t& outSamples)
+    {
+        outSamples = 0;
+        return AudioResult::BackendFailure;
+    }
+
     AudioResult NullAudioBackend::SetVoiceVolume(VoiceHandle, float)
     {
         return AudioResult::Success;
