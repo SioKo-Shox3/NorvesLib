@@ -127,16 +127,43 @@ function Read-Directory([IO.DirectoryInfo]$Directory, [string]$Prefix) {
     }
 }
 
+function Get-ManifestProperty($Object, [string]$Name) {
+    if ($null -eq $Object) { return }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -ne $property -and $property.Name -ceq $Name) { return $property }
+}
+
 function Read-Packages {
     if (-not $files.ContainsKey($manifestPath)) { return }
     try {
-        $manifest = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($files[$manifestPath].FullName, $utf8))
-        if ($manifest.assets -isnot [array]) { throw 'assets が配列ではありません。' }
+        $json = [IO.File]::ReadAllText($files[$manifestPath].FullName, $utf8)
+        $manifest = ConvertFrom-Json -InputObject $json
+        # ConvertFrom-Json は要素が 1 つの配列をその要素だけに展開することがある。
+        if ($json -notmatch '^\s*\{') {
+            $problems.Add("$manifestPath のルートには version と assets を含むオブジェクトが必要です。")
+            return
+        }
+        if ($null -eq (Get-ManifestProperty $manifest 'version')) {
+            $problems.Add("$manifestPath の version がありません。")
+        }
+        $assets = Get-ManifestProperty $manifest 'assets'
+        if ($null -eq $assets) {
+            $problems.Add("$manifestPath の assets がありません。")
+            return
+        }
+        if ($assets.Value -isnot [array]) { throw 'assets が配列ではありません。' }
+
+        $requiredNames = @('kind', 'source_hash', 'variant', 'format', 'entry_name', 'entry_type', 'cooked_hash', 'cooked_version')
         $index = 0
-        foreach ($asset in $manifest.assets) {
+        foreach ($asset in $assets.Value) {
+            foreach ($name in $requiredNames) {
+                if ($null -eq (Get-ManifestProperty $asset $name)) {
+                    $problems.Add("$manifestPath の assets[$index].$name がありません。")
+                }
+            }
             $field = "$manifestPath の assets[$index].logical_path"
-            $property = if ($null -ne $asset) { $asset.PSObject.Properties['logical_path'] }
-            if ($null -eq $property -or -not ($property.Name -ceq 'logical_path')) {
+            $property = Get-ManifestProperty $asset 'logical_path'
+            if ($null -eq $property) {
                 $problems.Add("$field がありません。")
             }
             else {
@@ -157,12 +184,13 @@ function Read-Packages {
             }
             $field = "assets[$index].cooked_package"
             $index++
-            if ($null -eq $asset -or -not $asset.PSObject.Properties['cooked_package'] -or $asset.cooked_package -isnot [string]) {
+            $property = Get-ManifestProperty $asset 'cooked_package'
+            if ($null -eq $property -or $property.Value -isnot [string]) {
                 $problems.Add("$manifestPath の $field にパックのパスがありません。")
                 continue
             }
             # マニフェストの親は Assets。外に出るパスやパック以外のファイルを許可しない。
-            $package = $asset.cooked_package.Replace('\', '/')
+            $package = $property.Value.Replace('\', '/')
             if ($package -notmatch '\ACooked/(?:[^/:]+/)*[^/:]+\.nvpkg\z' -or $package -match '/\.{1,2} */') {
                 $problems.Add("$manifestPath の $field は Cooked/ 以下のパックを指定してください（$package）。")
                 continue

@@ -117,8 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 - 実行ファイル、ビルド情報、マニフェスト、シェーダー、ライセンス表記、必要な原文の有無を調べます。表記に対象の製品名が 1 行ずつあるかも確認します。
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
-- マニフェストの各行の `logical_path` には空でない文字列が必要です。欄がない行や書き方に誤りがある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
-  - 欄の名前は大文字と小文字まで `logical_path` と一致する必要があります。値に使えるのは印字できる ASCII 文字（半角の空白から `~` までの 0x20〜0x7E）だけです。
+- マニフェストの必須欄の名前を大文字と小文字まで照合し、不足している欄をすべて示します。
+  - ルートには `version` と `assets` が必要です。
+  - `assets` の各行には `logical_path`、`kind`、`source_hash`、`variant`、`format`、`cooked_package`、`entry_name`、`entry_type`、`cooked_hash`、`cooked_version` が必要です。
+- `logical_path` には空でない文字列が必要です。問題のある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
+  - 値に使えるのは印字できる ASCII 文字（半角の空白から `~` までの 0x20〜0x7E）だけです。
   - 区切りには `/` を使います。`\` は使えません。`/` で区切った部分が空、`.`、`..` のいずれかになる書き方も認めません。先頭や末尾の `/`、途中の `//` も該当します。
   - 最初の部分に `Assets` は使えません。大文字と小文字は区別せず、`Assets` だけの指定も認めません。`C:` などのドライブ名で始まるパスも使えません。
 - マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
