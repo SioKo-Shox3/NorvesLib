@@ -23348,3 +23348,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-REPORT 要起票: `p.glb` の旧版を `register`、新版を `normalize --registry` で登録し、新版をコピーした `q.glb` も登録すると、`p.glb` の新版の行が消えます。変更していない `p.glb` を `verify` が旧版と比べて `STALE` と判定します（`G17-GR97-REPORT-order.txt:51–56`）。
 - G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
 - U1 単発の cook の出力先を、書き出す前に調べて止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1 単発の cook の出力先を、書き出す前に調べて止める（run 20261228-093041 の反復 1。完了）
+
+- Done:
+  - 単発の cook とナビが、同じ関数 `ValidateSingleCookOutputs` で `--out` と `--manifest` を最初の書き出しより前に調べる。フォルダなど通常のファイルでないものがある、親の途中がフォルダでない、一方がもう一方の親、同じファイル、のどれかなら、日本語の理由とパス、直す引数を出して失敗する。
+  - モデルの埋め込み画像と衝突形状のパッケージの場所も、本体を書く前に同じ基準で調べる。
+  - `AssetCookWorkflow.md` の「単発の cook の出力先」に、何も書かずに止まる指定を書いた。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`）: 共通の検査は 3030 行、`CookSingleAsset` からの呼び出しは 3784 行（種類ごとの処理は 3798 行から）。親の途中のファイルは 593 行、通常のファイルかどうかは 610 行、親子の比較は 637 行と 651 行。モデルの派生パッケージは 783 行と 1010 行。ナビは `NavCooker.cpp` 795 行。
+- 種類ごとの最初の書き出し（ナビのほかは `SingleAssetCook.cpp`）:
+  - raw・texture: 258 行
+  - 静的モデルと `--generate`: 1595 行。埋め込み画像か衝突形状があるとき: 1097 行。生成元の記録だけを更新するとき: 934 行
+  - 骨格モデル（`CookSkeletalModelAsset`）: 1882 行
+  - 音声: 2578 行、地形本体: 2985 行、草の場: 2803 行、散布: 2870 行、ナビ: `NavCooker.cpp` 857 行
+- 採った判断:
+  - `out/` のように末尾が区切り文字の指定もファイルを作れないので、同じように止める。
+  - `--manifest` が埋め込み画像や衝突形状のパッケージの下になる指定（例: `a.nvpkg.img0.nvpkg/m.json`）も、書き出しの前に止める。
+- 確かめ（`.harness/runs/20261228-093041/`）:
+  - `G12-GR111-MANIFEST-INDEX-P1-P1-P1-verify-1.txt`: Debug の `AssetCook` と `ImpostorBaker` のビルドが exit=0。
+  - `G12-GR111-MANIFEST-INDEX-P1-P1-P1-U1-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かした。raw・ナビ・生成モデル・埋め込み画像・衝突形状の使えない指定はどれも終了コード 1 で、前後のファイル一覧と SHA-256 が同じ。まだ無いフォルダへの出力、上書き、日本語のフォルダ、画像や衝突形状のあるモデルは終了コード 0。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。`CookerRevisions.h` は変えていない。
+- 限界:
+  - シンボリックリンクは wine で状態を調べられず、通常のファイルを指すものも終了コード 1 になる。Windows でのリンクとジャンクションの動きは、コードを読んで確かめただけで実行していない。
+  - 音声・地形・草・散布・骨格モデルは、共通の検査を通ることをコードで確かめただけで、個別には動かしていない。
+  - 出力のバイト列は変更前の版と比べていない。書き出す中身を作るコードには触れていない。
+  - リンク先の親フォルダがまだ無いリンクは今回の条件に入らないので、今までどおり書き出しの途中で失敗することがある。
+- Next: ランナーの評価。実装の残りは無い。
