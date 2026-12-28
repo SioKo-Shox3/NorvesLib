@@ -22692,3 +22692,59 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 再読み込みに失敗した後は、登録済みの材質は前のまま描画されるが、`FurMaterialAsset::GetMaterial()` は無効なハンドルを返す（以前と同じ）。
 - 人が見るときの見どころ: 開発中に領域マップの画像を壊して材質を再読み込みすると、読み込みは失敗と表示され、毛の見た目は前のまま残る。水滴を見られる場面は今も無い（`SURF` 節を焼いたスキンのメッシュが要る）。
 - Next: ランナーの評価（危険地帯: Public API・GPU の資源の寿命）。
+
+- U1 記録の入力の型・読み取り・照合・警告と、依存の採取への登録を作る: 着地(直し 0 回)
+- U2 asset-set の spec v2 で provenance と provenance_ref を受け、誤りを拒否する: 着地(直し 0 回)
+- U4 管理 store の更新で、作り直さない資産の記録を入力の記録に置き換える: 着地(直し 0 回)
+- U5 骨格の分割・リターゲット・BVH・ナビの入口でも記録を受けて転記する: 着地(直し 0 回)
+- U3 単体の cook の入口で記録を読み、今回の出力の全エントリに書く: 着地(直し 1 回)
+- U6 asset-set の入口で記録を決め、警告・中止・レポートに出す: 着地(直し 0 回)
+- U7 文書を書き、仕上げの確かめを回す: 着地(直し 1 回)
+## G17-GR97-COOK-INPUT（2026-12-28）
+- Done: 生成元の記録（`provenance`）を cook の入力に付けられるようにした。口は 3 つ: ソースの隣の `<ソースのファイル名>.prov.json`、単体の CLI の `--provenance <file>`、asset-set の spec v2 の `provenance` か `provenance_ref`。明示した指定が隣のファイルより優先する。
+  - 欠けは `PROVENANCE_MISSING`、`output_hash` と主ファイルの食い違いは `PROVENANCE_STALE` の警告を入力 1 件に 1 回出す。`--require-provenance`・`--strict-provenance` を付けると、何も書かずに終了コード 1 で止まる。
+  - 記録は `source_hash`・パッケージのバイト・増分の判定の指紋に入れない。一括 cook では記録のファイルを依存の一覧（`CookDependencySnapshot::Files`）に入れ、採取のたびに読んだ時のままかを照合する。
+  - `cook_report.json/.md` の各行に `present` と `stale` を出す（省いた行と、記録が理由の中止の行にも出る）。
+  - 骨格の分割・リターゲット・BVH と役割の指定・ナビの入口でも同じ 3 つの指定を受ける。
+- 確かめ（証拠は `.harness/relay/` の下）:
+  - `G17-GR97-COOK-INPUT-U7-verify.txt`: Debug の `AssetCook`・`ImpostorBaker`・`Game` と RelWithDebInfo の `AssetCook` のビルドが exit=0、コンパイルの警告 0 件（freetype の CMake の非推奨の警告が 1 件）。
+  - 同じファイル: RelWithDebInfo の `AssetCook` を wine で動かし、静的モデル・音声・骨格モデル・`--rig-split`・`--retarget-clip`・`--bvh`・ナビの 7 経路で、全エントリへの転記、記録の有無でパッケージの SHA-256 が同じこと、`--require-provenance` の中止（exit=1・出力なし）を確かめた。静的モデルで `--strict-provenance` の中止も見た。
+  - `G17-GR97-COOK-INPUT-U3-verify.txt`: 静的モデルの `--provenance` の優先、`.prov.json` だけを変えた `--skip-if-unchanged` の 2 回目でパッケージが変わらずマニフェストの記録だけが新しくなること。
+  - `G17-GR97-COOK-INPUT.verify/`: タスクの verify は 1 行目（ビルド）が exit=0、2 行目（ctest）は回さない決まり、3 行目は `Test/Tools/AssetCookCliParityTest.py` が無いため exit=2。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の警告・中止・レポート・記録だけの更新はコードとの照合だけ。
+- 採った判断:
+  - 記録だけの変更は再 cook で代えず、マニフェストのエントリを書き直す形にした。一括 cook では `CookManagedUpdate.cpp` が、単体では `SingleAssetCook.cpp` が、作り直さない資産の記録を入力の記録に置き換える。入力に記録が無ければ今ある記録を残す。
+  - 記録は入口で 1 度だけ読む。音声・テクスチャなど一部の単体の cook は、処理中に記録のファイルが変わっても失敗にせず、最初に読んだ記録を書く。変えた記録は次の実行で入る。どの入口が再確認するかは `AssetProvenance.md` に表で書いた。
+  - `--asset-set` は `--provenance <file>` を受けない（資産ごとに spec で指定する）。
+  - 試験と smoke（`AssetCookProvenanceSmoke`）は、試験を作らない決まりに従って作っていない。
+- `paths` に無いのに変えたファイル: 記録を要求に載せて運ぶための `SingleAssetCook.h`・`AssetCookLegacyOptions.h`・`RigSingleCook.cpp`、一括 cook の引数とレポートのための `TextureAssetSetCli.cpp`・`TextureAssetSetCook.h`・`CookManagedOutputs.h`、独自に引数を読む単体の入口の `RigSplitCook.h`・`RigSplitFileCli.cpp`・`RigSplitFileCook.cpp`・`RigRetargetCli.cpp`・`SkeletalRoleFileCli.cpp`・`SkeletalRoleFileCook.cpp`・`NavCooker.cpp`（すべて `Tools/AssetCook/`）、レポートの欄の説明の `Docs/Architecture/AssetCookWorkflow.md`。
+- 判断役の決定を受けた直し（run 20261228-045828 の反復 4）:
+  - `TASKS.md` の `verify` を `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行にした。元の 3 行目が呼ぶ `Test/Tools/AssetCookCliParityTest.py` は試験をやめる決定で消えていて必ず落ち、残りの行も消えた試験を名指ししていたため。
+  - `TASKS.md` の `paths` を実際に変えたファイルに合わせた。上の「`paths` に無いのに変えたファイル」を足し、作っていない smoke の雛形と `Test/Core/Asset/` の 3 件を外した。
+  - 統合ブランチを取り込み（衝突は `PROGRESS.md` だけで、両方の記述を残した）、取り込んだ後のコードで新しい `verify` を回した。exit=0、エラーと警告は 0 件。出力は `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-merged.txt`。
+- Next: ランナーの評価。実装の残りは無い。
+- 要起票: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` は、入力の内容から変更の有無を自分で判定して `AssetCook` の呼び出しを省く。判定に `.prov.json` を含めないので（`CookAssets.ps1:955–969` は `.import.json` だけを足す）、cook した後に `.prov.json` だけを変えて再実行しても、マニフェストの記録が古いまま残る（コードから確認。実行はしていない）。
+
+
+- U8 照合した主ファイルと違う中身を cook したら、公開する前に中止する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT の評価の指摘への対応（run 20261228-045828 の反復 5、完了）
+
+- Done: 生成元の記録の `output_hash` と照合した後に主ファイルの中身が変わったら、`--strict-provenance` の有無によらず終了コード 1 で中止し、パッケージとマニフェストを公開しないようにした。
+  - 単体の cook は、変換に使うバイト列そのもののハッシュを、照合した時の値と比べる（raw・テクスチャ・静的モデル・骨格モデル・材質・音声・動画・リグ単体・骨格の分割・リターゲット。BVH と役割の指定は依存の採取と読み直しの照合で比べる）。
+  - 地形・草の配置・散布・ナビと、地形の spec から作る静的モデルは、内側の関数が主ファイルをパスから読み直す。cook の間は主ファイルを書き込み禁止で開いたままにし、開いた後の中身で照合する。
+  - 一括 cook は、依存を採取するたびに主ファイルのハッシュも照合した時の値と比べる。計画・判定・公開前の再確認の全部に効く。
+  - `CookManagedUpdate.cpp` で、計画の失敗の理由が `texture_v1_only` に書き換わるのをやめ、元の理由を返す。
+  - `AssetProvenance.md` と `ManagedTextureAssetSetCli.md` に、この中止の条件とレポートの表示を書いた。
+- 確かめ:
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-iter5.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0、エラーと警告は 0 件。
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-U8-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かした。384 MiB の raw を照合した後、cook の読み直しの途中で末尾の 1 バイトを書き換えると、strict の有無の両方で exit=1・出力なし。差し替えなしの 9 種類は、一致する記録で成功し、パッケージの SHA-256 が記録なしと同じ。地形の cook 中の書き込みは共有違反になり、終わった後は書ける。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の途中の差し替えはコードとの照合だけ。
+- 採った判断と限界:
+  - 主ファイルを書き込み禁止で開く形にしたのは、`TerrainSpec`・`ScatterSpec`・`GrassFieldCooker` の結果にハッシュを足す形が `paths` の外の変更になるため。書き込みを禁じるのは Windows だけで、ほかの環境では開いた時の照合だけになる。
+  - 記録が無い入力と `output_hash` の無い記録では主ファイルを照合しないので、途中で変わっても中止しない。
+  - 一括 cook の公開前の再確認で見つけた場合のエラーは、依存が変わったことを示す今ある符号（`dependencies_changed` など）のままになる。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:955–969,654–681` でモデルを一度 cook し、隣の `.prov.json` の `license.id` だけを変更して同じ引数で再実行すると、前回のマニフェストに古い値が残ります。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略され、マニフェストの記録が更新されません。
