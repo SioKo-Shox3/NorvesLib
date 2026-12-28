@@ -12064,7 +12064,7 @@ TASK にした理由（判断の根拠）:
   範囲の外: 草の場・散布・ナビの cook、`--pack-spec`（G12-GR111-PACK-WRITER の範囲）、`--asset-set`。試験は書かない・回さない。
 
 ## G17-GR97-COOK-INPUT-P2: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook を省かず、マニフェストの記録を新しくする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の `Invoke-CookEntry` が、主ファイル（`-SourceTexts` の先頭）の全名に `.prov.json` を付けたファイルがあれば、そのパスを変更の検出に使う並び（`$StampTexts`）の最後に足す。textures・models（`generate` を持つ項目も含む）・worlds のどれにも効く。記録を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでその項目が AssetCook に渡る。`-CheckStamps` でも `stale` と出る。
   (2) 元画像を分けて渡す orm では、`orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順で最初に指定のある画像を主ファイルとする。残りの画像の隣の記録は見ない（AssetCook の決まりと同じ）。
   (3) `Scripts/Map/BuildMap.ps1` の cook の段が、`textures`・`tile_textures`・`raws` の各項目の入力の隣に `<ソース>.prov.json` があれば、その内容を `$cookInputs` に足す。記録だけを変えて `-SkipCapture` で再実行しても cook が走り、`manifest.json` の記録が新しくなる。撮影と合成の印は変えない。
