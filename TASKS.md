@@ -9596,7 +9596,7 @@
 - notes: 設計はロードマップ 3942 行（manifest は 0 件、/utf-8 は Game（ImGui の時だけ）・ImGui のモジュール・一部の試験だけ）・3948〜3950 行（L1 と、対で入れる /utf-8）、受け入れ確認 4101〜4104 行。今のコードで確かめた事実: リポジトリに `.manifest` は無く（`build/`・ThirdParty・`.superpowers/` の外）、`/utf-8` は `Game/CMakeLists.txt:87`・`Library/Modules/ImGui/CMakeLists.txt:71`・`Test/Game/Bridge/CMakeLists.txt`（25・66・86・105・128 行）だけ。対象の OS は Windows 10 1903 以降（activeCodePage が効く版）とし、`Docs/Architecture/` の文字コードの節に書く（ロードマップ 3948 行は「本人判断」。推奨で決めた。1903 未満は G19-GR123-UTF8-PATHS の L2 で動く）。決定: 選定課題 G15-S6 の DPI は実行時の呼び出しに任せ、manifest に dpiAwareness を書かない（ロードマップ 3948 行の「manifest は 1 ファイルで共有」の案と食い違うが、G15 が先に実行時で入れる）。決定: AssetCook の narrow のファイル API（`Main.cpp`・`MeshCooker.cpp`）は manifest（L1）で UTF-8 になるので書き換えず、許可の表に残す。ロードマップ 4104 行の「manifest の無い AssetCook で落ちることも確かめる」は、manifest の無い AssetCook を別に作ると実行ファイルが増えるのでしない。リスク: `/utf-8` で Core の日本語のリテラルが UTF-8 になり、ログ（Game.log）の文字コードが変わる。ログの日本語の文字列を照らす試験や台本があれば同じ変更で直す（軽い段の全部を回すのはそのため）。`activeCodePage` の下での Slang・シェーダーのコンパイラのファイルの読みの挙動は未確認（ロードマップ 4204 行）なので、GPU の段の確かめは G19-GR123-NONASCII-CHECK で回す。試験を足す理由: 反証する契約は「非 ASCII のフォルダに置いた実行ファイルが自分のパスを正しく知る」「AssetCook が非 ASCII の引数で動く」。破れると日本語の利用者名やインストール先でだけ黙って起動しない。危険地帯: 全部のターゲットのビルドの設定（文字コード）を替えるので評価者を通す。
 
 ## G17-GR81-CONVEX-RUNTIME: 凸包のコライダーを物理に足し、Raycast・Overlap・掃引・接触の解決で他の形と同じに扱う
-- status: todo
+- status: blocked
 - after: G17-GR81-RUNTIME-BUILDER, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR81
 - needs-gr: GR09
