@@ -22520,3 +22520,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G6-GR35-WETNESS-STATE-P7 要起票: `ObjectHeap` が持つ `TerrainComponent` を地形の区画配置後に `RemoveComponent` で外し、回収前に World を破棄すると、回収時の `TerrainComponent.cpp:1051` で解放済みの World を参照します。
 - U1 記録の入力の型・読み取り・照合・警告と、依存の採取への登録を作る: 着地(直し 0 回)
 - U2 asset-set の spec v2 で provenance と provenance_ref を受け、誤りを拒否する: 着地(直し 0 回)
+- U4 管理 store の更新で、作り直さない資産の記録を入力の記録に置き換える: 着地(直し 0 回)

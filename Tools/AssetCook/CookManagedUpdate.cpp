@@ -5,6 +5,7 @@
 #include "CookManagedStoreAccess.h"
 #include "CookOutputSetGuard.h"
 #include "CookReferenceValues.h"
+#include "ProvenanceSidecar.h"
 #include "TextureAssetSetOutput.h"
 #include "CookManagedOutputs.h"
 #include "CookBatchWorkers.h"
@@ -290,6 +291,7 @@ namespace NorvesLib::Tools::AssetCook
             afterState.Generators = request.Generators ? *request.Generators : snap.ParsedState.Generators;
             afterState.Records.resize(snap.Plans.size());
             bool bAllSkip = true;
+            bool bStateProvenanceChanged = false;
             for (size_t i = 0; i < snap.Plans.size(); ++i)
             {
                 bAllSkip &= snap.Decisions[i] == CookDecision::Skip;
@@ -306,6 +308,19 @@ namespace NorvesLib::Tools::AssetCook
                 if (snap.Decisions[i] == CookDecision::Skip && oldIndex != SIZE_MAX)
                 {
                     final.Record = snap.ParsedState.Records[oldIndex].Record;
+                    const auto& provenance = request.Assets[i].Provenance;
+                    if (provenance.bPresent)
+                    {
+                        for (auto& output : final.Record.Outputs)
+                        {
+                            auto& row = output.Reference;
+                            if (!row.bHasProvenance || row.Provenance != provenance.Value)
+                            {
+                                ApplyCookProvenance(provenance, row);
+                                bStateProvenanceChanged = true;
+                            }
+                        }
+                    }
                 }
             }
             if (!request.bLegacyTextureManifest && !request.bPrune)
@@ -353,7 +368,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            if (bAllSkip && snap.Manifest.bPresent && EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
+            if (bAllSkip && !bStateProvenanceChanged && snap.Manifest.bPresent &&
+                EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
                 SameGenerators(afterState.Generators, snap.ParsedState.Generators))
             {
                 if (!CheckManagedBudgets(request, op.Error))
