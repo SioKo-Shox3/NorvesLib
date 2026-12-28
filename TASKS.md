@@ -12195,3 +12195,28 @@ TASK にした理由（判断の根拠）:
 - paths: Game/Scenes/SceneAssetAvailability.h, Game/Scenes/SceneAssetAvailability.cpp, Game/Scenes/SceneCatalog.h, Game/GameModes/Launcher/LauncherRoutine.cpp, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Docs/Architecture/AssetFallbackPolicy.md, TASKS.md, PROGRESS.md
 - from: G19-GR110-COOKED-ONLY
 - notes: 不具合は統合ブランチの cd4cf4c16 のコードを読んで確かめた(起動はしていない)。`LauncherRoutine.cpp:54-67` と `GameApplicationHandler.cpp:6809-6820` は、どちらも `ResolveContentPath` と `PathExists` で元のファイルだけを見る。配布物には元の glTF・GLB・画像を入れないので、クック済みがそろっていても `rendering3dtest` などのカードに「資産が足りません」と出る。設定の判定には、元のタスクが足す `GEngine.GetAssetFallbackPolicy()` と `IsCookedOnly`(`AssetManifest.h`)を使う。登録の有無は `AssetSystem::FindCookedVariant(論理パス, 種別).ShouldUseCooked()` で分かり、パッケージは開かない。今の `RequiredAssets` のモデルと画像は、どれも `Assets/AssetSets` の一覧に同じ論理パス・既定のバリアントで載っているので、パスの対応表は要らない。`ResolveStartupScene` は `OnPreInitialize` の中で動き、マニフェストは後の `OnPostInitialize` の `ReloadConfiguredAssetManifest` で読むので、その場で判定を差し替えるだけでは全部「足りない」になる。`CookedOnly` のときだけ、起動するシーンの判定と報告への追記をマニフェストの読み込みの後に移す。ランチャーの `Enter` は最初の更新で動くので、マニフェストの読み込みの後になる。`SceneCatalog.h` は撮影の台本や Python の道具も文字列として読むので、定義の並びと書式は変えず、直すなら `RequiredAssets` の説明のコメントだけにする。やらないこと: 資産の読み込みの処理の変更、パッケージの中身の検査、カードに出す取得のコマンドの文言の変更、試験の追加、Game の起動。人が後で見るところ: 配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
+
+## G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1: `AssetCook` の単発の cook が、`--out` や `--manifest` にリンク先のフォルダが無いリンクを指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) 単発の cook が、最初の書き出しより前に、`--out` と `--manifest` に含まれるリンクの行き先を調べる。次のどちらかに当たれば、ファイルもフォルダも作らず、既存のファイルも変えず、0 以外で終わる。
+  (a) 指定した場所そのものがリンクで、リンク先のファイルがまだ無く、そのファイルを置くフォルダも無い（例: `mklink m.json missing\m.json` で作った `m.json` を `--manifest` に指定し、`missing` が無い）。リンクが別のリンクを指すときは、最後の行き先で判定する。
+  (b) 親をたどる途中のフォルダがリンクかジャンクションで、その行き先のフォルダが無い（例: 行き先の無い `link` に対する `--manifest link\m.json` と `--manifest link\new\m.json`）。
+  (2) モデルの cook が `--out` から名前を作る埋め込み画像（`.img<番号>.nvpkg`）と衝突形状のパッケージの場所も、同じ基準で、本体のパッケージを書く前に調べる。
+  (3) 対象は、`ValidateSingleCookOutputs` を通る単発の cook の全種類（raw・texture・model・audio・world・ナビなど）。
+  (4) エラー文は日本語で、問題のあるパスと、リンク先のフォルダが無いこと、`--out` と `--manifest` のどちらを直せばよいかを示す。
+  (5) 次の指定は今までどおり使える: 通常のファイルを指すリンク、リンク先のファイルだけがまだ無くフォルダはあるリンク、行き先のあるフォルダへのリンクやジャンクションの下、リンクを含まないまだ無いフォルダへの出力。
+  (6) リンク先のフォルダが、同じ実行のもう一方の出力で作られるはずの場所でも、調べた時点で無ければ止める。
+  (7) 出力のバイト列とマニフェストは変えず、`CookerRevisions.h` の版は上げない。
+  (8) `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、(1) と (2) の指定では何も書かずに止まることを書く。リンク先のフォルダがまだ無い場合に触れている今の文も、この動きに合わせる。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、検査の場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G12-GR111-MANIFEST-INDEX-P1-P1-P1
+- notes: 不具合は統合ブランチ 34bcf27b3 のコードを読んで確かめた。実行はしていない。
+  原因: `ResolveSingleCookOutput`（`SingleAssetCook.cpp:524`）は、リンク先が無いと `read_symlink` で行き先をたどり、その親のフォルダも無ければ「まだ無いファイル」として成功を返す。`CheckCookOutput`（同 610 行）はこれを通す。一方、書き出しはリンクをたどる前のパスを使う。`EnsureParentDirectory`（`AssetCookOutput.cpp:382`）が作るのはリンクを置いたフォルダまでで、リンク先のフォルダは作らない。このため `WriteRawOrTextureAsset`（`SingleAssetCook.cpp:258-259`）では、パッケージを上書きした後に `WriteTextFile`（`AssetCookOutput.cpp:436`）がマニフェストを開けずに失敗する。
+  同じ形の箇所: 静的モデル（1595 行）、埋め込み画像か衝突形状のあるモデル（1097 行からのループ）、ナビ（`NavCooker.cpp:857` 付近）もパッケージを先に書く。(b) は、行き先の無いリンクの下に `create_directories` でフォルダを作れないので、同じ所で失敗すると読める。
+  直し方の案: `ResolveSingleCookOutput` の戻り値に「行き先のフォルダが無いリンクを通った」ことを示す欄を足し、`CheckCookOutput` で止める。`ValidateSingleCookOutputs`（3030 行）と `NormalizeAndGuardOutputs`（789 行）はどちらも `CheckCookOutput` を呼ぶので、ナビと派生パッケージにも効く。(a) はリンク先のファイルが無いだけなら通し、(b) はリンク先のフォルダが無ければ止める、という違いに注意する。
+  リンク先のフォルダを代わりに作る直し方は採らない。
+  この PC の wine ではシンボリックリンクの状態を調べられないので、リンクの動きはコードを読んで確かめ、実行していないことを `PROGRESS.md` に書く。
+  範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスがリンクを変えた場合。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
