@@ -148,7 +148,8 @@ namespace
         return true;
     }
 
-    bool ParseCommandLine(int argc, char **argv, CookOptions &outOptions, std::string &error)
+    bool ParseCommandLine(int argc, char **argv, CookOptions &outOptions,
+                          NorvesLib::Tools::AssetCook::ProvenanceCliOptions& provenance, std::string &error)
     {
         if (argc == 2 && std::string_view(argv[1]) == "--help")
         {
@@ -160,6 +161,17 @@ namespace
         for (int index = 1; index < argc; ++index)
         {
             const char* importError = nullptr;
+            const auto provenanceArgument = NorvesLib::Tools::AssetCook::ParseProvenanceArgument(
+                argc, argv, index, provenance, importError);
+            if (provenanceArgument == NorvesLib::Tools::AssetCook::ImportArgumentResult::Rejected)
+            {
+                error = importError;
+                return false;
+            }
+            if (provenanceArgument == NorvesLib::Tools::AssetCook::ImportArgumentResult::Accepted)
+            {
+                continue;
+            }
             const auto importArgument = NorvesLib::Tools::AssetCook::ParseImportArgument(
                 argc, argv, index, outOptions.ImportSettings, importError);
             if (importArgument == NorvesLib::Tools::AssetCook::ImportArgumentResult::Rejected)
@@ -685,7 +697,7 @@ namespace
     {
         std::cerr
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
-            << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
+            << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>] [--require-provenance] [--strict-provenance]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
             << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
@@ -740,6 +752,7 @@ namespace
             << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
             << "高さの範囲: [--height-range <min>,<max>]（height16 のみ。有限の min < max）\n"
             << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
+            << "単体の cook の生成元の記録: [--provenance <file>] [--require-provenance] [--strict-provenance]\n"
             << "model・audio の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
             << "model のみ: [--skip-if-unchanged]\n"
             << "  --model-textures=rgba8  モデルの材質画像を無圧縮の RGBA8 で出力\n"
@@ -902,7 +915,8 @@ int main(int argc, char **argv)
     }
     CookOptions options;
     std::string error;
-    if (!ParseCommandLine(argc, argv, options, error))
+    NorvesLib::Tools::AssetCook::ProvenanceCliOptions provenance;
+    if (!ParseCommandLine(argc, argv, options, provenance, error))
     {
         PrintUsage();
         if (!error.empty())
@@ -913,8 +927,10 @@ int main(int argc, char **argv)
     }
 
     NorvesLib::Core::Container::AnsiString cookError;
-    const auto request = NorvesLib::Tools::AssetCook::Detail::MakeSingleCookRequest(options);
-    const bool bSucceeded = NorvesLib::Tools::AssetCook::CookSingleAsset(request, cookError);
+    auto request = NorvesLib::Tools::AssetCook::Detail::MakeSingleCookRequest(options);
+    const bool bSucceeded = NorvesLib::Tools::AssetCook::PrepareSingleCookProvenance(
+        request.InputPath, request.LogicalPath, provenance, request.Provenance, cookError) &&
+        NorvesLib::Tools::AssetCook::CookSingleAsset(request, cookError);
     error = NorvesLib::Tools::AssetCook::Detail::ToStdString(cookError);
     if (!bSucceeded)
     {
