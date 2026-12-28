@@ -220,7 +220,7 @@ namespace NorvesLib::Debug
             return nullptr;
         }
 
-        const char* SelectElement(const SourceField& field, const String& selector, size_t& index)
+        const char* SelectElement(SourceField& field, const String& selector, size_t& index)
         {
             // 途中のキーがなくても、残りの添字と検索条件の書式は検査する。
             const auto array = field.Value;
@@ -274,7 +274,8 @@ namespace NorvesLib::Debug
                     index = i;
                 }
             }
-            return index == String::npos ? "検索条件に一致する要素がありません。" : nullptr;
+            field.bMissingKey = index == String::npos;
+            return nullptr;
         }
 
         const char* ResolveField(JsonValue root, const TuningItem& item, SourceField& field)
