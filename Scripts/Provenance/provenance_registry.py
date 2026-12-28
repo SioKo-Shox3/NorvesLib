@@ -260,7 +260,7 @@ def _postprocess(history: list) -> list[dict]:
 
 
 def _add_step_tools(tools: list[dict], step: dict, rules: list[common.ModelRule]) -> None:
-    """生成記録がない出力について、段から分かる AI の利用を補う。"""
+    """生成記録にツールの情報がないとき、段から分かる AI の利用を補う。"""
     if step["stage"] == "unirig":
         roles = ("rig", "weights")
     elif common.match_known_models(rules, name=step["tool"]):
@@ -308,7 +308,7 @@ def _combine(args, history: list, output: str) -> dict:
                 for item in source.get(name, []):
                     if item not in result[name]:
                         result[name].append(item)
-        if step and block is None:
+        if step and not (block or {}).get("tools"):
             if rules is None:
                 rules = common.load_known_models()
             _add_step_tools(result["tools"], step, rules)
@@ -332,12 +332,12 @@ def _chain(args) -> int:
 def _verify(args) -> int:
     registry = _load(args.registry)
     used = set()
-    latest = {}
+    candidates = {}
     block_outputs = set()
     for entry in registry["blocks"]:
         used.update(item["hash"] for item in entry["provenance"].get("inputs", []))
         source = resolve_path(entry["path"], args.registry.parent)
-        latest[source] = (entry["path"], entry["output_hash"])
+        candidates[source] = [(entry["path"], entry["output_hash"])]
         block_outputs.add((source, entry["output_hash"]))
 
     steps = {}
@@ -345,27 +345,28 @@ def _verify(args) -> int:
         used.update(item["hash"] for item in step["inputs"])
         source = resolve_path(step["output_path"], args.registry.parent)
         steps[source] = (step["output_path"], step["output_hash"])
-    # ブロックと段の登録順は比較できないため、各配列の末尾にある同じパスの出力をどちらも認める。
-    # 診断には、段の出力がブロックにもあれば最後のブロック、なければ最後の段を使う。
-    alternate = {}
+
+    # 診断では、段の出力がブロックにもあれば最後のブロック、なければ最後の段を優先する。
     for source, (path, digest) in steps.items():
+        rows = candidates.setdefault(source, [])
         if (source, digest) in block_outputs:
-            alternate[source] = digest
+            rows.append((path, digest))
         else:
-            if source in latest:
-                alternate[source] = latest[source][1]
-            latest[source] = (path, digest)
+            rows.insert(0, (path, digest))
 
     status = 0
-    for source, (path, expected) in latest.items():
-        if expected in used:
+    for source, rows in candidates.items():
+        terminals = [(path, digest) for path, digest in rows if digest not in used]
+        if not terminals:
             continue
+        path, expected = terminals[0]
         if not Path(source).is_file():
             print(f"PROVENANCE_REGISTRY_MISSING path={path} expected={expected}", file=sys.stderr)
             status = 1
             continue
         actual = fnv1a64_file(source)
-        if actual != expected and actual != alternate.get(source):
+        # ブロックと段の登録順は分からず、末端でない候補のほうが新しい場合もあるため、どちらとの一致も認める。
+        if all(actual != digest for _, digest in rows):
             print(f"PROVENANCE_REGISTRY_STALE path={path} expected={expected} actual={actual}", file=sys.stderr)
             status = 1
     return status
