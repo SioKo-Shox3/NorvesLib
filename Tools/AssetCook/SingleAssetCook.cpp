@@ -377,8 +377,8 @@ namespace NorvesLib::Tools::AssetCook
                 cookParams.bRequire16Bit = options.bRequire16Bit;
                 if (cookParams.Usage == TextureUsage::Orm && options.InputPath.empty())
                 {
-                    const std::filesystem::path *ormPaths[4] = {&options.OrmAoPath, &options.OrmRoughnessPath,
-                                                                &options.OrmMetallicPath, &options.OrmOcclusionPath};
+                    const auto ormPaths = options.OrmPaths();
+                    const auto& primaryPath = options.PrimaryInputPath();
                     TextureSourceImage *ormSlots[4] = {&ormSources.Ao, &ormSources.Roughness, &ormSources.Metallic,
                                                        &ormSources.Occlusion};
                     for (int slot = 0; slot < 4; ++slot)
@@ -395,7 +395,9 @@ namespace NorvesLib::Tools::AssetCook
 
                         std::filesystem::path slotPath;
                         if (!MakeAbsolutePath(*ormPaths[slot], slotPath, error) ||
-                            !ReadBinaryFile(slotPath, ormBytes[slot], error))
+                            !ReadBinaryFile(slotPath, ormBytes[slot], error) ||
+                            (ormPaths[slot] == &primaryPath &&
+                             !VerifyInputBytes(options, slotPath, {ormBytes[slot].data(), ormBytes[slot].size()}, error)))
                         {
                             return false;
                         }
@@ -3016,8 +3018,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            const bool hasOrm = !outOptions.OrmAoPath.empty() || !outOptions.OrmRoughnessPath.empty() ||
-                                !outOptions.OrmMetallicPath.empty() || !outOptions.OrmOcclusionPath.empty();
+            const bool hasOrm = outOptions.FirstOrmPath() != nullptr;
             const bool separateOrm = outOptions.Usage == "orm" && hasOrm && outOptions.InputPath.empty();
             if (outOptions.Usage.empty())
             {

@@ -22837,3 +22837,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
 - Next: ランナーの評価。実装の残りは無い。
 - G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` は生成元の記録を読まない。手順: spec の `source_path` が指す `data.bin` の隣に正しい `data.bin.prov.json` を置いて `--pack-spec` を回すと、exit=0 で、マニフェストに `provenance` が 1 件も入らず、`PROVENANCE_MISSING` の警告も出ない（`G17-GR97-COOK-INPUT-merge-run.txt` の pack の「観察」）。配布用のパックのマニフェストから申告とライセンスの一覧を作れない。
+- U9 ORM の元画像を分けて渡す cook でも、記録を探して主ファイルと照合する: 着地(直し 0 回)

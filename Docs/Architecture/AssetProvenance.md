@@ -28,7 +28,9 @@ AssetCook --input sample.wav --out sample.nvpkg --manifest manifest.json --logic
 
 単体用の指定は通常の cook のほか、骨格の分割（`--rig-split`）、動きの移し替え（`--retarget-clip`）、BVH と役割の対応表を使う cook（`--bvh` と `--role-profile`）、ナビゲーション（`--kind world`、`--format nvnav.v0`）でも使える。`--dump-fk` や `--inspect` は記録の指定を受け付けない。
 
-記録を探す基準は `--input` で指定した主ファイルである。`--retarget-clip` では移し元の動き、`--bvh` では動きを適用するモデルが主ファイルになる。
+記録は `--input` で指定した主ファイルの隣で探す。`--retarget-clip` では移し元の動き、`--bvh` では動きを適用するモデルが主ファイルになる。
+
+`--usage orm` で元画像を分けて渡すときは、`--orm-ao`（AO）、`--orm-roughness`（粗さ）、`--orm-metallic`（金属度）、`--orm-occlusion`（遮蔽）の順に調べ、最初に指定のある画像を主ファイルとする。引数を書く順序は問わない。記録を探すのは主ファイルの隣だけで、残りの画像の隣にある記録は読まない。残りの画像の出どころは主ファイルの記録の `inputs` に書ける。
 
 ### 警告と終了コード
 
@@ -45,7 +47,7 @@ cook に使う主ファイルの中身が `output_hash` と照合した時点と
 
 Windows では地形、草の配置、散布、ナビゲーションの cook 中と、地形の spec から静的モデルを作っている間は、照合済みの主ファイルを書き換えたり差し替えたりできない。
 
-`output_hash` には入力の主ファイルの全バイトから計算した FNV-1a64 を書く。glTF では `.gltf` または `.glb` 本体だけを使い、外部の `.bin` や画像は含めない。マニフェストの `source_hash` には外部ファイルや取り込み設定も反映されることがあるため、`output_hash` と一致するとは限らない。
+`output_hash` には主ファイルの全バイトから計算した FNV-1a64 を書く。`--orm-*` で元画像を分けて渡す場合も、計算に使うのは主ファイルの画像 1 枚だけである。`--provenance` で記録を指定した場合も同じ主ファイルと照合する。glTF では `.gltf` または `.glb` 本体だけを使い、外部の `.bin` や画像は含めない。マニフェストの `source_hash` には外部ファイルや取り込み設定も反映されることがあるため、`output_hash` と一致するとは限らない。
 
 ## 記入例
 

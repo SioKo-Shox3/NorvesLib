@@ -56,10 +56,7 @@ namespace
 
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
     {
-        const bool bHasOrmSource = !options.OrmAoPath.empty() ||
-                                   !options.OrmRoughnessPath.empty() ||
-                                   !options.OrmMetallicPath.empty() ||
-                                   !options.OrmOcclusionPath.empty();
+        const bool bHasOrmSource = options.FirstOrmPath() != nullptr;
         if (options.Usage.empty())
         {
             if (bHasOrmSource || !options.Quality.empty() || options.bHasHeightRange || options.bRequire16Bit)
@@ -951,7 +948,7 @@ int main(int argc, char **argv)
     NorvesLib::Core::Container::AnsiString cookError;
     auto request = NorvesLib::Tools::AssetCook::Detail::MakeSingleCookRequest(options);
     const bool bSucceeded = NorvesLib::Tools::AssetCook::PrepareSingleCookProvenance(
-        request.InputPath, request.LogicalPath, provenance, request.Provenance, cookError) &&
+        options.PrimaryInputPath(), request.LogicalPath, provenance, request.Provenance, cookError) &&
         NorvesLib::Tools::AssetCook::CookSingleAsset(request, cookError);
     error = NorvesLib::Tools::AssetCook::Detail::ToStdString(cookError);
     if (!bSucceeded)

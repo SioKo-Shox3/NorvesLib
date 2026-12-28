@@ -1,6 +1,7 @@
 ﻿#pragma once
 // 移動した既存CLIの型を閉じ込める互換境界。新しい呼出元はSingleAssetCookRequestを使う。
 #include "SingleAssetCook.h"
+#include "Container/FixedArray.h"
 #include "ImportCliOptions.h"
 #include "SkeletalCliOptions.h"
 #include <string>
@@ -41,6 +42,36 @@ namespace NorvesLib::Tools::AssetCook::Detail
         std::string Format;
         std::string Variant;
         CookProvenance Provenance;
+
+        // ORM の枠を読み込む順に並べる。同じ画像を複数の枠に指定しても、枠ごとに区別する。
+        [[nodiscard]] Core::Container::FixedArray<const std::filesystem::path*, 4> OrmPaths() const
+        {
+            return {&OrmAoPath, &OrmRoughnessPath, &OrmMetallicPath, &OrmOcclusionPath};
+        }
+
+        [[nodiscard]] const std::filesystem::path* FirstOrmPath() const
+        {
+            for (const auto* path : OrmPaths())
+            {
+                if (!path->empty())
+                {
+                    return path;
+                }
+            }
+            return nullptr;
+        }
+
+        [[nodiscard]] const std::filesystem::path& PrimaryInputPath() const
+        {
+            if (InputPath.empty())
+            {
+                if (const auto* path = FirstOrmPath())
+                {
+                    return *path;
+                }
+            }
+            return InputPath;
+        }
     };
 
     [[nodiscard]] bool MakeCachePackagePath(const std::filesystem::path& package,const std::filesystem::path& parent,
