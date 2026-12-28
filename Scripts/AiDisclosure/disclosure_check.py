@@ -80,11 +80,6 @@ def _check_licenses(block: dict, allowed: frozenset[str], add) -> None:
         check_name(f"tools[{index}].license", f"道具「{tool['name']}」", tool.get("license", ""))
 
 
-def _input_values(args: str) -> list[str]:
-    """input=値、--input=値、--input 値から次の空白までの値を返す。"""
-    return re.findall(r"(?<!\S)(?:(?:--)?input=|--input\s+(?!--|\w+=))(\S+)", args)
-
-
 def _enclosed_end(args: str, start: int) -> int | None:
     """引用符や括弧が閉じた直後の位置を返す。閉じていなければ None を返す。"""
     pairs = {'"': '"', "'": "'", "[": "]", "{": "}"}
@@ -108,7 +103,10 @@ def _enclosed_end(args: str, start: int) -> int | None:
 
 
 def _argument_words(args: str) -> list[str]:
-    """空白で語を分ける。語頭か最初の = の直後にある囲みの中では分けない。"""
+    """空白で語を分ける。語頭か最初の = の直後から始まる囲みの中では分けない。
+
+    囲みが閉じていない場合は seed の値だけ末尾まで読み、ほかは次の空白で区切る。
+    """
     words = []
     word = re.compile(r"\S+")
     end = 0
@@ -120,19 +118,25 @@ def _argument_words(args: str) -> list[str]:
             if separator:
                 value += len(key) + 1
         if value < end and args[value] in "\"'[{":
-            end = _enclosed_end(args, value) or end
+            enclosed_end = _enclosed_end(args, value)
+            if enclosed_end is None and (args[start:value] in ("seed=", "--seed=")
+                                         or (value == start and words and words[-1] == "--seed")):
+                words.append(args[start:])
+                break
+            end = enclosed_end or end
             while end < len(args) and not args[end].isspace():
                 end += 1
         words.append(args[start:end])
     return words
 
 
-def _seed_values(args: str) -> Iterator[str]:
-    words = _argument_words(args)
+def _argument_values(words: list[str], name: str) -> Iterator[str]:
+    """名前=値、--名前=値、--名前 値から値を順に返す。--名前 の直後が別の引数なら飛ばす。"""
+    option = f"--{name}"
     for index, word in enumerate(words):
-        if word.startswith(("seed=", "--seed=")):
+        if word.startswith((f"{name}=", f"{option}=")):
             yield word.split("=", 1)[1]
-        elif word == "--seed" and index + 1 < len(words):
+        elif word == option and index + 1 < len(words):
             value = words[index + 1]
             if not re.match(r"--|\w+=", value):
                 yield value
@@ -198,8 +202,8 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
         matched_roles.update(roles)
         unknown = name.casefold() == "unknown"
         root = block["origin"] == "ai_generated" and "input_hash" not in row
-        args = row.get("args", "")
-        has_seed = re.search(r"(?<!\S)(?:seed=|--seed(?:=|\s|$))", args)
+        words = _argument_words(row.get("args", ""))
+        has_seed = any(word == "--seed" or word.startswith(("seed=", "--seed=")) for word in words)
         # 親フォルダだけに名前がある工程も、対応するモデルがない生成工程として調べる。
         if not (roles or unknown or root or has_seed or common.match_known_models(rules, name=name)
                 or normalize._matches_model(name, tools)):
@@ -213,11 +217,11 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
                 f"工程の道具「{name}」に対応するモデルが tools にありません。"
                 "モデルの名前、役割、ライセンスを tools に記録し、工程の道具と tools の名前をそろえてください。")
 
-        if not any(_valid_seed(value) for value in _seed_values(args)):
+        if not any(_valid_seed(value) for value in _argument_values(words, "seed")):
             add("FIELD_MISSING", f"{field}.args",
                 f"「{name}」の seed を記録してください。seed を使わない場合は seed=none と書いてください。")
         if "input_hash" not in row and roles and roles <= _INPUT_REQUIRED:
-            if "none" not in _input_values(args):
+            if "none" not in _argument_values(words, "input"):
                 add("LINEAGE_BROKEN", f"{field}.input_hash",
                     f"「{name}」に入力した画像や元のモデルのハッシュを記録してください。"
                     "入力を使わなかった場合は args に input=none と書いてください。")

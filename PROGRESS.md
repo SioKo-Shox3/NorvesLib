@@ -23479,3 +23479,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 描画用の重み（`Assets/Data/disney.ns.bin` など）は、マニフェストに載せるなら出所の記録と再配布の条件を確かめる。
 - 限界（この道具では調べない。`README.md` に書いた）: 記録の内容が事実と違う場合、手がかりの無い既知の表に無いモデルの工程、副入力をどの工程で使ったか、10 形式以外で記録した後に変わったファイル。実物の素材の記録と Windows の Python では動かしていない。
 - Next: ランナーの評価。実装の残りは無い。
+- U7 閉じていない seed の値を末尾まで不正とし、引用符や括弧の中の `seed=` と `input=none` を数えない: 着地(直し 0 回)
