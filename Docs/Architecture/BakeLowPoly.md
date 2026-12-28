@@ -393,7 +393,7 @@ Windows で `AssetCook.exe` を実行する。次は冒頭の例の出力を使�
 build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --asset-set baked/bake/bake_fixture.assetset.json --source-root baked/bake --runtime-root baked/runtime
 ```
 
-`--asset-set` に spec、`--source-root` に完成した glTF と `tex/` が入ったフォルダ、`--runtime-root` に cook 後の保存先を指定する。`--source-root` を省くと作業フォルダが基準になる。`--runtime-root` の直下に既定の `manifest.json`、`<runtime-root>/Cooked/Generated/<名前>/` に 4 個のパッケージができる。
+`--asset-set` に spec、`--source-root` に完成した glTF と `tex/` が入ったフォルダ、`--runtime-root` に cook 後の保存先を指定する。`--source-root` を省くと作業フォルダが基準になる。既定では `--runtime-root` の直下に `manifest.json` ができる。
 
 `asset_set_spec` が作る spec は `version` が 2、`name` が出力の名前、`package_root` が `Cooked/Generated/<名前>`、`default_variant` が `default` である。`assets` には次の 4 件が入る。外部バッファはモデルと一緒に読み込まれる。
 
@@ -408,6 +408,14 @@ build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --asset-set baked/bake/bake_f
 - `package_name` はファイル名の拡張子を `.nvpkg` に替えたもの。`tex/` は付けない。
 - `entry_name` は `logical_path` の拡張子をモデルなら `.nvmesh`、画像なら `.nvtex` に替えたもの。
 
+既定の `rgba8` で作った spec を `--asset-set` に渡すと、`<runtime-root>/Cooked/Generated/<名前>/` に計 7 個のパッケージができる。spec の 4 件（モデル 1 件、画像 3 件）に加え、モデルの cook で glTF が参照する外部画像 3 枚も BC 形式で焼く。材質が参照するのは次の 3 件で、spec に並べた画像 3 件は参照しない。
+
+| 画像 | パッケージのファイル名 | 論理パス | 形式 |
+|---|---|---|---|
+| アルベド | `<名前>.nvpkg.img0.nvpkg` | `<logical_root>/<名前>.gltf.img0.png` | `nvtex.v0.2.bc7.srgb` |
+| ARM | `<名前>.nvpkg.img1.nvpkg` | `<logical_root>/<名前>.gltf.img1.png` | `nvtex.v0.2.bc7.linear` |
+| 法線 | `<名前>.nvpkg.img2.nvpkg` | `<logical_root>/<名前>.gltf.img2.png` | `nvtex.v0.2.bc5.linear` |
+
 ### 個別に cook する場合
 
 `sample.gltf` と外部バッファを同じディレクトリに置き、その下の `tex/` に PNG 3 枚を置く。モデルの論理パスを `Models/Sample/sample.gltf` とした場合、AssetCook には次の 4 件を渡す。
@@ -421,7 +429,9 @@ build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --asset-set baked/bake/bake_f
 
 個別に cook するときは、各行に `--input` で入力ファイル、`--out` と `--manifest` で別々のパッケージとマニフェストを指定する。`--entry` はモデルなら `model.nvmesh`、テクスチャなら `albedo.nvtex` などとし、`--variant default` を指定する。外部バッファはモデルと一緒に読み込まれる。
 
-材質の参照先はモデルのマニフェストが指す NVMESH の材質表と文字列表にある。モデルの論理パスのディレクトリに glTF の画像 URI をつないだ値が、各テクスチャのマニフェストの `logical_path` と一致するようにする。AO と粗さ・金属度は同じ ARM を参照する。
+個別に焼いた画像 3 件を材質から参照するには、モデルの cook に `--model-external-images=reference` を付ける。省略するとモデルの cook で外部画像も焼き、材質はそこで焼いた画像を参照する。
+
+`reference` を指定した場合、材質の参照先はモデルの論理パスのディレクトリに glTF の画像 URI をつないだ値になる。この値はモデルのマニフェストが指す NVMESH の材質表と文字列表で確認できる。各テクスチャのマニフェストの `logical_path` をこの値に合わせる。AO と粗さ・金属度は同じ ARM を参照する。
 
 ## 同じ条件で 3 枚を描いて見比べる
 
@@ -501,9 +511,9 @@ PNG 3 枚と `record` にはそれぞれ別の保存先を指定する。`high`�
 
 ## 制限と未確認の範囲
 
-- `AssetCook --asset-set` は BC 形式を受け付けない。`TextureAssetSetCook.cpp` から呼ぶ形式の検査では `TextureCooker.cpp` の `IsSupportedTextureCookFormat` が非圧縮の 4 形式だけを許す。`bc` を選んでも PNG と spec は作るが、その spec の一括 cook は失敗する。
-- BC5 の法線は X と Y だけを持つ。`PbrMaterialEvaluation.glsl` は `bNormalTwoChannel` が真のときに限り `Z = √max(1 − X² − Y², 0)` と復元する。静的モデルの `ModelStaging.cpp` はこの値を既定の `false` のままにするため、BC5 を渡しても Z を復元せず RGB として読む。
-- 静的モデルの v0 で cook 済みの ARM を 3 枚に分けられるのは、1 層で有効な先頭ミップを持つ線形の `RGBA8UNorm` だけである。BC7 は分解できず、モデルの読み込みが失敗する。`DebugAllowLooseFallback` のときだけ元画像の読み込みを試みる。
+- `AssetCook --asset-set` は spec の画像の `format` に BC 形式を受け付けない。`TextureAssetSetCook.cpp` から呼ぶ形式の検査では `TextureCooker.cpp` の `IsSupportedTextureCookFormat` が非圧縮の 4 形式だけを許す。`bc` を選んでも PNG と spec は作るが、その spec の一括 cook は失敗する。この制限はモデルの cook で焼く外部画像には適用されない。
+- BC5 の法線は X と Y だけを持つ。静的モデルを読み込むとき、`ModelStaging.cpp` は法線テクスチャの形式が `BC5_UNORM` なら `bNormalTwoChannel` を真にする。この値が真のとき、`PbrMaterialEvaluation.glsl` は `Z = √max(1 − X² − Y², 0)` として Z を復元する。
+- 静的モデルの v0 では、cook 済みの ARM が 1 層で線形の BC7 なら、AO・粗さ・金属度をまとめた ORM 画像 1 枚のまま使う。それ以外は 3 枚に分けようとするが、分けられるのは 1 層で有効な先頭ミップを持つ線形の `RGBA8UNorm` だけである。分けられないとモデルの読み込みは失敗する。ただし、`DebugAllowLooseFallback` のときだけ元画像の読み込みを試みる。
 - `MeshCooker.cpp` は接線を v0 の NVMESH の追加頂点データに格納し、`CookedMeshLoader.cpp` は `VertexExtras` に読み戻す。`ModelAssetLoader.cpp` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 だけを移し、`VertexExtras` を渡さない。この経路では焼きに使った接線が描画まで届かない。頂点の接線がないとき、`MegaGeometryFragment.glsl` は法線、ワールド位置、UV から接空間の基底を求める。
 - UV の展開には Blender の標準機能を使い、専用の展開ライブラリは使っていない。展開の質は `metrics.max_stretch` と `metrics.uv_coverage` で見る。展開し直す基準の `max_stretch` と、予算の警告を出すプロファイルの同名の欄は別に設定する。
 - Blender 上での焼きと比較描画、AssetCook での cook までを通した動作はまだ確認していない。

@@ -277,7 +277,9 @@ RIG_RESULT status=<ok|fail> errors=<n> warnings=<n>
 
 `pipeline.py` は `<out>/record.json` に `record_version`（1）、`logical`、`spec`、`input`、`stages`、`status` を書く。`spec` と `input` は上記のファイルまたはディレクトリの記録。`stages` の各要素の鍵は `name`、`kind`、`argv`、`exit_code`、`inputs`、`config_sha256`、`outputs`、`blender_version`。`kind` は `blender`・`python`・`assetcook`。Blender の `config_sha256` は設定 JSON、他の段は `argv` の JSON のハッシュである。Blender の版と `outputs` はその段が書いた記録から読み、記録があり `outputs` がなければ、主出力が存在する場合に主出力の記録を使う。Blender 以外の段も主出力が存在する場合に主出力の記録を使い、版は `null`。段の共通入口は存在する入出力だけを記録する。パイプライン自体は主出力の不存在を失敗として扱わず、子の `exit_code` が 0 なら `outputs` が空でも成功し得る。各段の `status` 欄はなく、子プロセスの終了コードを `exit_code` に記録する。全体の `status` は `ok` または `failed`。
 
-`<out>/record.json` または選択した Blender の段の `<out>/<stage>/record.json` が既にある場合は、シンボリックリンクでない通常のファイルで、JSON オブジェクトの `record_version` が整数の `1` であることを確認する。全体の記録では `stages` が配列で、段の記録では `stage` がその段の名前と一致する必要がある。どれか一つでも確認できなければ、記録を消したり書いたりせず、段を起動する前に終了する。
+`<out>/record.json` または選択した Blender の段の `<out>/<stage>/record.json` が既にある場合は、シンボリックリンクでない通常のファイルで、JSON オブジェクトの `record_version` が整数の `1` であることを確認する。全体の記録では `stages` が配列で、段の記録では `stage` がその段の名前と一致する必要がある。この条件を満たす正しい JSON は、`1e999` のような大きな数を含んでいてもこの道具の記録として扱う。
+
+`NaN`・`Infinity`・`-Infinity` は JSON の規格にない定数なので、これらを値に使ったファイルは JSON として読み取れず、記録と認めない。記録の確認に一つでも失敗すると、`pipeline.py` は該当するパスと理由を表示し、終了コード 1 で止まる。どちらの記録も削除せず、書き込まず、Blender も起動しない。
 
 事前確認を通ると、Blender の各段を起動する直前にその段の古い記録を消す。段が記録を書く前に失敗するなど、記録がない場合は、その段の `outputs` は空、`blender_version` は `null` となる。
 
