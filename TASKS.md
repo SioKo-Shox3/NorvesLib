@@ -12420,7 +12420,7 @@ TASK にした理由（判断の根拠）:
   - `TestDistribution.ps1` は UTF-8（BOM 付き）・CRLF、`Distribution.md` は LF なので、行末を変えない。Windows PowerShell 5.1 でも動く書き方にする。
 
 ## G18-GR99-TUNING-GROUPS-P1-P1-P1: 調整値の「再読込」「既定へ戻す」で届く通知の中で環境を無効にしても、解除済みの調整項目のグループを読み書きしない
-- status: todo
+- status: done
 - done-when: (1) 開発ビルドで「天候を固定する」をオンにして保存し、「調整値」の画面の「再読込」で届く `OnChanged` の `OverridePushed` の通知の中で `EnvironmentSystem::Disable` を呼んでも、`TuningGroup::Reload` と `TuningImGuiView.cpp` の `DrawGroup` は、通知から戻った後に解除済みの `TuningGroup` を読み書きしない。監視の基準の更新（`RefreshWatchBaseline`）は、今と同じく再読込の後に行われる。
   (2) 天候を固定した状態で「既定へ戻す」を押し、届いた `OverridePopped` の通知の中で `Disable` を呼んだ場合も、`DrawGroup` は解除済みのグループを読み書きしない。「保存」と、項目の値を変えたときの通知の後も同じ。どの場合も ImGui の `PushID`・`PopID` と `BeginDisabled`・`EndDisabled` の対は崩れない。
   (3) `TuningRegistry::RefreshWatchBaseline` が全グループのファイルを照合している途中で、読み込みの通知からグループが解除されたり登録し直されたりしても、変わった後の `m_Groups` を古い反復子や参照でたどらない。照合は、残っているグループの全部に対して終わる。
