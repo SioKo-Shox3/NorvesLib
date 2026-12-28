@@ -831,6 +831,20 @@ namespace NorvesLib::Tools::AssetCook
                       << ToStdString(reference.LogicalPath) << "\"\n";
         }
 
+        bool CheckModelManifestProvenance(const std::filesystem::path& manifestPath,
+            const Core::Container::AnsiString& provenanceError, std::string& error)
+        {
+            if (!provenanceError.empty())
+            {
+                error = Utf8Text(u8"既存のマニフェストの生成元・ライセンスの記録が不正です。 ");
+                error += DescribeCookPath(manifestPath);
+                error += ": ";
+                error += ToStdString(provenanceError);
+                return false;
+            }
+            return true;
+        }
+
         bool TrySkipModelCook(const CookOptions& options, const std::filesystem::path& inputPath,
             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
             NorvesLib::Core::Container::Span<const uint8_t> source,
@@ -863,8 +877,13 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
+            Core::Container::AnsiString provenanceError;
             bSkipped=NorvesLib::Tools::AssetCook::IsModelCookCacheCurrent(manifestPath,packagePath,
-                logicalPath,options.Variant.c_str(),options.Format.c_str(),entryName,fingerprint);
+                logicalPath,options.Variant.c_str(),options.Format.c_str(),entryName,fingerprint,provenanceError);
+            if (!CheckModelManifestProvenance(manifestPath, provenanceError, error))
+            {
+                return false;
+            }
             if (bSkipped)
             {
                 WarnDuplicateMeshMaterials(logicalPath, fingerprint.DuplicateMaterialNameGroups,
@@ -1024,7 +1043,14 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const auto reference = MakeModelCollisionReference(logicalPath, options.Variant.c_str(),
                                                                    fingerprint.CollisionSourceHash);
-                if (IsModelCollisionCacheCurrent(manifestPath, packagePath, reference, fingerprint.bHasCollision))
+                Core::Container::AnsiString provenanceError;
+                const bool bCollisionCurrent = IsModelCollisionCacheCurrent(manifestPath, packagePath, reference,
+                    fingerprint.bHasCollision, provenanceError);
+                if (!CheckModelManifestProvenance(manifestPath, provenanceError, error))
+                {
+                    return false;
+                }
+                if (bCollisionCurrent)
                 {
                     return true;
                 }
@@ -1125,8 +1151,13 @@ namespace NorvesLib::Tools::AssetCook
             std::cout << "sidecar: " << (meshResult.bHasImportSettings ? DescribeCookPath(meshResult.ImportSettingsPath) : "none")
                       << " settings_hash=" << ToStdString(FormatAssetHashHex(meshResult.ImportSettingsHash)) << "\n";
 
+            Core::Container::AnsiString provenanceError;
             const bool bRemoveCollision = !collision.bRequested &&
-                !IsModelCollisionCacheCurrent(manifestPath, packagePath, collisionReference, false);
+                !IsModelCollisionCacheCurrent(manifestPath, packagePath, collisionReference, false, provenanceError);
+            if (!CheckModelManifestProvenance(manifestPath, provenanceError, error))
+            {
+                return false;
+            }
             if (!meshResult.EmbeddedImages.empty() || collision.bRequested || bRemoveCollision)
             {
                 Core::Container::VariableArray<ModelPackage> pending;
@@ -1597,14 +1628,17 @@ namespace NorvesLib::Tools::AssetCook
                     error += name.c_str();
                     return false;
                 }
-                const Core::Container::AnsiStringView text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                auto& manifest = manifests.emplace_back(name, AssetSystem(root));
-                if (!manifest.Assets.LoadManifestFromJsonText(ToCoreString(text), name))
+                Core::Asset::AssetManifest parsed;
+                if (!parsed.LoadFromJsonUtf8({bytes.data(), bytes.size()}, name))
                 {
                     error = Utf8Text(u8"参照先の manifest を解析できません。");
                     error += name.c_str();
+                    error += ": ";
+                    error += parsed.GetParseError().c_str();
                     return false;
                 }
+                auto& manifest = manifests.emplace_back(name, AssetSystem(root));
+                manifest.Assets.SetManifest(parsed);
                 // 出力目録と同じファイルなら、統合後に残る行だけを検査する。
                 std::error_code ec;
                 const bool sameManifest = SameMaterialFile(manifestPath, absolute, ec);

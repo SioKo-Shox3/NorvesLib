@@ -143,63 +143,31 @@ namespace NorvesLib::Core::Asset
             return result;
         }
 
-        AssetReadStatus DiagnoseOpenFailure(const Container::String &resolvedPath)
-        {
-            Container::WideString nativePath;
-            if (Platform::ToNativePath(resolvedPath, nativePath) != ERROR_SUCCESS)
-            {
-                return AssetReadStatus::OpenFailed;
-            }
-
-            if (GetFileAttributesW(nativePath.c_str()) == INVALID_FILE_ATTRIBUTES)
-            {
-                const DWORD error = GetLastError();
-                if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-                {
-                    return AssetReadStatus::FileNotFound;
-                }
-            }
-
-            return AssetReadStatus::OpenFailed;
-        }
-
-        bool ConvertToFileStreamString(const std::string &path, NorvesLib::FileStream::String &outPath)
+        bool IsValidFileStreamPath(const Container::AnsiString &path)
         {
             Container::WideString wide;
-            if (path.empty() || !Platform::Utf8ToWide(path.data(), path.size(), wide))
-            {
-                outPath = NorvesLib::FileStream::String{};
-                return false;
-            }
-
-            outPath = NorvesLib::FileStream::String(path);
-            return true;
+            return !path.empty() && Platform::Utf8ToWide(path.data(), path.size(), wide);
         }
 
         AssetReadResult ReadResolvedPath(const AssetPath &assetPath, uint64_t maxReadBytes, const uint64_t *rangeOffset,
                                          const size_t *rangeSize)
         {
-            const std::string resolvedPath = ToStdString(assetPath.GetResolvedPath());
-            if (resolvedPath.empty())
+            const auto &resolvedPath = assetPath.GetResolvedPath();
+            if (!IsValidFileStreamPath(resolvedPath))
             {
-                return MakeFailure(AssetReadStatus::InvalidPath, assetPath, "resolved path is empty");
-            }
-
-            NorvesLib::FileStream::String fileStreamPath;
-            if (!ConvertToFileStreamString(resolvedPath, fileStreamPath))
-            {
-                return MakeFailure(AssetReadStatus::InvalidPath, assetPath, "failed to convert path");
+                return MakeFailure(AssetFileReader::DiagnoseOpenFailure(resolvedPath), assetPath,
+                                   resolvedPath.empty() ? "resolved path is empty" : "failed to convert path");
             }
 
             auto stream = NorvesLib::FileStream::FileStream::Create(
-                fileStreamPath,
+                resolvedPath,
                 NorvesLib::FileStream::FileMode::Read,
                 NorvesLib::FileStream::FileAccess::Read,
                 NorvesLib::FileStream::FileShare::Read);
 
             if (!stream || !stream->IsOpen())
             {
-                return MakeFailure(DiagnoseOpenFailure(fileStreamPath), assetPath, "failed to open file");
+                return MakeFailure(AssetFileReader::DiagnoseOpenFailure(resolvedPath), assetPath, "failed to open file");
             }
 
             const int64_t fileSize = stream->GetSize();
@@ -271,6 +239,31 @@ namespace NorvesLib::Core::Asset
         }
     }
 
+    AssetReadStatus AssetFileReader::DiagnoseOpenFailure(const Container::AnsiString &resolvedPath)
+    {
+        if (!IsValidFileStreamPath(resolvedPath))
+        {
+            return AssetReadStatus::InvalidPath;
+        }
+
+        Container::WideString nativePath;
+        if (Platform::ToNativePath(resolvedPath, nativePath) != ERROR_SUCCESS)
+        {
+            return AssetReadStatus::OpenFailed;
+        }
+
+        if (GetFileAttributesW(nativePath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            const DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            {
+                return AssetReadStatus::FileNotFound;
+            }
+        }
+
+        return AssetReadStatus::OpenFailed;
+    }
+
     AssetFileReader::AssetFileReader()
         : m_DefaultAssetRoot(GEngine.GetRuntimePaths().GetAssetRoot().c_str())
     {
@@ -299,9 +292,18 @@ namespace NorvesLib::Core::Asset
 
     AssetReadResult AssetFileReader::ReadInternal(const AssetReadRequest &request, const RangeSpec *range) const
     {
-        const uint64_t *rangeOffset = range != nullptr ? &range->Offset : nullptr;
-        const size_t *rangeSize = range != nullptr ? &range->Size : nullptr;
+        const AssetReadResult resolved = ResolvePath(request);
+        if (resolved.Status != AssetReadStatus::Success)
+        {
+            return resolved;
+        }
+        return ReadResolvedPath(resolved.Path, request.MaxReadBytes,
+                                range != nullptr ? &range->Offset : nullptr,
+                                range != nullptr ? &range->Size : nullptr);
+    }
 
+    AssetReadResult AssetFileReader::ResolvePath(const AssetReadRequest &request) const
+    {
         if (request.InputPath.empty())
         {
             return MakeFailure(AssetReadStatus::InvalidRequest, AssetPath::Invalid(request.InputPath), "input path is empty");
@@ -326,7 +328,10 @@ namespace NorvesLib::Core::Asset
                 return MakeFailure(AssetReadStatus::InvalidPath, path, "absolute path is invalid");
             }
 
-            return ReadResolvedPath(path, request.MaxReadBytes, rangeOffset, rangeSize);
+            AssetReadResult result;
+            result.Status = AssetReadStatus::Success;
+            result.Path = path;
+            return result;
         }
 
         const Container::AnsiString &requestedRoot = request.AssetRoot.empty() ? m_DefaultAssetRoot : request.AssetRoot;
@@ -342,7 +347,10 @@ namespace NorvesLib::Core::Asset
             return MakeFailure(AssetReadStatus::InvalidPath, path, "relative path is invalid");
         }
 
-        return ReadResolvedPath(path, request.MaxReadBytes, rangeOffset, rangeSize);
+        AssetReadResult result;
+        result.Status = AssetReadStatus::Success;
+        result.Path = path;
+        return result;
     }
 
     AssetReadResult AssetFileReader::Read(Container::AnsiStringView inputPath) const

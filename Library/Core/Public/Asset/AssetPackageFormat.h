@@ -1,10 +1,65 @@
-#pragma once
+﻿#pragma once
 
 #include <cstddef>
 #include <cstdint>
 
 namespace NorvesLib::Core::Asset
 {
+    /**
+     * @brief 資産の読み込み時に行う検証の方針。
+     */
+    enum class AssetVerifyMode : uint8_t
+    {
+        /**
+         * @brief バイト列のハッシュは行わず、索引の構造とマニフェストの cooked_hash と索引の PayloadHash の一致だけを検証する。
+         * Release の既定。ビルド時に全検証を済ませていることを前提とする。
+         */
+        None,
+        /**
+         * @brief None の検証に加え、エントリの中身を初めて読んだときに 1 回ハッシュして検証する。開発構成の既定。
+         * 同じパッケージ（パス・大きさ・更新時刻）の索引がキャッシュにある間は検証結果を再利用し、
+         * 中身が索引と一致しなかったエントリは読み直さずに失敗を返す。
+         */
+        IndexOnly,
+        /** @brief 開くたびに対象のエントリを 1 回ハッシュして検証する。 */
+        Full
+    };
+
+    /** @brief ビルド構成に応じた読み込み時の検証方針を返す。 */
+    [[nodiscard]] constexpr AssetVerifyMode GetDefaultAssetVerifyMode() noexcept
+    {
+#if defined(NORVES_BUILD_RELEASE) && NORVES_BUILD_RELEASE
+        return AssetVerifyMode::None;
+#else
+        return AssetVerifyMode::IndexOnly;
+#endif
+    }
+
+    namespace AssetVerifyCounterInternal
+    {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+        inline thread_local uint64_t AssetVerifyHashedBytes = 0;
+#endif
+    }
+
+    /** @brief このスレッドで検証のためにハッシュしたバイト数を返す。開発構成以外では常に 0。 */
+    [[nodiscard]] inline uint64_t GetAssetVerifyHashedBytesOnThisThread() noexcept
+    {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+        return AssetVerifyCounterInternal::AssetVerifyHashedBytes;
+#else
+        return 0;
+#endif
+    }
+
+    /** @brief このスレッドの検証用ハッシュのバイト数を 0 に戻す。開発構成以外では何もしない。 */
+    inline void ResetAssetVerifyHashedBytesOnThisThread() noexcept
+    {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+        AssetVerifyCounterInternal::AssetVerifyHashedBytes = 0;
+#endif
+    }
+
     using AssetPackageFourCC = uint32_t;
 
     [[nodiscard]] constexpr AssetPackageFourCC MakeAssetPackageFourCC(char a, char b, char c, char d) noexcept
@@ -87,5 +142,14 @@ namespace NorvesLib::Core::Asset
             hash *= AssetPackageFormatV1::Fnv1a64Prime;
         }
         return hash;
+    }
+
+    /** @brief 検証用のハッシュを計算し、開発構成では処理したバイト数をこのスレッドのカウンタに加える。 */
+    [[nodiscard]] inline uint64_t HashAssetPayloadForVerify(const uint8_t* data, size_t size) noexcept
+    {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+        AssetVerifyCounterInternal::AssetVerifyHashedBytes += static_cast<uint64_t>(size);
+#endif
+        return ComputeAssetPackagePayloadHash(data, size);
     }
 }

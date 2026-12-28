@@ -137,8 +137,11 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         Success,
         UnsupportedImportedMaterial
     };
-    // outStatusは呼出結果で置換する。未対応材質の早期拒否を、resource失敗と区別できる。
+    // 呼び手が材質画像の読み込み方式を決めて渡す。
+    // bUseMaterialVirtualTexture が真なら仮想テクスチャ（VT）、偽なら全常駐で全画像を作る。
+    // outStatus で未対応の材質と資源の作成失敗を区別できる。
     Rendering::ModelHandle FinalizeModelStaging(const ModelStagingData& staging,
                                                 Rendering::ModelLoadResourceContext resources, const char* role,
-                                                uint32_t requestId, ModelFinalizeStatus* outStatus = nullptr);
+                                                uint32_t requestId, bool bUseMaterialVirtualTexture,
+                                                ModelFinalizeStatus* outStatus = nullptr);
 } // namespace NorvesLib::Core::ResourceIO::ModelStaging

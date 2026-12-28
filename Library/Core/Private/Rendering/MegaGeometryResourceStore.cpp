@@ -422,6 +422,23 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        // 根のページに転送量を絞る前に、後から読み込むページも含めて箱を求める。
+        const size_t vertexStride = createInfo.VertexStride;
+        const size_t boundsVertexCount = std::min<size_t>(uploadVertexCount, uploadVertexDataSize / vertexStride);
+        const auto* vertexBytesForBounds = static_cast<const uint8_t*>(uploadVertexData);
+        BoundingBox localBounds = BoundingBox::CreateInvalid();
+        for (size_t i = 0; i < boundsVertexCount; ++i)
+        {
+            float position[3];
+            std::memcpy(position, vertexBytesForBounds + i * vertexStride, sizeof(position));
+            if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2]))
+            {
+                localBounds = BoundingBox::CreateInvalid();
+                break;
+            }
+            localBounds.Expand(position[0], position[1], position[2]);
+        }
+
         // ページをストリーミングするか。根のページの頂点・インデックスだけを区画へ書き、残りは要求から読む。
         // ページの範囲が整っていない・親子の関係を決められず固定するページがある（常駐のまま保つ必要がある）メッシュは、
         // ストリーミングせず全てを常駐させる。
@@ -669,6 +686,11 @@ namespace NorvesLib::Core::Rendering
         gpuData.IndexCount = uploadIndexCount;
         gpuData.ClusterCount = static_cast<uint32_t>(uploadClusters->size());
         gpuData.TotalBounds = uploadTotalBounds;
+        if (localBounds.IsValid())
+        {
+            gpuData.LocalBounds = localBounds;
+            gpuData.bHasLocalBounds = true;
+        }
         gpuData.LODBounds = createInfo.LODBounds.IsValid() ? createInfo.LODBounds : BoundingSphere{};
         gpuData.Material = canonicalMaterial;
         gpuData.DebugName = createInfo.DebugName;

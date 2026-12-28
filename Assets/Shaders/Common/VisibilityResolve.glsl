@@ -34,7 +34,7 @@
 //      元の UV の接線の基底で変換する（ラスタの gbuffer.frag と同じ順序）。VT（sparse）の材質は、非常駐のタイルを読まず
 //      粗いミップへ逃げる（逃げ始めのミップは勾配から求める）。標本・復号・POM の式は、ラスタと共有する
 //      Common/PbrMaterialTextureSamplingCore.glsl・Common/ParallaxOcclusionMappingCore.glsl の関数をそのまま呼ぶ。
-//   6. （材質ごとの形だけ）VT の要求（フィードバック）を、ラスタの材質シェーダーと同じ規則で書く: アルベド・法線・ORM は POM の後の UV、
+//   6. （材質ごとの形だけ）VT の要求（フィードバック）を、ラスタの材質シェーダーと同じ規則で書く。アルベド・法線・ORM・発光は POM の後の UV、
 //      高さは元の UV で、4×4 の画素のうちフレームごとに巡回する 1 画素と、非常駐で粗いミップへ逃げた画素が書く。欲しいミップは
 //      textureQueryLOD の代わりに、解析的な微分から求めた値（VisQueryLodFromGradient）。要求のバッファの束縛は材質ごとの形の
 //      追加の束縛の最後（VIS_TILE_BINDING + 9。対応するデバイスだけ）。
@@ -176,7 +176,7 @@ layout(set = 0, binding = 31, rgba16f) writeonly uniform image2D geometricNormal
 // 1 回の dispatch ごとの定数（RHI に push constant が無いので UBO。dispatch ごとに別の UBO を束ねる）
 layout(std140, set = 0, binding = VIS_TILE_BINDING) uniform ResolveTileParams
 {
-    // x = 横のタイル数、y = この dispatch が解決する材質の番号、z = VIS_TILE_FLAG_*、w = 予約
+    // x = 横のタイル数、y = この dispatch が解決する材質の番号、z = VIS_TILE_FLAG_*、w = 発光の VT 要求値（0 は書かない）
     uvec4 tile;
     // VT のフィードバックのパラメータ（VirtualTextureFeedbackMaterial.h の ResolveVirtualTextureFeedbackParam。0 は書かない）:
     // x = アルベド、y = 法線、z = ORM（金属度の枠）、w = 高さ
@@ -195,6 +195,7 @@ const uint VIS_TILE_FLAG_TERRAIN_SURFACE = 8u; // 地形の面（混ぜ合わせ
 const uint VIS_TILE_FLAG_TERRAIN_TIGHT_SHADOW = 16u; // 太陽の影を起伏に詰める地形の面（荒野。地形と影の両方の受け手の印を立てる）
 
 const uint VIS_TILE_FLAG_TERRAIN_SPLAT = 32u; // スプラットの配列の 4 枚と tileParams.terrainSplat を使う
+const uint VIS_TILE_FLAG_SPARSE_EMISSIVE = 64u; // 発光テクスチャが VT
 
 // MaterialTileClassifyPass の引数（材質ごとに 8 語）と一覧（タイルの番号の並び）。MaterialTileClassifyPass.h と同じ並び
 layout(std430, set = 0, binding = VIS_TILE_BINDING + 1) readonly buffer ResolveTileArgs
@@ -871,7 +872,7 @@ VisMaterialSurface VisEvaluateMaterialSurface(vec3 objectColor, VisMaterialEntry
                                    terrainSplatMapTexture, terrainSurface, terrainNormal);
     }
 
-    // VT のフィードバック（ラスタの gbuffer.frag と同じ: アルベド・法線・ORM は POM の後の UV、高さは元の UV）
+    // アルベド・法線・ORM・発光の VT 要求には POM 後の UV を使い、高さの要求には元の UV を使う。
     WriteVirtualTextureFeedbackAtPixel(albedoTexture, texCoord, tileParams.vt.x,
                                        g_VirtualTextureAlbedoEscaped, footprint.AlbedoLod, pixel);
     WriteVirtualTextureFeedbackAtPixel(normalTexture, texCoord, tileParams.vt.y,
@@ -904,8 +905,15 @@ VisMaterialSurface VisEvaluateMaterialSurface(vec3 objectColor, VisMaterialEntry
     surface.emissiveSample = vec3(1.0);
     if ((entry.header.x & VIS_MATERIAL_FLAG_EMISSIVE_TEXTURE) != 0u)
     {
-        // アルベドと同じ POM 後の UV・解析的な勾配・サンプラーで標本する。発光は VT ではない。
-        surface.emissiveSample = textureGrad(emissiveTexture, texCoord, footprint.UvDx, footprint.UvDy).rgb;
+        // アルベドと同じ解析的な勾配を使い、発光テクスチャの大きさから標本ミップを求める。
+        const bool bVirtualEmissive = (tileParams.tile.z & VIS_TILE_FLAG_SPARSE_EMISSIVE) != 0u;
+        const float emissiveLod = bVirtualEmissive
+            ? VisQueryLodFromGradient(emissiveTexture, footprint.UvDx, footprint.UvDy, bIsotropic) : 0.0;
+        bool bEmissiveEscaped;
+        surface.emissiveSample = SampleMaterialTextureTracked(emissiveTexture, texCoord, footprint, emissiveLod,
+                                                              bVirtualEmissive, bEmissiveEscaped).rgb;
+        WriteVirtualTextureFeedbackAtPixel(emissiveTexture, texCoord, tileParams.tile.w,
+                                           bEmissiveEscaped, emissiveLod, pixel);
     }
     const bool bOpaqueAlbedoAlpha = (entry.header.x & VIS_MATERIAL_FLAG_OPAQUE_ALBEDO_ALPHA) != 0u;
     // Fur の材質は RequiresGBufferOverlay で ID のラスタから外れ、重ね描きの GBufferFragment.glsl が書く。

@@ -7,6 +7,7 @@
 #include "Core/Public/Container/Containers.h"
 #include "Core/Public/Delegate/Delegate.h"
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Input/LightController.h"
 #include "Core/Public/Input/MayaCameraController.h"
 #include "Input/CameraInputCollector.h"
@@ -301,7 +302,10 @@ namespace Game::GameModes
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bFurDebug = false;
         uint32_t m_FurDebugShellCount = 0; // 0 のときは距離に応じて殻数を変える。
-        float m_FurDebugWetness = -1.0f; // 未指定なら濡れ度を固定しない。
+        float m_FurDebugWetness = -1.0f; // 身震いを指定したときは初期値、指定しなければ固定値。負なら未指定。
+#if NORVES_BUILD_DEVELOPMENT
+        float m_CoatShakeAtSeconds = -1.0f; // 負なら身震いを予約しない。
+#endif
         NorvesLib::Core::Container::TSharedPtr<FurDebugScene> m_FurDebug;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;

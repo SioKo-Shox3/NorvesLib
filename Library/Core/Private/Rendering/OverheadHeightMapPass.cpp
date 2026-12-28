@@ -66,6 +66,80 @@ namespace NorvesLib::Core::Rendering
             const double radius = bounds.Radius;
             return dx * dx + dz * dz > radius * radius;
         }
+
+        // 同じメッシュの散布が続く間は、箱と窓の判定に使う値を再利用する。
+        struct OverheadMegaMeshBounds
+        {
+            MegaGeometry::MegaMeshHandle Handle;
+            bool bHasLocalBounds = false;
+            bool bIsTerrain = false;
+            float Minimum[3] = {};
+            float Maximum[3] = {};
+            double Center[3] = {};
+            double HalfExtent[3] = {};
+
+            void Update(const MegaGeometryResources& resources, MegaGeometry::MegaMeshHandle handle)
+            {
+                if (Handle == handle)
+                {
+                    return;
+                }
+                Handle = handle;
+                const auto* data = resources.GetMegaMeshGPUData(handle);
+                bHasLocalBounds = data && data->bHasLocalBounds;
+                bIsTerrain = data && data->Material.TerrainBlend.IsTerrainSurface();
+                if (!bHasLocalBounds || bIsTerrain)
+                {
+                    return;
+                }
+
+                const BoundingBox& bounds = data->LocalBounds;
+                Minimum[0] = bounds.MinX;
+                Minimum[1] = bounds.MinY;
+                Minimum[2] = bounds.MinZ;
+                Maximum[0] = bounds.MaxX;
+                Maximum[1] = bounds.MaxY;
+                Maximum[2] = bounds.MaxZ;
+                for (uint32_t axis = 0; axis < 3; ++axis)
+                {
+                    const double low = Minimum[axis];
+                    const double high = Maximum[axis];
+                    Center[axis] = (low + high) * 0.5;
+                    HalfExtent[axis] = (high - low) * 0.5;
+                }
+            }
+        };
+
+        bool IsOutsideWindow(const OverheadMegaMeshBounds& bounds, const Math::Matrix4x4& world,
+            const OverheadHeightMapWindow& window)
+        {
+            // 行ベクトルの変換では、列 0 と 2 がワールドの X と Z に対応する。
+            // 各軸の寄与を絶対値で足すと、せん断があっても箱の半幅を求められる。
+            double centerX = 0.0;
+            double centerZ = 0.0;
+            double halfX = 0.0;
+            double halfZ = 0.0;
+            for (uint32_t axis = 0; axis < 3; ++axis)
+            {
+                const double x = world.m[axis][0];
+                const double z = world.m[axis][2];
+                centerX += bounds.Center[axis] * x;
+                centerZ += bounds.Center[axis] * z;
+                halfX += bounds.HalfExtent[axis] * std::abs(x);
+                halfZ += bounds.HalfExtent[axis] * std::abs(z);
+            }
+            centerX += world.m[3][0];
+            centerZ += world.m[3][2];
+            if (!std::isfinite(centerX) || !std::isfinite(centerZ) ||
+                !std::isfinite(halfX) || !std::isfinite(halfZ))
+            {
+                return false;
+            }
+            const double originX = window.GetOriginX();
+            const double originZ = window.GetOriginZ();
+            return centerX + halfX < originX || centerX - halfX > originX + window.CoverageMeters ||
+                centerZ + halfZ < originZ || centerZ - halfZ > originZ + window.CoverageMeters;
+        }
     }
 
     OverheadHeightMapPass::OverheadHeightMapPass()
@@ -240,23 +314,23 @@ namespace NorvesLib::Core::Rendering
         }
         if (context.SnapshotMegaGeometryProxies && context.Resources.MegaGeometry)
         {
+            OverheadMegaMeshBounds bounds;
             for (const MegaGeometryProxy& proxy : *context.SnapshotMegaGeometryProxies)
             {
-                if (!proxy.bVisible || !proxy.bCastShadow || !proxy.MegaMeshHandle.IsValid() ||
-                    IsOutsideWindow(proxy.WorldBounds, window))
+                if (!proxy.bVisible || !proxy.bCastShadow || !proxy.MegaMeshHandle.IsValid())
                 {
                     continue;
                 }
-                const auto* data = context.Resources.MegaGeometry->GetMegaMeshGPUData(proxy.MegaMeshHandle);
-                if (!data || data->Material.TerrainBlend.IsTerrainSurface())
+                bounds.Update(*context.Resources.MegaGeometry, proxy.MegaMeshHandle);
+                if (!bounds.bHasLocalBounds || bounds.bIsTerrain ||
+                    IsOutsideWindow(bounds, proxy.WorldTransform, window))
                 {
                     continue;
                 }
-                SkyOccluderProxy ellipsoid;
-                const BoundingSphere& bounds = proxy.WorldBounds;
-                if (MakeOverheadEllipsoidFromSphere(bounds.CenterX, bounds.CenterY, bounds.CenterZ, bounds.Radius, ellipsoid))
+                SkyOccluderProxy box;
+                if (MakeOverheadBoxFromLocalBounds(bounds.Minimum, bounds.Maximum, proxy.WorldTransform, box))
                 {
-                    derived.push_back(ellipsoid);
+                    derived.push_back(box);
                 }
             }
         }

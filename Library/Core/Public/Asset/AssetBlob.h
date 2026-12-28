@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Container/PointerTypes.h"
 #include "Container/Span.h"
@@ -26,13 +26,17 @@ namespace NorvesLib::Core::Asset
         {
             Invalid,
             OwnedBytes,
-            OwnedRange
+            OwnedRange,
+            OwnedBuffer
         };
 
         AssetBlob() = default;
 
         static AssetBlob Invalid();
         static AssetBlob CopyBytes(ByteSpan bytes, const Container::AnsiString &sourcePath = {});
+        /** @brief 初期化しない領域を確保する。書き込みは、この Blob をほかのスレッドへ渡す前に終える。 */
+        static AssetBlob AllocateUninitialized(size_t size, uint8_t *&outWritableData,
+                                               const Container::AnsiString &sourcePath = {});
         static AssetBlob FromOwnedBytes(const Container::TSharedPtr<const ByteArray> &bytes, const Container::AnsiString &sourcePath = {});
         static AssetBlob FromOwnedRange(const Container::TSharedPtr<const ByteArray> &owner,
                                         size_t offset,
@@ -46,6 +50,22 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] ByteSpan GetSpan() const noexcept;
         [[nodiscard]] StorageKind GetStorageKind() const noexcept { return m_StorageKind; }
         [[nodiscard]] const Container::AnsiString &GetSourcePath() const noexcept { return m_SourcePath; }
+
+        /**
+         * @brief パッケージを開いた側が AssetVerifyMode に従って検証を終えた印を付ける。
+         * None の場合は索引とマニフェストのハッシュの比較だけで検証を終える。
+         * 無効な Blob には印を付けない。
+         */
+        void MarkPackageVerified() noexcept
+        {
+            if (m_bValid)
+            {
+                m_bPackageVerified = true;
+            }
+        }
+
+        /** @brief 検証済みの印があれば、解析側は中身のハッシュを再計算しない。 */
+        [[nodiscard]] bool IsPackageVerified() const noexcept { return m_bPackageVerified; }
 
         [[nodiscard]] AssetBlob TryCreateSubBlob(size_t offset, size_t size) const;
 
@@ -61,6 +81,7 @@ namespace NorvesLib::Core::Asset
         size_t m_Size = 0;
         StorageKind m_StorageKind = StorageKind::Invalid;
         bool m_bValid = false;
+        bool m_bPackageVerified = false;
         Container::AnsiString m_SourcePath;
     };
 }
