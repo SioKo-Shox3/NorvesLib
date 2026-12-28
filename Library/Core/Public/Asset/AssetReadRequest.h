@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Asset/AssetBlob.h"
+#include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetPath.h"
 #include "Container/String.h"
 #include <cstdint>
@@ -27,6 +28,8 @@ namespace NorvesLib::Core::Asset
         bool bAllowAbsolutePath = true;
         // 確保する読込量（範囲読込なら指定範囲）を検査する。既定は無制限。
         uint64_t MaxReadBytes = UINT64_MAX;
+        // 圧縮方式が None 以外なら、InputPath のパッケージからこのエントリを展開して読む。
+        AssetPackageEntryLocation CompressedEntry;
     };
 
     struct AssetReadResult

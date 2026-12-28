@@ -223,7 +223,7 @@ namespace NorvesLib::Tools::AssetCook
             dataStart = PackageIndex::GetRequiredPrefixSize({prefix.data(), prefix.size()});
             if (dataStart == 0 || dataStart > source.GetSize() || dataStart > prefix.max_size())
             {
-                report.Failures.push_back(name + " の NVPKG v1 ヘッダまたは索引の大きさが不正です。");
+                report.Failures.push_back(name + " は NVPKG の版が未対応か、ヘッダまたは索引の大きさが不正です。");
                 return false;
             }
             if (ReadLe64(prefix.data(), Header::PackageSize) != source.GetSize())
@@ -259,8 +259,9 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        void VerifyContents(const FilePackageSource& source, const AnsiString& name, const PackageIndex& index,
-                            uint64_t cursor, VariableArray<uint8_t>& buffer, PackVerifyReport& report)
+        void VerifyContents(const Core::Container::TSharedPtr<FilePackageSource>& source, const AnsiString& name,
+                            const PackageIndex& index, uint64_t cursor, VariableArray<uint8_t>& buffer,
+                            PackVerifyReport& report)
         {
             VariableArray<const PackageIndexEntry*> entries;
             entries.reserve(index.GetEntryCount());
@@ -278,7 +279,7 @@ namespace NorvesLib::Tools::AssetCook
                 while (cursor < end)
                 {
                     const auto size = static_cast<size_t>(std::min<uint64_t>(buffer.size(), end - cursor));
-                    if (!source.ReadRange(cursor, size, buffer.data()))
+                    if (!source->ReadRange(cursor, size, buffer.data()))
                     {
                         report.Failures.push_back(name + " の埋め草を読み込めません。");
                         return;
@@ -312,7 +313,7 @@ namespace NorvesLib::Tools::AssetCook
                 while (read < entry->StoredSize)
                 {
                     const auto size = static_cast<size_t>(std::min<uint64_t>(buffer.size(), entry->StoredSize - read));
-                    if (!source.ReadRange(entry->DataOffset + read, size, buffer.data()))
+                    if (!source->ReadRange(entry->DataOffset + read, size, buffer.data()))
                     {
                         report.Failures.push_back(label() + "を読み込めません。");
                         break;
@@ -323,12 +324,42 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     read += size;
                 }
-                if (read == entry->StoredSize && hash != entry->PayloadHash)
+                if (read != entry->StoredSize)
+                {
+                    continue;
+                }
+                if (hash != entry->PayloadHash)
                 {
                     report.Failures.push_back(label() + "のハッシュが索引の PayloadHash と一致しません。");
+                    continue;
+                }
+                if (entry->Compression == Core::Asset::AssetPackageCompression::None)
+                {
+                    continue;
+                }
+
+                const auto entrySource = Core::Asset::PackageEntrySource::Open(source, entry->GetLocation());
+                if (Core::Container::IsNull(entrySource))
+                {
+                    report.Failures.push_back(label() + "の圧縮の表が不正です。");
+                    continue;
+                }
+                uint64_t offset = 0;
+                while (offset < entry->UncompressedSize)
+                {
+                    const auto size = static_cast<size_t>(
+                        std::min<uint64_t>(buffer.size(), entry->UncompressedSize - offset));
+                    if (!entrySource->ReadRange(offset, size, buffer.data()))
+                    {
+                        char number[32];
+                        std::snprintf(number, sizeof(number), "%llu", static_cast<unsigned long long>(offset));
+                        report.Failures.push_back(label() + "を展開できません（展開後の位置 " + number + "）。");
+                        break;
+                    }
+                    offset += size;
                 }
             }
-            checkPadding(source.GetSize());
+            checkPadding(source->GetSize());
         }
 
         void VerifyPack(const fs::path& path, const VariableArray<Reference>& references,
@@ -358,7 +389,7 @@ namespace NorvesLib::Tools::AssetCook
                 return;
             }
             report.EntryCount += index.GetEntryCount();
-            VerifyContents(*source, name, index, dataStart, buffer, report);
+            VerifyContents(source, name, index, dataStart, buffer, report);
 
             for (const auto& ref : references)
             {
@@ -396,7 +427,8 @@ namespace NorvesLib::Tools::AssetCook
             CollectReferences(path, packs, report);
         }
 
-        VariableArray<uint8_t> buffer(1024 * 1024);
+        // どのチャンクサイズでも読み取りの境界がチャンクの途中に来ないようにする。
+        VariableArray<uint8_t> buffer(Core::Asset::AssetPackageZstdFormat::MaximumChunkSize);
         for (const auto& [path, references] : packs)
         {
             VerifyPack(path, references, buffer, report);

@@ -509,6 +509,8 @@ namespace NorvesLib::Thread
 
     namespace
     {
+        thread_local bool t_bIsWorkerThread = false;
+
         // ParallelFor の関数の中で立つ。入れ子の呼び出しをその場の直列実行へ切り替える目印。
         thread_local bool t_bInParallelFor = false;
 
@@ -1005,8 +1007,14 @@ namespace NorvesLib::Thread
         return nullptr;
     }
 
+    bool JobSystem::IsWorkerThread() noexcept
+    {
+        return t_bIsWorkerThread;
+    }
+
     void JobSystem::WorkerThreadFunction(size_t threadIndex)
     {
+        t_bIsWorkerThread = true;
         while (!m_shutdownRequested && threadIndex < m_workerThreadLimit.Load())
         {
             // 現在の実行モードによって、タスク取得方法を切り替え

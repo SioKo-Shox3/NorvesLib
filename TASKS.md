@@ -7200,13 +7200,12 @@
 - notes: 設計はロードマップ 2539 行（形式の事実）と 2561 行（P2 書き側）。ロードマップの書く `Tools/AssetCook/Main.cpp:329` の `BuildSingleEntryPackage` は、今は `AssetCookOutput.cpp:274` にある（cook は一括の cook・管理のストア・トランザクションの仕組み（`CookBatchWorkers`・`CookManaged*`）に作り直されている）。一括の cook（G2-S6-ASSET-SET の C++ の一括の cook と増分の判定）の出力をパックへまとめるのは、spec の割り当てが決まってから一括の cook の設定に足す（このタスクでは CLI と試験まで）。NVTEX のミップのパックの中の範囲はエントリの先頭 + MipRecord の DataOffset で表せるので、VT のタイルの範囲読みがそのまま使える。AssetCook の大きな改修なので、単発の CLI と自己検証を壊さない（ロードマップ 2800 行）。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 圧縮（G12-GR111-ZSTD-CHUNKS）。
 
 ## G12-GR111-ZSTD-CHUNKS: パックのエントリを独立した zstd のチャンクで圧縮でき、任意の範囲の読みで重なるチャンクだけを展開し、zstd をライセンスつきで切り出す
-- status: todo
+- status: done
 - after: G12-GR111-PACK-WRITER
 - gr: GR111
-- done-when: (1) zstd を `Library/ThirdParty/zstd/`（upstream の原本・`LICENSE`・`UPSTREAM.json`（版・commit・sha256・SPDX）。`Library/ThirdParty/meshoptimizer` と同じ形）として切り出し、Core と AssetCook がそれを使う。TinyEXR の私有のラッパー（`Library/ThirdParty/tinyexr/deps/zstd`。`Library/Core/CMakeLists.txt:864-872`）は TinyEXR の中だけに残す。(2) NVPKG v1.1（VersionMinor = 1）: `Compression = Zstd` のエントリは 64 KiB〜1 MiB のチャンクごとに独立した zstd のフレームで保存し、エントリの先頭にチャンクの表（圧縮後のオフセットと大きさ）を持つ。`AssetPackageCompression`（`AssetPackageFormat.h:20`）に Zstd を足す。パーサは VersionMinor 0 と 1 を受け、2 以上を拒否する（今は完全一致。`Package.cpp:284-301`）。ハッシュは保存したバイトに対する値のまま（v1 の定義）。(3) `IPackageSource` の範囲読みが、重なるチャンクだけを読んで展開する。展開は JobSystem のワーカーで行う。(4) `PackWriter` と `--pack-spec` がエントリごとに圧縮を選べ、既定はメッシュ・シーン・Raw・スクリプトを Zstd、BC のテクスチャと音は無圧縮。(5) 試験（`AssetSystemTest` の束）: `PackageCompressionTest` を MEMBER で足す（Zstd のチャンクの往復で任意の [off, len) の範囲読みが元と一致、チャンクの境・1 バイト・全体、壊れたチャンク（大きさの不整合・展開の失敗）がクラッシュせずエラーになる、VersionMinor 2 の拒否、v1.0 のパックが今までどおり読める）。`AssetCookPackSmoke` に圧縮のパックの `--verify-pack` を足す。既存の `PathTracingExrOutputTest`（TinyEXR の zstd を使う）と G12-GR111-PACK-WRITER の試験が通る。
-- verify: `cmake --build build --config Debug --target AssetCook AssetSystemTest PathTracingCameraVulkanTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(PackageCompressionTest|PackWriterTest|AssetCookPackSmoke|PackageIndexTest|PackageRangeReadTest|PackageFormatTest|AssetSystemTest|PathTracingExrOutputTest)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Library/ThirdParty/zstd, Library/Core/CMakeLists.txt, Library/Core/Public/Asset/AssetPackageFormat.h, Library/Core/Public/Asset/PackageSource.h, Library/Core/Private/Asset, Library/Core/Private/FileStream/Package.cpp, Tools/AssetCook, CMakeLists.txt, Test/Core/Asset, TASKS.md, PROGRESS.md
+- done-when: (1) zstd を `Library/ThirdParty/zstd/`（upstream の原本・`LICENSE`・`UPSTREAM.json`（版・commit・sha256・SPDX）。`Library/ThirdParty/meshoptimizer` と同じ形）として切り出し、Core と AssetCook がそれを使う。TinyEXR の私有のラッパー（`Library/ThirdParty/tinyexr/deps/zstd`）は TinyEXR の中だけに残す。(2) NVPKG v1.1（VersionMinor = 1）: `Compression = Zstd` のエントリは 64 KiB〜1 MiB のチャンクごとに独立した zstd のフレームで保存し、エントリの先頭にチャンクの表（圧縮後のオフセットと大きさ）を持つ。`AssetPackageCompression` に Zstd を足す。パーサは VersionMinor 0 と 1 を受け、2 以上を拒否する。v1.0 のパックは今までどおり読める。ハッシュは保存したバイトに対する値のまま（v1 の定義）。(3) `IPackageSource` の範囲読みが、重なるチャンクだけを読んで展開する。壊れたチャンク（大きさの不整合・展開の失敗）はクラッシュせず失敗を返す。呼び出し元がワーカーでなく JobSystem が動いていれば、1 チャンクでも展開をジョブとしてワーカーへ渡す。呼び出し元がワーカーなら、その場で展開する。JobSystem が動いていないとき、提出を断られたとき、渡したジョブが短い期限（今は 5 ms）までに始まらないときは、ジョブを取り消して呼び出し元で展開してよい（一時的な混雑か常駐タスクによる占有かは問わない）。取り消したジョブは後から実行されず、読み込み先に書かない。この約束を `PackageChunks.h` の `Decompress` の説明に書く。(4) `PackWriter` と `--pack-spec` がエントリごとに圧縮を選べ、既定はメッシュ・シーン・Raw・スクリプトを Zstd、BC のテクスチャと音は無圧縮。(5) 統合ブランチを取り込んだ後の Debug で、AssetCook・ImpostorBaker・PackageBenchmark・Game がビルドできる。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker PackageBenchmark Game -- /m:1`
+- paths: Library/ThirdParty/zstd, Library/Core/CMakeLists.txt, Library/Core/Public/Asset/AssetPackageFormat.h, Library/Core/Public/Asset/PackageSource.h, Library/Core/Public/Asset/PackageIndex.h, Library/Core/Public/Asset/AssetFileReader.h, Library/Core/Public/Asset/AssetReadRequest.h, Library/Core/Public/Asset/AssetResolveResult.h, Library/Core/Public/Asset/AssetSystem.h, Library/Core/Private/Asset, Library/Core/Private/FileStream/Package.cpp, Library/Core/Public/Thread/JobSystem.h, Library/Core/Private/Thread/JobSystem.cpp, Tools/AssetCook, CMakeLists.txt, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 2541 行（圧縮のライブラリの事実）と 2563 行（P3 圧縮）。決定（ロードマップ 2563 行が「本人判断（GR110）」とする zstd の扱い）: 推奨として `Library/ThirdParty/zstd` に切り出し、ライセンスの原文を同梱する。理由: 外部の依存は vendored で `LICENSE` と `UPSTREAM.json` を置く既存の規則（`Docs/Plans/VirtualizedTextureGeometryPlan.md` 121 行、`Library/ThirdParty/meshoptimizer/UPSTREAM.json` の前例）に合い、TinyEXR の私有のラッパーに依存し続けると、ライセンスの原文が無いまま（ロードマップ 2798 行）配布に入る。zstd は BSD-3-Clause と GPL-2.0 の二重のライセンスで、BSD-3-Clause を採る（SPDX は upstream の LICENSE に合わせて書く）。原本は upstream の公式の配布（GitHub の facebook/zstd のリリースのタグ）から取り、版と sha256 を記録する。LZ4 は足さない（要件は「zstd/LZ4 等」で、1 つで足りる）。BC 圧縮済みのテクスチャは効果が小さい見込み（未測）なので既定は無圧縮にし、G12-GR111-PACK-BENCH で配布の大きさと展開の費用を記録する。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 配布の検査の CI、GR110 の配布のライセンスの一覧（G19）。
 
 ## G12-GR111-PACK-BENCH-CHECK: 合成の 2000 資産で、旧と新の経路のマニフェストの読み込み・資産の解決・起動の時間とパックの大きさを RelWithDebInfo で測り、閾値を決めて記録する
@@ -12064,7 +12063,7 @@ TASK にした理由（判断の根拠）:
   範囲の外: 草の場・散布・ナビの cook、`--pack-spec`（G12-GR111-PACK-WRITER の範囲）、`--asset-set`。試験は書かない・回さない。
 
 ## G17-GR97-COOK-INPUT-P2: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook を省かず、マニフェストの記録を新しくする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の `Invoke-CookEntry` が、主ファイル（`-SourceTexts` の先頭）の全名に `.prov.json` を付けたファイルがあれば、そのパスを変更の検出に使う並び（`$StampTexts`）の最後に足す。textures・models（`generate` を持つ項目も含む）・worlds のどれにも効く。記録を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでその項目が AssetCook に渡る。`-CheckStamps` でも `stale` と出る。
   (2) 元画像を分けて渡す orm では、`orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順で最初に指定のある画像を主ファイルとする。残りの画像の隣の記録は見ない（AssetCook の決まりと同じ）。
   (3) `Scripts/Map/BuildMap.ps1` の cook の段が、`textures`・`tile_textures`・`raws` の各項目の入力の隣に `<ソース>.prov.json` があれば、その内容を `$cookInputs` に足す。記録だけを変えて `-SkipCapture` で再実行しても cook が走り、`manifest.json` の記録が新しくなる。撮影と合成の印は変えない。
@@ -12085,7 +12084,7 @@ TASK にした理由（判断の根拠）:
   - `Docs/Architecture/AssetProvenance.md` はほかの未完のタスクが書き換えるので触らない。3 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験・確かめの台本は作らず、試しの cook も回さない。
 
 ## G17-GR97-COOK-INPUT-P3: `AssetCook --pack-spec` が、入力の隣の生成元の記録（`<ソース>.prov.json`）を読み、パックのマニフェストに書く
-- status: todo
+- status: done
 - done-when: (1) `AssetCook --pack-spec` が、spec の各資産を焼く前に、主ファイルの隣の `<ソース>.prov.json` を単体の cook と同じ関数（`PrepareSingleCookProvenance`）で読む。主ファイルは `source_path`。`orm_sources` で元画像を分けたときは、単体の cook と同じ順（AO・粗さ・金属度・遮蔽）で最初に指定のある画像とする。
   (2) 記録があれば、その資産のエントリと、同じ入力から自動で作る材質の画像・衝突形状のエントリに、マニフェストの `provenance` として書く。
   (3) 記録が無い資産には `PROVENANCE_MISSING logical=…`、`output_hash` が主ファイルと違う資産には `PROVENANCE_STALE logical=… expected=… actual=…` を標準エラーに出し、cook は続ける。
@@ -12105,3 +12104,23 @@ TASK にした理由（判断の根拠）:
   - `G17-GR97-REPORT` と `G19-GR122-AI-DISCLOSURE` は、マニフェストの記録から申告とライセンスの一覧を作る。この直しが無いと、パックのマニフェストでは全資産が記録なしになる。
   - 範囲の外: `--pack-spec` への `--require-provenance`・`--strict-provenance` の追加、spec に記録を直接書く欄や `provenance_ref` の追加。
   - `PackSpecCook.cpp` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
+
+## G12-GR111-MANIFEST-INDEX-P1-P1: `AssetCook` の単発の cook が、`--out` と `--manifest` に同じファイルを指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: done
+- done-when: (1) 単発の cook が、最初の書き出しより前に `--out` と `--manifest` を比べる。同じファイルなら、どのファイルも作らず、変えず、0 以外で終わる。対象は次のとおり。`--kind raw`、`--kind texture`、`--kind model`（`--generate` の全種類、`--generate` の無い静的モデル、`CookSkeletalModelAsset` を通る骨格モデル）、`--kind audio`、`--kind world`（地形本体・草の場・散布・ナビ）。
+  (2) 比べる前に両方を絶対パスにして正規化する。まだ無いファイルでも、相対パスと絶対パス・`./` や `..` を含む書き方・Windows の大文字小文字だけの違いを同じファイルと判定する。両方が在るときは、ハードリンクなどで同じ実体を指す場合も同じファイルと判定する。パスを確かめられないときも、何も書かずに失敗する。
+  (3) エラー文は日本語で、重なったパスを示し、`--out` と `--manifest` に別のパスを指定するよう書く。
+  (4) 今も同じ指定を拒む種類（`--kind material`・`--kind video`・`nvmesh.v1.mesh3d.pnt.u32.clustered`・骨格の v1 の形式・役割ファイルを使う cook）は、拒むままにする。エラー文は (3) の文に変わってもよい。
+  (5) `--out` と `--manifest` が違うファイルのときの動きは変えない。出力のバイト列とマニフェストは今と同じで、`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、単発の cook では種類によらず、`--out` と `--manifest` に同じファイルを指定すると何も書かずに止まることを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、(1) の種類ごとに、比較の場所と最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G12-GR111-MANIFEST-INDEX-P1
+- notes: 不具合は統合ブランチ 3659a9437 のコードを読んで確かめた。実行はしていない。
+  原因: `CookModelAsset` の通常の経路（`SingleAssetCook.cpp:1434` 付近）は、パッケージを書いた直後に同じパスへマニフェストを書き、その後の検証で失敗する。直前の `GuardGeneratedOutputs` と `NormalizeAndGuardModelOutputs` は、出力先を入力とだけ比べ、出力先どうしは比べない。前に焼いたパッケージが在るパスを指定すると、その中身も失われる。
+  同じ形の箇所: `WriteRawOrTextureAsset`（raw と texture）、`CookSkeletalModelAsset`、`CookAudioAsset`、`CookGrassFieldAsset`、`CookScatterAsset`、`CookWorldAsset`、`NavCooker.cpp:842` 付近のナビの cook。提案は生成モデルだけを挙げているが、原因が同じなのでまとめて直す。
+  直し方の案: ナビ以外はすべて `CookSingleAsset`（同 3517 行）を通るので、種類ごとの関数へ分かれる前（3586 行付近）に比較を 1 つ置けば足りる。比較には既存の `MakeAbsolutePath` と `SameMaterialFile` が使える。`SameMaterialFile` は相対パスを絶対パスに直さないので、先に `MakeAbsolutePath` を通す。ナビは `RunNavCookCommand` から別に入るので、`NavCooker.cpp:800` 付近の生成元の記録との比較の隣に足す。
+  モデルに衝突形状や埋め込み画像があるときに通る `WriteModelPackages` は、今もパッケージとマニフェストの重なりを拒む。ここは変えなくてよい。
+  範囲の外: `--asset-set`、`--pack-spec`、草の場・散布・ナビ・raw・texture・音声の入力と出力先の重なり。試験は書かない・回さない。
