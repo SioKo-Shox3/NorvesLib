@@ -4,6 +4,8 @@
 #include "Physics/PhysicsModule.h"
 #include "Module/ModuleRegistry.h"
 
+#include <utility>
+
 namespace NorvesLib::Modules::Physics
 {
     namespace
@@ -70,6 +72,12 @@ namespace NorvesLib::Modules::Physics
     {
         PhysicsModule* module = FindRegisteredPhysicsModule();
         return module ? module->SetColliderHeightField(*this, heightField) : EPhysicsResult::NotRegistered;
+    }
+
+    EPhysicsResult ColliderComponent::SetConvex(Core::Container::TSharedPtr<const Math::ConvexHull> hull)
+    {
+        PhysicsModule* module = FindRegisteredPhysicsModule();
+        return module ? module->SetColliderConvex(*this, std::move(hull)) : EPhysicsResult::NotRegistered;
     }
 
     EPhysicsResult ColliderComponent::SetSurface(Core::Container::StringView name)

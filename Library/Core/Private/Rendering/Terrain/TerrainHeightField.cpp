@@ -1626,6 +1626,16 @@ namespace NorvesLib::Core::Rendering::Terrain
         return tz * grid.TileCountX + tx;
     }
 
+    uint32_t TerrainHeightField::GetCellTileId(uint32_t column, uint32_t row) const
+    {
+        if (!m_Grid || m_Grid->Columns < 2u || m_Grid->Rows < 2u ||
+            column >= m_Grid->Columns - 1u || row >= m_Grid->Rows - 1u)
+        {
+            return kInvalidTerrainTileId;
+        }
+        return m_Grid->CellTileId(column, row);
+    }
+
     bool LoadTerrainHorizonMeshes(Container::AnsiStringView descriptorPath,
                                   Container::VariableArray<TerrainHorizonMesh> &outMeshes, Container::AnsiString &outError)
     {

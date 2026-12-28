@@ -68,9 +68,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         template<typename Grid>
         bool IsCellResident(const Grid& grid, const TerrainTileResidency* residency, uint32_t column, uint32_t row)
         {
-            const uint32_t tx = std::min(column / grid.TileCells, grid.TileCountX - 1u);
-            const uint32_t tz = std::min(row / grid.TileCells, grid.TileCountZ - 1u);
-            return residency->IsResident(tz * grid.TileCountX + tx);
+            return residency->IsResident(grid.CellTileId(column, row));
         }
 
         /// 片軸の閉区間でレイを切る。平行な場合も外周を含める

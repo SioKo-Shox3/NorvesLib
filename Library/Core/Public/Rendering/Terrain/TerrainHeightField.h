@@ -257,6 +257,9 @@ namespace NorvesLib::Core::Rendering::Terrain
         Container::Span<const uint8_t> GetSplatWeights() const;
         /// タイルの行優先の番号。外周は最後のタイルに含め、範囲外・タイル無しは無効な番号
         uint32_t GetTileId(float x, float z) const;
+        /// 最細の升目の列・行からタイル番号を求めるため、座標の丸めの影響を受けない。
+        /// 升目が範囲外の場合やタイルがない場合は kInvalidTerrainTileId を返す
+        uint32_t GetCellTileId(uint32_t column, uint32_t row) const;
 
         /// 段 1〜3 のセルが覆う全頂点の高さの範囲。不正な段・セルや格子でない場合は false
         bool GetLodCellRange(uint32_t lod, uint32_t cellColumn, uint32_t cellRow, TerrainHeightRange& outRange) const;
