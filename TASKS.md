@@ -12002,7 +12002,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（資産の読み込み）なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
 
 ## G6-GR35-WETNESS-STATE-P8: `TerrainComponent` を World から外した後、World が先に破棄されても、解放済みの World に触らない
-- status: doing
+- status: done
 - done-when: (1) `ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。区画を置く前でも置いた後でも同じ。(2) `TerrainComponent` を持つ Entity を `World::RemoveInner` で切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity が World の破棄で外された場合も同じ。(3) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。(4) 部品か Entity が World から外れた後に `PlaceTileAt`・`RemoveTileAt`・`GetTileSite()` の区画の出し入れを呼んでも、外れる前の World に触らず、null の World も参照しない。(5) World が残っている間に `RemoveComponent` で部品だけを外すと、近景と外周の区画の子 Entity が全部外れる。Tick か回収の途中なら今と同じく破棄の予約になる。`ObjectHeap` が持つ部品でも、回収が終わった時点で子が残らない。World の中で `EndPlay` を直接呼んだときに子を外す動きも変えない。(6) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さない。どの経路でもモデルと高さ場の登録を 1 回だけ返す。(7) 子を外すときは、覚えた番号の Entity が今の持ち主の直下の子であることを確かめ、別の World に加え直した後でも無関係な Entity を外さない。(8) `TerrainComponent.h` の寿命の説明を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md

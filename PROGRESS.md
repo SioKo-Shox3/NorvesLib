@@ -22550,3 +22550,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 区画の子を別の親へ付け替えると、持ち主の直下ではなくなるので、この部品は外さない。
 - Next: ランナーの評価。
 - U2 区画の子を Entity 自身の通し番号で見分ける(差し戻しの直し): 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P8（run 20261228-054408 の反復 2、完了）
+
+- Done: 区画の子 Entity を、メッシュ部品の番号ではなく、子の Entity 自身が持つ番号で見分けるようにした。反復 1 の版では、区画の子からメッシュ部品を同じ持ち主の別の子へ付け替えると、別の子を外して区画の子を残していた。
+- 確かめ: Debug の Game のビルドが終了コード 0。以下はコードを読んで確かめた（実行はしていない）。行番号は `TerrainComponent.cpp`。
+  - (5) 区画の子からメッシュ部品を外した後でも、別の子に付け替えた後でも、`RemoveComponent`・`RemoveTileAt`・`EndPlay` は区画の子だけを外す。`FindTileChild`（990 行）はメッシュ部品を見ない。
+  - (7) 反復 1 の (7) と「採った判断」の 1 つ目（`MegaGeometryComponent` の番号で探す）は、この方法に置き換えた。区画の子は `TerrainTileEntity`（36 行）として作り、プロセス全体の通し番号を持つ。持ち主の直下でこの型と番号の両方が一致する Entity だけを外すので、別の World に加え直した後でも無関係な Entity には当たらない。
+  - (1)〜(4)、(6) は反復 1 の結果のまま。外す順序とモデル・高さ場を返す処理（`ReleaseTile` 1008 行、`OnEcsRowDetaching` 1152 行、`EndPlay` 1173 行）は変えていない。
+- 採った判断: `TerrainTileEntity` は `GhostPoseComponent` の子と同じく、リフレクションに登録しない。保存・Prefab・複製・ECS では今までどおり普通の Entity として扱われる。
+- 既知の限界: 別の子へ付け替えたメッシュ部品は、区画を外すとモデルが返されるので、元のメッシュを使い続けられない。
+- Next: ランナーの評価。
