@@ -23088,3 +23088,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
 - Next: ランナーの評価。
 - U1 生成するモデルと地形本体の単発の cook で、入力と同じ出力先を拒む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1（run 20261228-073723 の反復 1。完了）
+- Done: `--generate` のモデルと地形本体（`--kind world --format nvtrn.v0.height16`）の単発の cook で、`--out` か `--manifest` が読んだ入力と同じファイルなら、何も書かずに終了コード 1 で終わるようにした（U1、2beb2d041）。
+  - エラーは「出力先がモデルの入力ファイル「<パス>」と重なっています。--out に別のパスを指定してください。」の形。マニフェストが重なるときは `--manifest`、地形本体では「地形の入力ファイル」になる。
+  - 判定は既存の `SameModelFile`（`SingleAssetCook.cpp:609`）。入力は同 692 行、出力は同 629 行で正規化し、同 638 行で比べる。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に、地形の区画と地形本体の場合を書いた。
+- 種類ごとの比べる入力と行番号（S = `Tools/AssetCook/SingleAssetCook.cpp`、M = `MeshCooker.cpp`、T = `TerrainSpec.cpp`）。`--generate` はどれも S1330 で `--input` を一覧に足し、S1331 で比べる。最初の書き出しは S1434（通常）か S936（衝突形状の古い登録を外すとき。S1331 より後に呼ばれる `WriteModelPackages` の中）。
+  - `displaced-sphere`: `--input` の高さの画像（S1330）。
+  - `terrain-tile:<x>,<z>`: `--input`（S1330）。高さは関数から作るので、ほかに読むファイルは無い。
+  - `dem`・`dem-plain` の近景: `--input`、格子の記述と格子のファイル（M4064・M4065、M4102 から呼ぶ。結果へは M4763）。
+  - `dem`・`dem-plain` の遠景: `--input`、遠景の記述とメッシュのファイル（M4526・M4527）、法線を近景の格子から補うときは格子の記述と格子のファイル（M4566）。`dem` で崖の細部を調べるときに読む段のメッシュも入る（M4405）。結果へは M4664。
+  - `nvtrn`・`nvtrn:outer`: `--input`。地形スペックのときは、スペックと高さの画像（T1277・T1278）、外周の高さの画像（T1298）、ペイントの画像（T1323）も入る。結果へは M4953。
+  - 地形本体（`CookWorldAsset`）: スペックと上の画像の全部。S2774 で比べ、最初の書き出しは S2824。
+  - `MeshCookResult::InputFiles` に欠けは無かったので、`MeshCooker.*` は変えていない。`CookerRevisions.h` も変えていない。
+- 証拠（`.harness/runs/20261228-073723/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX-P1.txt`: Debug の AssetCook と ImpostorBaker のビルド。exit=0。C++ の警告は無い。
+  - `U1-verify-G12-GR111-MANIFEST-INDEX-P1.txt`: RelWithDebInfo の AssetCook を変更の前後で wine で動かした記録。重なる 40 件はすべて exit=1 で、全ファイルのバイト列と一覧が実行の前と同じ。重ならない 12 件は、パッケージ・マニフェスト・標準出力が変更前とバイト一致。大文字小文字だけ違うパスとハードリンクも 1 件ずつ拒んだ。
+- Notes:
+  - 単発の cook は、`dem` の格子をビルド時に決まる資産フォルダから読む。`NORVES_ASSET_ROOT` では切り替わらない。`--input` に写しを渡しても、比べる格子は実際に読んだ側のファイルになる。
+  - 照合してから書き終わるまでの間に、外からファイルやリンク先が変わる場合は防げない（既存のモデルの cook と同じ前提）。
+- Next: ランナーの評価。
