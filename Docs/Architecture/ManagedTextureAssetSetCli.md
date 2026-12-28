@@ -261,6 +261,10 @@ AssetCook --asset-set <spec.json> --runtime-root <directory> --source-root <dire
 
 `--run-generators` を付けた場合だけ、spec v2 の `generators` を cook の前に実行する。引数値を取らないフラグで、重複指定や `--run-generators=<value>`、`--recover` との併用は終了コード1で拒否する。spec の検査は generator を起動する前に完了する。固定 pending 等の管理状態の観測も先に行う。
 
+管理 store が所有する runtime を更新するときは、状態ファイルを読んだ後、最初の generator を起動する前に既存のマニフェストの `provenance`（生成元とライセンスの記録）を検査する。不正な記録が見つかると、generator を 1 つも起動せずに終了コード 1 で中止する。標準エラー出力には該当するエントリの `logical_path`（読めないときは 0 から数えた `assets` の番号）、不正な欄、理由を表示する。
+
+この場合も `<RuntimeRoot>.reports` の下に report を書く。generator の実行結果はないため、`cook_report.json` の `generators` 配列と `cook_report.md` の `Generators` 節は省き、標準エラー出力にも generator の行を出さない。report の保存にも失敗したときは、中止の理由の後ろに保存できなかった理由を追加する。
+
 各 generator は宣言順に処理し、次のいずれかなら実行して `ran`、すべて該当しなければ `skipped` となる。
 
 - 同じ名前（完全一致）の前回の記録がない。

@@ -340,7 +340,8 @@ namespace
                a.CookedHash == b.CookedHash && a.CookedHashHex == b.CookedHashHex &&
                a.CookedVersion == b.CookedVersion && a.bHasSkeletalMetadata == b.bHasSkeletalMetadata &&
                a.bHasRigSplitMetadata == b.bHasRigSplitMetadata && a.bHasVideoMetadata == b.bHasVideoMetadata &&
-               a.PreservedMetadataJson == b.PreservedMetadataJson && a.ProvenanceJson == b.ProvenanceJson;
+               a.PreservedMetadataJson == b.PreservedMetadataJson &&
+               a.bHasProvenance == b.bHasProvenance && a.Provenance == b.Provenance;
     }
 
     AssetManifest MeasureManifest(JsonWriter& json, const char* key, const String& text,

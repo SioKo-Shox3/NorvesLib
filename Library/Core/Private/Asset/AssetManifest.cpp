@@ -2,6 +2,7 @@
 
 #include "Asset/AssetPath.h"
 #include "Container/VariableArray.h"
+#include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
 #include "Text/JsonUnicodeScalar.h"
 #include "Text/UnicodeText.h"
@@ -329,8 +330,9 @@ namespace NorvesLib::Core::Asset
         }
 
         // 検証済みの原文を一度だけたどる。キーは原文から復号せず、同じ位置の解析済みの名前を使う。
-        void PreserveFields(const Container::String &text, const JsonValue &root, const JsonValue &assets,
-                            Container::VariableArray<AssetCookedReference> &references)
+        template <typename Char>
+        void PreserveMetadata(Container::Span<const Char> text, const JsonValue &root, const JsonValue &assets,
+                              Container::VariableArray<AssetCookedReference> &references)
         {
             size_t rootMember = 0;
             size_t assetIndex = 0;
@@ -341,8 +343,8 @@ namespace NorvesLib::Core::Asset
             bool escaped = false;
             Container::AnsiString *output = nullptr;
 
-            (void)TextDetail::ForEachUnicodeScalar<Container::String::value_type>(
-                {text.data(), text.size()}, [&](uint32_t ch)
+            (void)TextDetail::ForEachUnicodeScalar<Char>(
+                text, [&](uint32_t ch)
                 {
                     // 最初の assets を読み終えたら、同名の配列が続いても参照を更新しない。
                     if (assetIndex == references.size())
@@ -379,10 +381,6 @@ namespace NorvesLib::Core::Asset
                         {
                             output = &reference.PreservedMetadataJson;
                         }
-                        else if (name == TEXT("provenance") && reference.ProvenanceJson.empty())
-                        {
-                            output = &reference.ProvenanceJson;
-                        }
                         return;
                     }
                     else if (inAssets && depth == 3 && (ch == ',' || ch == '}'))
@@ -409,6 +407,38 @@ namespace NorvesLib::Core::Asset
                         AppendJsonCharacter(*output, ch);
                     }
                 });
+        }
+
+        struct IndexedProvenance
+        {
+            size_t Index;
+            AssetProvenance Value;
+        };
+
+        bool ReadEntryProvenance(const JsonValue &asset, size_t index,
+                                 Container::VariableArray<IndexedProvenance> &records, Container::AnsiString &reason)
+        {
+            JsonValue provenance;
+            for (size_t i = 0; i < asset.GetObjectSize(); ++i)
+            {
+                if (asset.GetMemberName(i) == "provenance")
+                {
+                    if (provenance.IsValid())
+                    {
+                        reason = "provenance: キーが重複しています";
+                        return false;
+                    }
+                    provenance = asset.GetMemberValue(i);
+                }
+            }
+            if (!provenance.IsValid())
+            {
+                return true;
+            }
+
+            auto &record = records.emplace_back();
+            record.Index = index;
+            return TryParseAssetProvenance(provenance, record.Value, reason);
         }
 
         bool IsValidLogicalManifestPath(Container::AnsiStringView input, Container::AnsiString &outNormalized)
@@ -658,25 +688,16 @@ namespace NorvesLib::Core::Asset
 
     bool AssetManifest::LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName)
     {
-        Reset();
-        m_bLoadAttempted = true;
-
         JsonDocument document;
-        Container::String parseError;
-        if (!JsonDocument::TryParse(jsonText, document, &parseError))
-        {
-            Container::AnsiString message("JSON parse failed");
-            if (!sourceName.empty())
-            {
-                message += " in ";
-                message += ToAnsiString(sourceName);
-            }
+        return LoadFromDocument<Container::String::value_type>(
+            JsonDocument::TryParse(jsonText, document) ? &document : nullptr, sourceName,
+            {jsonText.data(), jsonText.size()});
+    }
 
-            SetParseFailure(AssetManifestParseStatus::ParseError, message);
-            return false;
-        }
-
-        return LoadFromDocument(document, jsonText);
+    bool AssetManifest::LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName)
+    {
+        JsonDocument document;
+        return LoadFromDocument(JsonDocument::TryParseUtf8(bytes, document) ? &document : nullptr, sourceName, bytes);
     }
 
     AssetManifestResolveResult AssetManifest::Resolve(Container::AnsiStringView logicalPath,
@@ -752,9 +773,26 @@ namespace NorvesLib::Core::Asset
         return decision;
     }
 
-    bool AssetManifest::LoadFromDocument(const JsonDocument &document, const Container::String &jsonText)
+    template <typename Char>
+    bool AssetManifest::LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName,
+                                         Container::Span<const Char> jsonText)
     {
-        const JsonValue root = document.GetRoot();
+        Reset();
+        m_bLoadAttempted = true;
+        if (!document)
+        {
+            Container::AnsiString message("JSON の解析に失敗しました。");
+            if (!sourceName.empty())
+            {
+                message += " 読み込み元: ";
+                message += ToAnsiString(sourceName);
+            }
+
+            SetParseFailure(AssetManifestParseStatus::ParseError, message);
+            return false;
+        }
+
+        const JsonValue root = document->GetRoot();
         if (!root.IsObject())
         {
             SetParseFailure(AssetManifestParseStatus::RootNotObject, Container::AnsiStringView("manifest root must be an object"));
@@ -775,9 +813,42 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
+        // ほかの欄の誤りで後続の不正な記録を見落とさないよう、記録だけを先に読む。
+        Container::VariableArray<IndexedProvenance> records;
+        Container::AnsiString reason;
+        for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
+        {
+            const JsonValue asset = assetsValue.GetArrayElement(index);
+            if (!asset.IsObject() || ReadEntryProvenance(asset, index, records, reason))
+            {
+                continue;
+            }
+
+            Container::AnsiString location;
+            Container::AnsiString message("provenance が不正です ");
+            if (!TryReadStringMember(asset, "logical_path", location) || location.empty())
+            {
+                char label[32] = {};
+                std::snprintf(label, sizeof(label), "assets[%zu]", index);
+                location = label;
+            }
+            else
+            {
+                message += "logical_path=";
+            }
+            message += location;
+            message += " reason=";
+            message += reason;
+            SetParseFailure(AssetManifestParseStatus::InvalidProvenance, message);
+            NORVES_LOG_ERROR("AssetManifest", "MANIFEST_PROVENANCE_INVALID logical=%s reason=%s",
+                             location.c_str(), reason.c_str());
+            return false;
+        }
+
+        size_t nextRecord = 0;
         auto table = Container::MakeShared<ReferenceTable>();
         table->Reserve(assetsValue.GetArraySize());
-        bool hasPreservedFields = false;
+        bool hasPreservedMetadata = false;
         for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
         {
             const JsonValue assetValue = assetsValue.GetArrayElement(index);
@@ -852,8 +923,14 @@ namespace NorvesLib::Core::Asset
                     return false;
                 }
             }
-            hasPreservedFields = hasPreservedFields || assetValue.HasMember("provenance") ||
-                                 (!reader && assetValue.HasMember("metadata"));
+            hasPreservedMetadata = hasPreservedMetadata || (!reader && assetValue.HasMember("metadata"));
+
+            if (nextRecord < records.size() && records[nextRecord].Index == index)
+            {
+                reference.Provenance = std::move(records[nextRecord].Value);
+                reference.bHasProvenance = true;
+                ++nextRecord;
+            }
 
             reference.SourceHashHex = sourceHashText;
             reference.CookedHashHex = cookedHashText;
@@ -865,9 +942,9 @@ namespace NorvesLib::Core::Asset
             }
         }
 
-        if (hasPreservedFields)
+        if (hasPreservedMetadata)
         {
-            PreserveFields(jsonText, root, assetsValue, table->References);
+            PreserveMetadata(jsonText, root, assetsValue, table->References);
         }
         m_ReferenceTable = std::move(table);
         m_ParseStatus = AssetManifestParseStatus::Success;

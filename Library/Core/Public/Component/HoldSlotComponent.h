@@ -46,6 +46,16 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool SetTransitioning(Identity slot, uint64_t item, bool);
         uint32_t GetOccupancy(Identity slot) const;
         const HoldSlotDefinition* FindSlot(Identity) const;
+        /// OnAcquired と OnReleased は GameThread で同期的に届く。
+        /// 通知中は公開の Release・SetTransitioning・SetSlots は false、TryAcquire は DeniedTransition を返す。
+        /// SocketAttachmentComponent の取り付け解除による返却だけは通知中も受け付け、その場で OnReleased が入れ子で届く。
+        /// OnAcquired・OnReleased・SocketAttachmentComponent::OnDetached の受け手は、次の操作をしてはいけない。
+        /// - 解除中の部品やその持ち主を外す、または破棄する
+        /// - 同じ操作で World から外れるほかの Entity や部品を外す、または破棄する
+        /// - 付け先の Entity を外す、または破棄する
+        /// - 通知を配っている HoldSlotComponent を外す、または破棄する
+        /// - 同じ操作で World から外れる Entity を別の親へ付け替える
+        /// - 同じ操作で World から外れる Entity に部品や子を足す
         MulticastDelegate<const HoldSlotEvent&> OnAcquired, OnReleased;
 
       private:

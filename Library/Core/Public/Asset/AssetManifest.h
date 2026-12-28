@@ -1,7 +1,9 @@
 ﻿#pragma once
 
 #include "Asset/AssetPackageFormat.h"
+#include "Asset/AssetProvenance.h"
 #include "Container/PointerTypes.h"
+#include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
 #include <cstdint>
@@ -37,7 +39,8 @@ namespace NorvesLib::Core::Asset
         AssetsNotArray,
         RequiredFieldMissing,
         InvalidField,
-        DuplicateAsset
+        DuplicateAsset,
+        InvalidProvenance
     };
 
     enum class AssetManifestResolveStatus : uint8_t
@@ -144,7 +147,8 @@ namespace NorvesLib::Core::Asset
         AssetVideoMetadata VideoMetadata;
         // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
         Container::AnsiString PreservedMetadataJson;
-        Container::AnsiString ProvenanceJson;
+        bool bHasProvenance = false;
+        AssetProvenance Provenance;
     };
 
     struct AssetManifestResolveResult
@@ -205,6 +209,7 @@ namespace NorvesLib::Core::Asset
         void Reset();
 
         [[nodiscard]] bool LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName = {});
+        [[nodiscard]] bool LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName = {});
         [[nodiscard]] AssetManifestParseStatus GetParseStatus() const noexcept { return m_ParseStatus; }
         [[nodiscard]] const Container::AnsiString &GetParseError() const noexcept { return m_ParseError; }
         [[nodiscard]] bool IsLoaded() const noexcept { return m_bLoaded; }
@@ -227,7 +232,9 @@ namespace NorvesLib::Core::Asset
                                                                                Container::AnsiStringView reason = {});
 
     private:
-        bool LoadFromDocument(const JsonDocument &document, const Container::String &jsonText);
+        template <typename Char>
+        bool LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName,
+                              Container::Span<const Char> jsonText);
         void SetParseFailure(AssetManifestParseStatus status, Container::AnsiStringView message);
 
         AssetManifestParseStatus m_ParseStatus = AssetManifestParseStatus::ParseError;
