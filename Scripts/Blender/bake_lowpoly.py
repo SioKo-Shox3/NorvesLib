@@ -74,10 +74,6 @@ def preflight(config, sources, output, work, spec_path):
         bake_core.budget_profile(profile)
 
     check_paths(inputs, _outputs(config, output, work, spec_path, spec))
-    if settings["texture_formats"] == "bc":
-        common.log_line("WARNING", {
-            "message": "現在の AssetCook --asset-set は BC 形式を受け付けません。一括処理には rgba8 を指定してください。",
-        })
     return spec
 
 
