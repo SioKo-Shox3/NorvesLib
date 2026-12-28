@@ -1,10 +1,10 @@
 # managed texture asset-set CLI
 
-G2-S6／GR96のtexture spec v1用adapter。入力の読込と結果表示だけをCLI/service側へ置き、初期化・新規公開・既存更新・復旧は受入済みの共通controllerへ委譲する。旧独立stage/publication経路は通常実行から除去する。
+`AssetCook --asset-set` は spec v1 と v2 を読み、指定した資産を一括で cook する。管理 store は出力先とその更新状態を管理する。
 
 ## 通常実行
 
-`AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]`
+`AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>] [--require-provenance] [--strict-provenance]`
 
 - 未所有の既存rootは拒否する。旧CLI/PSで作った出力を黙って採用しない
 - 新しいrootはstoreを初期化し、Bootstrapで公開する
@@ -16,6 +16,16 @@ G2-S6／GR96のtexture spec v1用adapter。入力の読込と結果表示だけ�
 SourceRoot省略は開始時cwd。相対spec/runtime/source/manifestは従来のcwd規則を保つ。SourceRootの`.`、`source/.`、`source/`はdirectory表記として扱う。dotを畳む前に実componentを共通validatorで検査し、`CON/../safe`のように不正componentを隠す表記は拒否する。runtimeはASCII local-drive、manifestはruntime直下の安全な単一名に限定する。
 
 specは16MiB以内。BOMはJSON解析時だけ除き、controllerへは解析に使ったBOM込みの原bytesを渡す。v1 parser、serializer、単体出力形式は変更しない。増分判断や衝突判断をadapterへ複製せず、共通Prepare/SetGuard/Decideを使う。
+
+## `--require-provenance` と `--strict-provenance`
+
+spec v1 と v2 のどちらでも、入力に生成元の記録がなければ `--require-provenance` で、記録の `output_hash` が主ファイルと一致しなければ `--strict-provenance` で中止できる。両方を指定してもよい。どちらも `--recover` とは併用できない。
+
+一括 cook では `--provenance <file>` を受け付けない。記録を明示するときは [spec v2 の資産ごとの欄](TextureAssetSetSpec.md#spec-v2-の-provenance-と-provenance_ref)を使う。ソースの隣に置くファイルの書き方と警告の意味は[生成元の記録](AssetProvenance.md#cook-の入力に記録を付ける)を参照。
+
+全資産の入力と出力先を確認した後、該当する資産ごとに 1 回ずつ、spec の順に警告を出す。すべての警告を出してから中止するかどうかを決める。どちらかの指定により中止するときは終了コード 1 を返し、管理 store、出力パッケージ、マニフェストには何も書き込まない。spec v2 の場合だけ[一括 cook のレポート](AssetCookWorkflow.md#一括-cook-のレポート)を残す。
+
+`--run-generators` を付けると、spec の検査後、入力の記録ファイルを読む前に生成処理が動く。生成処理が書いた `.prov.json` も今回の cook で読める。その後で cook を中止しても、生成処理がソース側に書いたファイルは残る。
 
 ## 明示復旧
 
