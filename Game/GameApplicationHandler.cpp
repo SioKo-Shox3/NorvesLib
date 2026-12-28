@@ -3807,9 +3807,12 @@ namespace Game
             else
             {
                 LOG_WARNING_F("COOKED_ASSETS_MISSING manifest=\"%s\" "
-                              "ばらの元画像を無圧縮で読みます"
+                              "%s"
                               "（ビルド対象 CookAssets でクック済みを作れます）",
-                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str());
+                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str(),
+                              Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture)
+                                  ? "クック済みだけを読む設定のため、元画像は開きません"
+                                  : "ばらの元画像を無圧縮で読みます");
                 // 読む各パスに TEXTURE_COOKED_MISSING を出すため、ばらの元画像の root を持ち、起動後に入れ直す。
                 if (!looseRoot.empty())
                 {
@@ -5281,9 +5284,10 @@ namespace Game
             if (!m_TextureLooseAssetRoot.empty())
             {
                 // 既定のクック済みの設定が読めないときは、終了せずばらの元画像で続ける。
-                LOG_WARNING("COOKED_ASSETS_UNUSABLE "
-                            "クック済みのマニフェストを読めないため、ばらの元画像を"
-                            "無圧縮で読みます");
+                LOG_WARNING("COOKED_ASSETS_UNUSABLE %s",
+                            Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture)
+                                ? "クック済みのマニフェストを読めません。クック済みだけを読む設定のため、元画像は開きません"
+                                : "クック済みのマニフェストを読めないため、ばらの元画像を無圧縮で読みます");
                 m_bCookedManifestUnavailable = true;
             }
             else
