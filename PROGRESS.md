@@ -21719,14 +21719,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 ## G6-GR35-WETNESS-STATE-P5（2026-12-28）
 
-- Done: `HitboxComponent` と `FootSplashComponent` を Entity から外すとき、持ち主とのつながりが切れる直前の通知（World の中は `OnEcsRowDetaching`、World の外は `OnRemovingFromOwnerOutsideWorld`）で `AnimatorComponent` の `OnEvent` から購読を外すようにした。`FootSplashComponent` は、World の中で ECS の行がまだ無い間は購読せず、行が付いたとき（`OnEcsRowAttached`）に購読する。
+- Done: `HitboxComponent` と `FootSplashComponent` を Entity から外すとき、持ち主とのつながりが切れる直前の通知（World の中は `OnEcsRowDetaching`、World の外は `OnRemovingFromOwnerOutsideWorld`）で `AnimatorComponent` の `OnEvent` から購読を外すようにした。`FootSplashComponent` の購読は、`HitboxComponent` と同じく呼び出し先を複製の間で共有し、外すときに無効にする。ECS の行がまだ無くても持ち主の `EntityHandle` が有効ならすぐ購読し、無効な間（Tick の途中に作った Entity）だけ、行が付くまで待つ。
 - コードを追って確かめた結果（実行はしていない）:
   1. World の外での付け外し: `AddComponent` → `Initialize` で購読が 1 件増える。`RemoveComponent` → `Entity::RemoveInner` は Outer を切る前に `OnRemovingFromOwnerOutsideWorld` を呼び、`DetachAnimator` が `GetOwner()` から Animator を見つけて外す。件数は付ける前に戻り、繰り返しても増えない。
   2. World の中と、Tick の途中に作った Entity: 行ができた後は、`World::ReleaseComponentRow` が Outer を切る前に `OnEcsRowDetaching` を呼ぶ。購読したときの `EntityHandle` が無効でも、`GetOwner()` から外せる。
-  3. `FootSplashComponent` だけを外す: 同じ通知の中で `UnbindEvents` が購読を外す。イベントの配送中に外れても、`MulticastDelegate` は外した受け手をその配送の残りで呼ばない。行の作成待ちの間に外れると通知は来ないが、その間は購読していないので残らない。
+  3. `FootSplashComponent` だけを外す: 同じ通知の中で `UnbindEvents` が購読を外す。`AnimatorComponent::ForwardEvent` は `OnEvent` を複製してから配るので、配送中に外すと複製の側には登録が残る。複製も同じ共有の構造体を見ており、解除のときに呼び出し先を空にするため、破棄済みの部品には触らない。動いている Entity に Tick の途中で足した部品は `BeginPlay` ですぐ購読するので、同じ Tick の接地のイベントを受け取る。行ができる前に外すと通知は来ないが、覚えた World と `EntityHandle` から持ち主を引き直して外す。
   4. World の外で付けた `HitboxComponent`: World に加わると `BeginPlay` が `BindAnimator` を呼び、前の購読を外してから 1 件足す。イベントを受け取る処理は変えていない。World の中で親を付け替えても行は切れないので、開いている攻撃の区間は閉じない。
   5. Animator が先に外れた場合: 今ある部品の一覧から探して見つからないので、覚えたポインタの先には触らない（`FootSplashComponent` は id だけを覚える）。Entity ごと破棄する場合: World の中は `UnbindEntitySubtreeRows`、World の外は部品ごとの `RemoveInner` で、部品を破棄する前に購読が外れる。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、2 つの `.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 。`FootSplashComponent.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
 - Next: ランナーの評価。
-- Notes: World の外で `HitboxComponent` を付けた Entity を Tick の途中に World へ加え、行ができる前に部品を外した場合は、通知が来ないので購読が 1 件残りうる。中身は無効にしてあるので、イベントが届いても何も起きない（完了条件は行ができた後の取り外し）。
+- Notes: World の外で `HitboxComponent` を付けた Entity を Tick の途中に World へ加え、行ができる前に部品を外した場合は、通知が来ないので購読が 1 件残りうる。中身は無効にしてあるので、イベントが届いても何も起きない（完了条件は行ができた後の取り外し）。`FootSplashComponent` を、行ができる前に `RemoveInner` で外して別の Entity へ付け替えた場合も、元の Animator に無効な購読が 1 件残りうる。
 - U2 足のしぶきの購読を配送中の解除でも無効にし、行を待たずに購読する: 着地(直し 0 回)
