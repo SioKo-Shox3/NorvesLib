@@ -21961,7 +21961,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## G6-GR35-WETNESS-STATE-P7（2026-12-28）
 
 - Done: `SocketAttachmentComponent` は、持ち主か World から外れるとき、持ち主とのつながりが残っている間（`OnEcsRowDetaching`・`OnRemovingFromOwnerOutsideWorld`）に取り付けを解除する。覚えた World（`m_BoundWorld`）は今の World と同じかを比べるだけに使い、参照外しをしない。`AnimatorComponent::OnEvent` の購読は、呼び出し先を無効にできる共有の構造体を通す。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`SocketAttachmentComponent.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/relay/G6-GR35-WETNESS-STATE-P7.verify/verify-1.txt`）。試験とアプリの起動はしていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`HoldSlotComponent.cpp`・`SocketAttachmentComponent.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/relay/G6-GR35-WETNESS-STATE-P7.verify/verify-1.txt`）。試験とアプリの起動はしていない。
 - コードで追った結果（行は `SocketAttachmentComponent.cpp`。ほかは名前を書く）:
   - (1)(2) `RemoveComponent` は `Entity::RemoveInner` → `World::ReleaseComponentRow` を通り、Outer を外す前に上の 2 つの関数（85〜96 行）のどちらかが `Detach` を呼ぶ。購読・保持・`m_BoundWorld` はここで消える。`ObjectHeap` の回収が後で `Finalize` を呼んでも、付け先の番号が 0 で持ち主も無いので World を探さない（133〜140 行）。デストラクタは購読の呼び出し先を null にするだけ。
   - (3) `World::RemoveInner` と、World の破棄が通る `DestroyEntitySubtree` は、どちらも切り離す前に `UnbindEntitySubtreeRows` で行を外すので、そこで解除される。`ObjectHeap` が持つ Entity は、後で破棄されるときには解除済み。
