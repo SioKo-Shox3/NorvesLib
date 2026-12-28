@@ -296,9 +296,11 @@ namespace NorvesLib::Core::Component
         virtual void OnEcsRowDetaching() {}
 
         /**
-         * @brief World の外の Entity の Inner から外れる直前に、Outer がまだ持ち主の間に同じ呼び出しの中で 1 回呼ばれる。
+         * @brief World の外の Entity から外れるときと、World の中で ECS の行ができる前に部品を直接外すときに呼ばれる。
          *
-         * World の中では OnEcsRowDetaching が同じ時点で呼ばれるため、この関数は呼ばれない。
+         * どちらも Outer がまだ持ち主を指している間に、1 回の取り外しにつき 1 回だけ呼ばれる。
+         * 行があるときは OnEcsRowDetaching が呼ばれ、この関数は呼ばれない。
+         * 行ができる前に部分木ごと外すときは、どちらも呼ばれない。
          * ここで削除してよい Entity は持ち主の子孫に限る。
          */
         virtual void OnRemovingFromOwnerOutsideWorld() {}

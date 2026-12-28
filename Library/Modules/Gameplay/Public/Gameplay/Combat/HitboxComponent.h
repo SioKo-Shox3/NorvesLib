@@ -89,6 +89,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
             HitboxComponent* Target = nullptr;
         };
 
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
         bool IsOwnerThread() const;
         bool TryRegister();
         void Unregister();
