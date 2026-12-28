@@ -22371,3 +22371,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
 - U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
 - U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
+- 反復 2（G12-GR111-MANIFEST-INDEX）:
+  - 種別の名前を 1 つの表にまとめ、`TryParseAssetKind` と `GetAssetKindName` が使う。メタデータの読み方も表にし、分割リグの 3 形式・動画・骨格つきモデルの読み手を行として持つ。種別を足すときは、`AssetKind` と名前の表、検査が要るなら読み手の表に書く。
+  - 読み手の無い種別の `metadata` と、種別に依らない `provenance`（出所・ライセンスの欄）を、JSON の文のまま参照に保持する。AssetCook が既存のマニフェストへ書き足すとき、`SerializeCookedManifestReferences` がそのまま書き戻す。マニフェストの version は 1 のまま。
+  - 既存のマニフェストは UTF-8 として読む。保持した文の ASCII 以外の文字は `\uXXXX` で書く。
+  - `Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1` を足した。合成したデータ（既定 2000 資産・200 パック）で、登録・解決・資産の読み込み・起動の時間を旧と新の経路で測り、JSON に書く。旧と新の結果が違えば失敗で終わる。`-Quick` は 50 資産。
+- Done: 完了条件の (1)・(2)・(3) と、(5) の計測の口。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U4-verify-G12-GR111-MANIFEST-INDEX.txt`: 4 つの単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick.json`: RelWithDebInfo の PackageBenchmark を wine で 50 資産・5 パック・500 参照だけ動かした結果。exit=0。索引と線形の走査が同じ参照を返し、旧と新で読んだ中身も一致した。1 件を引くときに見る枠は、500 参照で平均 1.376・最大 7。読んだバイト数は旧 20,308,960、新 2,030,896。
+- まだ確かめていないこと:
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。
+  - 既定の規模（2000 資産・10000 参照）では動かしていない。速さの記録は G12-GR111-PACK-BENCH-CHECK の範囲。
+  - `metadata` と `provenance` の書き戻しは、コードを読んで確かめただけで動かしていない。
+- Next: ランナーの評価。
+- Notes:
+  - 保持する `metadata`・`provenance` に絶対値が 2^53 以上の整数があると、JSON の読み手が double で持つため元の値を復元できない。読み込みは成功させ、書き戻しは理由を出して失敗させる。値を黙って丸めない。
+  - 欄を書き戻すのは `SerializeCookedManifestReferences` を通る経路だけ。分割リグ専用の書き出し（`RigSplitCook.cpp`）、旧テクスチャ形式の書き出し（`TextureAssetSetOutput.cpp`）、AssetCook の保存状態（`CookOwnedState.cpp`）は 2 つの欄を持たない。今の AssetCook はどちらの欄も作らない。`provenance` の型・検査と残りの書き手は G17-GR97-MANIFEST が受け持つ。
+  - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
+  - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
