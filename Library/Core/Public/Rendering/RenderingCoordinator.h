@@ -954,6 +954,9 @@ namespace NorvesLib::Core::Rendering
          * m_bInitialized に依存せず、初期化途中の巻き戻しからも呼び出せる。
          */
         void ReleaseInitializedResources();
+        void SyncFogTuning();
+        void RegisterFogTuning();
+        void UnregisterFogTuning();
         bool EnsureCompositeAlphaOverResources();
 
         // RHIリソース
@@ -1015,6 +1018,9 @@ namespace NorvesLib::Core::Rendering
         // シーンの要求と描画品質のティアを合成した DDGI の有効な値。
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
+        // 登録簿が借りる調整値は、環境の土台になるシーンの値と分ける（GameThread 専用）。
+        struct FogTuning;
+        Container::TUniquePtr<FogTuning> m_FogTuning;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
         AccessibilityRenderSettings m_Accessibility = MakeDefaultAccessibilityRenderSettings();
         WindParameters m_Wind = MakeDefaultWindParameters();

@@ -26,6 +26,7 @@
 #include "Rendering/DepthConvention.h"
 #include "Rendering/DrawCommand.h"
 #include "Rendering/EnvironmentGpuParams.h"
+#include "FogTuning.h"
 #include "Rendering/FrameCaptureAssignmentGuard.h"
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
@@ -3891,6 +3892,7 @@ namespace NorvesLib::Core::Rendering
             ? PresentationResourceState::Ready
             : PresentationResourceState::Pending;
         m_bInitialized = true;
+        RegisterFogTuning();
         LOG_INFO("RenderingCoordinator::Initialize() - Initialization completed successfully");
         return true;
     }
@@ -5234,6 +5236,8 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::ReleaseInitializedResources()
     {
+        UnregisterFogTuning();
+
         // GPU処理の完了を待機
         if (m_Device)
         {
@@ -6098,7 +6102,22 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
         const EffectiveGIState gi = ResolveEffectiveGIState(capabilities);
         packet.Scene.SetDDGIVolumeParameters(gi.DDGIVolume);
-        packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
+
+        // 画面から上書きを外した直後は、シーンからの再設定がなくても欄を現在値に戻す。
+        SyncFogTuning();
+        auto fog = m_VolumetricFog;
+        if (m_FogTuning && m_FogTuning->bStepsOverride)
+        {
+            fog.StepDistribution = m_FogTuning->bExponentialSteps
+                ? VolumetricFogStepDistribution::Exponential
+                : VolumetricFogStepDistribution::Uniform;
+            fog.ExponentialStepRatio = m_FogTuning->ExponentialStepRatio;
+            fog.ScatteringCutoffMeters = m_FogTuning->ScatteringCutoffMeters;
+            fog.bPixelJitter = m_FogTuning->bPixelJitter;
+            fog.bTemporalJitter = m_FogTuning->bTemporalJitter;
+        }
+        packet.Scene.SetVolumetricFogParameters(fog);
+
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
         packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
         packet.Scene.SetWindParameters(m_Wind);
@@ -6114,7 +6133,19 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
-        packet.Scene.CloudShadow = m_CloudShadow;
+        if (m_FogTuning && m_FogTuning->bCloudShadowOverride)
+        {
+            // 雲の切れ間はシーンが配置したままにする。
+            auto shadow = m_CloudShadow;
+            shadow.bEnabled = m_FogTuning->bCloudShadowEnabled;
+            shadow.MaskExtentMeters = m_FogTuning->CloudShadowExtentMeters;
+            shadow.bApplyToGroundDirect = m_FogTuning->bCloudShadowOnGround;
+            packet.Scene.CloudShadow = SanitizeCloudShadowParameters(shadow);
+        }
+        else
+        {
+            packet.Scene.CloudShadow = m_CloudShadow;
+        }
         packet.bRTGIEnabled = gi.bPacketRTGIEnabled;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
@@ -8893,6 +8924,7 @@ namespace NorvesLib::Core::Rendering
         const VolumetricFogParameters& parameters)
     {
         m_VolumetricFog = SanitizeVolumetricFogParameters(parameters);
+        SyncFogTuning();
     }
 
     void RenderingCoordinator::SetPaleFlatParameters(const PaleFlatParameters& parameters)
@@ -9085,6 +9117,7 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetCloudShadow(const CloudShadowParameters& parameters)
     {
         m_CloudShadow = SanitizeCloudShadowParameters(parameters);
+        SyncFogTuning();
     }
 
     void RenderingCoordinator::SetFoliage(const FoliageScene& foliage)
