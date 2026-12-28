@@ -23824,3 +23824,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: エンジンなら読める `Assets/` 付きの論理パスも、中身の検査では失敗になる。AssetCook はこの形を書かないので、影響するのは手で書き換えたマニフェストだけ。
 - Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
 - U11 前後に空白の付いた論理パスを組み立てで止め、中身の検査で欄の名前の大文字小文字と ASCII 以外の文字を報告する: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-142500、1 回目。5 回目の評価の差し戻し 3 件の直し)
+
+- Done: U11(直し 0 回)。これで 11 単位すべてが着地した。
+  - `Scripts/BuildDistribution.ps1` の段 1 は、先頭か末尾に空白文字(`String.Trim()` が除く文字)の付いたパスを、理由と値を出して止める。`logical_path`・`audio_path`・音声バンクのクリップのどれにも効く。
+  - `Scripts/TestDistribution.ps1 -ContentOnly` は、欄の名前が大文字と小文字まで `logical_path` と一致しない行を「欄がない行」として報告する。値に印字できる ASCII(0x20〜0x7E)以外の文字を含む行も報告する。
+  - `Docs/Architecture/Distribution.md` の段 1 の説明・検査範囲・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - (1) 資産セットの `logical_path` が ` Assets/Scripts/M6Mover.as`(先頭に半角の空白)、先頭に U+3000 を付けた `Assets/Scripts/M6Mover.as`、末尾に U+00A0 を付けた `Assets/Scripts/M6Mover.as`: 直す前は 3 つとも段 1 を通り、直した後は 3 つとも「パスの先頭または末尾に空白文字があります」と出て終了コード 1。先頭の U+00A0・U+0085、末尾の U+0020・U+3000・U+0085、`audio_path` の先頭の U+3000、音声バンクのクリップの末尾の U+00A0 も、同じ理由で段 1 で止まる。
+  - (2) 欄の名前が `LOGICAL_PATH` の行と `Logical_Path` の行: 直す前は終了コード 0、直した後は「assets[1].logical_path がありません」と出て終了コード 1。
+  - (3) 値が `Textures/例.png` の行と、JSON で `"Textures/x\u0001.png"` と書いた行: 直す前は終了コード 0、直した後は行の番号と値を出して終了コード 1。U+212A と U+007F を含む値も同じ。
+  - 正しいものは止めない: 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は 91 ファイル、終了コード 0。途中に空白や `~!` を含む値も終了コード 0。
+  - 今ある資産セットと音声バンクの論理パス 717 件に、新しく止まるものは 0 件。
+  - (4) Debug の AssetCook と Game のビルドは exit=0。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U11-verify.txt`、`.harness/runs/20261228-142500/u11-recheck.txt`、着地後の版のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 既知の限界。マニフェストの `cooked_package` の欄名と、組み立ての段 4 のマニフェストの読み取りは、大文字と小文字を区別しない。AssetCook は小文字で書くので、影響するのは手で書き換えたマニフェストだけ。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
