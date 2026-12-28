@@ -368,7 +368,31 @@ namespace NorvesLib::Tools::AssetCook
     }
     bool CaptureCookDependencySnapshot(const SingleAssetCookRequest& request,uint64_t cookerRevision,CookDependencySnapshot& out,AnsiString& error)
     {
-        try { return Capture(request,cookerRevision,out,error); }
+        try
+        {
+            CookDependencySnapshot candidate;
+            if (!Capture(request, cookerRevision, candidate, error))
+            {
+                return false;
+            }
+            const auto& provenance = request.Provenance;
+            if (!provenance.FilePath.empty())
+            {
+                if (!VerifyCookProvenanceFile(provenance, error))
+                {
+                    return false;
+                }
+                CookDependencyFile file;
+                file.Path = std::filesystem::weakly_canonical(provenance.FilePath);
+                file.Role = CookDependencyRole::Provenance;
+                file.bPresent = provenance.bFilePresent;
+                file.Size = provenance.FileSize;
+                file.ContentHash = provenance.FileHash;
+                candidate.Files.push_back(std::move(file));
+            }
+            out = std::move(candidate);
+            return true;
+        }
         catch (const std::exception& exception) { error="cook_dependencies: ";error.append(exception.what());return false; }
     }
 }

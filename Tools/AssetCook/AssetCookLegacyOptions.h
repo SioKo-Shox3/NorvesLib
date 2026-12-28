@@ -40,6 +40,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         std::string EntryTypeText;
         std::string Format;
         std::string Variant;
+        CookProvenance Provenance;
     };
 
     [[nodiscard]] bool MakeCachePackagePath(const std::filesystem::path& package,const std::filesystem::path& parent,
