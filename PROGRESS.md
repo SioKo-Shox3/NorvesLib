@@ -22547,3 +22547,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: レポートを書くのは spec v2 だけなので、この変更で表示が変わるのも spec v2 の `--asset-set` だけ。
 - U2 レポートの保存に失敗した理由が空のとき、理由を補う: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST-P1（run 20261228-054404 の反復 2、完了）
+
+- Done: 差し戻しの指摘を直した。`NeedsRecovery`・`StorePublishedButError`・`CommittedButError` で終わり、レポートの保存が理由を設定せずに失敗したとき、`CookTextureAssetSetWithOutcome` が `cook_report: レポートの保存先を確認できませんでした` を補う。`error` の `; report: ` の後ろが空にならない。
+- 理由が空のまま失敗する経路は、`CookBatchReport.cpp` の 438 行（既存の `.reports` を開けたが、`RuntimeRoot` の親フォルダの直下にあると確認できない）の 1 つだけ（コードを読んで確かめた。実行はしていない）。
+- 確かめ: Debug と RelWithDebInfo の AssetCook のビルドがどちらも終了コード 0。
+- Next: ランナーの評価。
+- Notes: ほかの結果の表示は完了条件 (4) に従って変えていない。
+- 要起票: `WriteCookBatchReport` は、既存の `.reports` が `RuntimeRoot` の親フォルダの直下にあると確認できないとき（`CookBatchReport.cpp` 438 行）、理由を設定せずに失敗する。cook が成功した後にこうなると、CLI の `AssetCook error: ` の後ろが空になる。予算超過と `Busy`・`Conflict`・`Error` でも保存に失敗した理由が空になる（コードを読んで確かめた。実行はしていない）。
