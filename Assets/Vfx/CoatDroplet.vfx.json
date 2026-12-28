@@ -1,0 +1,176 @@
+{
+  "format": "norves.vfx",
+  "version": 1,
+  "name": "CoatDroplet",
+  "flipbooks": [],
+  "emitters": [
+    {
+      "name": "Fine",
+      "properties": {
+        "MaxParticles": 1024,
+        "Space": "World",
+        "Executor": "Gpu",
+        "RandomStream": "Counter",
+        "Capacity": 1024
+      },
+      "modules": [
+        {
+          "type": "InitVelocityBox",
+          "Min": [-0.15, -0.15, -0.15],
+          "Max": [0.15, 0.15, 0.15]
+        },
+        {
+          "type": "InitLifetime",
+          "Lifetime": 0.4,
+          "LifetimeMax": 1.0
+        },
+        {
+          "type": "InitColor",
+          "Color": [0.85, 0.93, 1.0, 0.5]
+        },
+        {
+          "type": "InitSize",
+          "Size": [0.004, 0.004]
+        },
+        {
+          "type": "Acceleration",
+          "Acceleration": [0.0, -9.8, 0.0]
+        },
+        {
+          "type": "Drag",
+          "Coefficient": 0.8
+        },
+        {
+          "type": "CollisionDepth",
+          "Response": "Kill",
+          "Thickness": 0.2
+        },
+        {
+          "type": "GpuSpriteRenderer",
+          "Orientation": "VelocityStretch",
+          "Blend": "PremultipliedAlpha",
+          "Pass": "PostTAA",
+          "SoftDistance": 0.05,
+          "Lighting": "AmbientTinted",
+          "FogInfluence": 1,
+          "StreakShutterSeconds": 0.0208333,
+          "SubPixelCompensation": true,
+          "NearFadeDistance": 0.3,
+          "Texture": ""
+        }
+      ]
+    },
+    {
+      "name": "Medium",
+      "properties": {
+        "MaxParticles": 1024,
+        "Space": "World",
+        "Executor": "Gpu",
+        "RandomStream": "Counter",
+        "Capacity": 1024
+      },
+      "modules": [
+        {
+          "type": "InitVelocityBox",
+          "Min": [-0.15, -0.15, -0.15],
+          "Max": [0.15, 0.15, 0.15]
+        },
+        {
+          "type": "InitLifetime",
+          "Lifetime": 0.4,
+          "LifetimeMax": 1.0
+        },
+        {
+          "type": "InitColor",
+          "Color": [0.85, 0.93, 1.0, 0.5]
+        },
+        {
+          "type": "InitSize",
+          "Size": [0.008, 0.008]
+        },
+        {
+          "type": "Acceleration",
+          "Acceleration": [0.0, -9.8, 0.0]
+        },
+        {
+          "type": "Drag",
+          "Coefficient": 0.4
+        },
+        {
+          "type": "CollisionDepth",
+          "Response": "Kill",
+          "Thickness": 0.2
+        },
+        {
+          "type": "GpuSpriteRenderer",
+          "Orientation": "VelocityStretch",
+          "Blend": "PremultipliedAlpha",
+          "Pass": "PostTAA",
+          "SoftDistance": 0.05,
+          "Lighting": "AmbientTinted",
+          "FogInfluence": 1,
+          "StreakShutterSeconds": 0.0208333,
+          "SubPixelCompensation": true,
+          "NearFadeDistance": 0.3,
+          "Texture": ""
+        }
+      ]
+    },
+    {
+      "name": "Coarse",
+      "properties": {
+        "MaxParticles": 1024,
+        "Space": "World",
+        "Executor": "Gpu",
+        "RandomStream": "Counter",
+        "Capacity": 1024
+      },
+      "modules": [
+        {
+          "type": "InitVelocityBox",
+          "Min": [-0.15, -0.15, -0.15],
+          "Max": [0.15, 0.15, 0.15]
+        },
+        {
+          "type": "InitLifetime",
+          "Lifetime": 0.4,
+          "LifetimeMax": 1.0
+        },
+        {
+          "type": "InitColor",
+          "Color": [0.85, 0.93, 1.0, 0.5]
+        },
+        {
+          "type": "InitSize",
+          "Size": [0.012, 0.012]
+        },
+        {
+          "type": "Acceleration",
+          "Acceleration": [0.0, -9.8, 0.0]
+        },
+        {
+          "type": "Drag",
+          "Coefficient": 0.2
+        },
+        {
+          "type": "CollisionDepth",
+          "Response": "Kill",
+          "Thickness": 0.2
+        },
+        {
+          "type": "GpuSpriteRenderer",
+          "Orientation": "VelocityStretch",
+          "Blend": "PremultipliedAlpha",
+          "Pass": "PostTAA",
+          "SoftDistance": 0.05,
+          "Lighting": "AmbientTinted",
+          "FogInfluence": 1,
+          "StreakShutterSeconds": 0.0208333,
+          "SubPixelCompensation": true,
+          "NearFadeDistance": 0.3,
+          "Texture": ""
+        }
+      ]
+    }
+  ]
+}
