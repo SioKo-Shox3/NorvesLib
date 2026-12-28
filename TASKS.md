@@ -12034,3 +12034,23 @@ TASK にした理由（判断の根拠）:
   - 直すのはこの 4 か所の読み込みだけ。`LoadVfxEffectFile`・`LoadRainTuningFile`・`LoadRainSplashBudgetFile` は、渡されたパスを開く今の約束のまま変えない。`ParticleEmitterComponent`・`LoadVanishEffectFile`・`AnimatorComponent::ApplyPoseModifiersFile` も作業ディレクトリから読むが、既定のパスを持たないので、ここでは変えない。
   - `G18-GR99-TUNING-GROUPS` も `EnvironmentSystem.cpp` を変え、同じ 2 つの調整値のファイルを保存と再読込に使う。先にそちらが統合されていたら、読む場所と保存する場所が同じファイルになることを確かめる。
   - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は足さず、起動・撮影・計測もしない。人が見るときの見どころ（雨の引数を付けた草原の近くの雨筋）は `PROGRESS.md` に書く。
+
+## G12-GR111-MANIFEST-INDEX-P1: 地形の区画と地形本体の単発の cook が、出力先が高さの画像などの入力と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G12-GR111-PACK-WRITER
+- done-when: (1) `AssetCook --kind model --generate …` の単発の cook が、書き出しの前に `--out` と `--manifest` の両方を、その cook が読んだ入力のファイル全部と比べる。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。対象は `--generate` の全種類（`displaced-sphere`・`terrain-tile:<x>,<z>`・`dem`・`dem-plain`・`nvtrn`・`nvtrn:outer`）。
+  (2) 比べる入力は次のとおり。どの種類でも `--input` のファイル。`nvtrn` と `nvtrn:outer` で `--input` が地形スペックのときは、`TerrainSpecCookResult::InputFiles` の全部（スペック・`height_source.path`・`outer_ring` の高さの画像・`recipe.paint[].path`）。`dem` と `dem-plain` では、近景は格子の記述と格子のファイル、遠景は遠景の記述とメッシュのファイル、法線を近景の格子から補うときは格子の記述と格子のファイルも含める。
+  (3) `--kind world --format nvtrn.v0.height16` の単発の cook（`CookWorldAsset`）も、`TerrainSpecCookResult::InputFiles` の全部と `--out`・`--manifest` を同じ方法で比べ、重なれば何も書かずに失敗する。
+  (4) 同じファイルかどうかは、`SingleAssetCook.cpp` の既存の判定 `SameModelFile`（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）を使う。
+  (5) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (6) 重ならない cook の動きは変えない。出力のバイト列とマニフェストは今と同じで、`CookerRevisions.h` の版は上げない。`--generate` の無いモデルの cook の判定も変えない。
+  (7) `Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に、地形の区画と地形本体でも、スペックが参照する画像などと同じファイルを出力先にすると止まることを書く。
+  (8) (1)〜(6) を差分とコードを読んで確かめ、`--generate` の種類ごとに、比べる入力の一覧と、比較が最初の書き出しより前にあることを、行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G12-GR111-MANIFEST-INDEX
+- notes: 再現の記録は `/home/kawamon/.slots/NorvesLib-3/.harness/runs/20261228-042208/G12-GR111-PACK-WRITER-U8-verify.txt` の 131〜138 行。`AssetCook --kind model --generate terrain-tile:nvtrn:0,0 --input terrain.json --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --logical tiles/a --entry tile --entry-type Msh0 --variant default --out height.png --manifest manifest.json` が終了コード 0 で終わり、528 バイトの PNG が 9096 バイトの NVPKG に置き換わる。変更前の exe（`ref-nvtrn-base`）でも、G12-GR111-PACK-WRITER の exe（`ref-nvtrn-current`）でも同じ。
+  原因: `CookModelAsset` は `options.Generate.empty()` のときだけ `NormalizeAndGuardModelOutputs` を呼ぶ（統合ブランチの `SingleAssetCook.cpp:1179-1186`）。`--generate` があると、`--input` 自身との重なりも調べない。`NormalizeAndGuardModelOutputs` の `bGenerated` の分岐（同 602・617 行）も、`--input` 以外の入力とマニフェストの重なりを見ない。`CookWorldAsset`（同 2365 行から）にも入力との比較が無い。こちらはコードを読んで確かめただけで、実行はしていない。
+  前提の理由: G12-GR111-PACK-WRITER のブランチが `MeshCookResult::InputFiles`（生成に使ったファイルの絶対パス）を足し、`CookModelAsset` も大きく書き換えている。その一覧を使えば、同じ欄を二重に作らずに済む。取り込まれた版の一覧に (2) のファイルが欠けていれば、このタスクで足す。
+  範囲の外: 草の場・散布・ナビの cook、`--pack-spec`（G12-GR111-PACK-WRITER の範囲）、`--asset-set`。試験は書かない・回さない。
