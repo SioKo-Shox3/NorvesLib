@@ -24358,3 +24358,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 採った判断。根がオブジェクトでないマニフェストもエラーにした。直す前は、正しいマニフェストを配列で包んだものが検査に通っていた。
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での動作。5.1 で使える構文だけで書いた。
+- U1 変更の通知の中で解除された調整グループに触らないようにする: 着地(直し 0 回)

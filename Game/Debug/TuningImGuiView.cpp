@@ -17,6 +17,7 @@ namespace Game::Debug
         using NorvesLib::Core::Container::String;
         using NorvesLib::Debug::TuningGroup;
         using NorvesLib::Debug::TuningItem;
+        using NorvesLib::Debug::TuningRegistry;
         using NorvesLib::Debug::TuningType;
 
         String SliderFormat(const char* number, const String& unit)
@@ -184,25 +185,17 @@ namespace Game::Debug
             return bChanged;
         }
 
-        void DrawGroup(TuningGroup& group)
+        void DrawGroup(const TuningRegistry& registry, TuningGroup& group)
         {
             ImGui::Text("保存先  %s", group.GetPath().c_str());
             ImGui::SetItemTooltip("%s", group.GetPath().c_str());
-            if (ImGui::Button(group.HasSource() ? "読み込んだときの値へ戻す" : "既定へ戻す"))
-            {
-                group.ResetToDefaults();
-            }
+            // 操作中にグループが解除されることがあるので、描画を終えてから実行する。
+            const bool bReset = ImGui::Button(group.HasSource() ? "読み込んだときの値へ戻す" : "既定へ戻す");
             ImGui::SameLine();
-            if (ImGui::Button("保存"))
-            {
-                group.Save();
-            }
+            const bool bSave = ImGui::Button("保存");
             ImGui::SameLine();
             ImGui::BeginDisabled(!group.CanReload());
-            if (ImGui::Button("再読込"))
-            {
-                group.Reload();
-            }
+            const bool bReload = ImGui::Button("再読込");
             ImGui::EndDisabled();
             if (!group.GetLastResult().empty())
             {
@@ -222,7 +215,25 @@ namespace Game::Debug
             }
             if (bChanged)
             {
+                const uint64_t revision = registry.GetGroupListRevision();
                 group.NotifyChanged();
+                if (registry.GetGroupListRevision() != revision)
+                {
+                    return;
+                }
+            }
+
+            if (bReset)
+            {
+                group.ResetToDefaults();
+            }
+            else if (bSave)
+            {
+                group.Save();
+            }
+            else if (bReload)
+            {
+                group.Reload();
             }
         }
     } // 無名名前空間
@@ -242,15 +253,21 @@ namespace Game::Debug
             }
             for (size_t i = 0; i < m_pRegistry->GetGroupCount(); ++i)
             {
+                const uint64_t revision = m_pRegistry->GetGroupListRevision();
                 TuningGroup& group = *m_pRegistry->GetGroup(i);
                 ImGui::PushID(group.GetName().c_str());
                 const String& label = group.GetLabel().empty() ? group.GetName() : group.GetLabel();
                 // 見出しの表示名が変わっても、グループごとの開閉状態を保つ。
                 if (ImGui::CollapsingHeader((label + "###group").c_str()))
                 {
-                    DrawGroup(group);
+                    DrawGroup(*m_pRegistry, group);
                 }
                 ImGui::PopID();
+                // 登録し直されたグループの ID を同じフレームで二度描かない。
+                if (m_pRegistry->GetGroupListRevision() != revision)
+                {
+                    break;
+                }
             }
         }
         ImGui::End();
