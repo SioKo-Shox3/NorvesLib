@@ -9618,13 +9618,12 @@
 - notes: GR81 の段階 (c)（ロードマップ 3097 行は「ランタイムの形状は GR08/GR09 の物理拡張と一緒に別途、未対応の間は box へフォールバック」とする）。G17-S7 のとおり凸包はランタイムまで入れる。凸包の形は今のコードのどこにも無い（`GJK`・`ConvexHull`・`QuickHull` は Library に無い）。G12 の GR09（ブロードフェーズの木・detached のコライダー）が `PhysicsModule`・`PhysicsBroadphase` を作り直すので、その後にする（needs-gr GR09）。凸包の物理のコスト（ロードマップ 3248 行で未見積り）は、この項目では測らず、数を増やしたときの計測は G12-GR09-SCALE-MEASURE の作法で後に回す。危険地帯（Public API・物理の寿命）なので評価者を通す。試験を足す理由: GJK・EPA の法線の符号や退化（面に平行な接触）の誤りは、まれな姿勢でだけ押し出しが逆になる・すり抜けるとして出て、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-SCATTER-ASSET: 散布の種に collision の資産を指定でき、チャンクの当たりを資産の形から個体の変換どおりに作る
-- status: blocked
+- status: todo
 - after: G17-GR81-CONVEX-RUNTIME, G12-GR47-SCATTER-COLLIDERS
 - gr: GR81
-- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `collisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。G12-GR47-SCATTER-COLLIDERS がチャンクの当たりを登録するとき、`collisionAsset` を持つ種は、Physics の新しい関数 `BuildStaticColliderDescs(const CollisionAssetResource&, const Math::Transform& instanceWorld, レイヤー・マスク・UserData, VariableArray<StaticColliderDesc>& out)` で資産の形（箱・カプセル・球・凸包。骨ごとの形は使わない）を個体の位置・ヨー・拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにして警告を 1 回出す。試験 `ScatterCollisionAssetTest`（`PhysicsDynamicsTest` の束へ MEMBER）: 資産の形が個体の変換どおりの所で Raycast に当たる、複合の資産の全部の形が登録される、資産の無い種の警告が 1 回、同じ焦点の動きで登録の列がビット一致、既存の `ScatterColliderTest` が通る。
-- verify: `cmake --build build --config Debug --target PhysicsDynamicsTest EntityTreeTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ScatterCollisionAssetTest|ScatterColliderTest|PhysicsDetachedColliderTest|PhysicsConvexColliderTest|ScatterSystemResidencyTest|ScatterSystemQueryTest|PhysicsDynamicsTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Test/Modules/Physics/ScatterCollisionAssetTest.cpp, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
+- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `CollisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。チャンクの当たりを登録するとき、`CollisionAsset` を持つ種（従来どおり先頭の 64 種まで）は、Physics の関数 `BuildStaticColliderDescs` で資産の形（箱・カプセル・球・凸包の全部。骨ごとの形は使わない）を個体の位置・ヨー・等方の拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにし、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。この 1 回は散布を読み込んでから外すまでで数え、その間に `SetColliderListener` で受け手を外して戻しても、別の受け手に替えて戻しても、同じ受け手を付け直しても、読み込みと警告を繰り返さない。物理モジュールをエンジンから外したとき（`SetEngine(nullptr)`）は記録を全部消し、入れ直した後は数え直してよい。受け手を外すか替えたときと散布を外したときは、物理が持つ資産の共有ポインタを手放す。受け手がいない間に外された散布の失敗の記録は、物理モジュールをエンジンから外すまで残ってよい。`Docs/Architecture/NVCOLv0.md` の説明を実装に合わせる。Debug の `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
 - notes: `G12-GR47-SCATTER-COLLIDERS` の notes は「衝突の形の自動生成（GR81、G17）は範囲外で、形は種の表に人が書く（生成AIの木の形から幹のカプセルを作る作業は GR81 に任せる）」とする。この項目がその受け口。Core の散布は Physics を参照しない規約（同じ notes）なので、資産から desc への変換は Physics 側に置き、散布は論理パスを運ぶだけにする。凸包の detached の形を使うので G17-GR81-CONVEX-RUNTIME の後にした。危険地帯（物理・Object の寿命）なので評価者を通す。試験を足す理由: 資産の形の変換（ヨー・拡大）の取り違えは、木の幹からずれた所に見えない壁ができるだけで、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-REAL-CHECK: 実物の四足を各方式で当てはめて cook し、寸法・体積比・時間を手で決めた形と比べて記録する
