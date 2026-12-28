@@ -932,8 +932,6 @@ _TEXTURE_FORMATS = {
 
 def asset_set_spec(name, logical_root=None, texture_formats="rgba8") -> dict:
     """出力先を --source-root に指定する AssetCook の spec v2 を組み立てる。
-
-    現在の --asset-set は BC 形式を受け付けない。画像を一括で処理する場合は rgba8 を使う。
     """
     _validate_asset_name(name)
     _validate_relative_path(name, "資産名")

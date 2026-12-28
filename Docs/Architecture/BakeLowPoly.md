@@ -10,7 +10,7 @@
 python -B Scripts/Blender/pipeline.py --config Scripts/Blender/configs/bake_fixture.json --out baked --texture-formats rgba8
 ```
 
-`bake_fixture.json` では `"stages": ["bake"]` で段を選び、`settings.bake.target_triangles` で目標を 4000 三角形にしている。コマンドラインで選ぶ場合は `--stages bake` とする。`bake` は単独でのみ選べ、段の指定を省くと骨格用の 5 段が選ばれる。`--texture-formats` は `bake` 専用で、`settings.bake.texture_formats` を上書きする。一括で cook する場合は `rgba8` を使う。
+`bake_fixture.json` では `"stages": ["bake"]` で段を選び、`settings.bake.target_triangles` で目標を 4000 三角形にしている。コマンドラインで選ぶ場合は `--stages bake` とする。`bake` は単独でのみ選べ、段の指定を省くと骨格用の 5 段が選ばれる。`--texture-formats` は `bake` 専用で、`settings.bake.texture_formats` を上書きする。
 
 設定ファイルの `input` に A、`logical` に出力の名前を書く。A と別に B を用意する場合は `settings.bake` の `target_triangles` を削り、`"low": "low.glb"` のように指定する。A と B のどちらにも `.glb`・`.gltf`・`.blend` を使える。位置、向き、縮尺はあらかじめそろえておく。
 
@@ -169,7 +169,7 @@ B だけを +Y が上の glTF Separate で `work/` に書き出す。`POSITION`�
 | `BAKE` | `device=CPU` と `bake_record.json` の `blender` 欄の値。焼いた後、書き出し前に出る |
 | `BAKE_BUDGET` | 予算名 `profile`、測定値、警告件数 `warnings` |
 | `BAKE_BUDGET_WARNING` | 予算を外れた項目ごとに `metric`、`value`、`limit` |
-| `WARNING` | BC 形式の指定、UV に残った問題、拡散色を焼くときに Principled BSDF がない場合の警告 |
+| `WARNING` | UV に残った問題、拡散色を焼くときに Principled BSDF がない場合の警告 |
 | `STAGE_RESULT` | 段の記録を書いた後の `stage`、`status`、`exit_code`、`record` |
 | `PIPELINE_STAGE`、`PIPELINE_RESULT` | `pipeline.py` が出す段の開始・終了と全体の結果 |
 
@@ -408,7 +408,7 @@ build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --asset-set baked/bake/bake_f
 - `package_name` はファイル名の拡張子を `.nvpkg` に替えたもの。`tex/` は付けない。
 - `entry_name` は `logical_path` の拡張子をモデルなら `.nvmesh`、画像なら `.nvtex` に替えたもの。
 
-既定の `rgba8` で作った spec を `--asset-set` に渡すと、`<runtime-root>/Cooked/Generated/<名前>/` に計 7 個のパッケージができる。spec の 4 件（モデル 1 件、画像 3 件）に加え、モデルの cook で glTF が参照する外部画像 3 枚も BC 形式で焼く。材質が参照するのは次の 3 件で、spec に並べた画像 3 件は参照しない。
+spec を `--asset-set` に渡すと、`rgba8` と `bc` のどちらを選んだ場合も `<runtime-root>/Cooked/Generated/<名前>/` に計 7 個のパッケージができる。spec の 4 件（モデル 1 件、画像 3 件）に加え、モデルの cook で glTF が参照する外部画像 3 枚も BC 形式で焼く。材質が参照するのは次の 3 件で、spec に並べた画像 3 件は参照しない。
 
 | 画像 | パッケージのファイル名 | 論理パス | 形式 |
 |---|---|---|---|
@@ -511,7 +511,6 @@ PNG 3 枚と `record` にはそれぞれ別の保存先を指定する。`high`�
 
 ## 制限と未確認の範囲
 
-- `AssetCook --asset-set` は spec の画像の `format` に BC 形式を受け付けない。`TextureAssetSetCook.cpp` から呼ぶ形式の検査では `TextureCooker.cpp` の `IsSupportedTextureCookFormat` が非圧縮の 4 形式だけを許す。`bc` を選んでも PNG と spec は作るが、その spec の一括 cook は失敗する。この制限はモデルの cook で焼く外部画像には適用されない。
 - BC5 の法線は X と Y だけを持つ。静的モデルを読み込むとき、`ModelStaging.cpp` は法線テクスチャの形式が `BC5_UNORM` なら `bNormalTwoChannel` を真にする。この値が真のとき、`PbrMaterialEvaluation.glsl` は `Z = √max(1 − X² − Y², 0)` として Z を復元する。
 - 静的モデルの v0 では、cook 済みの ARM が 1 層で線形の BC7 なら、AO・粗さ・金属度をまとめた ORM 画像 1 枚のまま使う。それ以外は 3 枚に分けようとするが、分けられるのは 1 層で有効な先頭ミップを持つ線形の `RGBA8UNorm` だけである。分けられないとモデルの読み込みは失敗する。ただし、`DebugAllowLooseFallback` のときだけ元画像の読み込みを試みる。
 - `MeshCooker.cpp` は接線を v0 の NVMESH の追加頂点データに格納し、`CookedMeshLoader.cpp` は `VertexExtras` に読み戻す。`ModelAssetLoader.cpp` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 だけを移し、`VertexExtras` を渡さない。この経路では焼きに使った接線が描画まで届かない。頂点の接線がないとき、`MegaGeometryFragment.glsl` は法線、ワールド位置、UV から接空間の基底を求める。
