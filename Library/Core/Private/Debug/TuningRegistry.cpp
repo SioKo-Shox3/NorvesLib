@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace NorvesLib::Debug
@@ -199,6 +200,7 @@ namespace NorvesLib::Debug
         {
             JsonValue Value;
             VariableArray<size_t> Indices;
+            bool bMissingKey = false;
         };
 
         const char* FindUniqueMember(JsonValue object, const String& key, size_t& index)
@@ -218,9 +220,11 @@ namespace NorvesLib::Debug
             return nullptr;
         }
 
-        const char* SelectElement(JsonValue array, const String& selector, size_t& index)
+        const char* SelectElement(const SourceField& field, const String& selector, size_t& index)
         {
-            if (!array.IsArray())
+            // 途中のキーがなくても、残りの添字と検索条件の書式は検査する。
+            const auto array = field.Value;
+            if (!field.bMissingKey && !array.IsArray())
             {
                 return "配列ではありません。";
             }
@@ -233,7 +237,8 @@ namespace NorvesLib::Debug
                 }
                 const char* end = selector.data() + selector.size();
                 const auto result = std::from_chars(selector.data(), end, index);
-                if (result.ec != std::errc{} || result.ptr != end || index >= array.GetArraySize())
+                if (result.ec != std::errc{} || result.ptr != end ||
+                    (!field.bMissingKey && index >= array.GetArraySize()))
                 {
                     return "配列の添字が不正か、範囲外です。";
                 }
@@ -243,6 +248,10 @@ namespace NorvesLib::Debug
             if (equal == 0 || equal + 1 == selector.size() || selector.find('=', equal + 1) != String::npos)
             {
                 return "配列の検索条件が不正です。";
+            }
+            if (field.bMissingKey)
+            {
+                return nullptr;
             }
             const String key = selector.substr(0, equal);
             const String expected = selector.substr(equal + 1);
@@ -273,6 +282,10 @@ namespace NorvesLib::Debug
             field.Value = root;
             const auto member = [&](const String& key) -> const char*
             {
+                if (field.bMissingKey)
+                {
+                    return nullptr;
+                }
                 if (!field.Value.IsObject())
                 {
                     return "オブジェクトではありません。";
@@ -284,7 +297,8 @@ namespace NorvesLib::Debug
                 }
                 if (index == String::npos)
                 {
-                    return "キーがありません。";
+                    field.bMissingKey = true;
+                    return nullptr;
                 }
                 field.Indices.push_back(index);
                 field.Value = field.Value.GetMemberValue(index);
@@ -325,12 +339,15 @@ namespace NorvesLib::Debug
                         return InvalidPath;
                     }
                     size_t index;
-                    if (const char* error = SelectElement(field.Value, path.substr(pos, end - pos), index))
+                    if (const char* error = SelectElement(field, path.substr(pos, end - pos), index))
                     {
                         return error;
                     }
-                    field.Indices.push_back(index);
-                    field.Value = field.Value.GetArrayElement(index);
+                    if (!field.bMissingKey)
+                    {
+                        field.Indices.push_back(index);
+                        field.Value = field.Value.GetArrayElement(index);
+                    }
                     pos = end + 1;
                 }
                 if (pos == path.size())
@@ -929,8 +946,21 @@ namespace NorvesLib::Debug
             const String& path = item.bHasKey ? item.SourceKey : item.Name;
             return Fail((item.Name + "（" + path + "）" + reason).c_str());
         };
+        const auto validate = [&](Span<const uint8_t> candidate)
+        {
+            if (m_Source.Validate.IsBound() && !m_Source.Validate(WithoutBom(candidate)))
+            {
+                return Fail("機能側の検査で値を受け付けられなかったため、保存を中止しました。");
+            }
+            return true;
+        };
+        struct ExpectedField
+        {
+            const TuningItem* Item;
+            SourceValues Values;
+        };
         VariableArray<SourceEdit> edits;
-        VariableArray<SourceValues> expected;
+        VariableArray<ExpectedField> expected;
         bool bExternalChanges = false;
         const auto finish = [&](const char* result)
         {
@@ -949,13 +979,21 @@ namespace NorvesLib::Debug
             {
                 return failItem(item, error);
             }
+            const auto current = CurrentValues(item);
+            if (field.bMissingKey)
+            {
+                if (current != item.SourceBaseline)
+                {
+                    return failItem(item, "はファイルにキーがないため保存できません。先に JSON にキーを追加してください。");
+                }
+                continue;
+            }
             SourceValues original;
             if (const char* error = ReadSourceValues(field.Value, item, original))
             {
                 return failItem(item, error);
             }
 
-            const auto current = CurrentValues(item);
             auto values = original;
             for (size_t i = 0; i < (IsVector(item) ? 3 : 1); ++i)
             {
@@ -990,11 +1028,11 @@ namespace NorvesLib::Debug
                     field.Indices.pop_back();
                 }
             }
-            expected.push_back(values);
+            expected.push_back({&item, values});
         }
         if (edits.empty())
         {
-            return finish("書き込む変更はありません。");
+            return validate(bytes) && finish("書き込む変更はありません。");
         }
 
         // 元の位置がずれないように末尾から差し替える。
@@ -1015,26 +1053,35 @@ namespace NorvesLib::Debug
             next = edit.Begin;
         }
 
-        // 変更しなかった項目も含め、保存候補を同じ型で読み直す。
         const Span<const uint8_t> output{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+        if (m_Source.MaximumBytes != 0 && output.size() > m_Source.MaximumBytes)
+        {
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                "保存後のサイズが %zu バイトになり、読み込みの上限 %zu バイトを超えるため保存できません。",
+                output.size(), m_Source.MaximumBytes);
+            return Fail(message);
+        }
+
+        // 元のファイルにあった項目は、未編集でも保存候補から同じ型で読み直す。
         if (!ParseDocument(output, document))
         {
             return false;
         }
-        for (size_t i = 0; i < m_Items.size(); ++i)
+        for (const auto& entry : expected)
         {
-            const auto& item = m_Items[i];
+            const auto& item = *entry.Item;
             SourceField field;
             SourceValues actual;
-            if (ResolveField(document.GetRoot(), item, field) || ReadSourceValues(field.Value, item, actual) ||
-                actual != expected[i])
+            if (ResolveField(document.GetRoot(), item, field) || field.bMissingKey ||
+                ReadSourceValues(field.Value, item, actual) || actual != entry.Values)
             {
                 return failItem(item, "保存する値を正しく読み直せませんでした。");
             }
         }
-        if (m_Source.Validate.IsBound() && !m_Source.Validate(WithoutBom(output)))
+        if (!validate(output))
         {
-            return Fail("機能側の検査で値を受け付けられなかったため、保存を中止しました。");
+            return false;
         }
         if (!Platform::WriteFileAtomic(m_Source.Path, output, false).bSuccess)
         {

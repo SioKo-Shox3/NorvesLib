@@ -64,8 +64,10 @@ namespace Game::Debug
         if (path.empty() || !Engine::GEngine || !attachment)
             return;
 
+        constexpr size_t MaximumBytes = 1024 * 1024;
         NorvesLib::Debug::TuningSource source;
         source.Path = path;
+        source.MaximumBytes = MaximumBytes;
         source.Validate = [](C::Span<const uint8_t> bytes)
         {
             C::VariableArray<Animation::AttachProfile> profiles;
@@ -78,7 +80,7 @@ namespace Game::Debug
         {
             auto* target = FindAttachment();
             C::VariableArray<uint8_t> bytes;
-            if (!target || !Platform::ReadFileBytes(m_Group->GetPath(), bytes, 1048576).bSuccess || bytes.empty())
+            if (!target || !Platform::ReadFileBytes(m_Group->GetPath(), bytes, MaximumBytes).bSuccess || bytes.empty())
                 return false;
             const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
             const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data() + skip), bytes.size() - skip));

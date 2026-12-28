@@ -29,6 +29,8 @@ namespace NorvesLib::Debug
         Core::Delegate<bool, Core::Container::Span<const uint8_t>> Validate;
         // 機能側で読み直し、借用先を更新する。省略時は画面から再読込できない。
         Core::Delegate<bool> Reload;
+        // 読み込み時の上限を BOM を含むバイト数で指定する。0 は上限なし。
+        size_t MaximumBytes = 0;
     };
 
     enum class TuningType : uint8_t

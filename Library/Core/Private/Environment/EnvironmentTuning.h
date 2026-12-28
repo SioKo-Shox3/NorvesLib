@@ -82,7 +82,20 @@ namespace NorvesLib::Core::Environment
 
             bool Matches(JsonValue root) const
             {
-                auto number = Section ? root.FindMember(Section).FindMember(Key) : root.FindMember(Name.c_str());
+                const auto section = Section ? root.FindMember(Section) : root;
+                if (!section.IsValid())
+                {
+                    return true;
+                }
+                if (!section.IsObject())
+                {
+                    return false;
+                }
+                auto number = section.FindMember(Section ? Key : Name.c_str());
+                if (!number.IsValid())
+                {
+                    return true;
+                }
                 if (Layer < Rendering::RainCurtainLayerCount)
                 {
                     if (number.GetArraySize() != Rendering::RainCurtainLayerCount)
@@ -151,7 +164,7 @@ namespace NorvesLib::Core::Environment
             bind({"canopyDripsPerSecondAtFullRain", splash.CanopyDripsPerSecondAtFullRain, 0.0f, 120.0f, "滴/秒", "樹冠からの滴り（最大雨量時）"});
         };
 
-        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。候補の全登録欄を読み込み結果と比べる。
+        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。候補に記載された登録欄だけを読み込み結果と比べる。
         template<typename Settings>
         bool ValidateTuning(Container::Span<const uint8_t> bytes, bool (*parse)(const Container::String&, Settings&),
             const auto& bind)

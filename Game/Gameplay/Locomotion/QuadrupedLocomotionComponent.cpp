@@ -134,6 +134,7 @@ namespace Game::Gameplay
 
         NorvesLib::Debug::TuningSource source;
         source.Path = m_LoadedProfilePath;
+        source.MaximumBytes = Core::Asset::TextAssetReloadTracker::MaximumBytes;
         source.Validate = [](Core::Container::Span<const uint8_t> bytes) {
             Locomotion::QuadrupedLocomotionParams params;
             Core::Container::String error;

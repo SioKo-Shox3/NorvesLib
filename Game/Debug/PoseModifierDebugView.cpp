@@ -540,6 +540,7 @@ namespace Game::Debug
             return;
         NorvesLib::Debug::TuningSource source;
         source.Path = path;
+        source.MaximumBytes = 1024 * 1024;
         source.Validate = [this](C::Span<const uint8_t> bytes)
         {
             Modifiers candidate;
