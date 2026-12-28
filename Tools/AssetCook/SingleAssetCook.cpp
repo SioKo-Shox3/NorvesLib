@@ -504,6 +504,166 @@ namespace NorvesLib::Tools::AssetCook
     #endif
         }
 
+        struct SingleCookOutput
+        {
+            std::filesystem::path Path;
+            std::filesystem::file_status Status;
+        };
+
+        bool IsMissingCookOutput(const std::error_code& ec)
+        {
+#if defined(_WIN32)
+            // ファイル名やネットワークパスのエラーと区別するため、Windows のエラー番号を直接調べる。
+            return ec.category() == std::system_category() &&
+                   Core::AssetImport::IsMissingWindowsSettingsFileError(static_cast<uint32_t>(ec.value()));
+#else
+            return ec == std::errc::no_such_file_or_directory;
+#endif
+        }
+
+        SingleCookOutput ResolveSingleCookOutput(const std::filesystem::path& path, std::error_code& ec,
+                                                  unsigned linkCount = 0)
+        {
+            (void)std::filesystem::symlink_status(path, ec);
+            if (!ec)
+            {
+                const auto status = std::filesystem::status(path, ec);
+                if (!ec)
+                {
+                    return {std::filesystem::canonical(path, ec), status};
+                }
+                if (!IsMissingCookOutput(ec))
+                {
+                    return {};
+                }
+
+                // リンク先が未作成なら、リンクを置いたフォルダを基準に行き先をたどる。
+                if (linkCount >= 64)
+                {
+                    ec = std::make_error_code(std::errc::too_many_symbolic_link_levels);
+                    return {};
+                }
+                const auto target = std::filesystem::read_symlink(path, ec);
+                if (ec)
+                {
+                    return {};
+                }
+                if (target.empty())
+                {
+                    ec = std::make_error_code(std::errc::invalid_argument);
+                    return {};
+                }
+                const auto parent = std::filesystem::canonical(path.parent_path(), ec);
+                if (ec)
+                {
+                    return {};
+                }
+                return ResolveSingleCookOutput(parent / target, ec, linkCount + 1);
+            }
+            if (!IsMissingCookOutput(ec))
+            {
+                return {};
+            }
+
+            const auto parent = path.parent_path();
+            if (parent.empty() || parent == path)
+            {
+                return {};
+            }
+            const auto name = path.filename();
+#if defined(_WIN32)
+            // 親が未作成だと、使えない文字を含む名前でもパスが見つからないと報告される。
+            for (const auto ch : name.native())
+            {
+                if (ch < 0x20 || ch == L'<' || ch == L'>' || ch == L':' || ch == L'"' ||
+                    ch == L'|' || ch == L'?' || ch == L'*')
+                {
+                    ec = std::make_error_code(std::errc::invalid_argument);
+                    return {};
+                }
+            }
+#endif
+            // 途中のリンクをたどってから「..」の移動先を決める。
+            auto resolved = ResolveSingleCookOutput(parent, ec, linkCount);
+            if (ec)
+            {
+                return {};
+            }
+            // Windows では親が通常のファイルでも「パスが見つからない」となる。
+            if (std::filesystem::exists(resolved.Status) && !std::filesystem::is_directory(resolved.Status))
+            {
+                ec = std::make_error_code(std::errc::not_a_directory);
+                return {};
+            }
+            if (name == "..")
+            {
+                resolved.Path = resolved.Path.parent_path();
+            }
+            else if (!name.empty() && name != ".")
+            {
+                resolved.Path /= name;
+            }
+            resolved.Status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+            return resolved;
+        }
+
+        bool CheckCookOutput(const std::filesystem::path& path, SingleCookOutput& output, std::string& error)
+        {
+            std::error_code ec;
+            output = ResolveSingleCookOutput(path, ec);
+            if (ec == std::errc::not_a_directory)
+            {
+                error = "パスの途中にフォルダでないものがあります。";
+            }
+            else if (ec)
+            {
+                error = "出力先の状態を確認できません。";
+            }
+            else if (!output.Path.has_filename())
+            {
+                error = "出力先にファイル名がありません。";
+            }
+            else if (std::filesystem::exists(output.Status) && !std::filesystem::is_regular_file(output.Status))
+            {
+                error = "出力先にフォルダなど通常のファイル以外のものがあります。";
+            }
+            else
+            {
+                return true;
+            }
+            return false;
+        }
+
+        bool IsCookOutputParent(const std::filesystem::path& parent, const std::filesystem::path& child)
+        {
+            auto part = child.begin();
+            for (const auto& name : parent)
+            {
+                if (part == child.end() || !SameCookOutputPath(name, *part))
+                {
+                    return false;
+                }
+                ++part;
+            }
+            return part != child.end();
+        }
+
+        bool GuardCookOutputPair(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                 const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                                 bool bSameFile, std::string& error)
+        {
+            if (!bSameFile && !IsCookOutputParent(package, manifest) && !IsCookOutputParent(manifest, package))
+            {
+                return true;
+            }
+            error = "--out の出力先「" + DescribeCookPath(packagePath) + "」と --manifest「" +
+                    DescribeCookPath(manifestPath) + "」";
+            error += bSameFile ? "が同じファイルを指しています。"
+                               : "の一方がもう一方の親フォルダになっています。";
+            error += "--out に別のパスを指定してください。";
+            return false;
+        }
+
         bool GuardImportSettingsOutput(const std::filesystem::path& output,
                                        const std::filesystem::path& sidecar, std::string& error)
         {
@@ -623,16 +783,17 @@ namespace NorvesLib::Tools::AssetCook
         bool NormalizeAndGuardOutputs(ModelOutputPaths& outputs, AssetKind kind,
                                       Core::Container::Span<const std::filesystem::path> canonicalInputs, std::string& error)
         {
-            std::error_code ec;
             const auto guard = [&](std::filesystem::path& output, bool bManifest)
             {
-                output = std::filesystem::weakly_canonical(output, ec);
-                if (ec)
+                SingleCookOutput resolved;
+                if (!CheckCookOutput(output, resolved, error))
                 {
-                    error = kind == AssetKind::World ? "地形の出力パスを正規化できません。"
-                                                     : "モデルに関連する出力パスを正規化できません。";
+                    error = "出力先「" + DescribeCookPath(output) + "」を使えません。" + error;
+                    error += bManifest ? "--manifest に別のパスを指定してください。"
+                                       : "--out に別のパスを指定してください。";
                     return false;
                 }
+                output = std::move(resolved.Path);
                 for (const auto& path : canonicalInputs)
                 {
                     if (SameModelFile(output, path))
@@ -846,9 +1007,9 @@ namespace NorvesLib::Tools::AssetCook
                     error = "生成元の記録ファイルと同じファイルをパッケージの出力先に指定できません。";
                     return false;
                 }
-                if (SameModelFile(path, outputs.Manifest))
+                if (!GuardCookOutputPair(path, outputs.Manifest, pending[index].Path, manifestPath,
+                                         SameModelFile(path, outputs.Manifest), error))
                 {
-                    error = "パッケージの出力先がマニフェストと重なっています。";
                     return false;
                 }
                 for (size_t previous = 0; previous < index; ++previous)
@@ -2866,6 +3027,50 @@ namespace NorvesLib::Tools::AssetCook
     }
     namespace Detail
     {
+        bool ValidateSingleCookOutputs(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                       std::filesystem::path& packagePath, std::filesystem::path& manifestPath,
+                                       std::string& error)
+        {
+            const auto prepare = [&](const std::filesystem::path& argument, const char* option,
+                                     std::filesystem::path& path, SingleCookOutput& output)
+            {
+                if (!argument.has_filename() || argument.filename() == "." || argument.filename() == "..")
+                {
+                    error = "ファイル名がありません。";
+                }
+                else if (!MakeAbsolutePath(argument, path, error))
+                {
+                    error = "絶対パスを確認できません。";
+                }
+                else if (CheckCookOutput(path, output, error))
+                {
+                    return true;
+                }
+                error += option;
+                error += " に別のファイルのパスを指定してください。";
+                return false;
+            };
+            SingleCookOutput packageOutput, manifestOutput;
+            if (!prepare(package, "--out", packagePath, packageOutput) ||
+                !prepare(manifest, "--manifest", manifestPath, manifestOutput))
+            {
+                error = "--out「" + DescribeCookPath(package) + "」、--manifest「" + DescribeCookPath(manifest) +
+                        "」を指定できません。" + error;
+                return false;
+            }
+            std::error_code ec;
+            const bool bSameFile = SameCookOutputPath(packageOutput.Path, manifestOutput.Path) ||
+                (std::filesystem::exists(packageOutput.Status) && std::filesystem::exists(manifestOutput.Status) &&
+                 std::filesystem::equivalent(packageOutput.Path, manifestOutput.Path, ec));
+            if (ec)
+            {
+                error = "--out " + DescribeCookPath(package) + " と --manifest " + DescribeCookPath(manifest) +
+                        " が同じファイルか確認できません。パスとアクセス権を確認してください。";
+                return false;
+            }
+            return GuardCookOutputPair(packageOutput.Path, manifestOutput.Path, package, manifest, bSameFile, error);
+        }
+
         bool MakeCachePackagePath(const std::filesystem::path& package, const std::filesystem::path& parent,
                                   Core::Container::AnsiString& relative, Core::Container::AnsiString& outError)
         {
@@ -3575,6 +3780,13 @@ namespace NorvesLib::Tools::AssetCook
             outError = Core::Container::AnsiString(Core::Container::AnsiStringView(error.data(), error.size()));
             return false;
         }
+        std::filesystem::path packagePath, manifestPath;
+        if (!Detail::ValidateSingleCookOutputs(options.PackagePath, options.ManifestPath, packagePath, manifestPath, error))
+        {
+            outError = error;
+            return false;
+        }
+
         CookPreparedPlan guardedV1;
         const bool bV1 = options.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered";
         if (bV1 && (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError) ||
