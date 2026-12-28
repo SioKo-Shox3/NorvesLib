@@ -21798,24 +21798,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - 既知の限界:
   - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
-- U1 モデルの cook の文書 4 つを、外部画像も焼く今の実装に合わせる: 着地(直し 1 回)
 
-## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 1、完了）
+- U1 画像が manifest に無いとき、準備の結果が持つ元画像の場所で読む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P3（run 20261228-013256 の反復 1、完了）
 - Done:
-  - `ImportSettings.md` に、指紋の計算で画像を復号する場合を形式ごとに書いた。増分判定で照合する画像の範囲、NVTEX の確認の中身、`--model-external-images=reference` を付けた nvmesh v0 は必ず焼き直すことも、実装に合わせた。
-  - 同じ節の、省略が成立したら package と manifest を書かないという説明も実装と違っていたので直した。衝突形状だけが更新の対象なら、その package と manifest を書き換える。
-  - `CookOutputPlan.md` と `CookCacheDecision.md` の期待出力を、本体、全画像、衝突形状の順にした。外部画像も既定では package になる。
-  - `AssetImportPipeline.md` に、骨格モデルで係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出す場合を足した。
-- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
-- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+  - nvmesh v0 のモデルが参照する画像が manifest に無いとき、元画像があればそれを読んでモデルの読み込みを続けるようにした。基本色・法線・ORM（AO・粗さ・金属度を 1 枚に詰めた画像）のどれでも同じに働く。
+  - 参照が元画像のパスを持たないときに、準備の結果が持つパスで補う処理を `ModelStaging.cpp` の `MakeFallbackReference` にまとめた。ORM の分割に失敗したときの代用もこれを使う。
+  - 補うのは `ManifestMissingLooseFallback`・`VariantMissingLooseFallback`・`DebugLooseFallback` と、cook 済みの画像があり `DebugAllowLooseFallback` が有効なときだけ。不正なパスと絶対パスの参照は補わず、今までどおり失敗する。
+  - glTF を直接読む経路は、参照が持つパスをそのまま使う。元画像も無いときは、探したパスを `Failed to read image file: …` のログに出してモデルの読み込みに失敗する。
+  - v1 の材質（`FinalizeImportedMaterial`）と `AssetFallbackPolicy.md` は変えていない。
+- 証拠: 8dca8b060 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ModelStaging.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/runs/20261228-013256/G12-GR105-MODEL-TEXTURE-COOK-P3-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。画像が無いときの動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: `--model-external-images=reference` で焼いた nvmesh v0 のモデルを、画像を manifest に載せず元画像だけ置いて読むと、画像付きで表示される。ランチャーの各シーンの見た目を変える変更は入れていない。
 - Next: ランナーの評価。
-- U2 評価の差し戻し 3 点を文書に反映する: 着地(直し 0 回)
-
-## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 2、完了）
-- Done: 評価の指摘 3 点を実装と照らし、文書に反映した。
-  - `AssetImportPipeline.md`: MASK 材質は「元の画像を使う」ではなく「元の画像のアルファを保つ」とした。骨格モデルでは MASK 材質にも係数を焼き込んだ画像を使うことがあるため。
-  - `ImportSettings.md`: `--model-textures=rgba8` で行わないのは、基本色のアルファを調べるための復号だけとした。同じ画像を ORM にも使うなら復号する。
-  - `CookOutputPlan.md` と `CookCacheDecision.md`: 期待出力の全画像に、外部画像と派生画像（合成した ORM、`.opaque.rgba8` など）を含むと書いた。
-- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。
-- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
-- Next: ランナーの評価。
+- Notes: 残りの作業は無い。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY。

@@ -11812,15 +11812,16 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
-- status: blocked
+- status: todo
 - after: G17-GR81-COOK-ENTRY
 - done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  外部のバッファと画像として調べるのは、glTF の読み込み側が受け付ける URI（復号前に生の `#`・`?` が無く、復号後に `Gltf::IsValidRelativeBufferUri` が真）で、モデルのフォルダから解決して通常のファイルとして実在するものだけ。画像の `mimeType` や、材質が使っているかどうかでは外さない。受け付ける URI の先に実在するファイルなら、前回の cook の出力でも重なりとして止める。
   (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
   (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
   (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
-  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
-  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
-  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、読み込み側が受け付けない URI（生の `#`・`?`、復号後の `\`・`:`・`.` や `..` の区間・空の区間・末尾が点か空白の区間・ASCII の印字できる文字以外）の画像を持つモデルは、今成功するものなら成功のままにする。受け付けない URI の先にファイルが実在しても、重なりとして扱わない。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることと、`..` を含むなど読み込み側が受け付けない URI の先は調べないことを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。`#manifest.json`・`out%5Cmanifest.json`・`./out/manifest.json`・`../out/manifest.json`・`out//manifest.json` を飛ばし、`%23manifest.json` と `textures/a.png` を実在すれば集めることを、行番号つきで示す。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
 - paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
 - effort: high
@@ -11886,9 +11887,9 @@ TASK にした理由（判断の根拠）:
 
 ## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
 - status: todo
-- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、`HitboxComponent` を外すと購読が残らない。行ができた後に外す場合と、行ができる前に外す場合の両方を満たす。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。Tick の途中に足して同じ Tick に外した場合も、`ObjectHeap` が持つ部品を含めて、その Tick の破棄の回収が終わった時点で購読が残らない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。`FootSplashComponent` は World のポインタを覚えず、部品の回収より先に World が破棄されても解放済みの World に触らない。(6) `World::ReleaseComponentRow` は、行の作成予約を取り消して部品を直接外すとき(`bUnlink` が真)に、持ち主がまだ付いている間に `OnRemovingFromOwnerOutsideWorld` を 1 回だけ呼ぶ。部分木ごと外すときの動きは変えない。`Component.h` の説明が実装と合っている。この通知を上書きしている既存の 6 部品が、World の中で呼ばれても問題ない。(7) (1)〜(6) をコードで追って確かめ、結果を `PROGRESS.md` に書く。ECS の行の作成に失敗してエラーのログが出た部品は対象外とする。(8) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md
+- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, Library/Core/Public/Component/Component.h, Library/Core/Private/Object/World.cpp, TASKS.md, PROGRESS.md
 - effort: high
 - from: G6-GR35-WETNESS-STATE-P3
 - notes: コードを読んで確かめた不具合。実行では確かめていない。
@@ -11912,7 +11913,7 @@ TASK にした理由（判断の根拠）:
 - notes: 食い違いは統合ブランチの da64cf094 で確かめた。古い記述は `ImportSettings.md` の 522 行と 535〜540 行、`CookOutputPlan.md` の 7 行、`CookCacheDecision.md` の 10 行、`AssetImportPipeline.md` の 133 行。実装の根拠は次のとおり。指紋の計算は `Tools/AssetCook/MeshCooker.cpp` の `FingerprintModelCookSourceInternal` と `ResolveOrmTextureReference`、`Tools/AssetCook/MeshMaterialV1Plan.cpp` の `Emit`(不透明の基本色の復号)と `Arm`。照合は `Tools/AssetCook/ModelCookCache.cpp` の `MatchesCacheEntry` と `IsModelCookCacheCurrent`。必ず焼き直す条件は `Tools/AssetCook/SingleAssetCook.cpp` の `TrySkipModelCook`。出力の一覧は `Tools/AssetCook/CookOutputPlan.h` の `Outputs` のコメントと `Tools/AssetCook/CookCacheDecision.cpp` の `AddExpected` の呼び出し。骨格モデルの基本色は `Tools/AssetCook/RigSplitCook.cpp` の `CookRigSplitV1NativePath`。`--model-external-images=reference` の説明は `AssetImportPipeline.md` の 104〜112 行に、係数の焼き込みの説明は `Docs/Architecture/CookedMaterialV1.md` にあるので、言い方をそろえる。`ImportSettings.md` の `--inspect` の節の外部画像は診断の話なので変えない。`GR78ImportValidation.md` は当時の受け入れの記録なので変えない。文書だけの変更なので、ビルド・試験・起動はしない。
 
 ## G12-GR105-MODEL-TEXTURE-COOK-P3: nvmesh v0 のモデルが参照する画像が manifest に無いとき、解決済みの元画像を読んでモデルの読み込みを続ける
-- status: todo
+- status: done
 - done-when: (1) `Library/Core/Private/Resource/ModelStaging.cpp` の `CreateStandardTextureFromReference` と `CreateArmTexturesFromReference` が、`PrepareTextureAssetForWorker` の結果が `ManifestMissingLooseFallback`・`VariantMissingLooseFallback`・`DebugLooseFallback` のどれかで、参照の `ResolvedFallbackPath` が空なら、準備の結果が持つ `prepared.ResolvedFallbackPath` を使って元画像を読む。基本色・法線・ORM(AO・粗さ・金属度を 1 枚に詰めた画像)のどれでも同じに働く。(2) 空のパスを補う処理は 1 か所にまとめ、`CreateArmTexturesFromReference` の分割に失敗したときの既存の補い方もそれを使う。(3) 参照が元画像のパスを持つ場合(glTF を直接読む経路)は、今と同じくそのパスを使う。(4) 元画像も無いときは、今と同じくモデルの読み込みを失敗にし、探したパスをログに出す。(5) 次の動きは変えない。manifest が壊れているとき・cook 済みの package の読み込みや照合に失敗したときの既定の失敗、不正なパスと絶対パスの参照の扱い、cook 済みの画像が見つかったときの経路、v1 の材質(`FinalizeImportedMaterial`)が cook 済みの画像だけを受け付けること。(6) `Docs/Architecture/AssetFallbackPolicy.md` の、manifest や variant が無いときは元画像を使うという規則と実装が一致する。文書は変えない。(7) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Resource/ModelStaging.cpp, TASKS.md, PROGRESS.md
