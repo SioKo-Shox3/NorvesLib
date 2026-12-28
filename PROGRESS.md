@@ -21956,3 +21956,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `AssetCookWorkflow.md` の `--usage hdr` の説明を今の既定（BC6H。負の値は失敗し、アルファは残らない。`--format rgba16f` のときだけ無圧縮）に直し、`--usage albedo`・`orm` の `--format bc3` と、BC3・BC6H の値・版・RHI の形式・タイル形状を足した。
 - 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0。`Main.cpp` のコンパイルと `AssetCook.exe` のリンクを含む（`.harness/relay/G17-GR129-BAKE-BLENDER-P3.verify/verify-1.txt`）。AssetCook の実行と試験はしていない。
 - Next: ランナーの評価。
+
+- U1 MegaGeometry のメッシュに実寸の箱を持たせ、雨の遮蔽物をその箱から作る: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P6（run 20261228-021040 の反復 1、完了）
+- Done:
+  - 雨の遮蔽マップ（真上から見た屋根の高さのマップ）に描く MegaGeometry の物の屋根を、既定の ±1 m の球ではなく、メッシュの頂点から求めた実寸の箱で作るようにした。
+  - `MegaMeshGPUData` に、メッシュ全体のローカルの箱 `LocalBounds` と有効の印 `bHasLocalBounds` を足した。`CreateMegaMesh` が、LOD 階層を作った後の全頂点から求める。頂点が無いか、有限でない位置があれば無効のままにする。
+  - `OverheadHeightMapPass::CollectOccluders` の MegaGeometry の側は、`proxy.WorldBounds` を読まない。箱と `proxy.WorldTransform` を `MakeOverheadBoxFromLocalBounds` に渡し、箱が無効か変換に失敗した物は遮蔽物にしない。
+  - 窓の外の判定は、箱を `proxy.WorldTransform` で移した XZ の範囲で行う。原点が窓の外でも、範囲が窓に掛かれば遮蔽物に入る。同じメッシュが続く間は情報を引き直さず、窓の外の物は箱の 8 頂点を計算する前に飛ばす。
+  - 非表示・影を落とさない物・地形の材質を除く条件、通常のメッシュと手置きの遮蔽物の扱い、`MegaGeometryProxy::WorldBounds` は変えていない。
+- 証拠: bc8b95427 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクを含む（`.harness/runs/20261228-021040/G6-GR35-WETNESS-STATE-P6-verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 草原（`--scene=grassland`）を雨にして、枯れた幹（`conifer`）と岩（`rock`）の周りの地面を見る。幹の周りの開けた地面は、前は半径 2〜3 m ほど濡れなかったが、幹のすぐ下を除いて濡れる。岩は、実際の大きさに合った範囲だけ濡れない。
+- Next: ランナーの評価（危険地帯: Public API と、描画スレッドが読むデータ）。
+- Notes:
+  - 採った判断: ページを分けて読み込むメッシュは、最初に送る根のページだけでなく、後から送るページも含めた全頂点で箱を求める。
+  - 採った判断: 窓の外の判定は `TotalBounds` の球ではなく箱で行う。細長い物でも範囲が広がりすぎず、せん断のある変換でも正確なため。
+  - 既知の限界: 屋根は物を囲む箱なので、傾いた物や枝の広がった物では、箱の中の隙間の下も雨が当たらない扱いになる（通常のメッシュと同じ）。
+  - `MakeOverheadEllipsoidFromSphere`（`OverheadHeightMapMath.h`）は呼び出し元が無くなった。`Docs/Architecture/FurRendering.md` の 164 行の「描画メッシュの箱や境界球からも屋根を作る」も、今は箱だけになる。どちらも `paths` の外なので変えていない。

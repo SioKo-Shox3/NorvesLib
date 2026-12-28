@@ -843,6 +843,9 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         VariableArray<MegaMeshLevelRange> LevelRanges;
 
         BoundingSphere TotalBounds;
+        /** @brief 後から読み込むページも含めた全頂点のローカル境界。既定の箱は原点を表すため、有効かどうかを別に持つ。 */
+        BoundingBox LocalBounds;
+        bool bHasLocalBounds = false;
         /** @brief LODの選択に使う共通の境界球（無効ならクラスタごとの中心で選ぶ） */
         BoundingSphere LODBounds;
 
