@@ -12245,7 +12245,7 @@ TASK にした理由（判断の根拠）:
   - `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR122-DISCLOSURE-GATE: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）で生成 AI の申告の検査も走らせ、記録の欠けや許可の無いライセンスがあれば配布物の組み立てを止める
-- status: todo
+- status: done
 - after: G19-GR122-AI-DISCLOSURE, G19-GR110-DIST-PACKAGE
 - gr: GR122
 - done-when: (1) `Scripts/VerifyDistribution.ps1` が、今の `AssetCook --verify-pack` に続けて `python -B Scripts/ExportAiDisclosure.py <配布フォルダ>/Assets/manifest.json --check` を走らせる。片方が失敗してももう片方を走らせて両方の結果を表示し、どちらかが失敗なら終了コード 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` のどれかが見つからないときは、検査を省かず、理由を出して終了コード 1 で終わる。Python は `-Python`（既定は `python`）で指定できる。
