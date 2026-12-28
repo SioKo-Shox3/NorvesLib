@@ -12,7 +12,7 @@ Identity hashは索引だけで、完全keyとsnapshot参照を照合する。ov
 
 ## 一つのworkerと公開核
 
-入力modeが増えるだけで、Task、intrusive ready、handoff ack、Flush batch、cancel/close/drain、owner sessionは既存のものを共用する。workerはB2 loaderを一度呼び、実ResolveAssetの参照とfull-entry hashをそのread内で採取する。受理時参照との全field一致とparsed Skeleton/Mesh内容hashを照合する。Bankはfull-entry hashとpayload hashを混同しない。
+入力modeが増えるだけで、Task、intrusive ready、handoff ack、Flush batch、cancel/close/drain、owner sessionは既存のものを共用する。ワーカーは B2 ローダーを一度呼び、読み込み時に `ResolveAsset` が返した参照と、エントリ全体のハッシュを記録する。`Blob.IsPackageVerified()` が `true` なら、エントリ全体のハッシュにはマニフェストの `CookedHash` と照合済みのパッケージ索引の値を使う。`false` なら読み込んだバイト列から計算する。どちらの場合も、読み込み時と受理時の参照が全項目で一致することを確かめ、エントリ全体のハッシュを参照の `CookedHash` と照合する。Skeleton と Mesh では解析後の `ContentHash` も各エントリ全体のハッシュと照合する。ClipBank ではエントリ全体のハッシュと本体のハッシュを区別する。検証済みのエントリについては、全体のハッシュを計算する回数は Release（`AssetVerifyMode::None`）で 0 回、開発構成でパッケージ側の最大 1 回となる。
 
 成功receiptは外部から内容を作れない所有値で、要求identity、validated CPU、実read証拠、全Bankのrest差診断を保持する。owner組立で全Resourceを未登録のままLoadし、成功した組立診断を含むreceiptをaggregateへ取り付ける。BundleUriはrole/path/順序/variantを表し、sessionやpolicyを含むcache keyとは分ける。
 
