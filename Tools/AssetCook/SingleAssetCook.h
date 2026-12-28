@@ -2,6 +2,7 @@
 #include "Asset/AssetManifest.h"
 #include "Container/String.h"
 #include "VideoCooker.h"
+#include "ProvenanceSidecar.h"
 #include "SkeletalRoleFileRequest.h"
 #include "SkeletalImportReport.h"
 #include "ClipOptimizeCliOptions.h"
@@ -57,6 +58,7 @@ namespace NorvesLib::Tools::AssetCook
         // リターゲットの測定値と上限判定を保存する任意の JSON 出力先。
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
+        CookProvenance Provenance;
     };
     // 焼いた資産 1 件。Reference の CookedPackage・CookedHash・CookedHashHex はパッケージへ書くときに決まる。
     struct CookedAssetPayload

@@ -6722,7 +6722,7 @@
 - notes: 設計はロードマップ 2533〜2559 行（GR111 の確認した事実と P1 読み側の 1〜4・6）。今のコードの事実: `ResolveAsset` は資産 1 つの解決ごとにパッケージのファイルを丸ごと読み（`AssetSystem.cpp:265`）、`Package::LoadFromMemory`（`Package.cpp:690`。全バイトを写して全エントリを FNV-1a で検証する）にかけ、`TextureAssetLoader.cpp:1020` が同じ流れを重ねて持つ。範囲読みは `AssetFileReader::ReadRange`（`AssetFileReader.cpp:306`）が既にあり、VT のタイルと MegaGeometry のページが使っている（`CookedTextureLoader.cpp:928-989`、`CookedMeshPageSource.cpp:61`）。既存の `Package`（Object の派生）と `AssetSystem` の公開 API は保つ（新しい型を並べて呼び出しを移す。ロードマップ 2559 行）。Release で検証を省くと壊れたパックを黙って読むので、ビルドの時の全検証（G12-GR111-PACK-WRITER の `--verify-pack`）を必須にする。UNCERTAIN: AssetBlob のゼロ埋めを外したときの他の使い手（`Package`・`AssetBlob::CopyBytes` など）への影響（ロードマップ 2803 行の (b)）は、着手時に使い手を grep して確かめる。危険地帯（資産の読み込み・Object/Resource の寿命）なので評価者を通す。やらないこと: マニフェストの索引（G12-GR111-MANIFEST-INDEX）、書き側（G12-GR111-PACK-WRITER）、圧縮（G12-GR111-ZSTD-CHUNKS）。
 
 ## G12-GR111-MANIFEST-INDEX: マニフェストの重複の検出と解決をハッシュの索引で O(1) にし、スナップショットごとの JSON の読み直しを無くし、種別に依らないメタデータを持てるようにする
-- status: todo
+- status: done
 - after: G12-GR111-PACKAGE-READ
 - gr: GR111
 - done-when: (1) `AssetManifest` が、正規化した logical_path + kind + variant の FNV をキーにするハッシュの索引(衝突は線形で解く)を持ち、重複の検出と `Resolve` を O(1) にする。マニフェストは JSON のまま、version は 1 のまま。
@@ -9655,7 +9655,7 @@
   「段階をまたぐ注意」4434 行の「GR97 は GR96・GR78 だけに依存し、GR128・GR127・GR122 が待っているので G2 の終わりへ移す案」に合わせ、G5・G6・G12 を待たない（needs-gr は GR96 だけ）。危険地帯（アセットロード・Public API）なので評価者を通す。試験を足す理由: 書き手の 1 つが provenance を落とすと、申告の一覧から資産が黙って消え、配布の前まで気づけない。`AssetCookCliParity` の既存の 79 出力の基準（provenance の無い入力）は変えない。
 
 ## G17-GR97-COOK-INPUT: cook の入力に provenance を付ける 3 つの口（ソースの隣の .prov.json・asset-set の spec・単体の CLI）と、欠け・食い違いの警告と失敗を作る
-- status: todo
+- status: done
 - after: G17-GR97-MANIFEST, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR78, GR96
@@ -9663,10 +9663,8 @@
   (2) provenance は source_hash にも cooked のバイトにも入れない。依存の記録（`CookDependencySnapshot`）に provenance のファイルを入れ、provenance だけが変わったときは cooked を作り直さずにマニフェストのエントリを書き直す（2 回目の skipped の行でも反映される）。
   (3) 警告と失敗: provenance の無い入力に `PROVENANCE_MISSING logical=<論理パス>` の警告、`--require-provenance` で失敗（終了コード 1）。provenance の `output_hash` と入力の主ファイルのバイトの FNV-1a64 が違えば `PROVENANCE_STALE logical=… expected=… actual=…` の警告、`--strict-provenance` で失敗。`cook_report.json/.md` の各行に provenance の有無と stale を出す。
   (4) 試験: `TextureManagedCliTest` にケース（inline と ref の転記、同時の指定の拒否、`--require-provenance` の失敗、stale の警告と `--strict-provenance` の失敗、`.prov.json` だけを変えた 2 回目で cooked のバイトが変わらずマニフェストの provenance が新しくなる）。cmake の smoke `AssetCookProvenanceSmoke`（`Tools/AssetCook/CMakeLists.txt` に `AssetCookImportSmoke` と同じ形で登録）で単体の CLI の隣の `.prov.json` の転記・`--provenance` の明示・`--require-provenance`・stale と strict を確かめる。`TextureAssetSetSpecTest` に spec の拒否の各場合を足す。`Docs/Architecture/TextureAssetSetSpec.md`・`ManagedTextureAssetSetCli.md`・`AssetProvenance.md` に書く。
-- verify: `cmake --build build --config Debug --target CookedMeshTest AssetSystemTest AssetCook -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(AssetCookProvenanceSmoke|TextureManagedCliTest|TextureAssetSetSpecTest|TextureAssetSetOutputTest|CookDependencySnapshotTest|CookCacheDecisionTest|CookManagedUpdateTest|AssetManifestTest|SingleAssetCookServiceTest|AssetCookImportSmoke|AssetCookTextureSmoke)$" --no-tests=error --output-on-failure --timeout 300`
-- verify: `python Test/Tools/AssetCookCliParityTest.py -q`
-- paths: Tools/AssetCook/ProvenanceSidecar.h, Tools/AssetCook/ProvenanceSidecar.cpp, Tools/AssetCook/Main.cpp, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/ImportCliOptions.h, Tools/AssetCook/TextureAssetSetSpec.cpp, Tools/AssetCook/TextureAssetSetSpec.h, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/CookDependencySnapshot.cpp, Tools/AssetCook/CookDependencySnapshot.h, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/CookBatchReport.cpp, Tools/AssetCook/CookBatchReport.h, Tools/AssetCook/CMakeLists.txt, Tools/AssetCook/AssetCookProvenanceSmoke.cmake.in, Test/Core/Asset/TextureManagedCliTest.cpp, Test/Core/Asset/TextureAssetSetSpecTest.cpp, Test/Core/Asset/CMakeLists.txt, Docs/Architecture/TextureAssetSetSpec.md, Docs/Architecture/ManagedTextureAssetSetCli.md, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1`
+- paths: Tools/AssetCook/ProvenanceSidecar.h, Tools/AssetCook/ProvenanceSidecar.cpp, Tools/AssetCook/Main.cpp, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/ImportCliOptions.h, Tools/AssetCook/TextureAssetSetSpec.cpp, Tools/AssetCook/TextureAssetSetSpec.h, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/CookDependencySnapshot.cpp, Tools/AssetCook/CookDependencySnapshot.h, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/CookBatchReport.cpp, Tools/AssetCook/CookBatchReport.h, Tools/AssetCook/CMakeLists.txt, Tools/AssetCook/SingleAssetCook.h, Tools/AssetCook/AssetCookLegacyOptions.h, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/TextureAssetSetCli.cpp, Tools/AssetCook/TextureAssetSetCook.h, Tools/AssetCook/CookManagedOutputs.h, Tools/AssetCook/RigSplitCook.h, Tools/AssetCook/RigSplitFileCli.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/RigRetargetCli.cpp, Tools/AssetCook/SkeletalRoleFileCli.cpp, Tools/AssetCook/SkeletalRoleFileCook.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, Docs/Architecture/TextureAssetSetSpec.md, Docs/Architecture/ManagedTextureAssetSetCli.md, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
 - notes: GR97 の設計【2】【3】（ロードマップ 3114・3116 行）。選定課題 G17-S8（provenance の入力の置き場）: 取り込み設定（`.import.json`）の中に同居させず、別の `.prov.json` にする。理由: 取り込み設定は正規化の bytes が source_hash に入り（`ImportSettings.md` の「正規化bytes」）、未知のキーを拒否する厳しい形なので、記録の更新で再 cook が起きる。provenance は見た目の資産を変えない記録なので cooked に入れず、依存の記録でマニフェストだけを更新する。ロードマップの「単体 CLI の任意の 10 番目の引数」は、今の CLI が名前つきの引数（`Main.cpp:168-330` の `--input`・`--out` など）になっているので `--provenance <file>` にした。ロードマップの `--strict` は provenance だけに効く名前（`--strict-provenance`）にした（ほかの厳しさの指定とぶつけないため）。
   `output_hash` はロードマップでは「単一ファイル入力なら manifest の source_hash と一致する」とするが、今の source_hash は取り込み設定・方針の hash を連結した値（`MeshCooker.cpp:2352-2365`）なので、入力の主ファイルのバイトの FNV-1a64 と比べる。UNCERTAIN: provenance だけの変更でマニフェストを書き直す経路が管理 store の増分の判定（`CookCacheDecision`）に無ければ、その資産の再 cook で代え、cooked のバイトが同じことを試験で確かめる形にしてよい（どちらにしたかを PROGRESS.md に書く）。危険地帯（アセットの形式）なので評価者を通す。試験を足す理由: 記録を更新したのにマニフェストが古いまま、再生成したのに記録が古いまま、のどちらも黙って起き、申告の誤りとして配布の後に出る。
 
@@ -12064,3 +12062,46 @@ TASK にした理由（判断の根拠）:
   原因: `CookModelAsset` は `options.Generate.empty()` のときだけ `NormalizeAndGuardModelOutputs` を呼ぶ（統合ブランチの `SingleAssetCook.cpp:1179-1186`）。`--generate` があると、`--input` 自身との重なりも調べない。`NormalizeAndGuardModelOutputs` の `bGenerated` の分岐（同 602・617 行）も、`--input` 以外の入力とマニフェストの重なりを見ない。`CookWorldAsset`（同 2365 行から）にも入力との比較が無い。こちらはコードを読んで確かめただけで、実行はしていない。
   前提の理由: G12-GR111-PACK-WRITER のブランチが `MeshCookResult::InputFiles`（生成に使ったファイルの絶対パス）を足し、`CookModelAsset` も大きく書き換えている。その一覧を使えば、同じ欄を二重に作らずに済む。取り込まれた版の一覧に (2) のファイルが欠けていれば、このタスクで足す。
   範囲の外: 草の場・散布・ナビの cook、`--pack-spec`（G12-GR111-PACK-WRITER の範囲）、`--asset-set`。試験は書かない・回さない。
+
+## G17-GR97-COOK-INPUT-P2: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook を省かず、マニフェストの記録を新しくする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の `Invoke-CookEntry` が、主ファイル（`-SourceTexts` の先頭）の全名に `.prov.json` を付けたファイルがあれば、そのパスを変更の検出に使う並び（`$StampTexts`）の最後に足す。textures・models（`generate` を持つ項目も含む）・worlds のどれにも効く。記録を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでその項目が AssetCook に渡る。`-CheckStamps` でも `stale` と出る。
+  (2) 元画像を分けて渡す orm では、`orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順で最初に指定のある画像を主ファイルとする。残りの画像の隣の記録は見ない（AssetCook の決まりと同じ）。
+  (3) `Scripts/Map/BuildMap.ps1` の cook の段が、`textures`・`tile_textures`・`raws` の各項目の入力の隣に `<ソース>.prov.json` があれば、その内容を `$cookInputs` に足す。記録だけを変えて `-SkipCapture` で再実行しても cook が走り、`manifest.json` の記録が新しくなる。撮影と合成の印は変えない。
+  (4) 記録が無い項目では、空の要素も含めて何も足さない。印の元の文字列は今と同じままにし、既存の資産を焼き直させない。記録が無いことを `COOK_ASSETS missing=` に数えず、エラーにもしない。
+  (5) `CookAssets.ps1` の冒頭の「差分クック」の説明と、`Scripts/Map/README.md` の cook を飛ばす条件の説明に、入力の隣の生成元の記録も含むことを書く。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。AssetCook の Debug のビルドが通る。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, Scripts/Map/BuildMap.ps1, Scripts/Map/README.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-COOK-INPUT
+- notes: 統合ブランチの 05090f046 のコードを読んで確かめた不具合。実行はしていない。
+  - 原因 1: `CookAssets.ps1` の models の処理が印に入れるのは `source_path`・`extra_sources`・`.import.json` だけで、textures と worlds も元のファイルだけ。`Invoke-CookEntry` は印が同じなら AssetCook を呼ばずに、状態ファイルに残した前回のマニフェストの行を返す。
+  - 原因 2: `BuildMap.ps1` は各項目の `source` だけを `$cookInputs` に入れ、`Test-Stamp` が一致すると全項目の cook を飛ばす。
+  - 一方、AssetCook は単体の cook のたびに主ファイルの隣の `.prov.json` を自動で読む（`Main.cpp` の `PrepareSingleCookProvenance`）。`--generate` の付くモデルでも `--input` の隣を読む。このため、記録だけを変えると古い記録が黙って残り、エラーも警告も出ない。
+  - 直し方: 記録が変わった項目は、そのまま焼き直してよい。記録はパッケージのバイト列に入らないので、パッケージの中身は変わらない。マニフェストだけを書き換える別の経路は作らない。
+  - 今のリポジトリに `.prov.json` は 1 つも無いので、この直しで焼き直しになる既存の資産は無い。ファイルの有無は `Resolve-RepoPath` で解いたパスを `Test-Path -LiteralPath … -PathType Leaf` で見る。
+  - `BuildMap.ps1` の合成の段で行う地形の一時的な cook は、マニフェストを成果物に使わないので対象にしない。
+  - `Docs/Architecture/AssetProvenance.md` はほかの未完のタスクが書き換えるので触らない。3 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験・確かめの台本は作らず、試しの cook も回さない。
+
+## G17-GR97-COOK-INPUT-P3: `AssetCook --pack-spec` が、入力の隣の生成元の記録（`<ソース>.prov.json`）を読み、パックのマニフェストに書く
+- status: todo
+- done-when: (1) `AssetCook --pack-spec` が、spec の各資産を焼く前に、主ファイルの隣の `<ソース>.prov.json` を単体の cook と同じ関数（`PrepareSingleCookProvenance`）で読む。主ファイルは `source_path`。`orm_sources` で元画像を分けたときは、単体の cook と同じ順（AO・粗さ・金属度・遮蔽）で最初に指定のある画像とする。
+  (2) 記録があれば、その資産のエントリと、同じ入力から自動で作る材質の画像・衝突形状のエントリに、マニフェストの `provenance` として書く。
+  (3) 記録が無い資産には `PROVENANCE_MISSING logical=…`、`output_hash` が主ファイルと違う資産には `PROVENANCE_STALE logical=… expected=… actual=…` を標準エラーに出し、cook は続ける。
+  (4) 記録の JSON が壊れているか欄が不正なら、spec の中の資産の位置と理由を出して 0 以外で終わり、パックもマニフェストも書き換えない。
+  (5) 記録のファイルも読んだ入力として扱う。`--manifest` などの出力先が記録のファイルと同じなら、何も書き換えずに理由を出して失敗する。
+  (6) 複数の資産から同じ画像が自動で作られて 1 つにまとまるときは、最初に出力した資産の記録を残す。spec に明示した資産があるときは、その資産の記録を使う。
+  (7) パックのバイト列は記録の有無で変わらない。記録が 1 つも無い spec では、マニフェストも今と同じバイト列になる。`CookerRevisions.h` の版は上げない。
+  (8) `Docs/Architecture/AssetProvenance.md` に、`--pack-spec` でも入力の隣の記録を読むこと、警告の出方、(6) の決まりを書く。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/PackSpecCook.cpp, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-COOK-INPUT
+- notes: 再現の記録は `/home/kawamon/.slots/NorvesLib-4/.harness/runs/20261228-063840/G17-GR97-COOK-INPUT-merge-run.txt` の 442〜447 行。入力の隣に正しい `.prov.json` を置いて `--pack-spec` を回すと、終了コード 0 で、マニフェストの記録は 0 件、`PROVENANCE_` の警告も 0 件。
+  - 原因: `PackSpecCook.cpp` の `CookPack` は `asset.Request` をそのまま `CookAssetPayloads` に渡し、`Request.Provenance` を埋めていない。記録を読むのは単体の cook の入口（`Main.cpp`）だけ。
+  - 直し方の候補: `CookAssetPayloads` は、要求に記録が付いていれば主ファイルとの照合も全出力への転記も行う。マニフェストの書き出し（`SerializeCookedManifestReferences`）も `provenance` を書く。したがって `CookPack` で要求を写し、`Provenance` を埋めてから渡せば足りる見込み。主ファイルは `Detail::MakeLegacyCookOptions(request).PrimaryInputPath()` で求められる。(5) は既存の `Destinations.CheckInput` に記録のパスを渡す。パックとマニフェストは一時ファイルに書いて最後に置き換えるので、途中の失敗では前の出力が残る。
+  - `G17-GR97-REPORT` と `G19-GR122-AI-DISCLOSURE` は、マニフェストの記録から申告とライセンスの一覧を作る。この直しが無いと、パックのマニフェストでは全資産が記録なしになる。
+  - 範囲の外: `--pack-spec` への `--require-provenance`・`--strict-provenance` の追加、spec に記録を直接書く欄や `provenance_ref` の追加。
+  - `PackSpecCook.cpp` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。

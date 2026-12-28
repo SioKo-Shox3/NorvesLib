@@ -390,6 +390,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             AppendAudio(a, json, md);
+            const C::AnsiString present = a.bProvenancePresent ? "true" : "false";
+            const C::AnsiString stale = !a.bProvenanceChecked ? "null" : (a.bProvenanceStale ? "true" : "false");
+            json += ",\"provenance\":{\"present\":" + present + ",\"stale\":" + stale + "}";
+            md += "  - provenance: present=" + present + ", stale=" + stale + "\n";
             json += "}";
         }
         json += "],\"totals\":{\"triangles\":" + Number(report.Totals.Triangles) +

@@ -117,6 +117,10 @@ namespace NorvesLib::Tools::AssetCook
             }
             CookDependencySnapshot candidate;candidate.CookerRevision=revision;
             Add(candidate,std::filesystem::weakly_canonical(source),CookDependencyRole::Source,{rootBytes.data(),rootBytes.size()});
+            if (!VerifyCookProvenanceSource(request.Provenance, source, candidate.Files[0].ContentHash, error))
+            {
+                return false;
+            }
             FingerprintBuilder hash;hash.Text("norves.cook-dependencies");hash.Integer(candidate.SchemaVersion);hash.Integer(revision);
             // locatorも含める。symlink先が同じでも相対URIのbaseが違えば別の要求である。
             if (!hash.Path(source)) return Fail(error,"source locator is not Unicode");
@@ -305,6 +309,8 @@ namespace NorvesLib::Tools::AssetCook
                 // 同じglTF依存採取をtarget骨格にも使い、外部buffer/sidecarの判定を分岐側へ複製しない。
                 auto target = request;
                 target.InputPath = targetPath;
+                // 生成元の記録と照合したのはリターゲット元の主ファイルだけ。
+                target.Provenance = {};
                 target.Kind = "model";
                 target.EntryTypeText = "Skm1";
                 target.Format = "nvskel.v1.skinmesh.pnujiw.u32";
@@ -368,7 +374,31 @@ namespace NorvesLib::Tools::AssetCook
     }
     bool CaptureCookDependencySnapshot(const SingleAssetCookRequest& request,uint64_t cookerRevision,CookDependencySnapshot& out,AnsiString& error)
     {
-        try { return Capture(request,cookerRevision,out,error); }
+        try
+        {
+            CookDependencySnapshot candidate;
+            if (!Capture(request, cookerRevision, candidate, error))
+            {
+                return false;
+            }
+            const auto& provenance = request.Provenance;
+            if (!provenance.FilePath.empty())
+            {
+                if (!VerifyCookProvenanceFile(provenance, error))
+                {
+                    return false;
+                }
+                CookDependencyFile file;
+                file.Path = std::filesystem::weakly_canonical(provenance.FilePath);
+                file.Role = CookDependencyRole::Provenance;
+                file.bPresent = provenance.bFilePresent;
+                file.Size = provenance.FileSize;
+                file.ContentHash = provenance.FileHash;
+                candidate.Files.push_back(std::move(file));
+            }
+            out = std::move(candidate);
+            return true;
+        }
         catch (const std::exception& exception) { error="cook_dependencies: ";error.append(exception.what());return false; }
     }
 }
