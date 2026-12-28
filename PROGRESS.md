@@ -24336,6 +24336,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 資産への生成元の記録の追加と、許可するライセンスの決定(作者が決める)。記録の無い資産が残っている間、既定の組み立ては段 9 で止まる。
 - Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
+
 - U1 マニフェストの必須の欄の名前を大文字と小文字まで調べる: 着地(直し 0 回)
 
 ## G19-GR110-DIST-PACKAGE-P2 完了(2026-12-28、run 20261228-144609、1 回目)
