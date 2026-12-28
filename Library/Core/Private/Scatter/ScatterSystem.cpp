@@ -1534,7 +1534,7 @@ namespace NorvesLib::Core::Scatter
             const auto& source = scatter.Data->Species[speciesIndex];
             const auto bytes = scatter.Data->GetInstances(chunkIndex, speciesIndex);
             const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
-            // 雨の遮蔽マップが描く散布物に合わせ、影を落とす MegaGeometry の種だけに印を付ける。
+            // 読み込み時の設定で影を落とす MegaGeometry の種だけに、雨を遮る印を付ける。
             const bool bBlocksRain = species.RenderPath == Asset::ScatterRenderPath::Mega && species.bCastShadow;
             // 隠した個体は描画と同じく遮蔽物にも入れない。
             const uint64_t firstIndex = SpeciesInstanceOffset(*scatter.Data, chunkIndex, speciesIndex);

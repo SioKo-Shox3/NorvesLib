@@ -201,6 +201,8 @@ namespace NorvesLib::Core::Scatter
         uint64_t GetFoliageVersion() const;
         /// ビューは次の Update・固定や解放の操作・Unload・Clear まで有効。
         Container::Span<const ScatterResidencyEvent> GetResidencyLog(ScatterHandle handle) const;
+        /// この部品で表示や影を直接変えても、ScatterSystem が公開する遮蔽物には反映されない。
+        /// 個体を隠すには SetInstanceHidden、チャンクを休眠させるには SetChunkDormant を使う。
         Component::MegaGeometryScatterComponent* GetMegaComponent(ScatterHandle handle, uint32_t speciesIndex) const;
         /// 有効な記述を持つ種の MegaMesh が、その World の SceneView に登録されているかを返す。
         bool IsMegaImpostorRegistered(ScatterHandle handle, uint32_t speciesIndex) const;
