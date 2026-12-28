@@ -10,7 +10,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Map/BuildMap.ps1 -Co
 2. `terrain` の地形スペックを一時的に cook し、撮影タイルと撮影目録、`compose_options` を使って `compose_dir` に地図を合成する。`BuildMap.ps1` は設定の `region` を `compose_map.py` の `--region` に渡す。`terrain` には cook 済みの `.nvtrn` または `.nvpkg` も指定できる。
 3. `asset_set` の `textures` と `raws` を cook し、`tile_textures` があれば目録に載ったタイルも cook する。`cook_dir` にパッケージと `manifest.json` を書く。一覧の `source_path` は `compose_dir` に合わせる。`cook_assets: false` の一覧は全体の cook には含まれない。
 
-設定内の相対パスはリポジトリのルートから解決する。`-GameExe`、`-AssetCookExe`、`-Python` で実行ファイルを指定できる。撮影・合成・cook はそれぞれの入力内容の SHA-256 と出力を照合し、一致すれば飛ばす。撮影の印はシーン ID・撮影設定・Game の実行ファイルを含み、シーンの個々のアセットは含まない。アセットを変更したときは `-Force` を付ける。`-Force` は印が一致していても実行する。`-SkipCapture` と併用した場合、撮影は行わず合成と cook を実行する。
+設定内の相対パスはリポジトリのルートから解決する。`-GameExe`、`-AssetCookExe`、`-Python` で実行ファイルを指定できる。撮影・合成・cook はそれぞれの入力内容の SHA-256 と出力を照合し、一致すれば飛ばす。各項目のソースの隣に生成元の記録 `<ソース>.prov.json` があれば、cook の入力に含める。この記録だけを変更しても cook をやり直す。撮影の印はシーン ID・撮影設定・Game の実行ファイルを含み、シーンの個々のアセットは含まない。アセットを変更したときは `-Force` を付ける。`-Force` は印が一致していても実行する。`-SkipCapture` と併用した場合、撮影は行わず合成と cook を実行する。
 
 ## 地図のタイルと目録
 

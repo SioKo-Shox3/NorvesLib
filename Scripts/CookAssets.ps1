@@ -23,6 +23,8 @@
 # 地形スペックから草の場・散布を焼くときはクッカー内で NVTRN を作るため、worlds の項目の並び順に依存しない。
 #
 # 差分クック: 元のファイル・一覧の項目・共通設定・品質の内容から印を求め、変わらないものは前回の結果を使う。
+# 主な入力の隣に生成元の記録 <ソース>.prov.json があれば、その内容も印に含める。generate のあるモデルも同じ。
+# orm に別々の元画像を使う場合は、ao・roughness・metallic・occlusion の順で最初に指定のある画像を主な入力とする。
 # generate のないモデルでは、ソースの隣に取り込み設定 <ソース>.import.json があれば、その内容も印に含める。
 # 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
 # NVTRN の区画は、さらに高さ入力・NVTRN の生成と読み取りに使うソースの内容も含む。
@@ -594,6 +596,12 @@ function Invoke-CookEntry {
         }
         $script:missingEntryCount++
         return $null
+    }
+
+    # AssetCook が主な入力の隣から読み取る生成元の記録だけを変えたときも焼き直す。
+    $provenanceText = $SourceTexts[0] + ".prov.json"
+    if (Test-Path -LiteralPath (Resolve-RepoPath $provenanceText) -PathType Leaf) {
+        $StampTexts += $provenanceText
     }
 
     $packagePath = [System.IO.Path]::GetFullPath((Join-Path $script:ResolvedRuntimeRoot ($CookedPackage -replace '/', '\')))
