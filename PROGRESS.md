@@ -22359,3 +22359,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 モデル（静的・骨格）の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
 - U4 パックの検査 `AssetCook --verify-pack <dir>` と `Scripts/VerifyDistribution.ps1` を足す: 着地(直し 0 回)
 - U5 `AssetCook --pack-spec <json>` で N 件のパックと参照のマニフェストを 1 回で作る: 着地(直し 1 回)
+
+### G12-GR111-PACK-WRITER 複数の資産を 1 つのパックに焼く（run 20261228-042208、完了）
+- Done: 5 単位を着地した。
+  - `Tools/AssetCook/PackWriter.{h,cpp}` が、N 件のエントリを 4096 の整列で 1 つの NVPKG v1 に書く。1 件用の `BuildSingleEntryPackage` もこれを呼び、出力は変わらない。
+  - `CookAssetPayloads`（`SingleAssetCook.h`）が、生データ・テクスチャ・音・モデル（静的と `nvskel.v0` の骨格）を焼いてバイト列を返す。単発の CLI も同じ内側の関数を使う。
+  - `AssetCook --pack-spec <json> --runtime-root <dir>` が、spec の割り当て（`world_cell`・`terrain_tile`・`character`・`shared`）どおりにパックを作り、全部の参照を 1 つのマニフェストに書く。書いた後に `AssetSystem` で全件を解決して、ハッシュを確かめる。
+  - `AssetCook --verify-pack <dir>` が、全パックの索引・中身のハッシュ・埋め草と、マニフェストの参照を検査する。`Scripts/VerifyDistribution.ps1` がそれを配布のフォルダへ回す。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 着地した後の Debug の AssetCook のビルド。exit=0。
+  - `G12-GR111-PACK-WRITER-U5-verify.txt`: RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    テクスチャ 3・メッシュ 1・音 1 を 1 つのパックにして参照が 5 件、4096 の整列、`cooked_hash` と索引の PayloadHash の一致、パックの中の 1 ミップの範囲だけの読み取り（確認用の Python で読んだ）、単発の CLI で焼いた中身との一致、中身・埋め草・索引を 1 バイト壊した複製で `--verify-pack` が失敗、まで通った。
+  - 同じファイルに、単発の CLI を変更前の exe と 47 件比べて一致した結果（増えた使い方の表示を除く）と、`--verify-pack` の 45 件が想定どおりだった結果もある。台本は `pack-writer-scripts/`。
+- 回していないもの: 試験（PackWriterTest・AssetCookPackSmoke は作っていない。ctest も回していない）。撮影・計測は回さない決まり。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: モデルから出る画像と衝突形状は、モデルと同じパックに別のエントリとして入れる。spec に同じ資産の行があれば、その行を優先する（共有の画像を `shared` へ移せる）。どのマニフェストからも参照されないパックは、`--verify-pack` で失敗にする。
+  - マニフェストは、その spec の参照だけで作り直す。spec から外したパックは消さずに警告を出すので、残したままだと `--verify-pack` が失敗する。
+  - 焼きの途中で失敗したときは前の出力が残る。全部焼けた後の置き換えの途中で OS のエラーが起きると、新旧のパックが混ざることがある。そのときは `--verify-pack` が失敗するので、焼き直せばよい。
+  - 確かめていないこと: `Scripts/VerifyDistribution.ps1` の実行（この PC に PowerShell が無い）。`--asset-set` が作った本物の管理フォルダでの拒否（この PC の wine では `--asset-set` が動かないので、管理の印は台本で用意した）。
