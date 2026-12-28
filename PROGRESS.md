@@ -23112,3 +23112,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 
 - G12-GR111-MANIFEST-INDEX-P1 要起票: 生成モデルの通常の単発 cook で、入力と異なる未作成の同一パスを `--out result.nvpkg --manifest result.nvpkg` に指定すると、パッケージをマニフェストで上書きしてから検証に失敗する。`SingleAssetCook.cpp:1434–1444` で確認した変更前からの不具合。
+
+- U1 入力の隣の生成元の記録を 2 つの台本の変更の検出に足す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT-P2（run 20261228-081217 の反復 1。完了）
+- Done: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook をやり直すようにした（U1、5128a0409）。
+- 差分とコードを読んで確かめたこと（台本は実行していない。この PC に `pwsh` が無く、構文の検査もしていない）:
+  - (1) `Invoke-CookEntry` が `$SourceTexts[0]` の隣の記録を、あるときだけ `$StampTexts` の最後（NVTRN のソース一覧より後ろ）に足す。textures・models（`generate` 付きも）・worlds はすべてこの関数を通る。印は `src:<パス>=<SHA-256>;` の並びから求めるので、記録を足す・変える・消すのどれでも変わる。通常の実行と `-CheckStamps` は同じ印を使い、地形の `terrain_stamp` にも同じ並びが入る。
+  - (2) 元画像を分けて渡す orm の `$sourceTexts` は `orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順に作られ、先頭が AssetCook の `PrimaryInputPath` と同じ画像になる。残りの画像の隣は見ない。
+  - (3) `BuildMap.ps1` は `textures`・展開した `tile_textures`・`raws` が通る 1 つのループで、記録があれば `source_provenance` として `$cookInputs` に足す。撮影と合成の印は変えていない。
+  - (4) 記録が無いときは何も足さないので、印の元の文字列は前と同じ。`$SourceTexts` には足さないので `COOK_ASSETS missing=` にも数えない。リポジトリに `.prov.json` は 1 つも無い。
+  - (5) `CookAssets.ps1` の冒頭と `Scripts/Map/README.md` の説明に、記録も含むことを書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が 5128a0409 で終了コード 0（`.harness/relay/G17-GR97-COOK-INPUT-P2.verify/verify-1.txt`）。変えた 3 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
+- Next: ランナーの評価。
