@@ -12327,3 +12327,28 @@ TASK にした理由（判断の根拠）:
   - 元のタスクも `CutsceneGameMode.cpp` を変えるので、`after` に置いた。4 つのファイルは UTF-8 の BOM と CRLF。
   - やらないこと: 利用者の一時停止の間に音を止める変更、`Menu` などのポーズの扱いの変更、止まる・戻るときの 1 フレーム分のずれの補正、試験の追加、Game の起動。
   - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
+
+## G19-GR110-DIST-PACKAGE-P1: 画面の後処理の設定（`Assets/PostProcess` の JSON）を、開発機のソースの場所ではなく、起動時に決めた資産のフォルダから読む
+- status: todo
+- after: G19-GR110-DIST-PACKAGE
+- gr: GR110
+- done-when: (1) `PostProcessLayers` のコンストラクタが、資産の根を `GEngine.GetRuntimePaths().GetAssetRoot()` から取る。場所の表（`locations.pplocations.json`）・天候の表（`weather.ppmap.json`）・名前付きのプロファイル（`<名前>.ppprofile.json`）の 3 種類が、どれもこの根の下の `PostProcess/` から読まれる。
+  (2) `Library/Modules` と `Game` に `GetCompiledDefaultAssetRoot` の呼び出しが 1 件も残らない（`grep -rn` の結果を `PROGRESS.md` に書く）。
+  (3) 引数も環境変数も無く、実行ファイルの隣に `Assets` も無い開発の構成では、読む場所が今と同じ `<ソース>/Assets/PostProcess` になる。レイヤーの重ね方・遷移・ホットリロード・`SetAssetRoot` の動きは変えない。
+  (4) `Docs/Architecture/Distribution.md` の「既知の制限」から、`Assets/PostProcess/` が配布の構成で読み込まれない見込みだと書いた 1 項目を消す。ほかの項目は変えない。
+  (5) Debug の Game と、配布の構成の Release の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1) と (3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON`
+- verify: `cmake --build build/Distribution/cmake --config Release --target Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-DIST-PACKAGE
+- notes: 不具合は統合ブランチの ec3637bcd のコードを読んで確かめた（起動はしていない）。
+  - 原因: `PostProcessLayers.cpp:35` が `AssetFileReader::GetCompiledDefaultAssetRoot()` を使う。`NORVES_DISTRIBUTION_BUILD=ON` では `NORVES_ASSET_DIR` が定義されず（`Library/Core/CMakeLists.txt:1493`）、この関数は空の文字列を返す。空の根を渡した `TextAssetReloadTracker` は、`AssetFileReader.cpp` の `NormalizeAssetRoot` が false を返すので、必ず `InvalidAssetRoot` で読み込みに失敗する。根を設定し直す `SetAssetRoot` を呼ぶ所は `Library` にも `Game` にも無い。
+  - 影響: 配布の構成では、天候に合わせた後処理（`weather_rain`・`weather_overcast`）、場所別の後処理、カットシーンの後処理のトラックで名前を指定したプロファイルが、どれも効かない。開発の構成でも、`--asset-root`・環境変数 `NORVES_ASSET_ROOT`・実行ファイルの隣の `Assets` が無視され、いつもソースの `Assets` を読む。
+  - 直し方: コンストラクタの初期化を `AnsiString(Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str())` に替え、`Engine/NorvesEngine.h` を include する。`AssetFileReader` の既定のコンストラクタ（`AssetFileReader.cpp:269`）と同じ取り方。`Asset/AssetFileReader.h` の include は、要らなくなれば外す。
+  - 順序は問題ない。`AppLauncher.cpp:454` が場所を決めた後に、`GameApplicationHandler.cpp:4046` が Cinematic のモジュールを登録し、そこで `PostProcessLayers` が作られる。
+  - `after` に元のタスクを置いた理由: (4) の `Distribution.md` は `task/G19-GR110-DIST-PACKAGE` にだけあり、統合ブランチにまだ無い。同じブランチの `Assets/Config/distribution.json` は `Assets/PostProcess` の `*.json` を既に同梱するので、配布の一覧は変えなくてよい。
+  - `PostProcessLayers.cpp` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `GetCompiledDefaultAssetRoot` の関数そのものの削除、`VulkanDevice.cpp:3231` の開発用の診断の変更、後処理の値の変更、試験の追加、Game の起動。
+  - 人が後で見るところ: 配布物を起動し、ログの出る構成（RelWithDebInfo）で `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
