@@ -508,6 +508,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             std::filesystem::path Path;
             std::filesystem::file_status Status;
+            bool bMissingLinkDirectory = false;
         };
 
         bool IsMissingCookOutput(const std::error_code& ec)
@@ -522,7 +523,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         SingleCookOutput ResolveSingleCookOutput(const std::filesystem::path& path, std::error_code& ec,
-                                                  unsigned linkCount = 0)
+                                                  unsigned linkCount = 0, bool bAsParent = false)
         {
             (void)std::filesystem::symlink_status(path, ec);
             if (!ec)
@@ -558,7 +559,14 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return {};
                 }
-                return ResolveSingleCookOutput(parent / target, ec, linkCount + 1);
+                auto resolved = ResolveSingleCookOutput(parent / target, ec, linkCount + 1);
+                // 行き先のルートがない場合も、親として使うリンクの行き先がない場合も書き出せない。
+                if (IsMissingCookOutput(ec) || (!ec && bAsParent && !std::filesystem::exists(resolved.Status)))
+                {
+                    ec.clear();
+                    resolved.bMissingLinkDirectory = true;
+                }
+                return resolved;
             }
             if (!IsMissingCookOutput(ec))
             {
@@ -584,10 +592,16 @@ namespace NorvesLib::Tools::AssetCook
             }
 #endif
             // 途中のリンクをたどってから「..」の移動先を決める。
-            auto resolved = ResolveSingleCookOutput(parent, ec, linkCount);
-            if (ec)
+            auto resolved = ResolveSingleCookOutput(parent, ec, linkCount, true);
+            if (ec || resolved.bMissingLinkDirectory)
             {
-                return {};
+                return resolved;
+            }
+            // リンク先で未作成でもよいのは最後のファイルだけ。
+            if (linkCount != 0 && !std::filesystem::exists(resolved.Status))
+            {
+                resolved.bMissingLinkDirectory = true;
+                return resolved;
             }
             // Windows では親が通常のファイルでも「パスが見つからない」となる。
             if (std::filesystem::exists(resolved.Status) && !std::filesystem::is_directory(resolved.Status))
@@ -618,6 +632,10 @@ namespace NorvesLib::Tools::AssetCook
             else if (ec)
             {
                 error = "出力先の状態を確認できません。";
+            }
+            else if (output.bMissingLinkDirectory)
+            {
+                error = "リンク先のフォルダがありません。";
             }
             else if (!output.Path.has_filename())
             {

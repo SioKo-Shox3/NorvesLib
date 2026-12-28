@@ -23401,3 +23401,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 
 - G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。
+- U1 リンク先のフォルダが無い出力先を書き出す前に止める: 着地(直し 0 回)
