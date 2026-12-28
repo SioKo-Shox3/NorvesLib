@@ -23215,3 +23215,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: `Tools/PackageBenchmark` は無圧縮のパックしか作れず、読めない（`Main.cpp` の `Compression == None` の検査）。G12-GR111-PACK-BENCH-CHECK の (d)「圧縮あり・なしのパックの大きさと展開の時間」を測る機能が、どのタスクにも無い。
 - U1 音声のボイスが再生した標本数を返す口を足す: 着地(直し 0 回)
 - U2 Video の土台（ビルド定義・公開の型・デコーダの口・模様を返すデコーダ）を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 音声の再生位置と動画モジュールの土台（run 20261228-084115 の反復 1、途中）
+- Done:
+  - 音声の `IAudioService`・`IAudioBackend` に `GetVoicePlayedSamples` を足した。XAudio2 は `SamplesPlayed` を返し、最後のバッファを再生し終えた後（値が 0 に戻る）は失敗を返す。Null のバックエンドは時計が無いので常に失敗を返す。
+  - `Library/Modules/Video` に `NorvesVideoDomain` を足した。中身は、状態と失敗の理由、YUV420 の面の大きさ、コマ番号と時刻の換算、デコーダの口 `IVideoDecoder`、決まった模様を返す `FakeVideoDecoder`。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U1-verify.txt`・`-U2-verify.txt`。Debug の `NorvesModule_Audio` と `NorvesVideoDomain` のビルドが exit=0。
+- Next: 範囲読み（U3）・待ち行列（U4）・時計と音声のボイス（U5）を同時に渡す。続けて復号のスレッド（U6）、再生の状態とモジュール（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 範囲読みに `AssetSystem::TryResolveCookedRange` は使わない。Debug と RelWithDebInfo の既定の設定では、最初の 1 回に検証のためエントリ全体を読むため。パッケージの索引を直接読む。その代わり、動画の中身全体のハッシュは再生時に検証しない。
+  - `Test/Modules/Audio` は既に消えていて、`FakeAudioBackend` も無い。試験は作らない決まりなので、`VideoPlaybackClockTest` は足さない。
