@@ -23092,3 +23092,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
 - Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
 - U5 種別ごとの読み方の文書と、仕上げのビルド: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、3 回目)
+
+- Done: U5。`Docs/Architecture/AssetFallbackPolicy.md` に、3 つのモードの結果の表、起動引数と既定の決まり方、種別と用途ごとの読み方と配布物での置き場所を書いた。これで 5 単位すべてが着地した。
+  - 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、テクスチャ・モデル・音声をクック済みだけで読む。マニフェストの未読み込みとバリアントの欠けは失敗になり、元のファイルを開かない。開発の構成の既定は変えていない。`--asset-fallback=cooked-only` で開発でも同じ動きを選べる。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U5-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、上の文書の「種別と用途ごとの配置」の表にある。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
+- Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
+- G19-GR110-COOKED-ONLY 要起票: `CookedOnly` でも Rendering3DTest の大きな球は元の高さ画像(PNG)を直に開く。クック済みの球が無いとき、または `--rendering3dtest-big-sphere-source=runtime` を付けたとき、`Rendering3DTestRoutine.cpp` の `PrepareBigSphereMeshData` が `BuildBigSphereMegaData` を呼び、失敗にせず実行時に球を作る(コードを読んで確認。Game は起動していない)。
