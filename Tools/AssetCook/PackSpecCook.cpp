@@ -96,6 +96,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 options.Manifest = options.Runtime / "manifest.json";
             }
+            if (!Paths::SamePath(options.Manifest.extension(), ".json"))
+            {
+                error = "--manifest には拡張子が .json のファイル名を指定してください。";
+                return false;
+            }
             if (!Paths::SamePath(options.Manifest.parent_path(), options.Runtime))
             {
                 error = "--manifest は --runtime-root の直下に指定してください。";
@@ -542,6 +547,17 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     error = Text("マニフェストを書き出せません。 ") + reason.c_str() + error;
                     return false;
+                }
+                {
+                    Core::Asset::AssetManifest parsed;
+                    if (!parsed.LoadFromJsonText(Detail::ToCoreString(View(json))) ||
+                        parsed.GetReferenceCount() != References.size())
+                    {
+                        error = parsed.GetParseStatus() == Core::Asset::AssetManifestParseStatus::DuplicateAsset
+                                    ? "論理パス・種別・variant を「|」でつなぐと同じ名前になる資産があります。"
+                                    : "生成したマニフェストを読み取れないか、参照数が一致しません。";
+                        return false;
+                    }
                 }
                 if (!Destinations.Publish(error) || !Verify(options, error))
                 {

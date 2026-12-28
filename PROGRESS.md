@@ -22379,3 +22379,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 焼きの途中で失敗したときは前の出力が残る。全部焼けた後の置き換えの途中で OS のエラーが起きると、新旧のパックが混ざることがある。そのときは `--verify-pack` が失敗するので、焼き直せばよい。
   - 確かめていないこと: `Scripts/VerifyDistribution.ps1` の実行（この PC に PowerShell が無い）。`--asset-set` が作った本物の管理フォルダでの拒否（この PC の wine では `--asset-set` が動かないので、管理の印は台本で用意した）。
 - U6 検査が目録を JSON の項目名で見分ける: 着地(直し 0 回)
+- U7 `--pack-spec` が、検査できない名前の目録と、読み込めない目録を置き換えの前に断る: 着地(直し 0 回)
