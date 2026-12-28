@@ -22692,19 +22692,76 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 再読み込みに失敗した後は、登録済みの材質は前のまま描画されるが、`FurMaterialAsset::GetMaterial()` は無効なハンドルを返す（以前と同じ）。
 - 人が見るときの見どころ: 開発中に領域マップの画像を壊して材質を再読み込みすると、読み込みは失敗と表示され、毛の見た目は前のまま残る。水滴を見られる場面は今も無い（`SURF` 節を焼いたスキンのメッシュが要る）。
 - Next: ランナーの評価（危険地帯: Public API・GPU の資源の寿命）。
-- U1 足の水しぶきの効果と、雨の効果・調整値のファイルを選んだ資産のルートから読む: 着地(直し 0 回)
 
-## 2026-12-28 G11-GR36-SHAKE-CHECK-P1（run 20261228-062836 の反復 1。完了）
-- Done: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートの下から読むようにした（U1、c0192a59a）。
-  - `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。`EffectPath` の値と保存される値は元の文字列のまま。
-  - `EnvironmentSystem::Enable` は `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` を、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。
-  - 読み込み失敗の警告には、解決した後のパスを出す。読めないときの動きは変えていない。
-- 確かめ:
-  - `cmake --build build --config Debug --target Game -- /m:1` が c0192a59a で終了コード 0。変えた 2 ファイルのコンパイルと `Game.exe` のリンクが出力に出ている。警告は FreeType の CMake の非推奨だけ（`.harness/runs/20261228-062836/verify-G11-GR36-SHAKE-CHECK-P1-1.txt`）。
-  - 変えた 2 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
-  - 絶対パス、資産のルートが決まらないとき、`m_PresetLocation` が未設定のときに今と同じパスを開くことは、`ResolveContentPath` と `EnvironmentDataLocation::Resolve` のコードを読んで確かめた。実際の起動では確かめていない（起動・撮影・試験はしない決まり）。
-- 人が見るときの見どころ:
-  - 雨の引数（`--environment-preset` など）を付けて草原を起動し、カメラの近くに雨筋が出るか。引数の無い起動では何も変わらない。
-  - 濡れた地面を歩いたとき、足元に水しぶきが出るか。ログに `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` が出ないか。
-- Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
-- Next: ランナーの評価。
+- U1 複数のエントリを 1 つの NVPKG v1 に書く PackWriter を足し、1 件用の関数をそれに載せ替える: 着地(直し 0 回)
+- U2 生データ・テクスチャ・音の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
+- U3 モデル（静的・骨格）の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
+- U4 パックの検査 `AssetCook --verify-pack <dir>` と `Scripts/VerifyDistribution.ps1` を足す: 着地(直し 0 回)
+- U5 `AssetCook --pack-spec <json>` で N 件のパックと参照のマニフェストを 1 回で作る: 着地(直し 1 回)
+### G12-GR111-PACK-WRITER 複数の資産を 1 つのパックに焼く（run 20261228-042208、完了）
+- Done: 5 単位を着地した。
+  - `Tools/AssetCook/PackWriter.{h,cpp}` が、N 件のエントリを 4096 の整列で 1 つの NVPKG v1 に書く。1 件用の `BuildSingleEntryPackage` もこれを呼び、出力は変わらない。
+  - `CookAssetPayloads`（`SingleAssetCook.h`）が、生データ・テクスチャ・音・モデル（静的と `nvskel.v0` の骨格）を焼いてバイト列を返す。単発の CLI も同じ内側の関数を使う。
+  - `AssetCook --pack-spec <json> --runtime-root <dir>` が、spec の割り当て（`world_cell`・`terrain_tile`・`character`・`shared`）どおりにパックを作り、全部の参照を 1 つのマニフェストに書く。書いた後に `AssetSystem` で全件を解決して、ハッシュを確かめる。
+  - `AssetCook --verify-pack <dir>` が、全パックの索引・中身のハッシュ・埋め草と、マニフェストの参照を検査する。`Scripts/VerifyDistribution.ps1` がそれを配布のフォルダへ回す。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 着地した後の Debug の AssetCook のビルド。exit=0。
+  - `G12-GR111-PACK-WRITER-U5-verify.txt`: RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    テクスチャ 3・メッシュ 1・音 1 を 1 つのパックにして参照が 5 件、4096 の整列、`cooked_hash` と索引の PayloadHash の一致、パックの中の 1 ミップの範囲だけの読み取り（確認用の Python で読んだ）、単発の CLI で焼いた中身との一致、中身・埋め草・索引を 1 バイト壊した複製で `--verify-pack` が失敗、まで通った。
+  - 同じファイルに、単発の CLI を変更前の exe と 47 件比べて一致した結果（増えた使い方の表示を除く）と、`--verify-pack` の 45 件が想定どおりだった結果もある。台本は `pack-writer-scripts/`。
+- 回していないもの: 試験（PackWriterTest・AssetCookPackSmoke は作っていない。ctest も回していない）。撮影・計測は回さない決まり。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: モデルから出る画像と衝突形状は、モデルと同じパックに別のエントリとして入れる。spec に同じ資産の行があれば、その行を優先する（共有の画像を `shared` へ移せる）。どのマニフェストからも参照されないパックは、`--verify-pack` で失敗にする。
+  - マニフェストは、その spec の参照だけで作り直す。spec から外したパックは消さずに警告を出すので、残したままだと `--verify-pack` が失敗する。
+  - 焼きの途中で失敗したときは前の出力が残る。全部焼けた後の置き換えの途中で OS のエラーが起きると、新旧のパックが混ざることがある。そのときは `--verify-pack` が失敗するので、焼き直せばよい。
+  - 確かめていないこと: `Scripts/VerifyDistribution.ps1` の実行（この PC に PowerShell が無い）。`--asset-set` が作った本物の管理フォルダでの拒否（この PC の wine では `--asset-set` が動かないので、管理の印は台本で用意した）。
+- U6 検査が目録を JSON の項目名で見分ける: 着地(直し 0 回)
+- U7 `--pack-spec` が、検査できない名前の目録と、読み込めない目録を置き換えの前に断る: 着地(直し 0 回)
+- U8 地形の焼きが読んだ画像を入力の一覧に入れ、形式の誤りの説明を日本語にする: 着地(直し 0 回)
+### G12-GR111-PACK-WRITER 反復 4: 評価の指摘 5 点を直した（run 20261228-042208）
+- Done:
+  - `--verify-pack` は、フォルダの下の `.json` を全部 JSON として解析し、項目名でマニフェストかどうかを決める。項目名が `"cooked\u005fpackage"` のように書かれていても、参照を照合する。
+  - `--pack-spec` の `--manifest` は、拡張子が `.json` の名前だけを受ける。
+  - `--pack-spec` は、出力を置き換える前に、作ったマニフェストを Core の `AssetManifest` で読み、参照の数まで確かめる。読めなければ前の出力をそのまま残して失敗する。
+  - 地形の区画の焼きは、設定が指す画像（高さ・外周の高さ・塗り分け）も読んだ入力として返す。`--pack-spec` は、出力先がその画像と同じなら何も書かずに断る。DEM と遠景の記述、遠景のメッシュも同じ一覧に入れた。
+  - 引数の組み合わせの誤りの説明（`ValidateCookOptionsImpl`）に残っていた英語の文 9 件を日本語にした。引数の名前と値、終了コードは変えていない。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify4-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の Debug の AssetCook のビルド。exit=0、エラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U8-verify.txt`: 同じソースでの RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 出力先を高さ・外周の高さ・塗り分けの画像と同じにした 4 件は、どれも exit=1 で、画像は変わらない。
+    - 地形（近景・外周・DEM・遠景 1 件）を単発の CLI で焼いた結果は、変更前の exe とバイト単位で一致した。そのほかの単発の CLI の 47 件も、日本語にした文の 3 件を除いて一致した。
+    - `--verify-pack` の 54 件（前からの 45 件と追加の 9 件）は想定どおり。リポジトリの `Assets` の JSON 99 件を混ぜても失敗にならない。
+  - `G12-GR111-PACK-WRITER-U7-verify.txt`: `.json` 以外のマニフェスト名の拒否と、読めないマニフェストになる spec で前の出力が変わらないこと。
+  - 台本は `pack-writer-scripts/fix4/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。DEM・遠景の入力と出力先が重なる場合と、遠景の段全体を読む焼きは動かしていない。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: JSON として解析できない `.json` が配布のフォルダにあれば、`--verify-pack` は失敗にする。壊れたマニフェストと見分けられないため。注釈入りの JSON のような厳密でないファイルを配布に入れると失敗する。
+  - 要起票: 単発の AssetCook で地形の区画を焼くとき、`--out` を高さの画像と同じパスにすると、画像がパックで上書きされて失われる。手順: `AssetCook --kind model --generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png …`（`terrain.json` の `height_source.path` が `height.png`）。exit=0 で、528 バイトの PNG が 9096 バイトの NVPKG になる。今回の変更より前の exe でも同じ（`G12-GR111-PACK-WRITER-U8-verify.txt` の `ref-nvtrn-base`）。
+
+
+- U9 検査が、文字列の値だけの JSON を目録と取り違えない: 着地(直し 0 回)
+- U10 DEM の格子の記述と格子ファイルを入力の一覧に入れ、テクスチャの説明を日本語にする: 着地(直し 0 回)
+
+### G12-GR111-PACK-WRITER 判断役の判断に沿った直し（run 20261228-060405 の反復 1、完了）
+- Done:
+  - 統合ブランチ（0604503cd）を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。`AssetCookOutput.cpp` と `SingleAssetCook.cpp` の provenance（資産の出どころの記録）の引数と検査は、統合ブランチと同じまま残っている。
+  - `--pack-spec` は、DEM の格子の記述（`height.json`）と格子ファイル（`height.r32`）も読んだ入力として扱う。近景の区画と、法線を格子から補う遠景のメッシュの両方で、出力先が重なれば何も書かずに断る。
+  - `--verify-pack` は、解析した JSON の項目名だけでマニフェストを見分ける。`{"label":"cooked_package"}` のような、値に文字列があるだけの JSON は無視する。
+  - テクスチャの焼きに残っていた英語の説明 3 件を日本語にした。
+- 証拠（`.harness/runs/20261228-060405/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の verify（Debug の AssetCook と ImpostorBaker）。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U10-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 地形の写しで、出力先を `height.json`・`height.r32`・遠景の段のメッシュと重ねた 5 件（遠景の 93 番、近景の 0,0、遠景の 17 番）は、どれも exit=1。写しの全ファイルの SHA-256 と一覧は前後で同じで、一時ファイルも残らない。
+    - 重ならない出力先では、93 番（格子から法線を補う頂点 18,596 個）と近景の 0,0 を 1 つのパックに焼けて、`--verify-pack` も exit=0。
+    - 単発の CLI は、統合ブランチのソースから作った exe と、地形の 3 件・そのほかの 47 件で一致した（使い方の表示と日本語にした説明を除く）。
+    - `--verify-pack` の 62 件（前からの 54 件と追加の 8 件）は想定どおり。`assets` の名前を壊したマニフェストは失敗する。
+  - 台本は `pack-writer-scripts/fix5/`、実行の記録は `G12-GR111-PACK-WRITER-U10-logs/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。UTF-8 に変換できないパスのエラーの表示 2 件。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 前の版の 54 件のうち、`{"version":1,"cooked_package":"unused","assets":[]}` だけのフォルダは、マニフェストの件数の期待を 1 から 0 に変えた。項目が根の直下にあるだけなので、完了条件 (3) の決まりではマニフェストではない。パックが無いので、失敗するのは同じ。
+  - AssetCook は環境変数 `NORVES_ASSET_ROOT` を見ず、ビルドのときに決まった `Assets` を読む。写しでの確かめは、その場所に写しを読み取り専用で割り当てて行った。
+
+- G12-GR111-PACK-WRITER 要起票: 単発CLIで `terrain.json` の `height_source.path` を `height.png` にして `--generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png` を指定すると、高さ画像がパックで上書きされます。変更前からの挙動です。

@@ -7187,7 +7187,7 @@
 - notes: 設計はロードマップ 2234〜2242 行（GR47 のデータ型。個体差の値と非表示のビット）、完了条件は 2617 行。選定課題 G12A-S9（GR47 の配置層の経路）: (A) ロードマップの案（Entity を介さない `Scene::InstanceLayer` を新設し、CPU のチャンクのカリングで可視分を `MeshBatcher::AddInstanceBlock` から通常のインスタンス描画へ流し、保存は新しい NVINST v0。2230〜2252 行）、(B) 既にある MegaGeometry の散布（`MegaGeometryScatterComponent`。Object 1 つで本数によらず置け、範囲の出し入れと予算・GPU のカリング・VSM・TLAS の席の選択が入っている。SCN-ECS-MASS-ROWS・SCN-ECS-MASS-STREAM）と、その上の G5-GR90 の `ScatterSystem`・NVSCT v0 を配置層とし、足りない機能（個体差・1 本の非表示・手で置く配置の cook・空間の照会・RT に入れるか・幹の当たり）を足す、のうち (B) を採る。理由: (A) の前提（MegaGeometry は 1 インスタンスごとに UBO・記述子・dispatch を持ち数千本に向かない、太陽の影にも描かれない。2232 行）は今は崩れていて、G5B-S9 も同じ理由で散布を (B) にした。(A) を作ると 3 つ目のインスタンスの経路になり、影・RT・可視バッファの対応を二重に持つ。よってロードマップの InstanceLayerChunkCullTest・InstanceLayerBatchParityTest・InstanceLayerGBufferVulkanTest・CookedInstanceLayerTest（2616〜2620 行）は作らず、カリングの契約は G12-GR31-CULL-CONTRACT、保存の形式は NVSCT（G5-GR90-SCATTER-BAKE の `CookedScatterTest`）が持つ。`GPUMegaInstance` の空きは 8 バイトだけで、G5-GR26 がインスタンスの値を足す（`GPUSceneInstanceData` 側。MegaGeometry は材質の側）ので、着手時に割り当て表で空きを確かめる。風で揺れる株（`FoliageBatch`）の個体差はこの項目の範囲外（株は位置のハッシュから個体差を出す。G5-GR43 と同じ）。試験を足す理由: 反証する契約は「個体差と非表示が入力の番号に付いて回り、範囲の書き直し・出し入れを挟んでも崩れない」こと。崩れると倒した木が出入りで戻る・色味が別の木へ移るとして長く遊んだときだけ出て、撮影・ログでは気づけず黙って起きる。危険地帯（Object の寿命・RenderThread のデータ契約）なので評価者を通す。
 
 ## G12-GR111-PACK-WRITER: AssetCook が複数の資産を 1 つのパックと N 件の参照のマニフェストへ焼き、ビルドの時に全パックを検査できるようにする
-- status: todo
+- status: done
 - after: G12-GR111-PACKAGE-READ
 - gr: GR111
 - done-when: (1) `Tools/AssetCook/PackWriter.{h,cpp}`（Core だけに依存する）が、N 件のエントリを 4096 の整列（v1 のヘッダの Alignment の欄）で 1 つの NVPKG v1 に書き、1 件用の `BuildSingleEntryPackage` もそれを呼ぶ。
