@@ -24322,14 +24322,39 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで「天候を固定する」をオンにして保存し、「再読込」で届く `OverridePushed` の通知中に `Disable` を呼ぶと、`TuningRegistry.cpp:903–907` が解除済みのグループから `m_pRegistry` を読みます。
 - G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで天候を固定し、「既定へ戻す」で届く `OverridePopped` の通知中に `Disable` を呼ぶと、`TuningImGuiView.cpp:193–201` が解除済みのグループで `CanReload()` を呼びます。
-- U1 後処理の設定を起動時に決めた資産のフォルダから読む: 着地(直し 0 回)
 
-## 2026-12-28 G19-GR110-DIST-PACKAGE-P1（run 20261228-144244 の反復 1）
-- Done: `PostProcessLayers` のコンストラクタが、資産のフォルダを `GEngine.GetRuntimePaths().GetAssetRoot()` から取るようにした。`Docs/Architecture/Distribution.md` の「既知の制限」から、後処理の設定が配布の構成で読み込まれない見込みだと書いた 1 項目を消した。
-- 確かめ: verify の 3 行（Debug の Game のビルド・配布の構成の設定・配布の構成の Release の Game のビルド）がすべて exit=0。出力は `.harness/relay/G19-GR110-DIST-PACKAGE-P1.verify/`。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
-- 完了条件をコードの流れで追った結果（起動はしていない）:
-  - (1) コンストラクタが受け取ったフォルダを `m_AssetRoot` に入れる。`ResetLocationTracker` は `PostProcess/locations.pplocations.json`、`ResetWeatherMapSource` は `PostProcess/weather.ppmap.json`、名前付きのプロファイルの読み込みは `PostProcess/<名前>.ppprofile.json` を、どれも `m_AssetRoot` の下から読む。フォルダは `AppLauncher.cpp:454` で決まり、Cinematic のモジュールの登録はその後なので、作られる時点で決まっている。
-  - (2) `grep -rn GetCompiledDefaultAssetRoot Library/Modules Game` の結果は 0 件（grep の終了コード 1）。
-  - (3) 引数・環境変数・実行ファイルの隣の `Assets` がどれも無いとき、`RuntimePaths.cpp:195` は開発用の定義 `NORVES_ASSET_DIR`（`<ソース>/Assets`）を選ぶ。変更前の関数が返していた値と同じなので、読む場所は `<ソース>/Assets/PostProcess` のまま。レイヤーの重ね方・遷移・ホットリロード・`SetAssetRoot` のコードは変えていない。
-- 人が見るところ: 配布物を RelWithDebInfo で組み立てて起動し、ログに `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
-- Next: このタスクに残りは無い。
+- U1 配布の確かめから生成 AI の申告の検査を呼ぶ: 着地(直し 0 回)
+
+## G19-GR122-DISCLOSURE-GATE 完了(2026-12-28、run 20261228-143635、1 回目)
+- Done: 配布の確かめ(`Scripts/VerifyDistribution.ps1`)で、パックの検査に続けて生成 AI の使用申告の検査(`ExportAiDisclosure.py --check`)も走るようにした。片方が失敗してももう片方を走らせ、両方の結果を出し、どちらかが失敗なら 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` が見つからないときも、理由を出して 1 で終わる。
+  - `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らずに 1 で終わる。`-SkipAiDisclosure` を付けたときだけ申告の検査を省き、頒布には使えないという警告を出す。文書 2 つにも書いた。
+- 確かめ: 一時フォルダの小さなマニフェスト 2 つに `python3 -B Scripts/ExportAiDisclosure.py <マニフェスト> --check` を回した。AI 由来の資産の記録がそろったものは終了コード 0、元の記録への参照(`records`)が欠けたものは 1(`AI_DISCLOSURE_RECORD_MISSING`)。
+  - PowerShell 7.7.1(Linux)で `VerifyDistribution.ps1` を両方のマニフェストで回し、0 と 1 になった。パックの検査の失敗との組み合わせ、`-SkipAiDisclosure`、マニフェスト・Python・台本・AssetCook が無い場合、空白と日本語を含むパスも、決めたとおりの終了コードだった。AssetCook は 0 か 1 を返すだけの代役を使った。
+  - `BuildDistribution.ps1` は、段 9 から末尾までを抜き出した写しで動かした(ZIP を作る関数も代役)。確かめが失敗すると ZIP はできず 1、`-SkipAiDisclosure` を付けると ZIP まで進んで 0。組み立て全体は通していない。
+  - verify の 2 行(Debug の AssetCook のビルド、`--help`)は exit=0。変えた 4 ファイルの numstat は 2 通りとも一致。
+  - 証拠: `.harness/runs/20261228-143635/G19-GR122-DISCLOSURE-GATE-U1.txt`、`.harness/relay/G19-GR122-DISCLOSURE-GATE.verify/verify-1.txt`・`verify-2.txt`。
+- Next: 資産への生成元の記録の追加と、許可するライセンスの決定(作者が決める)。記録の無い資産が残っている間、既定の組み立ては段 9 で止まる。
+- Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
+
+- U1 マニフェストの必須の欄の名前を大文字と小文字まで調べる: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE-P2 完了(2026-12-28、run 20261228-144609、1 回目)
+- Done: 配布フォルダの検査(`Scripts/TestDistribution.ps1 -ContentOnly`)が、`Assets/manifest.json` の必須の欄の名前を大文字と小文字まで調べるようにした。根の `version`・`assets` と、各行の 10 個の欄が対象。足りない欄は 1 行に複数あっても全部示し、終了コード 1 で終わる。`Docs/Architecture/Distribution.md` の「フォルダの検査範囲」にも書いた。
+- 確かめ: 一時フォルダの仮の配布フォルダ(マニフェスト 2 行)を、直す前と後の台本で 49 通り調べた(PowerShell 7.7.1、Linux)。
+
+  | マニフェスト | 直す前 | 直した後 |
+  |---|---|---|
+  | 正しいもの | 0「68 ファイル、合計 951 バイトを確認しました。」 | 0、同じ表示 |
+  | `COOKED_PACKAGE` | 0、同じ表示 | 1「assets[0].cooked_package にパックのパスがありません。」 |
+  | `kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version` を 1 つずつ大文字 | どれも 0、同じ表示 | どれも 1「assets[0].<欄の名前> がありません。」 |
+  | 根の `version` を大文字 | 0、同じ表示 | 1「version がありません。」 |
+  | 根の `assets` を大文字 | 0、同じ表示 | 1「assets がありません。」と、パックが許可されていないという報告 |
+  | 1 行で `cooked_package`・`kind`・`logical_path`・`cooked_version` を大文字 | 1、`logical_path` だけ | 1、4 つとも |
+
+  - `cooked_package` の値の誤り 4 通りと `logical_path` の値の誤り 8 通りは、前後で終了コードも表示も同じ。
+  - verify(Debug の AssetCook のビルド)は exit=0。変えたファイルの numstat は 2 通りとも一致。C++ は変えていないので Game はビルドしていない。
+  - 証拠: `.harness/runs/20261228-144609/G19-GR110-DIST-PACKAGE-P2-U1.txt`、`.harness/relay/G19-GR110-DIST-PACKAGE-P2.verify/verify-1.txt`。
+- Next: なし。
+- Notes: 採った判断。根がオブジェクトでないマニフェストもエラーにした。直す前は、正しいマニフェストを配列で包んだものが検査に通っていた。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での動作。5.1 で使える構文だけで書いた。
