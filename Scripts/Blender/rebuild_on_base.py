@@ -7,6 +7,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
+import bake_core
+import bake_cycles
 import bpy_stage
 import common
 import rig_core
@@ -17,24 +19,6 @@ def validate(raw):
     if config["stage"] != "rebuild":
         raise rig_core.SettingsError("stage は rebuild にしてください。")
     return config
-
-
-def load_source(path, name):
-    imported = bpy_stage.import_model(path)
-    imported_meshes = bpy_stage.meshes(imported)
-    discarded = [obj for obj in imported if obj.type != "MESH"]
-    if name is None:
-        source = bpy_stage.join_meshes(imported_meshes)
-    else:
-        source = bpy_stage.pick_one(imported_meshes, name, "AI のメッシュ")
-        discarded.extend(obj for obj in imported_meshes if obj != source)
-
-    # 親を削除しても、取り込まれたメッシュのワールド座標を保つ。
-    source_world = source.matrix_world.copy()
-    bpy_stage.remove_objects(discarded)
-    source.matrix_world = source_world
-    bpy.context.view_layer.update()
-    return source
 
 
 def align_source(source, base, settings):
@@ -127,120 +111,56 @@ def rebuild_mesh(base, source, settings, body_length):
     return {"residual": residual, "displacement": displacement}
 
 
-def set_active_image(nodes, image_node):
-    for node in nodes:
-        node.select = False
-    image_node.select = True
-    nodes.active = image_node
-
-
-def bake_to_image(base, source, nodes, image_node, options, **pass_options):
-    set_active_image(nodes, image_node)
-    bpy_stage.select_only([source, base], base)
-    with bpy.context.temp_override(
-        object=base,
-        active_object=base,
-        selected_objects=[source, base],
-        selected_editable_objects=[source, base],
-    ):
-        result = bpy.ops.object.bake(**options, **pass_options)
-    if "FINISHED" not in result:
-        raise bpy_stage.StageError("画像のベイクを完了できません。")
-
-
 def bake_images(base, source, settings, output):
-    scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = settings["bake_samples"]
-    scene.cycles.seed = settings["bake_seed"]
-    scene.cycles.use_denoising = False
-
-    directory = os.path.dirname(os.path.abspath(output))
-    stem = os.path.splitext(os.path.basename(output))[0]
+    bake_cycles.configure_cycles(settings["bake_samples"], settings["bake_seed"])
+    color_node, normal_node = bake_cycles.create_bake_material(base)
+    stem = os.path.splitext(os.path.abspath(output))[0]
+    color_path = f"{stem}_basecolor.png"
+    normal_path = f"{stem}_normal.png"
     size = settings["bake_size"]
-    color_name = f"{stem}_basecolor"
-    normal_name = f"{stem}_normal"
-    color_path = os.path.join(directory, f"{color_name}.png")
-    normal_path = os.path.join(directory, f"{normal_name}.png")
-    color_image = bpy.data.images.new(color_name, width=size, height=size)
-    color_image.colorspace_settings.name = "sRGB"
-    normal_image = bpy.data.images.new(normal_name, width=size, height=size)
-    normal_image.colorspace_settings.name = "Non-Color"
-
-    material = bpy.data.materials.new(name="NorvesBaked")
-    material.use_nodes = True
-    nodes = material.node_tree.nodes
-    nodes.clear()
-    output_node = nodes.new("ShaderNodeOutputMaterial")
-    shader = nodes.new("ShaderNodeBsdfPrincipled")
-    color_node = nodes.new("ShaderNodeTexImage")
-    color_node.image = color_image
-    normal_node = nodes.new("ShaderNodeTexImage")
-    normal_node.image = normal_image
-    normal_map = nodes.new("ShaderNodeNormalMap")
-    normal_map.uv_map = base.data.uv_layers[0].name
-    links = material.node_tree.links
-    links.new(shader.outputs["BSDF"], output_node.inputs["Surface"])
-
-    if not base.material_slots:
-        base.data.materials.append(material)
-    else:
-        for slot in base.material_slots:
-            slot.material = material
-
-    options = {
-        "use_selected_to_active": True,
-        "use_cage": True,
-        "cage_object": "",
+    rays = {
         "cage_extrusion": settings["cage_extrusion"],
         "max_ray_distance": settings["max_ray_distance"],
-        "margin": settings["bake_margin"],
-        "use_clear": True,
-        "target": "IMAGE_TEXTURES",
-        "save_mode": "INTERNAL",
-        "uv_layer": base.data.uv_layers[0].name,
-        "normal_r": "POS_X",
-        "normal_g": "POS_Y",
-        "normal_b": "POS_Z",
     }
-    bake_to_image(
-        base, source, nodes, color_node, options,
-        type="DIFFUSE", pass_filter={"COLOR"},
+    margin = settings["bake_margin"]
+    uv_mask = bake_cycles.uv_coverage(base, size)
+    coverage, miss_ratio = bake_cycles.coverage_mask(
+        uv_mask, bake_cycles.bake_hit_mask(base, source, size, **rays),
     )
+    color = bake_cycles.bake_pass(base, source, "DIFFUSE", size, margin=margin, **rays)
+    color = bake_core.dilate(color, coverage, srgb=True)
 
     normal_source = source
+    normal_miss_ratio = miss_ratio
     presmoothed = None
     if settings["normal_presmooth_iterations"] > 0:
         presmoothed = source.copy()
         presmoothed.data = source.data.copy()
-        scene.collection.objects.link(presmoothed)
+        bpy.context.scene.collection.objects.link(presmoothed)
         smooth_object(
             presmoothed,
             settings["normal_presmooth_factor"],
             settings["normal_presmooth_iterations"],
         )
         normal_source = presmoothed
-    bake_to_image(
-        base, normal_source, nodes, normal_node, options,
-        type="NORMAL", normal_space="TANGENT",
-    )
-
-    links.new(color_node.outputs["Color"], shader.inputs["Base Color"])
-    links.new(normal_node.outputs["Color"], normal_map.inputs["Color"])
-    links.new(normal_map.outputs["Normal"], shader.inputs["Normal"])
-    os.makedirs(directory, exist_ok=True)
-    for image, path in ((color_image, color_path), (normal_image, normal_path)):
-        image.filepath_raw = path
-        image.file_format = "PNG"
-        image.save()
-        image.pack()
+        # 平滑化で面の位置が変わるので、法線用の当たり判定を取り直す。
+        coverage, normal_miss_ratio = bake_cycles.coverage_mask(
+            uv_mask, bake_cycles.bake_hit_mask(base, normal_source, size, **rays),
+        )
+    normal = bake_cycles.bake_pass(base, normal_source, "NORMAL", size, margin=margin, **rays)
+    normalized, _ = bake_core.normalize_normals(normal, coverage)
+    bake_core.write_png(color_path, color)
+    bake_core.write_png(normal_path, normalized)
+    bake_cycles.pack_png(color_node, color_path, "sRGB")
+    bake_cycles.pack_png(normal_node, normal_path, "Non-Color")
 
     common.log_line("BAKE", {
         "size": size,
         "samples": settings["bake_samples"],
         "seed": settings["bake_seed"],
         "device": "CPU",
+        "miss_ratio": miss_ratio,
+        "normal_miss_ratio": normal_miss_ratio,
         "presmooth_iterations": settings["normal_presmooth_iterations"],
     })
     return color_path, normal_path, presmoothed
@@ -260,7 +180,7 @@ def run(config):
     base.data.uv_layers.active_index = 0
     base.data.uv_layers[0].active_render = True
 
-    source = load_source(config["input"], settings["source_object"])
+    source = bpy_stage.load_single_mesh(config["input"], settings["source_object"], "AI のメッシュ")
     align_source(source, base, settings)
 
     body_length = settings["body_length"]
@@ -271,9 +191,12 @@ def run(config):
             raise bpy_stage.StageError("AI のメッシュの箱から体長を求められません。")
 
     statistics = rebuild_mesh(base, source, settings, body_length)
-    color_path, normal_path, presmoothed = bake_images(
-        base, source, settings, config["output"],
-    )
+    try:
+        color_path, normal_path, presmoothed = bake_images(
+            base, source, settings, config["output"],
+        )
+    except bake_core.BakeError as error:
+        raise bpy_stage.StageError(str(error)) from error
     bpy_stage.remove_objects([source] + ([presmoothed] if presmoothed is not None else []))
     bpy_stage.save_blend(config["output"])
 
