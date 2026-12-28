@@ -899,12 +899,14 @@ namespace NorvesLib::Debug
             m_LastResult = bLoaded ? "読み込みました。" : "再読込に失敗しました。";
             return bLoaded;
         }
+        // Load の通知中にこのグループが解除されることがあるので、先に登録簿を控える。
+        TuningRegistry* const pRegistry = m_pRegistry;
         const uint64_t previousHash = m_ContentHash;
         const bool bLoaded = Load(false, false);
         // values の形式が不正でも、文書とハッシュを更新したら監視の基準を合わせる。
         if (bLoaded || m_ContentHash != previousHash)
         {
-            m_pRegistry->RefreshWatchBaseline();
+            pRegistry->RefreshWatchBaseline();
         }
         return bLoaded;
     }
@@ -1351,6 +1353,7 @@ namespace NorvesLib::Debug
             group->Load(false, true);
         }
         m_Groups.push_back(std::move(group));
+        ++m_GroupListRevision;
         return m_Groups.back().get();
     }
 
@@ -1364,6 +1367,7 @@ namespace NorvesLib::Debug
         }
         const bool bWatched = !group->HasSource();
         m_Groups.erase(it);
+        ++m_GroupListRevision;
         if (bWatched)
         {
             RefreshWatchBaseline();
@@ -1383,12 +1387,20 @@ namespace NorvesLib::Debug
         }
         Poll(0);
         // Clear で通知待ちの変更も消えるので、基準を作った直後に全ファイルを照合する。
-        for (const auto& group : m_Groups)
+        for (size_t i = 0; i < m_Groups.size();)
         {
-            if (!group->HasSource())
+            if (!m_Groups[i]->HasSource())
             {
-                group->Load(true, true);
+                const uint64_t revision = m_GroupListRevision;
+                m_Groups[i]->Load(true, true);
+                if (m_GroupListRevision != revision)
+                {
+                    // 通知中に登録や解除があると添字がずれるため、先頭から照合し直す。
+                    i = 0;
+                    continue;
+                }
             }
+            ++i;
         }
     }
 
