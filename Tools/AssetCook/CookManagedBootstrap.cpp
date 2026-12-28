@@ -340,6 +340,7 @@ namespace NorvesLib::Tools::AssetCook
                                fragmentFile, op.Error) ||
                     !LoadManifest(fragmentFile.Data, fragment, op.Error) ||
                     !CaptureStagedCookOutputRecord(plans[i], stages[i], fragment, record, op.Error) ||
+                    !PreserveStagedVideoMetadata(fragmentFile.Data, fragment, record, op.Error) ||
                     record.Outputs.empty() || (request.bLegacyTextureManifest && record.Outputs.size() != 1))
                 {
                     const auto detail = op.Error;

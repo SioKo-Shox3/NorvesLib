@@ -7,7 +7,6 @@
 #include "CookerRevisions.h"
 #include "MeshMaterialV1Plan.h"
 #include "Asset/CookedVideoFormat.h"
-#include "VideoFrameHashes.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "NativeCookPath.h"
 #include "Resource/ImportSettingsFile.h"
@@ -2738,7 +2737,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             Core::Asset::AssetManifest manifest;
-            if (!LoadExistingManifest(manifestPath, manifest, error))
+            VideoManifestMetadata videos;
+            if (!LoadExistingManifest(manifestPath, manifest, error, &videos))
             {
                 return false;
             }
@@ -2765,12 +2765,11 @@ namespace NorvesLib::Tools::AssetCook
             reference.VideoMetadata.FpsNumerator = video.FpsNumerator;
             reference.VideoMetadata.FpsDenominator = video.FpsDenominator;
 
-            const auto nvvidHash = Core::Asset::ComputeAssetPackagePayloadHash(video.NvvidBytes.data(), video.NvvidBytes.size());
-            VariableArray<uint8_t> hashBytes, packageBytes;
-            if (!BuildVideoFrameHashes(video.FrameHashes, video.Width, video.Height, nvvidHash, hashBytes, videoError) ||
-                !BuildVideoPackage(reference.EntryName, video.NvvidBytes, hashBytes, packageBytes, reference.CookedHash, videoError))
+            reference.PreservedMetadataJson = BuildVideoMetadataJson(reference.VideoMetadata, video.FrameHashes);
+            VariableArray<uint8_t> packageBytes;
+            if (!BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, video.NvvidBytes,
+                                                 packageBytes, reference.CookedHash, error))
             {
-                error.assign(videoError.data(), videoError.size());
                 return false;
             }
             reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
@@ -2784,12 +2783,11 @@ namespace NorvesLib::Tools::AssetCook
             }
             AnsiString manifestJson;
             ApplyCookProvenance(options.Provenance, reference);
-            if (!MergeValidatedManifestReferences(manifest, {&reference, 1}, manifestJson, error) ||
+            if (!MergeValidatedManifestReferences(manifest, videos, {&reference, 1}, manifestJson, error) ||
                 !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
                 !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
-                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
-                !ValidateVideoAssetSystemOutput(manifestRoot, manifestName, manifestJson, reference.LogicalPath,
-                                                reference.Variant, video.NvvidBytes, hashBytes, error))
+                !ValidateVideoAssetSystemOutput(manifestRoot, manifestPath, reference.LogicalPath,
+                                                reference.Variant, video.NvvidBytes, video.FrameHashes, error))
             {
                 return false;
             }

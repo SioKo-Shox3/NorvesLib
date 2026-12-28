@@ -23700,3 +23700,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 全フレームを復号する分だけ、動画の cook は長くなる。既定は C だけのビルドなので、長い動画で遅ければ `NORVES_DAV1D_ENABLE_ASM=ON` を使う。
   - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
 - Next: ランナーの評価。実装の残りは無い。
+- U6 各面のハッシュを manifest の動画の metadata に移し、書き直しても残す: 着地(直し 0 回)

@@ -146,7 +146,8 @@ add_library(AssetCookLib STATIC
     VideoCooker.h
     VideoDecodeValidation.cpp
     VideoDecodeValidation.h
-    VideoFrameHashes.cpp
+    VideoManifestMetadata.cpp
+    VideoManifestMetadata.h
     VideoFrameHashes.h
     MeshCooker.cpp
     MeshProcessing.cpp

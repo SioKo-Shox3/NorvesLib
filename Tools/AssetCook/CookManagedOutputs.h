@@ -7,6 +7,25 @@
 #include "AssetCookOutput.h"
 namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
 {
+    // 所有状態には含めない動画の欄を、公開前のマニフェストから集約用の参照に戻す。
+    inline bool PreserveStagedVideoMetadata(ByteView bytes, const Core::Asset::AssetManifest& fragment,
+                                            CookOutputRecord& record, Text& error)
+    {
+        VideoManifestMetadata videos;
+        if (!videos.Load(bytes, fragment, error))
+        {
+            return false;
+        }
+        for (auto& output : record.Outputs)
+        {
+            if (!videos.Preserve(output.Reference, error, true))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     inline bool SerializeManagedReferences(bool bLegacy,
                                            Core::Container::Span<const Core::Asset::AssetCookedReference> references,
                                            Text& out, Text& error)
