@@ -11989,7 +11989,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（Object の寿命）なので評価者を通す。試験は足さない（決まり）。
 
 ## G12-GR105-MODEL-VT-RUNTIME-P2: 材質の画像の非同期の読み込みで、最初の取り消しの確認の中で設定が変わっても、呼び出した時点の設定で読み方を決める
-- status: todo
+- status: done
 - done-when: この項目の VT は仮想テクスチャ(要るタイルだけを GPU に載せるテクスチャ)、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。(1) `TextureResources::LoadMaterialTextureAsync` が、`request.IsCancelled` を最初に呼ぶより前に設定を 1 回だけ読み、その値と `request.bPreferVirtualTexture` で VT を試すかを決める。その後は設定を読み直さない。(2) 最初の `IsCancelled` の中で設定を有効から無効に変えて `false` を返すと VT を試し、無効から有効に変えて `false` を返すと全常駐で読む。(3) 最初の `IsCancelled` が `true` を返したときは、今と同じく VT も全常駐の画像も作らず、無効なハンドルを 1 回だけ通知する。(4) `callback` が空のときに何もしないこと、`IsCancelled` を呼ぶ回数と時点、VT を使えないときに全常駐へ戻す規則、`VT_FALLBACK` の警告の出方は変えない。(5) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Rendering/RenderResources.cpp, TASKS.md, PROGRESS.md
