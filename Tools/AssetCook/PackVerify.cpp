@@ -104,15 +104,23 @@ namespace NorvesLib::Tools::AssetCook
             std::sort(jsonFiles.begin(), jsonFiles.end());
         }
 
-        bool HasCookedFields(const Core::JsonValue& root)
+        // 根直下の配列を調べる。assets の名前が壊れていても、同じ要素にパックとハッシュの項目があれば目録とみなす。
+        bool IsManifestCandidate(const Core::JsonValue& root)
         {
-            const auto assets = root.FindMember("assets");
-            for (size_t i = 0; i < assets.GetArraySize(); ++i)
+            for (size_t i = 0; i < root.GetObjectSize(); ++i)
             {
-                const auto asset = assets.GetArrayElement(i);
-                if (asset.HasMember("cooked_package") || asset.HasMember("cooked_hash") || asset.HasMember("cooked_version"))
+                const auto array = root.GetMemberValue(i);
+                const bool bIsAssets = root.GetMemberName(i) == "assets";
+                for (size_t j = 0; j < array.GetArraySize(); ++j)
                 {
-                    return true;
+                    const auto element = array.GetArrayElement(j);
+                    const bool bHasPackage = element.HasMember("cooked_package");
+                    const bool bHasHash = element.HasMember("cooked_hash");
+                    if (bIsAssets ? (bHasPackage || bHasHash || element.HasMember("cooked_version"))
+                                  : (bHasPackage && bHasHash))
+                    {
+                        return true;
+                    }
                 }
             }
             return false;
@@ -150,8 +158,7 @@ namespace NorvesLib::Tools::AssetCook
                     report.Failures.push_back(name + " を JSON として解析できません。");
                     return;
                 }
-                // assets の項目名が壊れた目録も拾うため、原文の cooked_package も調べる。
-                if (!HasCookedFields(document.GetRoot()) && text.find("\"cooked_package\"") == AnsiStringView::npos)
+                if (!IsManifestCandidate(document.GetRoot()))
                 {
                     return;
                 }
