@@ -144,6 +144,8 @@ add_library(AssetCookLib STATIC
     VorbisPageCheck.h
     VideoCooker.cpp
     VideoCooker.h
+    VideoFrameHashes.cpp
+    VideoFrameHashes.h
     MeshCooker.cpp
     MeshProcessing.cpp
     MeshSurfaceDeviation.cpp

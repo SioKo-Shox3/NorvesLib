@@ -23652,3 +23652,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
 - U2 復号のスレッド数を動画の module の設定からデコーダの工場へ渡す: 着地(直し 0 回)
+- U4 フレームごとの Y・U・V のハッシュを収める形式と、動画の package の組み立てを足す: 着地(直し 0 回)
