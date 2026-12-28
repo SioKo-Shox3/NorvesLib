@@ -194,24 +194,8 @@ namespace NorvesLib::Tools::AssetCook
             out.push_back(':');
             out += Number(value);
         }
-        void ManifestEntry(Text& json, const A::AssetCookedReference& r)
+        void AppendRigSplitMetadata(Text& json, const A::AssetCookedReference& r)
         {
-            json.push_back('{');
-            StringField(json, "logical_path", r.LogicalPath, true);
-            StringField(json, "kind", A::GetAssetKindName(r.Kind));
-            StringField(json, "source_hash", r.SourceHashHex);
-            StringField(json, "variant", r.Variant);
-            StringField(json, "format", r.Format);
-            StringField(json, "cooked_package", r.CookedPackage);
-            StringField(json, "entry_name", r.EntryName);
-            StringField(json, "entry_type", r.EntryTypeText);
-            StringField(json, "cooked_hash", r.CookedHashHex);
-            Numeric(json, "cooked_version", r.CookedVersion);
-            if (!r.bHasRigSplitMetadata)
-            {
-                json.push_back('}');
-                return;
-            }
             json += " ,\"metadata\":{";
             const auto& m = r.RigSplitMetadata;
             StringField(json, "skeleton_id", A::FormatAssetHashHex(m.SkeletonId), true);
@@ -232,7 +216,38 @@ namespace NorvesLib::Tools::AssetCook
                 Numeric(json, "channel_count", m.ChannelCount);
                 Numeric(json, "sample_count", m.SampleCount);
             }
-            json += "}}";
+            json.push_back('}');
+        }
+        bool ManifestEntry(Text& json, const A::AssetCookedReference& r, Text& error)
+        {
+            Text provenanceJson;
+            if (r.bHasProvenance &&
+                !Detail::BuildManifestProvenanceJson(r.LogicalPath, r.Provenance, provenanceJson, error))
+            {
+                return false;
+            }
+            json.push_back('{');
+            StringField(json, "logical_path", r.LogicalPath, true);
+            StringField(json, "kind", A::GetAssetKindName(r.Kind));
+            StringField(json, "source_hash", r.SourceHashHex);
+            StringField(json, "variant", r.Variant);
+            StringField(json, "format", r.Format);
+            StringField(json, "cooked_package", r.CookedPackage);
+            StringField(json, "entry_name", r.EntryName);
+            StringField(json, "entry_type", r.EntryTypeText);
+            StringField(json, "cooked_hash", r.CookedHashHex);
+            Numeric(json, "cooked_version", r.CookedVersion);
+            if (r.bHasRigSplitMetadata)
+            {
+                AppendRigSplitMetadata(json, r);
+            }
+            if (r.bHasProvenance)
+            {
+                json += ",\"provenance\":";
+                json += provenanceJson;
+            }
+            json.push_back('}');
+            return true;
         }
         bool ImageRead(uint32_t index, MeshEmbeddedImage& encoded, DecodedTextureRgba8& decoded,
                        Core::Gltf::DataUriMime& mime, void* context, Text& error)
@@ -446,7 +461,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 candidate.push_back(',');
             }
-            ManifestEntry(candidate, references[i]);
+            if (!ManifestEntry(candidate, references[i], error))
+            {
+                return false;
+            }
         }
         candidate += "]}";
         A::AssetManifest verify;

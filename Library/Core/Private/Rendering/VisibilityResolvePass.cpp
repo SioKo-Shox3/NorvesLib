@@ -44,7 +44,7 @@ namespace NorvesLib::Core::Rendering
         constexpr uint64_t PlaceholderBytes = 256;
 
         // 材質ごとの形の 1 回の dispatch の定数（シェーダーの ResolveTileParams と同じ 384 バイト。
-        // tile = 横のタイル数・材質の番号・フラグ・予約、vt = VT のフィードバックのパラメータ（アルベド・法線・ORM・高さ）、
+        // tile = 横のタイル数・材質の番号・フラグ・発光の VT 要求値、vt = VT のフィードバックのパラメータ（アルベド・法線・ORM・高さ）、
         // terrain = 3 層の混ぜ方（vec4 × 10）、terrainSplat = スプラットの混ぜ方（vec4 × 12。TerrainBlendShading.h の並び）
         constexpr uint32_t TileParamsWords = 8u + VisibilityResolveGeometry::TERRAIN_PARAM_FLOATS + TERRAIN_SPLAT_PARAM_FLOATS;
         constexpr uint32_t TileParamsBytes = TileParamsWords * sizeof(uint32_t);
@@ -408,6 +408,8 @@ namespace NorvesLib::Core::Rendering
             material.FeedbackORM = ResolveVirtualTextureFeedbackParam(textures, orm, material.ORM.get(), feedbackTarget);
             material.FeedbackHeight =
                 ResolveVirtualTextureFeedbackParam(textures, height, material.Height.get(), feedbackTarget);
+            material.FeedbackEmissive =
+                ResolveVirtualTextureFeedbackParam(textures, handles.Emissive, material.Emissive.get(), feedbackTarget);
             return material;
         }
 
@@ -1037,6 +1039,7 @@ namespace NorvesLib::Core::Rendering
             float TerrainSplatParams[TERRAIN_SPLAT_PARAM_FLOATS] = {};
             uint32_t Flags = 0;
             uint32_t Feedback[4] = {};
+            uint32_t FeedbackEmissive = 0;
             bool bMegaGeometry = false;
         };
         Container::VariableArray<BoundMaterial> boundMaterials;
@@ -1096,6 +1099,11 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
+            if (bound.Emissive->IsSparse())
+            {
+                bound.Flags |= VisibilityResolveGeometry::TILE_FLAG_SPARSE | VisibilityResolveGeometry::TILE_FLAG_SPARSE_EMISSIVE;
+            }
+            bound.FeedbackEmissive = input.FeedbackEmissive;
             bound.Feedback[0] = input.FeedbackAlbedo;
             bound.Feedback[1] = input.FeedbackNormal;
             bound.Feedback[2] = input.FeedbackORM;
@@ -1206,7 +1214,7 @@ namespace NorvesLib::Core::Rendering
         {
             Use& use = *uses[static_cast<size_t>(material)];
             const BoundMaterial& bound = boundMaterials[static_cast<size_t>(material)];
-            uint32_t tileParams[TileParamsWords] = {tilesX, static_cast<uint32_t>(material), bound.Flags, 0u,
+            uint32_t tileParams[TileParamsWords] = {tilesX, static_cast<uint32_t>(material), bound.Flags, bound.FeedbackEmissive,
                                                     bound.Feedback[0], bound.Feedback[1], bound.Feedback[2], bound.Feedback[3]};
             std::memcpy(&tileParams[8], bound.TerrainParams, sizeof(bound.TerrainParams));
             std::memcpy(&tileParams[8u + VisibilityResolveGeometry::TERRAIN_PARAM_FLOATS],

@@ -35,6 +35,7 @@ namespace NorvesLib::Tools::AssetCook
                              "  --variant <name> --root-joint <name> --loop auto|true|false --no-analysis\n"
                              "  --authored-fps <fps> --source-fps <fps> --time-scale <factor>\n"
                              "  --import-settings <file> --no-sidecar --require-sidecar\n"
+                             "  [--provenance <file>] [--require-provenance] [--strict-provenance]\n"
                              "  --clip-optimize: クリップのキーを誤差の上限つきで削減\n"
                              "  --clip-quantize: クリップのキーを量子化して CMPR で書く（minor 1）\n"
                              "  --clip-max-vertex-error-m <m> --clip-max-joint-error-m <m>\n"
@@ -53,6 +54,7 @@ namespace NorvesLib::Tools::AssetCook
             request.Limits.MaxJoints = 256;
             request.bAnalyzeClips = true;
             SkeletalCliOptions skeletal;
+            ProvenanceCliOptions provenance;
             std::filesystem::path destination;
             C::AnsiString logical;
             C::VariableArray<C::AnsiString> seen;
@@ -70,11 +72,15 @@ namespace NorvesLib::Tools::AssetCook
             };
             for (int i = 2; i < int(tokens.size()); ++i)
             {
-                const char* skeletalError = nullptr;
-                const auto parsed = ParseSkeletalArgument(int(args.size()), args.data(), i, skeletal, skeletalError);
+                const char* argumentError = nullptr;
+                auto parsed = ParseProvenanceArgument(int(args.size()), args.data(), i, provenance, argumentError);
+                if (parsed == ImportArgumentResult::Unhandled)
+                {
+                    parsed = ParseSkeletalArgument(int(args.size()), args.data(), i, skeletal, argumentError);
+                }
                 if (parsed == ImportArgumentResult::Rejected)
                 {
-                    throw std::runtime_error(skeletalError);
+                    throw std::runtime_error(argumentError);
                 }
                 if (parsed == ImportArgumentResult::Accepted)
                 {
@@ -245,7 +251,8 @@ namespace NorvesLib::Tools::AssetCook
             request.SkeletonPath = logical + ".skeleton";
             request.MeshPath = logical + ".skinmesh";
             request.BankPath = logical + ".clips";
-            if (RejectFbxModelSourceFile(request.SourcePath, error))
+            if (RejectFbxModelSourceFile(request.SourcePath, error) ||
+                !PrepareSingleCookProvenance(request.SourcePath, logical, provenance, request.Provenance, error))
             {
                 throw std::runtime_error(error.c_str());
             }

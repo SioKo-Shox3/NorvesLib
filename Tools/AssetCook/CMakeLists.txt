@@ -104,6 +104,8 @@ add_library(AssetCookLib STATIC
     CookOutputPackage.h
     CookDependencySnapshot.cpp
     CookDependencySnapshot.h
+    ProvenanceSidecar.cpp
+    ProvenanceSidecar.h
     TextureAssetSetCook.cpp
     TextureAssetSetCook.h
     TextureAssetSetCli.cpp
@@ -115,6 +117,14 @@ add_library(AssetCookLib STATIC
     TextureAssetSetSpec.h
     AssetCookOutput.cpp
     AssetCookOutput.h
+    PackSpec.cpp
+    PackSpec.h
+    PackSpecCook.cpp
+    PackSpecCook.h
+    PackVerify.cpp
+    PackVerify.h
+    PackWriter.cpp
+    PackWriter.h
     AssetCookLegacyOptions.h
     SingleAssetCook.cpp
     SingleAssetCook.h
@@ -227,6 +237,7 @@ add_library(AssetCookLib STATIC
 )
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
+target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_Zstd)
 target_link_libraries(AssetCookLib PRIVATE NorvesModule_AI)
 target_link_libraries(AssetCookLib PRIVATE NorvesAudioDecode)
 if(WIN32)

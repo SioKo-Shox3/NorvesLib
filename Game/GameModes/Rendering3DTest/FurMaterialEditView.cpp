@@ -57,6 +57,13 @@ namespace Game::GameModes
             return skins;
         }
 
+        // 引き継いだ材質では外部からの解除を見分けられないため、個別設定だけを比べる。
+        bool IsSlotOverriddenWith(const Skin& skin, uint32_t slot, MaterialHandle expected)
+        {
+            MaterialHandle current{};
+            return skin.TryGetSlotMaterialOverride(slot, current) && current == expected;
+        }
+
         // TickFurCoat が濡れ度を渡すのは、持ち主の最初のスキンだけ。
         Component::FurCoatComponent* FindActiveCoatForSkin(const Skin& skin)
         {
@@ -324,11 +331,10 @@ namespace Game::GameModes
         }
 
         auto& slots = m_Slots[m_SkinId];
-        const auto current = skin.GetMaterial(m_Slot);
         auto found = slots.find(m_Slot);
-        if (found != slots.end() && found->second.Assigned != current)
+        if (found != slots.end() && !IsSlotOverriddenWith(skin, m_Slot, found->second.Assigned))
         {
-            // メッシュの世代や外部の割り当てが変わったときは新しい材質を尊重する。
+            // メッシュの世代が変わったり、外部で個別設定が変更・解除されたりしたら、復元用の記録を破棄する。
             slots.erase(found);
             found = slots.end();
         }
@@ -604,7 +610,7 @@ namespace Game::GameModes
             {
                 for (const auto& [slot, edit] : edits->second)
                 {
-                    if (slot < skin->GetMaterialSlotCount() && skin->GetMaterial(slot) == edit.Assigned)
+                    if (IsSlotOverriddenWith(*skin, slot, edit.Assigned))
                     {
                         if (!skin->SetMaterial(slot, edit.Original))
                         {

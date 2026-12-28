@@ -59,7 +59,7 @@ namespace NorvesLib::Core::Skeletal
                                     Container::Span<const SkinMaterialV1>, SkinMeshV1&, RigV1Report&,
                                     const RigV1Limits&, RigImportProfile);
         friend bool ParseSkinMeshV1(Container::Span<const uint8_t>, SkinMeshV1&, RigV1Report&, const RigV1Limits&,
-                                    RigImportProfile);
+                                    RigImportProfile, RigEntryVerification);
     };
     // 材質列は生成slot順。implicit素材も明示的に1 record渡し、暗黙の見た目fallbackを作らない。
     [[nodiscard]] bool BuildSkinMeshV1(const RigAuthoringCpu&, const SkeletonV1&,
@@ -80,7 +80,8 @@ namespace NorvesLib::Core::Skeletal
     [[nodiscard]] bool WriteSkinMeshV1(const SkinMeshV1&, Container::VariableArray<uint8_t>& out, RigV1Report&,
                                        const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128);
     [[nodiscard]] bool ParseSkinMeshV1(Container::Span<const uint8_t>, SkinMeshV1& out, RigV1Report&,
-                                       const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128);
+                                       const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128,
+                                       RigEntryVerification verification = {});
     [[nodiscard]] bool MatchSkinMeshSkeletonV1(const SkinMeshV1&, const SkeletonV1&, RigV1Report&);
     [[nodiscard]] bool IsSplitLogicalPath(const Container::AnsiString&) noexcept;
 } // namespace NorvesLib::Core::Skeletal

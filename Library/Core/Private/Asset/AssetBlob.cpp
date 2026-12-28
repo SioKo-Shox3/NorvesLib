@@ -1,5 +1,6 @@
 #include "Asset/AssetBlob.h"
 #include <algorithm>
+#include <new>
 #include <utility>
 
 namespace NorvesLib::Core::Asset
@@ -25,6 +26,34 @@ namespace NorvesLib::Core::Asset
         }
 
         return FromOwnedBytes(ownedBytes, sourcePath);
+    }
+
+    AssetBlob AssetBlob::AllocateUninitialized(size_t size, uint8_t *&outWritableData,
+                                                const Container::AnsiString &sourcePath)
+    {
+        outWritableData = nullptr;
+        try
+        {
+            Container::TUniquePtr<uint8_t[]> allocation(new (std::nothrow) uint8_t[size == 0 ? 1 : size]);
+            if (!allocation)
+            {
+                return Invalid();
+            }
+            Container::TSharedPtr<uint8_t[]> bytes(std::move(allocation));
+            uint8_t *data = bytes.get();
+            Container::TSharedPtr<const void> owner(bytes, data);
+            AssetBlob blob = CreateWithOwner(std::move(owner), size == 0 ? nullptr : data, size,
+                                             StorageKind::OwnedBuffer, sourcePath);
+            if (blob.IsValid() && size != 0)
+            {
+                outWritableData = data;
+            }
+            return blob;
+        }
+        catch (const std::bad_alloc &)
+        {
+            return Invalid();
+        }
     }
 
     AssetBlob AssetBlob::FromOwnedBytes(const Container::TSharedPtr<const ByteArray> &bytes,
@@ -86,7 +115,12 @@ namespace NorvesLib::Core::Asset
             data = m_Data + offset;
         }
 
-        return CreateWithOwner(m_LifetimeOwner, data, size, StorageKind::OwnedRange, m_SourcePath);
+        AssetBlob sub = CreateWithOwner(m_LifetimeOwner, data, size, StorageKind::OwnedRange, m_SourcePath);
+        if (m_bPackageVerified)
+        {
+            sub.MarkPackageVerified();
+        }
+        return sub;
     }
 
     AssetBlob AssetBlob::CreateWithOwner(Container::TSharedPtr<const void> owner,

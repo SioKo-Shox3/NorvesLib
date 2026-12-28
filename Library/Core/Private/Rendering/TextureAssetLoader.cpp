@@ -1,11 +1,8 @@
 ﻿#include "Rendering/TextureAssetLoader.h"
 
-#include "Asset/AssetFileReader.h"
-#include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetResolveResult.h"
 #include "Asset/AssetSystem.h"
 #include "FileStream/FileStream.h"
-#include "FileStream/Package.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 
@@ -53,11 +50,6 @@ namespace NorvesLib::Core::Rendering
         double LoadProfileElapsedMs(LoadProfileClock::time_point startTime)
         {
             return std::chrono::duration<double, std::milli>(LoadProfileClock::now() - startTime).count();
-        }
-
-        Container::String ToString(const Container::AnsiString &value)
-        {
-            return Container::String(value.c_str());
         }
 
         // AssetSystem が sRGB を UNORM として上げる互換設定のとき、クック済みの色空間を Linear に読み替える
@@ -994,15 +986,17 @@ namespace NorvesLib::Core::Rendering
 
         workingPlan.Prepared.Source = TextureLoadSource::CookedNvtex;
 
-        Asset::AssetFileReader packageReader(workingPlan.AssetRoot);
-        Asset::AssetReadRequest packageReadRequest;
-        packageReadRequest.InputPath = manifestResult.Reference.CookedPackage;
-        packageReadRequest.AssetRoot = {};
-        packageReadRequest.bAllowAbsolutePath = false;
-
         auto packageReadStartTime = LoadProfileNow();
-        const Asset::AssetReadResult packageRead = packageReader.Read(packageReadRequest);
-        const double packageReadMs = LoadProfileElapsedMs(packageReadStartTime);
+        Asset::AssetCookedOpenResult opened;
+        if (workingPlan.AssetSystem)
+        {
+            opened = workingPlan.AssetSystem->OpenCookedEntry(manifestResult.Reference);
+        }
+        else
+        {
+            opened.Status = Asset::AssetResolveStatus::CookedPackageReadFailed;
+        }
+        const double packageReadMs = (std::max)(0.0, LoadProfileElapsedMs(packageReadStartTime) - opened.PackageParseMs);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_prepare_package_read role=%s request_id=%u path=\"%s\" logical_path=\"%s\" package=\"%s\" bytes=%zu read_ms=%.3f status=%s success=%d",
                         profileRole,
@@ -1010,12 +1004,12 @@ namespace NorvesLib::Core::Rendering
                         workingPlan.Prepared.RequestPath.c_str(),
                         workingPlan.Prepared.LogicalPath.c_str(),
                         manifestResult.Reference.CookedPackage.c_str(),
-                        packageRead.BytesRead,
+                        static_cast<size_t>(opened.PackageBytesRead),
                         packageReadMs,
-                        GetAssetReadStatusName(packageRead.Status),
-                        packageRead.Succeeded() ? 1 : 0);
+                        GetAssetReadStatusName(opened.PackageReadStatus),
+                        opened.PackageReadStatus == Asset::AssetReadStatus::Success ? 1 : 0);
 
-        if (!packageRead.Succeeded())
+        if (opened.Status == Asset::AssetResolveStatus::CookedPackageReadFailed)
         {
             const PreparedTextureAssetStatus status = ApplyPreparedCookedFailureFallback(
                 PreparedTextureAssetStatus::CookedPackageReadFailed,
@@ -1023,12 +1017,7 @@ namespace NorvesLib::Core::Rendering
             return finish(status, "cooked package read failed");
         }
 
-        NorvesLib::FileStream::Package package;
-        auto packageParseStartTime = LoadProfileNow();
-        const bool bPackageParsed = package.LoadFromMemory(
-            packageRead.Blob.GetSpan(),
-            ToString(packageRead.Blob.GetSourcePath()));
-        const double packageParseMs = LoadProfileElapsedMs(packageParseStartTime);
+        const bool bPackageParsed = opened.Status != Asset::AssetResolveStatus::CookedPackageParseFailed;
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_prepare_package_parse role=%s request_id=%u path=\"%s\" logical_path=\"%s\" package=\"%s\" parse_ms=%.3f success=%d",
                         profileRole,
@@ -1036,47 +1025,39 @@ namespace NorvesLib::Core::Rendering
                         workingPlan.Prepared.RequestPath.c_str(),
                         workingPlan.Prepared.LogicalPath.c_str(),
                         manifestResult.Reference.CookedPackage.c_str(),
-                        packageParseMs,
+                        opened.PackageParseMs,
                         bPackageParsed ? 1 : 0);
 
-        if (!bPackageParsed)
+        if (!opened.Succeeded())
         {
+            PreparedTextureAssetStatus failureStatus = PreparedTextureAssetStatus::CookedPackageReadFailed;
+            const char *reason = "cooked package read failed";
+            switch (opened.Status)
+            {
+            case Asset::AssetResolveStatus::CookedPackageParseFailed:
+                failureStatus = PreparedTextureAssetStatus::CookedPackageParseFailed;
+                reason = "cooked package parse failed";
+                break;
+            case Asset::AssetResolveStatus::CookedEntryMissing:
+                failureStatus = PreparedTextureAssetStatus::CookedEntryMissing;
+                reason = "cooked entry is missing";
+                break;
+            case Asset::AssetResolveStatus::CookedEntryHashMismatch:
+                failureStatus = PreparedTextureAssetStatus::CookedEntryHashMismatch;
+                reason = "cooked entry hash mismatch";
+                break;
+            default:
+                break;
+            }
             const PreparedTextureAssetStatus status = ApplyPreparedCookedFailureFallback(
-                PreparedTextureAssetStatus::CookedPackageParseFailed,
+                failureStatus,
                 workingPlan.Prepared.FallbackMode);
-            return finish(status, "cooked package parse failed");
+            return finish(status, reason);
         }
 
-        NorvesLib::FileStream::PackageEntry entry;
-        if (!package.FindEntry(manifestResult.Reference.EntryName, manifestResult.Reference.EntryType, entry))
-        {
-            const PreparedTextureAssetStatus status = ApplyPreparedCookedFailureFallback(
-                PreparedTextureAssetStatus::CookedEntryMissing,
-                workingPlan.Prepared.FallbackMode);
-            return finish(status, "cooked entry is missing");
-        }
-
-        Asset::AssetBlob cookedBlob = package.OpenEntry(entry);
-        if (!cookedBlob.IsValid())
-        {
-            const PreparedTextureAssetStatus status = ApplyPreparedCookedFailureFallback(
-                PreparedTextureAssetStatus::CookedEntryMissing,
-                workingPlan.Prepared.FallbackMode);
-            return finish(status, "cooked entry open failed");
-        }
-
-        const uint64_t cookedHash = Asset::ComputeAssetPackagePayloadHash(cookedBlob.GetData(), cookedBlob.GetSize());
-        if (cookedHash != manifestResult.Reference.CookedHash)
-        {
-            const PreparedTextureAssetStatus status = ApplyPreparedCookedFailureFallback(
-                PreparedTextureAssetStatus::CookedEntryHashMismatch,
-                workingPlan.Prepared.FallbackMode);
-            return finish(status, "cooked entry hash mismatch");
-        }
-
-        const size_t cookedBlobBytes = cookedBlob.GetSize();
+        const size_t cookedBlobBytes = opened.Blob.GetSize();
         auto parseStartTime = LoadProfileNow();
-        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(std::move(cookedBlob));
+        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(std::move(opened.Blob));
         const double parseMs = LoadProfileElapsedMs(parseStartTime);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_prepare_cooked_parse role=%s source=cooked_nvtex request_id=%u path=\"%s\" logical_path=\"%s\" file_bytes=%zu parse_ms=%.3f status=%s success=%d",

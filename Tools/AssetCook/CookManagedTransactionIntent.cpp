@@ -4,7 +4,6 @@
 #include "CookReferenceValues.h"
 #include "CookOutputPaths.h"
 #include "ManagedStoreJson.h"
-#include "Text/UnicodeText.h"
 #include <algorithm>
 #include <cstring>
 #include <exception>
@@ -625,28 +624,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         bool ReadManifest(ByteView bytes, Core::Asset::AssetManifest& out)
         {
-            if (!Bounded(bytes, MaximumCookStateBytes))
-            {
-                return false;
-            }
-            Core::Container::String wide;
-            const bool bValid = Core::TextDetail::ForEachUnicodeScalar<char>(
-                {reinterpret_cast<const char*>(bytes.data()), bytes.size()},
-                [&](uint32_t scalar)
-                {
-                    if constexpr (sizeof(wchar_t) == 2)
-                    {
-                        if (scalar > 0xffff)
-                        {
-                            scalar -= 0x10000;
-                            wide.push_back(static_cast<wchar_t>(0xd800 + (scalar >> 10)));
-                            wide.push_back(static_cast<wchar_t>(0xdc00 + (scalar & 1023)));
-                            return;
-                        }
-                    }
-                    wide.push_back(static_cast<wchar_t>(scalar));
-                });
-            return bValid && out.LoadFromJsonText(wide);
+            return Bounded(bytes, MaximumCookStateBytes) && out.LoadFromJsonUtf8(bytes);
         }
         bool SameRecord(const CookOutputRecord& a, const CookOutputRecord& b)
         {
@@ -1072,7 +1050,13 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!ReadManifest(docs.ManifestAfter.Bytes, parsed.Manifest))
             {
-                return Fail(error, "manifest_semantics");
+                Fail(error, "manifest_semantics");
+                if (!parsed.Manifest.GetParseError().empty())
+                {
+                    error += ": ";
+                    error += parsed.Manifest.GetParseError();
+                }
+                return false;
             }
             Text receipt;
             if (!MakeCookManagedReceiptBody(d, receipt, error) || d.Receipt.Size != receipt.size() ||

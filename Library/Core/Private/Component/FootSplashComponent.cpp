@@ -6,6 +6,7 @@
 #include "Component/GroundContactComponent.h"
 #include "Component/SkinnedMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Engine/TimeChannels.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
@@ -98,6 +99,8 @@ namespace NorvesLib::Core::Component
     {
         if (bBegunPlay)
         {
+            // 同じ Tick に World へ戻ったときも、行が付く前の接地イベントを受け取る。
+            BindEvents();
             return;
         }
         Component::BeginPlay();
@@ -127,22 +130,50 @@ namespace NorvesLib::Core::Component
         Component::EndPlay();
     }
 
+    void FootSplashComponent::OnEcsRowAttached()
+    {
+        Component::OnEcsRowAttached();
+        if (bBegunPlay)
+        {
+            BindEvents();
+        }
+    }
+
+    void FootSplashComponent::OnEcsRowDetaching()
+    {
+        UnbindEvents();
+        Component::OnEcsRowDetaching();
+    }
+
+    void FootSplashComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        UnbindEvents();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
+
     void FootSplashComponent::UnbindEvents()
     {
-        // 保存したポインタを使わず、まだ所有者にいる同じ id の Animator だけから外す。
-        auto* owner = GetOwner();
-        if (owner && m_BoundAnimator)
+        // 配送用に複製されたデリゲートからも、以後は呼び出せないようにする。
+        if (Container::IsValid(m_AnimatorSubscription))
+        {
+            m_AnimatorSubscription->Target = nullptr;
+        }
+
+        if (auto* owner = m_BoundAnimator ? GetOwner() : nullptr)
         {
             for (auto* inner : owner->GetInners())
             {
                 auto* animator = CastTo<AnimatorComponent>(inner);
                 if (animator && animator->GetComponentId() == m_BoundAnimator)
                 {
-                    animator->OnEvent.Remove(this, &FootSplashComponent::OnAnimationEvent);
+                    animator->OnEvent.Remove(m_AnimatorCallback);
+                    break;
                 }
             }
         }
         m_BoundAnimator = 0;
+        m_AnimatorSubscription = {};
+        m_AnimatorCallback.Clear();
     }
 
     void FootSplashComponent::BindEvents()
@@ -159,7 +190,17 @@ namespace NorvesLib::Core::Component
             return;
         }
         UnbindEvents();
-        animator->OnEvent.Add(this, &FootSplashComponent::OnAnimationEvent);
+        m_AnimatorSubscription = Container::MakeShared<AnimatorSubscription>();
+        m_AnimatorSubscription->Target = this;
+        const auto subscription = m_AnimatorSubscription;
+        m_AnimatorCallback.Bind([subscription](const Animation::AnimEventInfo& event)
+        {
+            if (subscription->Target)
+            {
+                subscription->Target->OnAnimationEvent(event);
+            }
+        });
+        animator->OnEvent.Add(m_AnimatorCallback);
         m_BoundAnimator = animator->GetComponentId();
     }
 
@@ -335,12 +376,13 @@ namespace NorvesLib::Core::Component
             LOG_WARNING("FOOT_SPLASH_COMPONENT_SKIPPED status=EmptyPath 効果のパスがありません");
             return;
         }
+        const Container::String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(GetEffectPath());
         Particle::VfxEffectAsset asset;
         Container::String error;
-        if (!Particle::LoadVfxEffectFile(GetEffectPath(), asset, error))
+        if (!Particle::LoadVfxEffectFile(resolvedPath, asset, error))
         {
             LOG_WARNING("FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed path=%s reason=%s 効果を読み込めません",
-                        GetEffectPath().c_str(), error.c_str());
+                        resolvedPath.c_str(), error.c_str());
             return;
         }
         Particle::VfxInstanceDesc desc;

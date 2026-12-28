@@ -21603,156 +21603,1801 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころは無い（どのシーンもまだ呼んでいないので、見た目も動きも変わらない）。
 
 - G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
-- U1 凸包の値型(作る・変換する・境界・レイ)を足す: 着地(直し 0 回)
-- U2 凸包の距離・侵入・接触・分離・掃引を足す: 着地(直し 0 回)
-- U3 物理の写しに凸包の形を足し、境界・検査・レイを通す: 着地(直し 0 回)
-- U4 高さ場と凸包の最も深い接触を求める関数を足す: 着地(直し 0 回)
-- U5 Overlap・掃引・接触の解決に凸包をつなぐ: 着地(直し 0 回)
-- U6 凸包をコライダーと Entity の無い静的なコライダーに登録できるようにする: 着地(直し 0 回)
-- U7 衝突形状の資産の凸包を、箱の代わりをやめて凸包のコライダーで載せる: 着地(直し 0 回)
 
-## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 4、完了）
+- U1 段 bake の設定・計算・spec の組み立てを bake_core に、静的メッシュの書き出しの表を rig_core に足す: 着地(直し 0 回)
+- U2 Cycles の焼きを bake_cycles.py に切り出し、張り直しの出力にも膨張を通す: 着地(直し 0 回)
+- U4 pipeline.py に段 bake と --texture-formats を足し、設定の例を置く: 着地(直し 0 回)
+- U5 A・間引きだけの低ポリ・焼いた低ポリを同じ条件で描く render_compare.py を作る: 着地(直し 0 回)
+- U3 低ポリへ焼く段の本体 bake_lowpoly.py を作る: 着地(直し 1 回)
+- U6 BakeLowPoly.md と BlenderRigPipeline.md を実装に合わせて書く: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 1〜3。実装は完了、確かめのコマンドの直しを判断役に依頼）
+- Done: 高密度のメッシュの色と凹凸を低ポリのメッシュへ Cycles で焼き、glTF・PNG 3 枚・AssetCook に渡すファイルの一覧（spec v2）を出す `Scripts/Blender/bake_lowpoly.py` を作った。`pipeline.py` では `--stages bake` で単独で選ぶ。`--texture-formats rgba8|bc` で形式を選べる。設定の例は `Scripts/Blender/configs/bake_fixture.json`。
+- Done: 焼きの処理を `bake_cycles.py` に分け、`rebuild_on_base.py` と共有した。張り直しの色と法線にも、`bake_core` の「UV の島の外を島の色で埋める処理」を通す。
+- Done: 元のメッシュ・間引きだけの低ポリ・焼いた低ポリを、同じカメラと光で 1 枚ずつ描く `render_compare.py` を作った。
+- Done: 使い方・設定の全部の欄・契約・制限を `Docs/Architecture/BakeLowPoly.md` と `BlenderRigPipeline.md` に書いた。
+- 証拠: 変えた Python 9 本の構文の確かめが終了コード 0（`.harness/runs/20261227-210723/verify-proposal-py_compile.txt`）。`pipeline.py --dry-run` は rgba8・bc とも終了コード 0 で、`bake` とほかの段の併用は 2 で拒む（同じフォルダの `scripts-check.txt`）。文書の設定の表とコードの一致は `.harness/relay/G17-GR129-BAKE-BLENDER-U6-verify.txt`。行末の 2 通りの numstat は一致。C++ は変えていないので、AssetCook と Game はビルドしていない。
+- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を cook する通し。Blender は起動しない決まりなので、コードを読んで確かめただけである。
+- Next: 判断役の判断待ち。`verify` の `BlenderStagesCoreTest.py` は、試験を作らない決まりのため存在せず、必ず終了コード 2 になる（`blocked/G17-GR129-BAKE-BLENDER.md`）。実装の残りは無い。
+- Notes: 人が見るときの見どころ: `render_compare.py` の 3 枚で、焼いた低ポリの凹凸の向きが元と同じか、UV の継ぎ目に暗い線が出ないか、輪郭の近くに光線の外れによる色の抜けが無いか。外れの割合は `BAKE` の行の `miss_ratio` に出る。
+- Notes: 採った判断: 光線の当たり外れは、白い発光を余白なしで焼いた画像で決める（法線の画像のアルファでは外れを見分けられないため）。`bake` は骨格を出力しないので、骨格用の 5 段とは併用できず、段を省いたときは今までの 5 段だけを選ぶ。
+- Notes: `BakeCoreTest.py`・`test_bake_lowpoly.py` は、試験を作らない決まりにより作っていない。
+- 要起票: cook した静的モデルの接線が描画に届かない。NVMESH v0 は接線を持ち、`CookedMeshLoader.cpp:746` が `VertexExtras` に読むが、`ModelAssetLoader.cpp:38` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 しか写さない。`ModelStaging.cpp:984` は空なら渡さないので、焼いた法線は頂点の接線でなく画面の微分から作る基底で解かれる（コードを読んで確かめた）。
+- 要起票: `AssetCook --asset-set` が BC の形式名を受けない。`TextureCooker.cpp:100` の `ParseTextureFormat` は無圧縮の 4 形式だけを通すので、`--texture-formats bc` で出した spec（`nvtex.v0.2.bc7.srgb` など）は一括で cook できない（コードを読んで確かめた）。
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 4。確かめのコマンドを直して完了）
+- Done: 判断役の判断に従い、`verify` のうち試験のスクリプトを呼ぶ 2 行（`BakeCoreTest.py`・`BlenderStagesCoreTest.py`）を、試験を作らない決まり（絶対規則 11）により外し、変えた Python 9 本の構文の確かめ（`py_compile`）1 行に置き換えた。`pipeline.py --dry-run` の行は変えていない。実装と文書には手を入れていない。
+- 証拠: 先頭 7e638d710 のコードで 2 行を手で回し、どちらも終了コード 0（`.harness/runs/20261227-210723/iter4-verify.txt`）。C++ は変えていないので、ビルドの対象は無い。
+- Notes: `units.mjs verify` は 2 行とも実行せずに終了コード 0 を返す。構文の確かめの行も、引数の `Scripts/Blender/pipeline.py` が「起動しない」の決まりの文字列に一致して飛ばされるため。合格の根拠は、上の手で回した出力である。
+- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を AssetCook で cook する通し。Blender は起動しない決まりなので回していない。人が見るときの見どころは、すぐ上の反復 1〜3 の節に書いた。
+- Notes: `G6-GR103-BLENDER-CHECK` と `G17-GR129-BAKE-CHECK`（どちらも backlog）の `verify` も、存在しない `Test/Tools/Blender/` のスクリプトを呼んでいる。着手する前に直す必要がある。
+- Next: この項目の残りは無い。
+- U7 評価の差し戻し 3 点（参照ファイルの上書き・UV の重なり・境界ボックスの許容値）を直す: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-222216 の反復 1。評価の差し戻し 3 点を直して完了）
+- Done: (1) A・B の glTF / GLB が参照する外部のバッファと画像を、書き出す前の重複の検査に含めた（`bake_core.referenced_files`）。`.blend` の参照先は読み込んだ直後に調べる（`bpy_stage.check_blend_paths`）。`bake_lowpoly.py`・`render_compare.py`・`bake_core.bake()` の 3 つとも、重なれば何も書き換えずに止まる。参照先のハッシュは `bake_record.json` の `inputs` に残る。
+- Done: (2) UV 上で三角形の内部どうしが重なるときも、展開し直す理由（`overlap`）にした。食い込みが UV で 1e-5 以下のものは丸めの揺れとして数えない。(3) `bbox_tolerance` の上限を 0.005 にし、それより大きい設定は設定の誤りにした。`BakeLowPoly.md` も合わせた。
+- 証拠: `verify` の 2 行を先頭 935bb28b2 で手で回し、どちらも終了コード 0（`.harness/runs/20261227-222216/verify.txt`）。差し戻しの例・参照の重なり・許容値・変更前の `bake()` の出力との一致は使い捨ての台本で確かめた（同じフォルダの `u7_check.txt`、終了コード 0）。重なりの判定は、全組の総当たりと 672 組で食い違い 0（`brute-1.txt`〜`brute-3.txt`）。C++ は変えていないので、ビルドの対象は無い。
+- 採った判断: 展開し直した後にも重なりが残ったときは、ほかの理由と同じく警告と記録（`remaining_reasons`）に残して続ける。張り直しの段（`rebuild_on_base.py`）は土台の UV を固定で使う作りなので、重なりの判定は足していない。
+- 未確認: Blender の上での動きと、Blender の出力を AssetCook で cook する通し（Blender は起動しない決まり）。`.blend` の参照先の検査は、Blender の代わりの部品で確かめた。人が見るときの見どころは、run 20261227-210723 の反復 1〜3 の節に書いた。
+- Next: この項目の残りは無い。
+
+
+
+- U8 pipeline.py が、記録の書き先にある「この道具の記録でないファイル」を消さず・書かずに止まるようにする: 着地(直し 0 回)
+
+### G17-GR129-BAKE-BLENDER（記録の書き先の保護）
+
+- Done: `Scripts/Blender/pipeline.py` は、`<out>/record.json` と、選んだ Blender の段の `<out>/<段>/record.json` を起動前に調べる。既にあるファイルがこの道具の書いた記録でなければ、理由を出して終了コード 1 で止まり、消すことも書くこともしない。入力の外部バッファの URI がこの場所を指す場合も、元のバッファへのハードリンクの場合も、元のファイルが残る。
+- Done: 規則を `Docs/Architecture/BlenderRigPipeline.md` の「記録」と `Docs/Architecture/BakeLowPoly.md` の「出力先」に書いた。
+- 証拠: `verify` の 2 行を ac7e4b641 の上で手で回し、どちらも終了コード 0（`.harness/runs/20261227-231847/verify.txt`）。使い捨ての台本で、変更前はバッファが消える・書き換わること、変更後は残ることを含む 41 件を確かめ、すべて合格（同じフォルダの `u8_check_landed.txt`）。`--blender` には `/bin/true` を渡し、Blender は起動していない。
+- ビルド: このタスクの変更は Python と文書だけで C++ のターゲットに触れないため、ビルドは回していない。
+- 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。撮影・計測・Blender の実行は回さない決まり。
+- Next: ランナーの評価。
+- Notes: 書きかけで壊れた古い `record.json` は自動では消さずに止まる。人が退けてから回し直す。記録と同じ形の別のファイルと、確認の後に差し替わったファイルは見分けられない。
+- U9 JSON の読み取りで NaN・Infinity を拒み、cook 後のパッケージと BC 形式の説明を今のコードに合わせる: 着地(直し 0 回)
+
+### G17-GR129-BAKE-BLENDER（JSON に無い定数の拒否と、cook 後のパッケージの説明）
+
+- Done: `Scripts/Blender/common.py` の JSON の読み取りは、`NaN`・`Infinity`・`-Infinity` を `ConfigError` で拒む。`pipeline.py` は、記録の書き先に既にあるファイルがこれらを含むとき、消さず・書かず・Blender を起動せずに、理由を出して終了コード 1 で止まる。`1e999` のような大きな数を含む記録は今までどおり通る。
+- Done: `Docs/Architecture/BakeLowPoly.md` に、spec の 4 件と cook でできる 7 パッケージの違い、材質が参照する 3 件、個別に cook するときの `--model-external-images=reference`、BC5 の法線と BC7 の ARM の読み込みを、今のコードのとおりに書いた。記録の規則は `Docs/Architecture/BlenderRigPipeline.md` の「記録」に書いた。
+- 証拠: 7d32c49c0 の上で `verify` の 4 行を手で回し、すべて終了コード 0（`.harness/runs/20261228-000625/verify.txt`）。使い捨ての台本で、変更前は `NaN` を含む記録が上書きされること、変更後は不正な記録 7 件がすべて終了コード 1 で内容も変わらないこと、`1e999` と正しい記録の 4 件は段の起動まで進むことを確かめた（同じフォルダの `u9_check_landed.txt`）。`--blender` には `/bin/true` を渡し、Blender は起動していない。
+- ビルド: Python と文書だけの変更で C++ のターゲットに触れないため、回していない。
+- 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。7 パッケージの内訳はコードを読んで確かめた。
+- Next: ランナーの評価。後続は G17-GR129-BAKE-BLENDER-P1（接線を描画まで渡す）と G17-GR129-BAKE-BLENDER-P2（`--asset-set` で BC 形式を受け付ける）。
+- Notes: 定数の拒否は `common.py` を通る読み取りすべて（設定・予算・`.gltf` など）に効く。どれも JSON の規格に無い値なので、正しいファイルの扱いは変わらない。
+
+### G12-GR105-MODEL-TEXTURE-COOK-P1（骨格モデルの基本色の焼き込みの説明）
+
+- Done: `Docs/Architecture/CookedMaterialV1.md` の該当の節は、元のタスクの直し（5ca77aa48）で今の実装に合う内容になっていた。完了条件の (1)〜(5) を実装と突き合わせ、直す所はなかった。
+- 証拠: `verify` の `git grep` は終了コード 0。突き合わせの結果と合わせて `.harness/runs/20261228-003450/verify.txt` に保存した。
+- ビルド: 変更は帳簿だけで、ビルドは回していない。
+- Next: ランナーの評価。
+
+- U1 毛の濡れ度の雨量を、手動の指定が無ければ環境の状態から取る: 着地(直し 0 回)
+
+### G6-GR35-WETNESS-STATE-P2（毛の濡れ度の雨量を環境の状態から取る）
+
+- Done: `FurCoatComponent` は毎 Tick、濡れ度を進める前に使う雨量を決める。順は、`SetRainRate` で指定した値、有効な環境の `RainIntensity`、0。`GEngine` が無いときも、手動の値か 0 を使う。
+- Done: `ClearRainRateOverride()` で手動の指定をやめ、環境の雨量に戻せる。`GetRainRate()` は呼んだ時点で使う雨量を返す。`Docs/Architecture/FurRendering.md` の説明も直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/runs/20261228-003739/G6-GR35-WETNESS-STATE-P2-verify-1.txt`）。動きはコードを読んで確かめ、実行はしていない。
+- 人が見るときの見どころ: 毛のある物を置いた場面で環境を有効にして雨にすると、毛が少しずつ濡れるか。`Game.exe --fur-debug --scene-view=fur-near --imgui` の「円筒の毛」では、雨量のスライダーを動かすと、環境より優先してその値が効くか。
+- 判断: 完了条件 (6) の文を、実際の更新順（同じフレームで更新された雨量を使う）に直した。実装と文書は変えていない。この版でも `Game` の Debug ビルドが終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P2.verify/verify-1.txt`）。
+- Next: ランナーの評価。
+- Notes:
+  - `SetRainRate(0)` も手動の指定として扱う。環境の雨量に戻すには `ClearRainRateOverride()` を呼ぶ。手動の指定は、無効化・取り外し・`EndPlay` のあとも残る。
+  - 環境は `World::Tick` の後の `PostTick` で更新され、`PostPhysics` はその後の `World::LateTick` で走る。毛は同じフレームで更新された雨量を使い、1 フレームの遅れは無い。
+- U2 毛が使う環境の雨量の時期の説明を、実際の更新順に合わせる: 着地(直し 0 回)
+
+- U1 覚えた割り当てが有効かを、スロットの個別設定で調べる: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR91-FUR-MATERIAL-ASSET-P1-P1（run 20261228-011211 の反復 1。完了）
+
+- Done: 「ファー材質の編集」の画面が覚えている割り当てを使ってよいかを、スロットの個別設定そのものと比べて決めるようにした。`DrawSlot` と `RestoreAndReset` の両方で `TryGetSlotMaterialOverride` を使う。個別設定が無いか、画面で割り当てた材質と違えば、`DrawSlot` は記録を捨てて「元に戻す」を押せなくし、`RestoreAndReset` はそのスロットを戻さない。
+- コードを追って確かめた 4 通り（実行はしていない）:
+  1. スロット 1 に A を個別に設定し、画面で 0 と 1 に B を割り当てた後、外部が `SetMaterial(1, {})` を呼ぶ: 1 の個別設定は 0（無し）になり、`TryGetSlotMaterialOverride(1)` は false を返す。`DrawSlot` は 1 の記録を捨て、「元に戻す」は押せない。1 は個別設定が無いままなので、0 の材質に従い続ける。
+  2. 同じ解除の後にシーンを離れる: `RestoreAndReset` でも 1 は条件に合わず、`SetMaterial(1, A)` は呼ばれない。0 は個別設定が B のままなので元に戻り、1 は戻した後の 0 に従う。画面で 1 を表示し直していなくても同じ。
+  3. 画面で 0 に B を割り当てた後、外部がスロット番号なしの `SetMaterial(B)` を呼ぶ: `ClearSlotZeroOverride` が 0 の個別設定を消す。共通材質が B なので `GetMaterial(0)` は B を返すが、個別設定は無いと判定され、「元に戻す」でもシーンを離れるときでも古い個別設定は戻らない。
+  4. 外部が何も変えていない: 個別設定は `Assigned` と同じなので記録は残り、「元に戻す」とシーンを離れるときの復元は、これまでと同じく `Original` を設定する（`Original` が空なら個別設定を消す）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: Rendering3DTest の「ファー材質の編集」で、材質を割り当てて「元に戻す」を押すと、割り当てる前の見た目に戻るか。
+- Next: ランナーの評価。
+- Notes: 外部が個別設定を解除した後に、同じ材質を個別に設定し直した場合は見分けられない（タスクで対象外）。
+
+- U1 引き継ぐ行を、その項目の行と自動で作ったパッケージの行だけに絞る: 着地(直し 0 回)
+
+## G17-GR81-COOK-ENTRY-P2（2026-12-28）
+
+- Done: `Scripts/CookAssets.ps1` に、引き継ぐ行を決める `Test-CarriedPackage` を足し、対象外の項目の引き継ぎと `-CheckStamps` の戻り値の両方から使う。拾うのは、パッケージ名が項目と同じ行と、`<項目のパッケージ>.collision.nvpkg`・`<項目のパッケージ>.img<番号>.nvpkg` に全体で一致する行だけ。冒頭の「対象を絞る」の説明にも書いた。
+- 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` があるときの結果（コードを読んで確かめた。元の `manifest.json` に重複が無い場合）:
+  1. `a.nvpkg.extra.nvpkg` だけが対象: `a.nvpkg` の番は `a.nvpkg` と自分の画像・衝突形状の行だけを引き継ぐ。後者の行は、後者の番に焼いた結果か前回の状態から 1 回だけ載る。
+  2. `a.nvpkg` だけが対象: 前者の行は焼いた結果か前回の状態から 1 回載る。後者の番は後者の行と後者の画像・衝突形状の行だけを引き継ぐ。
+  3. 別の項目だけが対象: それぞれの番が自分の行だけを引き継ぐので、どの行も 1 件ずつ載る。`a.nvpkg.extra.nvpkg.img0.nvpkg` は、`a.nvpkg` に続く部分が `.extra.nvpkg.img0.nvpkg` なので前者の行にはならない。
+  - どの場合も項目ごとに独立して決まるので、一覧での並び順には左右されない。`-CheckStamps` の戻り値も同じ条件になる。
+- 変えていないもの: 名前が重ならない項目で引き継ぐ行とその並び（`manifest.json` の順のまま）、親の項目の照合、印の計算、状態ファイル、焼いた後のマニフェストの検査、一覧で使えない末尾の検査。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0（`.harness/relay/G17-GR81-COOK-ENTRY-P2.verify/verify-1.txt`）。スクリプトの `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- Next: ランナーの評価。
+- Notes: この PC に PowerShell が無いので、スクリプトは実行していない。直す前のスクリプトで行が重複した `manifest.json` は、`-OnlyLogicalPath` を付けない全件の cook で作り直す。
+
+- U1 持ち主の番号を、区画を置く時点で覚える: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P4（run 20261228-011853 の反復 1。完了）
+
+- Done: `TerrainComponent` が持ち主の番号（`m_OwnerEntityId`）を覚える時点を、`BeginPlay` から、区画の子 Entity を作る直前（`PlaceTile`）に移した。`SpawnPrefab`・`World::AddObject`・シーンの読み込みで加えた Entity でも、割り当て後の番号が入る。持ち主が無いときは子を作らず、既存の失敗の処理でモデルを返す。
+- コードを追って確かめたこと（実行はしていない）:
+  1. 番号: 区画を置く入口は Tick の `PlacePendingTiles` と `PlaceTileAt` の 2 つ。`PlaceTileAt` も、Tick で地形を読み終えるまでは何も置かない。`AttachRootEntity`・`AttachChildEntity` は番号の割り当てまでを一続きで終えるので、どちらの入口でも番号は割り当て済み。番号を書き換えるのは `AssignFreshObjectIdsRecursive` だけで、World に入っている Entity の親を替えても変わらない。
+  2. Tick の外で `RemoveComponent` を呼ぶ: 持ち主とのつながりが切れた後に `EndPlay` が走り、覚えた番号で持ち主を見つける。近景と外周は同じ `m_PlacedTiles` に記録されているので、両方の子を `RemoveEntity` で外す。シーンの読み込みも `SpawnPrefab` を通るので同じ。
+  3. Tick の途中で `RemoveComponent` を呼ぶ: `TerrainComponent` は破棄の予約になる。回収の中で `EndPlay` が走り、子の `RemoveEntity` も予約になる。子は、同じ回収の後半の Entity の処理で外れる。
+  4. `World::CreateComponent` で付けた場合: 持ち主の番号は付ける前から決まっているので、覚える値は前と同じ。区画を 1 つも置かずに外すと番号は 0 だが、外す子も無い。
+  5. 持ち主・祖先・World ごとの破棄: `DestroyEntitySubtree` が先に部分木を World から切り離すので、`EndPlay` は持ち主を見つけず、子は親の破棄に任せる。破棄待ちの祖先がいるときの判定も変えていない。モデルは `EndPlay` の 1 か所で返し、直後に `m_PlacedTiles` を空にするので 1 回だけ。
+  6. `World.cpp` と `Entity.cpp` は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`TerrainComponent.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P4.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: 地形をプレハブかシーンのファイルから置いた場面で `TerrainComponent` だけを外すと、近くと外周の地形がどちらも消えるか。
+- Next: ランナーの評価。
+
+- U1 雨を遮る遮蔽物を GameThread から読む口を足し、毛の濡れの当たり方を屋根の判定と体積の小さい方にする: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-000805 の反復 1、完了）
 - Done:
-  - Math: 凸包の値型 `Math::ConvexHull`（頂点 64・平面 124 まで）を足した。凸包へのレイ、GJK の距離、EPA の侵入の深さと法線、`ComputeContact`・`ComputeSeparation`（球・OBB・カプセル・凸包 × 凸包）、`SweepSphere`・`SweepCapsule` の凸包の版が使える（`Library/Core/Public/Math/ConvexGeometry.h`）。既存の `GeometryIntersection.h` は変えていない。
-  - Physics: `ColliderComponent::SetConvex` と、Entity を作らない静的なコライダーの `EStaticColliderShape::Convex`・`StaticColliderDesc::Convex` を足した。Raycast・Overlap・掃引・接触の解決と、`CharacterMover` が使う問い合わせのどれでも、凸包が他の形と同じに当たる。地形の高さ場と凸包の接触、物理の形のデバッグ表示にも対応した。
-  - `ColliderSetBuilder`: 凸包を箱で代わりにする処理（`COLLISION_CONVEX_FALLBACK`・`ConvexFallbackCount`）を消し、資産の頂点と平面から凸包のコライダーを作るようにした。
-  - `PhysicsQueries.md` に凸包のコライダーの使い方・上限・制限を書いた。
-- 証拠: f5db64be7 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件。変えた 7 つの .cpp がすべてコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-1-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まりなので、完了条件の (4) と verify の ctest の行は対象外）と、アプリの起動。当たりの深さ・法線の向き・掃引の停止位置は、式と符号をコードで読んで確かめただけで、数値では確かめていない。
+  - `RenderWorld::CollectRainOccluders(x, z, out)` を足した（GameThread 専用。中身は `RenderingCoordinator`）。指定した水平位置に掛かる「雨を遮る遮蔽物」を、手置きの登録と、散布のチャンクの遮蔽物の GameThread 側の保持から集める。散布はチャンクの外接矩形で先に絞るので、全部の遮蔽物を毎回は調べない。
+  - `FurCoatComponent` は PostPhysics の Tick で、Entity の世界位置の真上に屋根や樹冠があるかを `ComputeOverheadRainExposure` で求める。結果は `SetRainExposure` の値とは別に持ち（`GetOverheadRainExposure()` で読める）、小さい方を濡れ度の計算に使う。`SetRainExposure`・`GetRainExposure` と `RainShelterVolume` は変えていない。真上に何も無く、体積の外にいるときの当たり方は今までどおり 1。
+- 証拠: 7605aa45b で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。コンパイラのエラーと警告は 0 件で、変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクが出力にある（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 今のシーンには、毛のある物の真上に雨を遮る遮蔽物を置いたところが無いので、見た目は変わらない。確かめるときは、Rendering3DTest を `--fur-debug` で起動して雨量を上げ、毛のある円筒の真上に `SkyOccluderComponent`（箱。`bBlocksRain` は既定で有効）を付けた Entity を置く。濡れ度の上昇が止まり、外すとまた上がる。
 - Next: ランナーの評価。
 - Notes（採った判断）:
-  - 凸包は頂点と平面を中心からの相対座標で持つ。世界座標の原点から遠くても形の精度が落ちない。
-  - 拡大は頂点に掛け、平面の法線は余因子で変換する。軸ごとに違う拡大や鏡映でも、外側を包む箱にはならない。
-  - 変換が同じ間は、世界座標の凸包を作り直さずに使い回す。
-  - 取り込みは凸包の頂点を 256 まで許すが、実行時は 64 まで。超えた資産では `Apply` が `InvalidShape` を返し、警告 `COLLISION_CONVEX_LIMIT_EXCEEDED` で直し方を出す。取り込みの既定は 64 なので、既定のままなら超えない。
-  - 高さ場と凸包の接触は物理モジュールの側で計算し、地形のクラスは変えていない。
+  - 散布の遮蔽物には雨を遮る印がどこでも立っていないので、印で絞ると樹冠が 1 つも残らない。雨の遮蔽マップは散布の岩や木を印に関係なく描いているので、読む口でも散布の分は全部を雨を遮る物として返す（印は返す写しにだけ付ける）。手置きの分は印で絞る。
 - 既知の限界:
-  - 凸包は問い合わせの対象にだけ使える。問い合わせる側の形は、Overlap が球・箱・カプセル、掃引が球・カプセルのまま。
-  - 動的な剛体に載せた凸包は、衝突で回転しない（ほかの形と同じ）。
-  - 静的なコライダーの JSON（`norves.static-colliders.v1`）には凸包を書けない。
-  - 凸包の数を増やしたときの処理時間は測っていない。
-  - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていないので、見た目も動きも変わらない）。
-- U8 小さな隙間を重なりと取り違えないようにする: 着地(直し 0 回)
-- U9 地形の升目の番号からタイル番号を求める口を足し、凸包の接触で使う: 着地(直し 0 回)
+  - 雨の遮蔽マップは、通常のメッシュの箱と MegaGeometry の境界球も屋根として描く。毛の判定が見るのは、完了条件にある手置きと散布の遮蔽物だけなので、遮蔽物を登録していない建物の下では、地面は濡れないのに毛は濡れる。建物に `SkyOccluderComponent` を付ければそろう。
+  - 散布の遮蔽物は種ごとに指定した楕円体か箱で、マップが使う境界球とは形が違う。樹冠の縁では、地面と毛の判定が少しずれる。
+  - `--fur-debug` の画面の「雨の当たり方」は体積の値だけを表示する（`Game/` は対象のパスの外）。
+  - `Docs/Architecture/FurRendering.md` の「雨量と雨の当たり方の渡し方」と、`OverheadHeightMapMath.h` の `ComputeOverheadRainExposure` の説明は、対象のパスの外なので前のまま。
+- U2 雨の遮蔽マップが描く散布の種にだけ雨を遮る印を付け、毛の判定の集合をその印で絞る: 着地(直し 0 回)
 
-## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 5、評価の差し戻しの直し、完了）
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-000805 の反復 2、差し戻しの直し、完了）
 - Done:
-  - 離れている形を「重なっている」と答える不具合を直した（`Library/Core/Private/Math/ConvexGeometry.cpp`）。距離がしきい値以下かどうかでは決めず、頂点から離れていることを丸め誤差の上限つきで確かめて決める。差し戻しの例（一辺 262144 の立方体と、3/16384 離れた球）では、`SweepSphere` が `NoHit` ではなく距離 3/16384 の `Hit` を返す流れになることを、式を追って確かめた。
-  - 読み込まれていないタイルの隣で、地面との接触を取りこぼす不具合を直した（`ConvexHeightFieldContact.cpp`）。タイル番号を升目の中心の座標からではなく、列・行の番号から求める。計算は地形の箱の接触と共有する（`TerrainHeightField::GetCellTileId` を足した）。
-- 証拠: e9e354691 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告とエラーは 0 件。変えた 4 つの .cpp がコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-2-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。実装そのものは動かしていない。
-- Notes（採った判断）:
-  - `paths` の外で変えたファイル: `TerrainHeightField.h`・`TerrainHeightField.cpp`・`TerrainHeightFieldGrid.h`・`TerrainHeightFieldQuery.cpp`。タイルの大きさを外から読む口が無いため、読み取り専用の関数を 1 つ足し、既存の計算をそこへ移した。地形の既存の問い合わせの結果は変わらない。反復 4 の「地形のクラスは変えていない」は、この変更で当てはまらなくなった。
-  - 直し方は、実装の前に同じ手順を Python で書いて計算し、選んだ（リポジトリの外の使い捨てで、削除済み）。点・線分・箱と箱の組を約 3000 通り試し、寸法の 1e-13 倍以上の隙間はすべて「離れている」と判定できた。点を箱の内側へずらした配置のうち 1 件も「離れている」になった。薄い箱を突き抜けて外へ出た配置と見ているが、確かめていない。
-  - 名前空間の終端の `// namespace` は、`Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
-- 既知の限界: 寸法の 1e-14 倍ほどの隙間は倍精度の丸め誤差と区別できず、接触（深さ 0）と答えることがある。
+  - 散布の遮蔽物のうち、雨の遮蔽マップが屋根として描く種だけを毛の雨よけにした。前は散布の遮蔽物をすべて雨よけにしていたので、マップに載らない低木の下でも、毛に雨が当たらないと判定していた。
+  - `ScatterSystem` が、影を落とす MegaGeometry の種の遮蔽物にだけ雨を遮る印を付けて公開する。Foliage の種と、影を落とさない種には付けない。休眠中のチャンクは描画されないので、公開する写しから印を外す。
+  - `RenderWorld::CollectRainOccluders` は、手置きと散布のどちらも、雨を遮る印があるものだけを集める。`RenderWorld.h` と `RenderingCoordinator.h` の説明も合わせた。
+- 証拠: 5c89d13c9 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクは `.harness/relay/G6-GR35-WETNESS-STATE-P1-U2-verify.txt` にあり、コンパイラの警告は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 反復 1 に書いた手置きの遮蔽物の確かめに加えて、草原（Grassland）の低木（`shrub`）の真下に毛のある Entity を置くと、雨で濡れる。岩（`rock`）の真下では濡れない。
 - Next: ランナーの評価。
-- U10 ちょうど触れる球の取りこぼしと、薄い凸包の拒否を直す: 着地(直し 0 回)
+- Notes（採った判断）:
+  - 反復 1 の「散布の分は印に関係なく全部を雨よけにする」という判断は取り消した。
+  - `paths` の外で変えたファイル: `ScatterSystem.cpp`。描画の方法・影の有無・休眠の状態を知っているのが公開する側だけで、ここで印を付けないと完了条件の「雨の遮蔽マップと同じ集合」にできないため。
+  - 雨の印は空の遮蔽の計算では読まれないので、空の遮蔽の結果は変わらない。休眠の切り替えではチャンクの版番号を進めず、空の遮蔽の作り直しも起こさない。
+- 既知の限界:
+  - 今の散布の資産で雨よけになるのは草原の `rock` だけ。倒木（`fallen_log`）と森の配置の木・岩は、マップには境界球で載るが、資産に `sky_occluder` の指定が無いので散布の遮蔽物に入らず、毛の判定にも入らない。
+  - そのほかの限界（通常のメッシュと MegaGeometry の境界、形の違い、`--fur-debug` の表示、文書）は反復 1 に書いたとおり。
+- U3 雨の当たり方と遮蔽物の集め方の説明を、今の実装に合わせる: 着地(直し 1 回)
 
-## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-001621 の反復 1、判断役の指示による直し、完了）
-- Done（どちらも `Library/Core/Private/Math/ConvexGeometry.cpp`）:
-  - 凸包の面にちょうど触れている球・カプセルを「離れている」と答える不具合を直した。半径を引いた後に残る距離が、射影の丸め誤差の上限以下なら接触とする。上限を超える隙間の答えは変わらない。
-  - 薄い凸包を作れない不具合を直した。厚さは、最大座標に比例するしきい値ではなく、投影の倍精度の計算誤差と比べる。厚さ 0 の形は今までどおり拒否する。
-- 完了条件 (5) の値（変更後の `ConvexGeometry.cpp` をリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
-  - (a) 四面体と半径 5 の球: `ComputeContact` は真、深さ 0、法線 `(0.6, 0.8, 0)`。`bReportStartOverlap=false` の掃引は `NoHit`。変更前は偽と、距離 0 の `Hit`。
-  - (b) `[0, 262144]` の立方体と球: 離れていると答え、距離は `0.00018310546875`（= 3/16384）。+X 方向の掃引は同じ距離で `Hit`。
-  - (c) 薄い直方体: `ConvexHull::Create` が通り、拡大率 `(1/4096, 8192, 1/4096)` で変換すると範囲が `(-1,-1,-1)`〜`(1,1,1)`、6 平面の距離がすべて 1 になる。`Apply` そのものは動かしていない。`Apply` が使う作成と変換の関数だけを計算した。
-- 完了条件 (4) の値（座標と寸法がおおむね 1000 以下の乱数の配置で、箱の形の凸包を解析値と比べた。薄いものは厚さ 2e-6 程度まで）:
-  - 球・カプセルとの距離と深さ: 496,770 通りで誤差は最大 7.6e-6（基準 1e-4）。
-  - 掃引の停止位置: 当たった 120,523 通りで誤差は最大 4.2e-4（基準 2e-3）。
-  - 面にちょうど触れる整数の配置 48,000 通りは、すべて接触と答えた（変更前は 3,100 通りを取りこぼした）。
-- 証拠: dde3e4927 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-001621/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。箱と凸包、凸包どうしの組は、今回の計算では解析値と比べていない（今回の接触の直しは半径のある形にだけ効く）。
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-004948 の反復 1、説明の直し、完了）
+- Done:
+  - 判断役の指示どおり、判定の処理は変えず、コメントと文書を今の実装に合わせた。
+  - `CollectRainOccluders`（`RenderWorld.h`・`RenderingCoordinator.h`）の説明は、集める遮蔽物の条件を並べる形にした。描画側の部品を直接変えた結果と地形の材質を見ないこと、雨の遮蔽マップとは対象の遮蔽物が違うことも書いた。
+  - `ScatterSystem::GetMegaComponent` に、この部品で表示や影を直接変えても遮蔽物には反映されないことと、代わりに使う関数（`SetInstanceHidden`・`SetChunkDormant`）を書いた。
+  - `ComputeOverheadRainExposure` の説明、`FurRendering.md` の「濡れ」の章、`TickStages.md` の `FurCoatComponent`・`RainShelterVolume` の行は、部品が 2 つの値を別に持って小さい方を使う今の動きに直した。`FurRendering.md` には「真上の屋根と樹冠」の節を足した。
+- 証拠: 97528e2b4 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り、コンパイラのエラーと警告は 0 件（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。`Library` の差分はコメントだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。
+- 人が見るときの見どころ: 今回は処理を変えていないので、反復 1・2 に書いたものと同じ。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - `ScatterSystem.cpp` の雨の印のコメントも、雨の遮蔽マップと同じ集合に読める書き方だったので、1 行だけ直した。
+- 既知の限界:
+  - `SkyOccluderComponent` の無い建物の下では、地面は濡れないのに毛は濡れることがある（完了の条件で求めないと決めた違い。`FurRendering.md` にも書いた）。
+  - 反復 1・2 の既知の限界のうち、文書とコメントが古いという点は今回で無くなった。ほかは変わらない。
+- U4 散布の休眠と常駐の変更を、ストリーミングの更新の直後にまとめて公開し、同じフレームの毛の判定に効かせる: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-011613 の反復 1、差し戻しの直し、完了）
+- Done:
+  - 散布のチャンクを休眠させた直後や再開した直後に、毛の雨よけの判定が 1 フレーム古い遮蔽物を読む不具合を直した。`ApplicationProcessor` が、ストリーミングの更新の直後に `ScatterSystem::PublishSkyOccluders` を 1 回呼ぶ。そこまでの休眠と常駐の変更（`SetChunkDormant`・`PinChunk`・`UnpinChunk`・`SetDistanceResidency`）は、同じフレームの `PostPhysics` の判定に効く。ゲーム内ポーズ中の側にも同じ呼び出しを入れた。
+  - `PublishSkyOccluders` は中身を変えずに public にした。チャンクを切り替えるたびには公開しない。変更が無いフレームはすぐ戻る。
+  - `SetChunkDormant`・`CollectRainOccluders` の説明、`FurRendering.md`、`TickStages.md` に、変更が効く時期を書いた。
+  - 統合ブランチを取り込み、G6-GR35-WETNESS-STATE-P2 と競合した所は両方の変更を残した。濡れ度は、雨量に `GetRainRate()`、当たり方に `SetRainExposure` の値と真上の判定の小さい方を使って進む。
+- 証拠: af87cef01 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。1137 段の全体のビルドで、コンパイラのエラーと警告は 0 件（`.harness/runs/20261228-011613/G6-GR35-WETNESS-STATE-P1-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードと更新の順を読んで確かめただけ。
+- 人が見るときの見どころ: 反復 1・2 に書いたものと同じ。1 フレームの差なので、目で見て分かる変化は無い。
+- Next: ランナーの評価。
+- 既知の限界:
+  - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
+
+- U1 画像が manifest に無いとき、準備の結果が持つ元画像の場所で読む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P3（run 20261228-013256 の反復 1、完了）
+- Done:
+  - nvmesh v0 のモデルが参照する画像が manifest に無いとき、元画像があればそれを読んでモデルの読み込みを続けるようにした。基本色・法線・ORM（AO・粗さ・金属度を 1 枚に詰めた画像）のどれでも同じに働く。
+  - 参照が元画像のパスを持たないときに、準備の結果が持つパスで補う処理を `ModelStaging.cpp` の `MakeFallbackReference` にまとめた。ORM の分割に失敗したときの代用もこれを使う。
+  - 補うのは `ManifestMissingLooseFallback`・`VariantMissingLooseFallback`・`DebugLooseFallback` と、cook 済みの画像があり `DebugAllowLooseFallback` が有効なときだけ。不正なパスと絶対パスの参照は補わず、今までどおり失敗する。
+  - glTF を直接読む経路は、参照が持つパスをそのまま使う。元画像も無いときは、探したパスを `Failed to read image file: …` のログに出してモデルの読み込みに失敗する。
+  - v1 の材質（`FinalizeImportedMaterial`）と `AssetFallbackPolicy.md` は変えていない。
+- 証拠: 8dca8b060 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ModelStaging.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/runs/20261228-013256/G12-GR105-MODEL-TEXTURE-COOK-P3-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。画像が無いときの動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: `--model-external-images=reference` で焼いた nvmesh v0 のモデルを、画像を manifest に載せず元画像だけ置いて読むと、画像付きで表示される。ランチャーの各シーンの見た目を変える変更は入れていない。
+- Next: ランナーの評価。
+- Notes: 残りの作業は無い。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY。
+
+- U1 モデルの cook の文書 4 つを、外部画像も焼く今の実装に合わせる: 着地(直し 1 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 1、完了）
+- Done:
+  - `ImportSettings.md` に、指紋の計算で画像を復号する場合を形式ごとに書いた。増分判定で照合する画像の範囲、NVTEX の確認の中身、`--model-external-images=reference` を付けた nvmesh v0 は必ず焼き直すことも、実装に合わせた。
+  - 同じ節の、省略が成立したら package と manifest を書かないという説明も実装と違っていたので直した。衝突形状だけが更新の対象なら、その package と manifest を書き換える。
+  - `CookOutputPlan.md` と `CookCacheDecision.md` の期待出力を、本体、全画像、衝突形状の順にした。外部画像も既定では package になる。
+  - `AssetImportPipeline.md` に、骨格モデルで係数を焼き込んだ `<モデル>.mat<N>.albedo.rgba8` を出す場合を足した。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。
+- U2 評価の差し戻し 3 点を文書に反映する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P2（run 20261228-013255 の反復 2、完了）
+- Done: 評価の指摘 3 点を実装と照らし、文書に反映した。
+  - `AssetImportPipeline.md`: MASK 材質は「元の画像を使う」ではなく「元の画像のアルファを保つ」とした。骨格モデルでは MASK 材質にも係数を焼き込んだ画像を使うことがあるため。
+  - `ImportSettings.md`: `--model-textures=rgba8` で行わないのは、基本色のアルファを調べるための復号だけとした。同じ画像を ORM にも使うなら復号する。
+  - `CookOutputPlan.md` と `CookCacheDecision.md`: 期待出力の全画像に、外部画像と派生画像（合成した ORM、`.opaque.rgba8` など）を含むと書いた。
+- 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。
+- 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
+- Next: ランナーの評価。
+
+- U1 モデルの単体の cook が、元のモデルや外部のファイルを上書きする前に止まるようにする: 着地(直し 1 回)
+
+### G17-GR81-RUNTIME-BUILDER-P1（モデルの単体の cook が元のファイルを上書きしないようにする）
+
+- Done: 静的モデル（NVMESH v0 と lodgraph）と旧 NVSKEL の単体の cook は、出力先が元の glTF/GLB・外部のバッファ・実在する外部の画像と同じファイルなら、何も書かずに失敗する。エラー文は、重なった入力のパスと、`--out` と `--manifest` のどちらを変えればよいかを日本語で示す。
+- Done: 比べる出力先は、その cook で書くモデル・埋め込み画像・衝突形状のパッケージとマニフェストの全部。`collision` 節や埋め込み画像の有無には左右されない。`Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に書いた。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0 で、両方の exe のリンクまで通った（`.harness/runs/20261228-011131/verify-1.txt`）。
+- コードを読んで確かめたこと（cook の実行はしていない。行番号つきの記録は `.harness/runs/20261228-011131/G17-GR81-RUNTIME-BUILDER-P1-U1-verify.txt`）:
+  - (1)(2) 静的モデルの 3 つの書き出しの経路と `CookSkeletalModelAsset` の全部で、最初の書き出しより前に比べている。
+  - (3) 同じファイルかの判定は、今ある `SameModelFile` をそのまま使う。(4) エラー文は上のとおり。
+  - (5) 加えたのは比較だけで、出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定を作る処理と `CookerRevisions.h` は変えていない。外部の画像が無い、または URI を解決できないときは、その画像を飛ばして続ける。
+- Next: ランナーの評価。
 - Notes:
-  - 掃引は、最も近づいたときの隙間が許容幅（`DistanceTolerance` と、座標の `RelativeTolerance` 倍の大きい方）以内なら、触れずに通り過ぎる配置でも `Hit` を返すことがある。座標が数百のとき、隙間 1e-4〜5e-4 で起きる。既存の箱の掃引も同じで、比べた約 20 万通りのうち凸包がこう答えた 58 通りは、箱もすべて `Hit` だった。`GeometrySweepSettings` に書かれた決まりなので変えていない。
-  - この PC のビルドの設定は `-w` で警告を出さない。上の反復 4・5 の「警告 0 件」は、警告が無いことの証拠にならない。`ConvexGeometry.cpp` は `/W4` で別にコンパイルし、警告が無いことを確かめた。
-  - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
-- Next: ランナーの評価。
-- U11 浅い角度の掃引の停止位置と、薄くなる凸包の拒否を直し、拡大率 0 を拒否する: 着地(直し 1 回)
+  - 外部ファイルの一覧は、`buffers` と `images` の `uri` からパスだけを求める（`CollectGltfExternalFilePaths`）。`mimeType` が PNG/JPEG 以外の画像も含む。glTF の読み込み側が受け付けない `uri`（`..` でモデルのフォルダより上を指すものや、ドライブ名・ルートから始まるものなど）は含めない。
+  - 旧 NVSKEL は、変換の途中でクリップ最適化のレポートを書くことがあるので、変換より前に比べる。glTF を解析できないときの `import_report=` の行と変換のエラーは今までどおり出る。
+  - `--skip-if-unchanged` で何も書かずに終わるときは、比べずに成功で終わる。`--generate` の指定があるものは範囲外で、動きは今までと同じ。
+- U2 URI の区切り文字（# と ?）を含む指定を、外部ファイルの名前と取り違えないようにする: 着地(直し 0 回)
+- Done: 差し戻しの直し。符号化していない `#` か `?` を含む `uri` は、glTF の読み込み側（`GltfBufferSet.cpp` の 106〜112 行、`GltfImageSource.cpp` の 258〜264 行）が拒否するので、外部ファイルの一覧に入れない。`{"uri":"#manifest.json"}` という未使用の画像があっても、同じ名前のマニフェストへ繰り返し焼ける。`%23` や `%3F` と書いたファイル名は、今までどおり上書きから守る。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0 で、`MeshCooker.cpp` のコンパイルと両方の exe のリンクまで通った（`.harness/runs/20261228-011131/verify-2.txt`）。`uri` の扱いはコードを読んで確かめ、cook は実行していない（`.harness/runs/20261228-011131/G17-GR81-RUNTIME-BUILDER-P1-U2-verify.txt`）。Game は `AssetCook` を使わないのでビルドしていない。
+- Next: ランナーの 2 回目の評価。
+- U3 外部ファイルとして集める URI の規則を、glTF の読み込み側と同じにする: 着地(直し 0 回)
+- Done: 2 回目の差し戻しの直し。外部ファイルとして集める `uri` の規則を、glTF の読み込み側と同じ `Gltf::IsValidRelativeBufferUri` にそろえた。`AssetCookWorkflow.md` にも、受け付けない `uri` の先は調べないことを足した。
+- 今のコードで (1)〜(5) を読み直した結果（`S` = `Tools/AssetCook/SingleAssetCook.cpp`、`M` = `Tools/AssetCook/MeshCooker.cpp`、`B` = `Library/Core/Private/Resource/GltfBufferSet.cpp`。cook は実行していない）:
+  - (1) 静的モデルの書き出しは 3 経路あり、`S:1053` と `S:1135` は `WriteModelPackages` の中の `S:674` で、残りは `S:1151` で、書き出しの前に比べる。入力は glTF/GLB 本体と、`M:5717` で `buffers` と `images` から集めたファイル。
+  - (2) 旧 NVSKEL は、変換と書き出しの前の `S:1312` で同じ関数を呼ぶ。
+  - (3) 同じファイルかの判定は `S:623` で今までの `SameModelFile`（`S:576`）を使う。(4) エラー文は `S:625`〜`S:628`。
+  - (5) 集める `uri` を狭めただけで、出力を作る処理と `CookerRevisions.h` は変えていない。
+- `uri` の扱い（受け付けないものは、先にファイルがあっても飛ばして cook を続ける）:
+  - `#manifest.json`: `M:5729` で復号前の `#` を見つけ、`M:5731` で飛ばす。
+  - `out%5Cmanifest.json`: `M:5735` で `\` に戻り、`B:30` で拒否されて `M:5740` で飛ばす。
+  - `./out/manifest.json` と `../out/manifest.json`: 点で終わる区間が `B:18` で拒否され、`M:5740` で飛ばす。
+  - `out//manifest.json`: 空の区間が `B:18` で拒否され、`M:5740` で飛ばす。
+  - `%23manifest.json` と `textures/a.png`: `M:5738` の検査を通り、`M:5751` で通常のファイルとして実在すれば `M:5753` で集める。
+- 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0（`.harness/runs/20261228-013924/verify-1.txt`）。`MeshCooker.cpp` のコンパイルと両方の exe のリンクは `.harness/runs/20261228-013924/G17-GR81-RUNTIME-BUILDER-P1-U3-verify.txt` の 902・916・917 行にある。
+- Next: ランナーの 3 回目の評価。
+- Notes: `../Textures/a.png` のようにモデルのフォルダより上を指す画像は、上書きから守る対象に入らない。読み込み側が受け付けない `uri` なので、守るなら読み込み側の対応と合わせて決める。
 
-## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-004439 の反復 1、2 回目の判断役の指示による直し、完了）
-- Done:
-  - 斜めの面に浅い角度で当たる球・カプセルの掃引が、接触位置より手前で止まる不具合を直した（`ConvexGeometry.cpp` の `Query`・`SweepCapsule`）。接触位置での丸めの残りは正負とも接触とみなし、接触を越えたときは直前の離れている位置との間を二分して止まる位置を決める。
-  - 局所回転と軸ごとの拡大率を組み合わせると、厚さが残る凸包を拒否する不具合を直した（`ConvexHull::Transform`・`MakePlane`）。変換後の単精度の頂点を面の法線へ射影した厚さが、投影の計算誤差の 2 倍以下のときだけ拒否する。
-  - 拡大率に 0 を含む所有者では、凸包のコライダーを作らないようにした（`ColliderShapeTransform.cpp` の `BuildConvexWorldShape`）。
-  - `PhysicsQueries.md` に、許容幅以内のすれ違いは `Hit` になることがあること、許容幅は原点から遠いほど広がること、拡大率 0 では作れないことを書いた。
-- 完了条件 (5) の値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた。`Apply` そのものは動かさず、`Apply` が使う作成・姿勢の検査・`BuildConvexWorldShape` を同じ順で呼んだ）:
-  - (a) `ComputeContact` は真、深さ 0、法線 `(0.6, 0.8, 0)`。`bReportStartOverlap=false` の掃引は `NoHit`。
-  - (b) 離れていると答え、+X 方向の掃引は距離 `0.00018310546875`（= 3/16384）で `Hit`。
-  - (c) 範囲が `(-1,-1,-1)`〜`(1,1,1)` の凸包になる。
-  - (d) 距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
-  - (e) 凸包になる。最も薄い面の厚さは `0.00212`、投影の計算誤差は `1.6e-18`。
-  - (f) 拡大率に 0 を含む 20,000 通り（所有者の回転あり・なし）は、すべて拒否する。拡大率に 0 を含まない 40,000 通りは、拒否が 0 件。
-- 完了条件 (4) の値（座標と寸法がおおむね 1000 以下の乱数の配置。箱・四面体・最大 64 頂点の角柱の凸包を、総当たりの正確な式と比べた）:
-  - 距離と深さ（球・カプセル・`OBB`・凸包 × 凸包）: 約 78 万通りで、離れているときの誤差は最大 1.4e-5、重なりの深さの誤差は最大 7.3e-5（基準 1e-4）。接触・分離の答えの誤りは 0 件。
-  - 掃引（球・カプセル。面のそばから浅い角度で当てる配置を含む）: 約 29 万通りのうち、当たった約 10 万通りの停止位置の誤差は最大 2.2e-5（基準 2e-3）。深さ 1e-4 を超えて当たる掃引の取りこぼしと `IterationLimit` は 0 件。
-  - 触れずに通り過ぎるのに `Hit` と答えたもののうち、隙間が許容幅を超えたものは 0 件。
-- 証拠: db09a9b42 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` と `ColliderShapeTransform.cpp` のコンパイル、`Game.exe` のリンクまで通っている（`.harness/runs/20261228-004439/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
-- Notes（採った判断）:
-  - 判断役の指示 3（行列式の絶対値が計算誤差以下なら拒否する）は、途中で試して採らなかった。所有者が回転していて拡大率の比が 1e7 倍ほど開くと、軸を単精度に丸めた時点で行列式が丸めに埋もれ、厚さの残る凸包も拒否する（拡大率 1e-8〜1e2 の 15 万通りで 372 通り）。完了条件 (5)(f) に反するため、行列式では拒否せず、厚さだけで決める。
-  - 行列式を使わなくなったので、面の外向きは「元の面に触れていた頂点が、変換後も触れる側」で決める。鏡映を含む 60 万通りで、向きの誤りは 0 件。
-  - `ConvexHull::Transform` を直接呼ぶときは、軸を 0 につぶす変換を呼ぶ側で除く必要がある（ヘッダーに書いた）。物理のコライダーでは `BuildConvexWorldShape` が除く。
-- 既知の限界: 拡大率の比が 1e7 倍を超えて開き、所有者も回転していると、変換後の薄い方向の厚さは単精度の丸めと同じ大きさになり、正確ではない。
-- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
-- Next: ランナーの評価。
-- U12 掃引の Hit を、返す位置の隙間と許容幅で決める: 着地(直し 0 回)
+- U1 論理パスの先頭の Assets を全部除き、何度通しても同じ結果にする: 着地(直し 0 回)
 
-## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-031848 の反復 1、3 回目の判断役の指示による直し、完了）
+## 2026-12-28 G17-GR81-RUNTIME-BUILDER-P2（run 20261228-013931 の反復 1、完了）
 - Done:
-  - 凸包への掃引で、球やカプセルが触れずに通り過ぎるとき、許容幅の外の位置で `Hit` を返す不具合を直した（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。`Hit` を返せるかは、返す位置ごとに、その位置の隙間と許容幅で決める。前の位置で許容幅に入ったことは根拠にしない。
-  - `ConvexGeometry.h` の `ComputeSeparation` と掃引のコメントに、計算は倍精度で行い、返す値は単精度に丸めることを書いた。公開の型と関数は増やしていない。
-  - `PhysicsQueries.md` の掃引の説明を、今の決め方に合わせた。
-- 計算で確かめた値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
-  - 完了条件 (1) の例は、`SweepSphere`・`SweepCapsule` とも `NoHit`（直す前は距離 853.621399 で `Hit`）。
-  - 前の完了条件 (5) の例は変わらない。(a) `ComputeContact` は真、掃引は `NoHit`。(b) 距離 `0.00018310546875`（= 3/16384）で `Hit`。(d) 距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
-  - 長い箱のそばを浅い角度で通る掃引 398,677 通り: 触れずに通り過ぎて許容幅の外の位置で `Hit` を返したものは 0 件（直す前は、同じ作り方の 99,657 通りのうち 51 件）。深さ 1e-4 を超えて当たる 80,310 通りの取りこぼしは 0 件、停止位置の誤差は最大 1e-6、`IterationLimit` は 0 件。
-  - 箱と四面体への乱数の掃引 48,453 通り: 答えの誤りは 0 件、停止位置の誤差は最大 1.5e-5。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`.harness/runs/20261228-031848/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は `.harness/runs/20261228-031848/calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは同じフォルダの `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+  - `AssetPath::Normalize` が、区切りと `.`・`..` を片付けた後のパスから先頭の `Assets` を無くなるまで除くようにした。`Assets/Assets/a.collision`・`Assets/./Assets/a.collision`・`x/../Assets/a.collision` は 1 回で `a.collision` になり、もう一度通しても変わらない。
+  - 除いて空になるパス（`Assets`・`Assets/Assets`）は無効になる。
+  - `Assets/Assets/a.collision` と `a.collision` を同じ kind・variant で持つマニフェストは、今ある重複の検査で読み込みに失敗する（`AssetManifest.cpp` は変えていない）。
+  - `AssetPath.h` のコメントを日本語にし、先頭の `Assets/` を全部除くことと、何度通しても同じ結果になることを書いた。
+- 証拠: 4150c0ec8 で `cmake --build build --config Debug --target Game AssetCook -- /m:1` が終了コード 0。`AssetPath.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクを含む（`.harness/runs/20261228-013931/G17-GR81-RUNTIME-BUILDER-P2-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。各パスの結果は、コードを読んでたどって確かめただけ。
+- Next: ランナーの評価。
 - Notes:
-  - 許容幅の中を通り過ぎる掃引は、今も `Hit` になることがある。既存の箱の掃引と同じ決まりで、変えていない。
-  - 返す `Distance` には `float` の 1 刻みまでの丸めが載る（2400 付近で約 0.00024）。
-- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
-- Next: ランナーの評価。
-- U13 掃引の許容幅を境界の箱から求め、0 に直す前の隙間で接触を決める: 着地(直し 0 回)
+  - 片付ける前に `Assets/` を 1 回除く処理は残した。消すと、今は拒否している `Assets/../a` が `a` として通るため。
+  - 採った判断: `Assets/C:/a`・`./C:/a` のように、除いた後がドライブ名で始まる相対パスは無効にした。論理パスとして返すと、もう一度通したときに絶対パスや無効に変わるため。
 
-## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-084309 の反復 1、4 回目の判断役の指示による直し、完了）
+- U1 cook した静的モデルの拡張の頂点を読み込みの受け渡しデータに写す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR129-BAKE-BLENDER-P1（run 20261228-020530 の反復 1、完了）
+
+- Done: cook した静的モデルの接線・頂点色・第 2 UV を、`BuildModelStagingFromCookedMesh` で頂点と同じ並びのまま受け渡しデータに写す。数が頂点と違うときは、資産の名前と両方の数をログに出して失敗を返す。拡張の頂点を持たない資産では空のままなので、結果は今までと同じ。`BakeLowPoly.md` の「接線が描画まで届かない」という項目を、今の動きに書き直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`ModelAssetLoader.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/runs/20261228-020530/verify-1.txt` の 1122・1137 行）。
+- コードを読んで確かめたこと: 同期の読み込み・ワーカーの読み込み・確認ビューアの再読み込みは、どれもこの関数を通り、写した配列を途中で落とさずに `FinalizeModelStaging` へ渡す。その先の GPU への転送と、シェーダーで接線を読む所までつながっている（行番号つきの記録は `.harness/runs/20261228-020530/G17-GR129-BAKE-BLENDER-P1-U1-verify.txt`）。Game の起動と撮影は回さない決まりなので、していない。
+- Next: ランナーの評価。
+- Notes:
+  - 人が見るときの見どころ: 開発ビルドの `Game.exe --scene=asset-preview --asset-preview-model=<論理パス>` で、接線と法線マップを持つ cook 済みの静的モデルを出す。法線マップの凹凸の向きが元の glTF と同じか、UV の継ぎ目で陰影が切れないかを見る。陰影は前とわずかに変わるのが正しい。
+  - NVMESH v1 の ClusteredV1 は、今の読み込み側（`CookedMeshLoader.cpp`）が拡張の頂点を作らないので、この直しの後も接線は届かず、基底は法線・ワールド位置・UV から求める。v0 には影響しない。
+
+- U1 5 つの圧縮形式の名前を入口の検査で受け、警告と文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR129-BAKE-BLENDER-P2（run 20261228-020629 の反復 1、完了）
 - Done:
-  - 凸包への掃引の許容幅を、凸包の境界の箱から 1 回だけ求めるようにした（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。`DistanceTolerance` と「箱の中で座標の絶対値の最大成分が取り得る値の下限 × `RelativeTolerance`」の大きい方で、GJK が選んだ最近点は使わない。
-  - 射影の誤差の範囲内として 0 に直す前の隙間が許容幅を超えていれば、掃引は接触として扱わない。始点・途中・二分のどの位置でも同じ。
-  - 許容幅が計算誤差より小さく、接触を確定できない掃引は `IterationLimit` を返す。
-  - `ConvexGeometry.h` の掃引のコメントと `PhysicsQueries.md` の許容幅の説明を、今の決め方に合わせた。`ComputeContact`・`ComputeSeparation` が返す値は変えていない。
-- 計算で確かめた値（変更後のソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
-  - 完了条件 (1) の例と (2) の例は、どちらも `NoHit`（先頭の頂点を 8 通りに変えても同じ。直す前はどちらも距離 0 で `Hit`）。
-  - 前回までの例は変わらない。四面体と半径 5 の球は、接触が真で掃引は `NoHit`。262144 の立方体は距離 `0.00018310546875`（= 3/16384）で `Hit`。`[0,960]` の直方体は `NoHit`。斜面に浅く当たる球は距離 `0.012026404` で `Hit`（解析値は `0.0120264041`）。
-  - 長い箱のそばを浅い角度で通る掃引 398,677 通りと、箱・四面体への乱数の掃引 38,740 通り: 許容幅を超える位置での `Hit`、深さ 1e-4 を超える当たりの見逃し、`IterationLimit` はどれも 0 件。停止位置の誤差は最大 1.5e-5（基準 2e-3）。
-  - 許容幅を隙間や計算誤差と同じくらい小さくした掃引 1,500 通りを、有理数の正確な計算と比べた: 許容幅を超える位置での `Hit` と当たりの見逃しは 0 件（直す前は、同じ作り方の 250 通りで `Hit` の誤りが 24 件）。
-  - 距離と接触の答えは、4 種類の形の 24 万通りで変更前と集計が一致。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-084309/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+  - `AssetCook` の形式の検査 `IsSupportedTextureCookFormat` が、非圧縮の 4 形式に加えて `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` を受けるようにした。判定は既にある `TryGetTextureUsageFromManifestFormat` を使う。`--asset-set` の spec の `format` と、単体の `--kind texture --format` の両方がこの検査を通る。
+  - BC3・BC6H・RGBA16F・RG16 の形式名は今までどおり拒否する。cook の本体は変えておらず、`CookerRevisions::Texture` は 3 のまま。
+  - `bake_lowpoly.py` の、`bc` を選んだときの警告を外した。
+  - `BakeLowPoly.md` から「一括では `rgba8` を使う」と「`--asset-set` は BC を受け付けない」を外し、`AssetCookWorkflow.md` に形式名と NVTEX の版（v0.0 / v0.2）の対応表を足した。
+- 証拠: ea48daf73 で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0。`TextureCooker.cpp` のコンパイル（930 行）と `AssetCook.exe` のリンク（933 行）を含む（`.harness/runs/20261228-020629/G17-GR129-BAKE-BLENDER-P2-verify-1.txt`）。同じ部品を使う `ImpostorBaker` の Debug ビルドも終了コード 0（同じフォルダの `G17-GR129-BAKE-BLENDER-P2-impostorbaker.txt`）。
+- 回していないもの: AssetCook での実際の cook、Blender の起動、試験。`bc` の spec に入る 3 形式が受ける 5 形式に含まれることは、`bake_core.asset_set_spec` の出力とコードの照合で確かめた。
+- Next: ランナーの評価。
+- Notes:
+  - `BakeLowPoly.md` の BC5 の法線と BC7 の ARM の記述は、すでに今の `ModelStaging.cpp` と合っていたので変えていない。
+  - `paths` の外で変えたファイル: `Scripts/Blender/bake_core.py`。`asset_set_spec` の説明文にあった「`--asset-set` は BC を受け付けない」の 1 文が事実と違うものになるため消した。動きは変わらない。
+  - `Tools/AssetCook/Main.cpp` の使い方の表示は、`--format` の例に非圧縮の 4 形式だけを並べたまま（`paths` の外）。
+  - `AssetCookWorkflow.md` の `--usage hdr` の説明は RGBA16F で焼くと書いているが、今の既定は `nvtex.v0.2.bc6h.linear`（`TextureCooker.cpp` の `GetTextureUsageManifestFormat`）。この項目の範囲外なので直していない。
+
+- G17-GR129-BAKE-BLENDER-P2 要起票: `AssetCook --help` の `--kind texture` 欄には、指定できる9形式のうち従来の4形式しか表示されません（`Tools/AssetCook/Main.cpp:703`）。
+- G17-GR129-BAKE-BLENDER-P2 要起票: `--usage hdr` で形式の上書きを省くと、`Docs/Architecture/AssetCookWorkflow.md:345` の説明は RGBA16F ですが、実際の既定は BC6H です（`Tools/AssetCook/TextureCooker.cpp:874`）。
+
+- U1 持ち主から外れる直前の通知で Animator の購読を外す: 着地(直し 0 回)
+
+## G6-GR35-WETNESS-STATE-P5（2026-12-28）
+
+- Done: `HitboxComponent` と `FootSplashComponent` を Entity から外すとき、持ち主とのつながりが切れる直前の通知で `AnimatorComponent` の `OnEvent` から購読を外すようにした。通知は、ECS の行がある部品では `OnEcsRowDetaching`、World の外と、行ができる前に直接外す部品では `OnRemovingFromOwnerOutsideWorld`。
+- Done: `World::ReleaseComponentRow` は、行の作成予約を取り消して部品を直接外すとき（`bUnlink` が真）に `OnRemovingFromOwnerOutsideWorld` を呼ぶ。部分木ごと外すときと、予約も行も無いときは呼ばない。`Component.h` の説明も合わせた。
+- Done: `FootSplashComponent` は World のポインタと持ち主の `EntityHandle` を覚えない。行の有無を見ずにすぐ購読し、外すときは `GetOwner()` だけから Animator を探す。購読の呼び出し先は複製の間で共有し、外すときに無効にする。開始済みの部品が World に戻ったときも、`BeginPlay` で購読し直す。
+- コードを追って確かめた結果（実行はしていない）:
+  1. World の外での付け外し: `AddComponent` → `Initialize` で購読が 1 件増える。`RemoveComponent` → `Entity::RemoveInner` は Outer を切る前に `OnRemovingFromOwnerOutsideWorld` を呼び、`DetachAnimator` が `GetOwner()` から Animator を見つけて外す。件数は付ける前に戻り、繰り返しても増えない。
+  2. World の中と、Tick の途中に作った Entity: 行ができた後は `World::ReleaseComponentRow` が `OnEcsRowDetaching` を、行ができる前は作成予約を取り消した後に `OnRemovingFromOwnerOutsideWorld` を呼ぶ。どちらも Outer を切る前なので、`HitboxComponent::DetachAnimator` は `GetOwner()` から Animator を見つけて外し、覚えた World も消す。購読したときの `EntityHandle` が無効でも変わらない。World の外で付けてから Tick の途中に World へ加えた場合も同じ。
+  3. `FootSplashComponent` だけを外す: 同じ通知の中で `UnbindEvents` が購読を外す。Tick の途中に足して同じ Tick に外した場合も、通知は `ObjectHeap` が持つ部品に破棄の印を付ける処理より先に来るので、`EndPlay` を待たずに購読が外れる。`AnimatorComponent::ForwardEvent` は `OnEvent` を複製してから配るが、複製も同じ共有の構造体を見ており、解除のときに呼び出し先を空にするため、破棄済みの部品には触らない。動いている Entity に Tick の途中で足した部品は `BeginPlay` ですぐ購読するので、同じ Tick の接地のイベントを受け取る。
+  4. World の外で付けた `HitboxComponent`: World に加わると `BeginPlay` が `BindAnimator` を呼び、前の購読を外してから 1 件足す。イベントを受け取る処理は変えていない。World の中で親を付け替えても行は切れないので、開いている攻撃の区間は閉じない。
+  5. Animator が先に外れた場合: 今ある部品の一覧から探して見つからないので、覚えたポインタの先には触らない（`FootSplashComponent` は id だけを覚える）。Entity ごと、または World ごと破棄する場合: 部品の Outer は Entity の解放より先に空になる。外れた後の `FootSplashComponent` は World を指すものを何も持たないので、部品の回収より先に World が破棄されても触らない。
+  6. 通知の回数: `Entity::RemoveInner` は World の中なら `ReleaseComponentRow` を 1 回だけ、World の外なら通知を直接 1 回だけ呼ぶ。`ReleaseComponentRow` は予約を取り消す分岐で通知した後すぐ戻るので、`OnEcsRowDetaching` とは重ならない。
+  7. この通知を上書きしている既存の 6 部品が World の中で受けた場合: どれも行の値を直接は触らず、2 回目の後始末は何もしないで戻る。通知の後は `UnknownImpl::RemoveInner` が Inner の並びを探し直すので、通知の中で子が減っても壊れない。
+     - `QuadrupedFootstepComponent` は購読を外して空にする。`RainShelterVolume` は `EndPlay` で衝突の購読と重なりの記録を消す。`FurCoatComponent` は毛の力と濡れ具合を戻す。`HighlightComponent` は持ち主のメッシュに描画の更新の印を付ける。
+     - `AnimalBrainComponent` は登録中のときだけ切り離す。持ち主を消しうる後始末は後の段へ回る。
+     - `GhostPoseComponent` は記録を空にしてから残像の子の削除を頼む。Tick の後始末の途中なら子に破棄の印が付き、回収のときに子とその部品の作成予約が取り消される。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 。`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- Next: ランナーの評価。
+- Notes: ECS の行の作成に失敗してエラーのログが出た部品は対象外。購読が 1 件残りうるが、呼び出し先は無効にしてあるので何も起きない。
+- Notes: G10-GR64-GHOST-POSE の節で起票を求めていた「行の作成予約のまま `GhostPoseComponent` を直接外すと残像の子と履歴が残る」件は、今回の通知で回収されるようになった（コードを追った結果）。
+- 要起票: `SocketAttachmentComponent` は取り付け中に World のポインタを覚え、`Finalize` の `Detach` で使う。`ObjectHeap` が持つ部品を取り付け中に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（`SocketAttachmentComponent.cpp` 95〜105・197〜212 行。コードを読んだだけで、実行はしていない）。
+- U2 足のしぶきの購読を配送中の解除でも無効にし、行を待たずに購読する: 着地(直し 0 回)
+- U3 行の作成予約を取り消して部品を外すときも通知を呼び、足のしぶきから World のポインタを消す: 着地(直し 0 回)
+
+- G6-GR35-WETNESS-STATE-P5 要起票: `ObjectHeap` が管理する `SocketAttachmentComponent` を装着中に `RemoveComponent` で外し、回収前に World を破棄すると、回収時に `SocketAttachmentComponent.cpp:97–98,204–206` で解放済みの World を参照します。
+
+- U1 AssetCook の使い方の表示と文書のテクスチャ形式の説明を実装に合わせる: 着地(直し 0 回)
+
+## G17-GR129-BAKE-BLENDER-P3（2026-12-28）
+
+- Done: `AssetCook --help` の `--kind texture` の欄に、`--usage` を付けないときに `--format` で指定できる 9 形式をすべて出した。`Main.cpp` の変更は表示の文字列だけ。
+- Done: `AssetCookWorkflow.md` の `--usage hdr` の説明を今の既定（BC6H。負の値は失敗し、アルファは残らない。`--format rgba16f` のときだけ無圧縮）に直し、`--usage albedo`・`orm` の `--format bc3` と、BC3・BC6H の値・版・RHI の形式・タイル形状を足した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0。`Main.cpp` のコンパイルと `AssetCook.exe` のリンクを含む（`.harness/relay/G17-GR129-BAKE-BLENDER-P3.verify/verify-1.txt`）。AssetCook の実行と試験はしていない。
+- Next: ランナーの評価。
+
+- U1 MegaGeometry のメッシュに実寸の箱を持たせ、雨の遮蔽物をその箱から作る: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P6（run 20261228-021040 の反復 1、完了）
+- Done:
+  - 雨の遮蔽マップ（真上から見た屋根の高さのマップ）に描く MegaGeometry の物の屋根を、既定の ±1 m の球ではなく、メッシュの頂点から求めた実寸の箱で作るようにした。
+  - `MegaMeshGPUData` に、メッシュ全体のローカルの箱 `LocalBounds` と有効の印 `bHasLocalBounds` を足した。`CreateMegaMesh` が、LOD 階層を作った後の全頂点から求める。頂点が無いか、有限でない位置があれば無効のままにする。
+  - `OverheadHeightMapPass::CollectOccluders` の MegaGeometry の側は、`proxy.WorldBounds` を読まない。箱と `proxy.WorldTransform` を `MakeOverheadBoxFromLocalBounds` に渡し、箱が無効か変換に失敗した物は遮蔽物にしない。
+  - 窓の外の判定は、箱を `proxy.WorldTransform` で移した XZ の範囲で行う。原点が窓の外でも、範囲が窓に掛かれば遮蔽物に入る。同じメッシュが続く間は情報を引き直さず、窓の外の物は箱の 8 頂点を計算する前に飛ばす。
+  - 非表示・影を落とさない物・地形の材質を除く条件、通常のメッシュと手置きの遮蔽物の扱い、`MegaGeometryProxy::WorldBounds` は変えていない。
+- 証拠: bc8b95427 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクを含む（`.harness/runs/20261228-021040/G6-GR35-WETNESS-STATE-P6-verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 草原（`--scene=grassland`）を雨にして、枯れた幹（`conifer`）と岩（`rock`）の周りの地面を見る。幹の周りの開けた地面は、前は半径 2〜3 m ほど濡れなかったが、幹のすぐ下を除いて濡れる。岩は、実際の大きさに合った範囲だけ濡れない。
+- Next: ランナーの評価（危険地帯: Public API と、描画スレッドが読むデータ）。
+- Notes:
+  - 採った判断: ページを分けて読み込むメッシュは、最初に送る根のページだけでなく、後から送るページも含めた全頂点で箱を求める。
+  - 採った判断: 窓の外の判定は `TotalBounds` の球ではなく箱で行う。細長い物でも範囲が広がりすぎず、せん断のある変換でも正確なため。
+  - 既知の限界: 屋根は物を囲む箱なので、傾いた物や枝の広がった物では、箱の中の隙間の下も雨が当たらない扱いになる（通常のメッシュと同じ）。
+  - `MakeOverheadEllipsoidFromSphere`（`OverheadHeightMapMath.h`）は呼び出し元が無くなった。`Docs/Architecture/FurRendering.md` の 164 行の「描画メッシュの箱や境界球からも屋根を作る」も、今は箱だけになる。どちらも `paths` の外なので変えていない。
+
+- U1 材質のテクスチャを VT で作り、使えなければ全常駐へ戻す規則を TextureResources にまとめる: 着地(直し 0 回)
+- U2 GBuffer の発光と毛の殻の基本色を、非常駐のタイルを避けて読み、要求も書く: 着地(直し 0 回)
+- U3 MegaGeometry の発光を、非常駐のタイルを避けて読み、要求も書く: 着地(直し 0 回)
+- U4 可視バッファの解決の発光を、非常駐のタイルを避けて読み、要求も書く: 着地(直し 0 回)
+- U5 パストレーシングの材質の表に VT の要求の値と要求のバッファの束縛を足す: 着地(直し 0 回)
+- U8 起動画面の材質の読み込みを共通の入口に置き換える: 着地(直し 0 回)
+- U6 パストレーシングの当たりのシェーダーから VT のタイルの要求を書く: 着地(直し 0 回)
+- U7 モデルの材質のテクスチャを共通の入口で VT にする: 着地(直し 0 回)
+- U9 資産プレビューでは材質を全常駐で読み、板は非常駐のタイルを避けて読む: 着地(直し 0 回)
+- U10 パストレーシングの蓄積を、VT のタイルが増えたときにやり直す: 着地(直し 0 回)
+## 2026-12-27 G12-GR105-MODEL-VT-RUNTIME（run 20261227-222220 の反復 3、完了）
+この節の VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方のこと。
+- Done:
+  - 材質の画像を VT で作るか全常駐で読むかの規則を `TextureResources` の 1 か所にまとめた。入口は、読み終わりを通知する `LoadMaterialTextureAsync` と、番号の変わらないハンドルをすぐ返す `CreateMaterialTexture` の 2 つ。装置が対応しない・VT を作れない・最も粗いミップのまとまり（ミップテイル）が載らないときは全常駐で読み直し、`VT_FALLBACK` を論理パスごとに 1 回出す。
+  - `ModelStaging.cpp` は、モデルの準備済みの画像（基本色・法線・ORM・発光）を `CreateMaterialTexture` で作る。ミップテイルが載るまでは既定のテクスチャで描く。起動画面の材質の読み込みは `LoadMaterialTextureAsync` に置き換えた。
+  - MegaGeometry・可視バッファの解決・静的メッシュ・スキンメッシュの発光と、毛の殻の基本色も、載っていないタイルを避けて粗いミップを読み、欲しいタイルの要求を書く。基本色・法線・ORM・高さと、前方描画は元から対応していた。
+  - パストレーシングの材質の表に要求の値と要求のバッファを足し、closest-hit と any-hit から要求を書く。VT のタイルが増えたら蓄積をやり直す。
+  - モデルの材質の最後の持ち主が消えると、VT の登録を解き、物理ページを `GpuRetireQueue` 経由で返す。
+- 証拠: e79e40fac で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/runs/20261227-222220/verify-1-G12-GR105-MODEL-VT-RUNTIME.txt`）。触ったシェーダーと、それを取り込むシェーダー 17 本を、機能の有無と深度の向きの 5 通りで調べ、85 件すべて文法の誤りなし（同じフォルダーの `shader-check-G12-GR105-MODEL-VT-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まりなので、完了条件の (4) と verify の ctest の行は対象外。試験のターゲットはビルドもしていない）と、アプリの起動・撮影・計測。VT の表示・全常駐への切り替え・ページの返却は、コードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
 - Notes（採った判断）:
-  - 判断役の指示に加えて、計算誤差を足した隙間が許容幅に収まらない接触を `IterationLimit` にした。0 に直す前の隙間を許容幅と比べるだけだと、隙間が倍精度の刻みより小さい配置（半径 2560・隙間 3.6e-15 など）で `Hit` が残ったため。完了条件 (2) が許す範囲で、既定の許容幅では計算誤差がはるかに小さく、上の乱数の掃引では `IterationLimit` は出なかった。
-- 既知の限界: 許容幅を計算誤差より小さく設定すると、始点でちょうど触れている掃引が、触れたまま離れていく向きでは `NoHit` になることがある。物理の問い合わせは既定の許容幅 1e-4 で呼ぶので当てはまらない。
-- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
-- Next: ランナーの評価。
-- U14 0 に直した距離を掃引で正の値へ戻す処理を消す: 着地(直し 0 回)
-
-## 2026-12-28 G17-GR81-CONVEX-RUNTIME（run 20261228-094906 の反復 1、5 回目の判断役の指示による直し、完了）
+  - モデルの材質は値で複製されるので、後から差し替えずに済むよう、ハンドルの番号を固定し、指す画像だけを `TextureResources` の中で切り替える。モデルの読み込みの完了は、ミップテイルを待たずに今までと同じ時点で通知する。
+  - 同じ画像と世代の VT は、モデルの間で共有する。起動画面の材質の VT は持ち主が違うので共有しない。
+  - 法線が 2 チャンネルかは、準備済みの画像の形式（BC5）で決める。ミップテイルを待つ間は GPU の画像を引けないため。
+  - 資産プレビューは画像の全体を調べる画面なので、材質を全常駐で読む。画面を出ると VT の設定は有効に戻る。
+  - パストレーシングの蓄積を VT だけを理由にやり直すのは 256 回まで。予算が足りずタイルの入れ替えが続いても、蓄積が進むようにするため。カメラや材質などが変わると回数は 0 に戻る。
+  - paths の外の `VisibilityResolvePass.cpp`・`VisibilityResolvePass.h`（発光の要求の値を渡す道がほかに無い）、`PathTracingPass.h`（蓄積の記録）、`AssetPreviewRoutine.cpp`（全常駐の指定）も変えた。
+- 既知の限界:
+  - 蓄積のやり直しは、材質の表に無い VT のタイルが増えたときにも起きる。
+  - モデルの準備は今も画像の全体を CPU に読んで検査するので、読み込みの CPU の時間とメモリは減らない。減るのは GPU のメモリ。
+  - 円・リング・ワールド空間の板のシェーダーは、載っていないタイルの検査を持たない。今はモデルの画像が渡る経路は無い。
+- 人が見るときの見どころ: 起動画面の地面と岩（見た目が前と同じか）。荒野の岩と、タイル配置で焼き直した画像を使うモデルに近づいたとき（最初は粗く、すぐ細かくなるか。黒い四角や色の抜けが出ないか）。資産プレビューの画像の板（全体が細かく見えるか）。
+- U11 MegaGeometry のモデルの材質の画像を、パストレーシングのスナップショットへ渡す: 着地(直し 0 回)
+- U12 VT の作成が例外で失敗したときと、待ちの間に資産の世代が替わったときも、全常駐へ戻す: 着地(直し 0 回)
+## 2026-12-27 G12-GR105-MODEL-VT-RUNTIME（run 20261227-222220 の反復 4、続きあり）
+評価の差し戻し 4 件の直し。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方のこと。
 - Done:
-  - 凸包への掃引で、計算誤差の範囲内として 0 に直した距離を、正の値へ戻す処理を消した（`ConvexGeometry.cpp` の `SweepCapsule`。`SweepSphere` も同じ処理を通る）。接触か分離かを確かめられない位置では `IterationLimit` を返す。
-  - `ConvexGeometry.h` の掃引のコメントと `PhysicsQueries.md` に、許容幅が計算誤差より小さいと、離れていても `IterationLimit` を返すことがある、と書いた。
-- 計算で確かめた値（着地したソースをリポジトリの外でコンパイルし、使い捨ての計算で求めた）:
-  - 完了条件 (1) の四面体と半径 5 の球の例は `IterationLimit`（変更前は `NoHit`）。同じ配置を既定の許容幅で掃引すると、始点の重なりを報告する設定では距離 0 の `Hit`、報告しない設定では `NoHit`。
-  - 同じ四面体に始点で触れている球とカプセルを、大きさ・頂点の順・許容幅・向きを変えて掃引した 440,640 通りでは、`NoHit` が 123,120 件から 0 件になった。`Hit` は 259,200 件のまま。
-  - 範囲 `[0,1] × [2⁻⁴¹,1] × [0,1]` の直方体と半径 512 の球の例は `IterationLimit`（完了条件が認める答え）。
-  - 前回までの例は変わらない。`[0,800]` の直方体とカプセルは `NoHit`、`[0,960]` の直方体と球は `NoHit`、262144 の立方体は距離 `0.00018310546875`（= 3/16384）で `Hit`、斜面に浅く当たる球は距離 `0.012026404` で `Hit`。
-  - 許容幅を隙間や計算誤差と同じくらい小さくした掃引 1,500 通りを、有理数の正確な計算と比べた。始点の接触の見逃しは 14 件から 0 件、`Hit` は 546 件のまま、許容幅を超える位置での `Hit` は 0 件、`IterationLimit` は 225 件から 271 件。
-  - 既定の設定での掃引（長い箱のそばを浅い角度で通る 398,677 通りと、乱数の 38,567 通り）では、許容幅を超える位置での `Hit`、当たりの見逃し、`IterationLimit` はどれも 0 件。停止位置の誤差は最大 1.6e-5。
-  - 距離と接触の答えは、4 種類の形の約 24 万通りで変更前と集計が一致。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ConvexGeometry.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-094906/verify-G17-GR81-CONVEX-RUNTIME.txt`）。計算の出力は同じフォルダの `calc-G17-GR81-CONVEX-RUNTIME.txt`、計算に使ったソースは `calc-src/`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
-- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
-- Notes: 前回の記録の「既知の限界」（始点で触れたまま離れていく向きの掃引が `NoHit` になることがある）は、この変更で当てはまらなくなった。
-- 既知の限界: 許容幅を計算誤差より小さく設定した掃引は、離れていても `IterationLimit` を返すことがある。物理の問い合わせは既定の許容幅 1e-4 で呼ぶので、通常の大きさの座標では当てはまらない。
-- 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
+  - 指摘 1: 通常の nvmesh のモデルの基本色・法線・金属度・粗さ・ORM の画像と 2 チャンネル法線の印を、パストレーシングのスナップショットへ渡した。ほかの光線（RTGI・DDGI）の入力は変えていない。
+  - 指摘 3: VT の画像の作成・要求のバッファの写像・転送用のリングの写像が例外で失敗しても、途中の登録を解いて全常駐へ戻る。装置の喪失は投げ直す。
+  - 指摘 4: ミップテイルを待つ間に資産の世代が替わって時間切れになったら、読み込み時の準備済みの画像から全常駐を作る。キャッシュには入れず、固定のハンドルの登録と一緒に解放する。
+- Next: 指摘 2（作業単位 U13）。VT を使うモデルは、最後の利用者が手放したらキャッシュから外し、描画し終えるフレームを待ってから解放する。指示書は用意済み。その後に verify を回して done にする。
+- Notes（採った判断）:
+  - 常駐待ちの間も、資産の読み直しは今まで通り受け付ける。断ると、待ちが続く間は読み直せなくなるため。
+  - `LoadMaterialTextureAsync` の準備済みの画像を受け取る口は、呼び手が無く、指摘 4 と同じ不具合を持つので外した。
+  - paths の外の `RenderingCoordinator.cpp`・`TextureAssetRuntime.cpp`・`TextureAssetRuntime.h`・`VirtualTextureFeedbackRing.h`・`TileUploader.h` も変えた（指摘の場所がそこにあるため）。
+- 証拠: U11・U12 とも `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラの警告 0 件（`.harness/relay/G12-GR105-MODEL-VT-RUNTIME-U11-verify.txt`、同 `-U12-verify.txt`）。2 つを合わせた版のビルドは U13 の後の verify で確かめる。
+- U13 VT を使うモデルは、最後の利用者が手放したらキャッシュから外して解放する: 着地(直し 0 回)
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME（run 20261227-222220 の反復 5、完了）
+評価の差し戻し 4 件の直しがそろった。指摘 1・3・4 は反復 4 の節、残りの指摘 2 はこの節に書く。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）のこと。
+- Done:
+  - 指摘 2: `LoadModelAsync` で読んだモデルのうち VT を使うものは、最後の利用者が `ReleaseModel` を呼んだ時点でキャッシュから外れる。描画中のフレームが古いデータを読み終えるまで 5 フレーム待ってから解放し、VT のタイルと物理ページを `GpuRetireQueue` 経由で返す。
+  - 待ちの間に同じモデルを要求すると、新しいモデルとして読み直す。画像の VT は、前のモデルの材質がまだ持っていれば共有する。
+- 証拠: 54775bb85 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/runs/20261227-222220/verify-2-G12-GR105-MODEL-VT-RUNTIME.txt`）。シェーダー 17 本の文法検査は 85 件すべて終了コード 0（同じフォルダーの `shader-check-2-G12-GR105-MODEL-VT-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。タイルと物理ページが実際に返ることは、コードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
+- Notes（採った判断）:
+  - キャッシュから外すのは VT を使うモデルだけ。使わないモデルは今まで通り残し、読み直しを増やさない。
+  - テクスチャの解放待ちとモデルの解放待ちは、1 つの列と 1 つの待ちフレーム数にまとめた。
+  - paths の外の `ModelHandleCache.cpp`・`ModelHandleCache.h`・`ModelAssetRuntime.cpp`・`ModelAssetRuntime.h` も変えた（参照の数を持つ場所がここなので）。
+- 既知の限界:
+  - VT を使うモデルは、全員が手放した後にまた使うと、ファイルから読み直す。
+  - コールバックなしで事前に読んだだけのモデルは、誰かが一度使って手放すまでキャッシュに残る。
+- 人が見るときの見どころ: 反復 3 の節に加えて、荒野で遠くへ離れてから元の場所へ戻ったとき（岩などのモデルが読み直され、欠けや黒い四角が残らないか）。
+
+
+
+- U14 モデルのキャッシュを、要求した時点の材質の読み込み方式で分ける: 着地(直し 0 回)
+- U15 要求を書くバッファが無くても、パストレーシングを描く: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME（run 20261228-003218 の反復 1〜2、完了）
+評価の 2 回目の差し戻し 2 件を、判断役の判断に従って直した。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方のこと。
+- Done:
+  - 指摘 1（作業単位 U14）: `LoadModelAsync` は、材質を VT で作るか全常駐で作るかを要求した時点の設定で決め、その値をキャッシュのキー・重複判定・材質の画像を作る所まで渡す。資産プレビューで読んで手放したモデルを、VT を有効に戻してから要求すると、VT の材質で作り直す。全常駐の要求には、生きている VT のハンドルを返さない。
+  - 指摘 2（作業単位 U15）: 要求を書くバッファと代替のバッファを両方とも作れないときも、パストレーシングは `TraceRays` まで進んで描く。要求の binding には発光の表のバッファを束ねる。要求の値が 0 なので、シェーダーはそこへ書かない。
+- 証拠: 6c779871c で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`build` を構成し直した全体のビルド（1137 段）で、コンパイラのエラーと警告は 0 件（`.harness/runs/20261228-003218/verify-1-G12-GR105-MODEL-VT-RUNTIME.txt`）。シェーダーは 54775bb85 から変わっていないので、そのときの文法検査（17 本・85 件すべて終了コード 0。`.harness/runs/20261227-222220/shader-check-2-G12-GR105-MODEL-VT-RUNTIME.txt`）を引き継ぐ。分岐元からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。2 件とも、直った動きはコードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
+- Notes（採った判断）:
+  - キャッシュのキーに入れるのは設定の値だけで、装置が VT に対応するかは入れない。入れると、対応しない装置で `VT_FALLBACK` が出なくなるため。
+  - 同期の読み込みとプレビューの再読み込みは、呼んだ時点の設定を使う。
+- 既知の限界:
+  - 全常駐で読んだモデルと画像は、手放した後もキャッシュに残る（VT を使わないモデルの従来の扱いと同じ）。
+  - 2 つのバッファを両方とも作れないとき、GBuffer・前方描画・MegaGeometry の描画は要求の binding を空けたまま描く。このタスクの前からの扱いで、完了条件に含まれない。
+- 人が見るときの見どころ: 資産プレビューでモデルを見た後、同じモデルを使う場面へ入ったとき。近づくと模様が細かくなり、黒い四角が残らないか。
+- U16 glTF を直接読む非同期の経路も、要求した時点の材質の読み込み方式で分ける: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME（run 20261228-010405 の反復 1、完了）
+評価の 3 回目の差し戻し 1 件を直した。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方のこと。
+- Done（作業単位 U16）: glTF を直接読む `GLTFAnalyzer::LoadModelAsync` も、材質を VT で作るか全常駐で作るかを要求した時点の設定で決める。読み込み中の重複の判定・登録・解除は、解決済みのパスと方式の組で行い、完了時の仕上げには要求に保存した方式を渡す。VT を切って要求し、完了の前に VT を有効にして同じパスを要求すると、前者は全常駐、後者は VT の別のモデルになる。同じパス・同じ方式の要求は、今までどおり 1 つにまとまる。
+- 証拠: 3668d9100 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`build` を構成し直した全体のビルド（1137 段）で、コンパイラのエラーと警告は 0 件（`.harness/runs/20261228-010405/verify-1-G12-GR105-MODEL-VT-RUNTIME.txt`）。シェーダーは 54775bb85 から変わっていないので、そのときの文法検査（17 本・85 件すべて終了コード 0。`.harness/runs/20261227-222220/shader-check-2-G12-GR105-MODEL-VT-RUNTIME.txt`）を引き継ぐ。分岐元からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。直った動きはコードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
+- Notes:
+  - 同期の `GLTFAnalyzer::LoadModel` とプレビューの再読み込みは、呼んだ時点の設定を使う。
+  - 触った所のログの説明文（読み込みの開始・取り消し・失敗）を日本語にした。ログのキーは変えていない。文を照合している台本は無い。
+  - 既知の限界は、上の run 20261228-003218 の記録から変わらない。
+- 人が見るときの見どころ: 起動画面（Rendering3DTest）の岩と小屋。cook 済みのモデルが無くて glTF から読むときも、近づくと模様が細かくなり、黒い四角が残らないか。
+- U17 材質の読み込み方式を、公開の引数から消して仕上げの必須の引数に替え、入口で 1 回だけ決める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME（run 20261228-021542 の反復 1、完了）
+評価の 4 回目の差し戻し 2 件を、判断役の判断に従って直した。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。
+- Done（作業単位 U17）:
+  - 公開の引数から材質の画像の読み方の指定（`MaterialTextureLoadMode` と `ModelLoadResourceContext::MaterialTextureMode`）を消した。`RenderResourceContexts.h` は、このタスクの前と同じ内容に戻った。
+  - `FinalizeModelStaging` は、VT で作るか全常駐で作るかを既定値の無い引数で受け取り、中で設定を読まない。渡し忘れるとビルドが落ちる。
+  - 同期の読み込み（`LoadCookedModel`・`GLTFAnalyzer::LoadModel`）と資産プレビューの再読み込み（`LoadAssetPreviewReloadModel`）は、最初の文で設定を 1 回だけ読む。読み込みの途中で設定が変わっても、呼んだ時点の方式で作る。
+  - `GLTFAnalyzer::LoadModelAsync` は、要求のたびに必ず設定を読み、その値を重複判定のキーと完了処理に使う。
+- 証拠: c5be404bc で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`build` を構成し直した全体のビルド（1137 段）で、コンパイラのエラーと警告は 0 件（`.harness/runs/20261228-021542/verify-1-G12-GR105-MODEL-VT-RUNTIME.txt`）。消した名前が `Library`・`Game` に残っていないこと、5 か所の呼び手がすべて方式を渡すこと、分岐元からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` の一致は、同じフォルダの `static-check.txt` に残した。シェーダーは前回の文法検査から変わっていない。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。直った動きはコードを読んで確かめただけ。
+- Next: ランナーの評価。骨格モデルの材質の画像を VT で作るのは G12-GR105-MODEL-VT-RUNTIME-P1。
+- Notes:
+  - 読み込みごとに方式を引数で指定する公開の口は無くなった。切り替えは `SetMaterialVirtualTextureEnabled` だけで行う。
+  - 既知の限界は、run 20261228-003218 の記録から変わらない。
+- 人が見るときの見どころ: 資産プレビューでモデルを再読み込みしたとき、板の画像が欠けずに出るか。起動画面（Rendering3DTest）の岩と小屋に、近づいたとき黒い四角が残らないか。
+
+- G12-GR105-MODEL-VT-RUNTIME 要起票: VT 対応 GPU で VT を有効にし、タイル配置の画像を `LoadMaterialTextureAsync` に渡す。最初の `IsCancelled` で VT を無効にして `false` を返すと、その後に設定を読むため、呼び出し時の設定を使うという説明に反して全常駐で読み込む（`RenderResources.cpp:558–566`、`RenderResources.h:147–148`）。
+
+- U1 骨格の材質の画像を仮想テクスチャで作り、届いたら同じ材質を更新する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME-P1（run 20261228-025231 の反復 1、完了）
+骨格モデルの材質の画像も仮想テクスチャで作るようにした。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。
+- Done（作業単位 U1）:
+  - `SkinnedMaterialBuilder::Build` は、基本色・法線・ORM・発光のうち、タイル配置（NVTEX v0.2）でブロック圧縮の画像を `TextureResources::LoadMaterialTextureAsync` に頼む。VT にするか・全常駐へ戻すかの規則と `VT_FALLBACK` の警告はその中にあり、builder には写していない。無圧縮の RGBA8 とタイル配置でない画像の読み方は変えていない。
+  - 材質は既定のテクスチャで先に作り、画像が届いたら同じハンドルのまま `Materials().Update` で差し替える。法線が BC5 なら、そのとき `bNormalTwoChannel` も立てる。`Bind` のやり直しは要らない。
+  - 1 回の `Build` の中では、同じ論理パスの画像を 1 回だけ頼み、使う slot 全部で共有する。
+  - 項目を離すと、材質を全部解放した後に VT を `ReleaseTexture` で返す。待つ間に離したときは、通知が弱参照で気づいて材質に触れず、届いた VT は共通の処理が返す。
+  - `Docs/Architecture/SkeletalAssetRuntime.md` の材質の節を、今の動きに合わせた。
+- 証拠: ad50d1110 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`build` を構成し直した全体のビルド 1137 段。コンパイラのエラーと警告は 0 件。`.harness/runs/20261228-025231/verify-1-G12-GR105-MODEL-VT-RUNTIME-P1.txt`）。分岐元からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（`.harness/runs/20261228-025231/static-check.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。差し替え・取り消し・解放の動きは、コードを読んで確かめただけ。
 - Next: ランナーの評価。
+- Notes（採った判断）:
+  - 発光の画像を待つ間は、発光の色と明るさを 0 にする。画像が無いまま元の明るさで描くと、モデル全体が一様に光るため。
+  - 設定が偽なら、静的モデルと同じく全常駐で作る。
+  - 全常駐でも読めなかった画像は、エラーを 1 回ログに出して既定のテクスチャのまま残す。`Build` は先に返っているので、slot の状態は `Created` から変えない。
+- 既知の限界:
+  - 今のゲームの場面では、骨格の材質が VT になる所を目で確かめられない。`SkinnedMaterialBuilder` を使うのは資産プレビューだけで、そこは板で画像の全体を見せるために設定を切っている。
+  - 別の mesh の `Build` とは VT を共有しない。
+- 人が見るときの見どころ: 資産プレビューの骨格モデルで、法線の向きと、粗さ・金属度が今までと変わらないか（全常駐の経路）。設定を切らない場面で骨格モデルを出すようになったら、読み込みの直後に既定のテクスチャから本来の画像へ替わるか、近づいたとき黒い四角が残らないか。
+
+## 2026-12-28 G11-GR36-WETNESS-DYNAMICS（run 20261228-024947 の反復 2、統合ブランチの取り込み。完了）
+- Done: 評価に通った後の統合で起きた衝突を解いた（f75677384）。このタスクの反復ごとの記録は、取り込み前の `bfe9e7504` の `PROGRESS.md` にある。
+  - 統合ブランチで入った「雨量を環境から取る」「真上の屋根と樹冠で雨を遮る」と、このタスクの「風・環境の乾きやすさ・身震い」を、濡れ度の 1 回の更新で両方使うようにした。
+  - 雨の当たり方には、`SetRainExposure` の値と真上の判定結果の小さい方を使う。真上の判定は、濡れ度の固定中も毎 Tick 行う。
+  - `EndPlay` では濡れ度を 0 に戻さず保つ。濡れ度をシーンに保存する値にしたため、このタスクの決まりを残した。雨の当たり方は 2 つとも 1 に戻す。
+  - `FurRendering.md` と `TickStages.md` の説明も両方の動きに合わせた。
+- このタスクで入った機能:
+  - 濡れ度の乾く速さが、持ち主の位置の風と環境の乾きやすさで変わる。身震いの間だけ、時定数 0.35 秒の速さが加わる。係数と濡れ度は `FurCoatComponent` の PROPERTY でシーンに保存する。
+  - 身震いは、`FurCoatComponent::Shake(秒, 開始までの秒)` と、アニメーションの窓イベント `Shake` で始まる。待ち時間なしの `Shake(秒)` は、呼んだ後に最初に濡れ度を更新する区間の終わりから数える。
+  - 開発ビルドの `--fur-debug` の場面で、`--coat-shake-at=<秒>` と `COAT_WETNESS` のログが使える。
+- 確かめ: f75677384 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`FurCoatComponent.cpp` のコンパイルと `Game.exe` のリンクが出力に出ていて、コンパイルとリンクの警告は無い（`.harness/runs/20261228-024947/verify-G11-GR36-WETNESS-DYNAMICS-2.txt`）。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`。ログの `time` が 2 秒になる時点で身震いが始まり、毛が急に明るくなって束がほどけるか。1.5 秒の身震いの後に、ログの `wetness` が始めの 25% 以下になっているか。
+- Next: `G11-GR36-DROPLETS`（身震いや走りで飛ぶ水滴）。
+- Notes:
+  - 待ち時間なしの `Shake()` は、始まりが最大 1 フレーム遅れる。指定した秒数がすべて使われることを優先した。
+  - 限界: 購読する前にすでに始まっていた窓は受け取れない。窓の途中で部品か Animator を止めると、その窓の残りでは身震いしない。
+  - 限界: 決定的な撮影と `--coat-shake-at` を一緒に使うと、読み込みの間にも毛が乾き、基準フレームでの濡れ度が読み込みの長さで変わる。
+- U4 U1 の確かめ済みの差分をそのまま当て、乾く速さと身震いの計算を入れる: 着地(直し 0 回)
+- U2 アニメの窓イベント Shake の開始・終了・中断で身震いを始め・止め、文書を直す: 着地(直し 0 回)
+- U3 Game に --coat-shake-at を足し、毛の確認の場面で COAT_WETNESS のログを出す: 着地(直し 0 回)
+## 2026-12-27 G11-GR36-WETNESS-DYNAMICS（run 20261227-222212 の反復 2。完了）
+- Done: 毛の濡れ度に、風と環境で速さの変わる乾きと、身震いの間だけ速く下がる項を足した（U4 ed370f01e、U2 aec04c37c、U3 f722916a9）。
+  - `AdvanceCoatWetness` の乾く速さを「(1 ＋ 風の係数 × 水平風速) × 乾きやすさ ÷ 無風の時定数」にした。身震いの残り時間の間は 1 ÷ 0.35 秒 の速さを足し、身震いの終わりで区間を分けて厳密解で進める。
+  - 係数（無風の時定数 120 秒、風の係数 0.2 秒/m、身震いの時定数 0.35 秒）は `FurCoatComponent` の PROPERTY で、シーンに保存する。濡れ度も PROPERTY にした。身震いの残り時間は保存しない。
+  - `FurCoatComponent::Shake(秒)`（既定 1.5 秒）を足した。同じ Entity の `AnimatorComponent` が配る窓イベント `Shake` の開始・終了・中断も、同じ残り時間を動かす。1 フレームの中で始まって終わる窓も、その長さだけ身震いする。
+  - Game に `--coat-shake-at=<秒>` を足し、開発ビルドの `--fur-debug` の場面で `COAT_WETNESS`（場面の時刻・濡れ度・身震いの残り）をログに出す。
+  - `Docs/Architecture/FurRendering.md` と `TickStages.md` を今の動きに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が f722916a9 で終了コード 0。変えたファイルのコンパイルと `Game.exe` のリンクが出力に出ていて、変えた箇所の警告は無い（`.harness/runs/20261227-222212/verify-G11-GR36-WETNESS-DYNAMICS-1.txt`）。購読の解除・中断・区間の分け方はコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。done-when の試験 2 つも作っていない。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`。
+  - 2 秒で身震いが始まり、毛が急に明るくなって束がほどけるか。その後はゆっくり乾くか。
+  - ログの `COAT_WETNESS` の `wetness` が、身震いの 1.5 秒の後に始めの 25% 以下になっているか（雨が無いときの計算では約 1.4%）。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+  - 採った判断: 環境の状態に乾きやすさの欄が無いので、「900 秒 ÷ 環境の `DryTimeConstantSeconds`」を使う。環境が無効なら 1。
+  - 採った判断: 係数は `Assets/Fur` ではなく部品の PROPERTY に置いた（タスクの注記で置き場は仮とされていたため）。
+  - 採った判断: `--coat-shake-at` があるとき、`--fur-wetness` は最初の濡れ度だけを決めて固定しない。固定したままだと身震いしても濡れ度が変わらないため。
+  - `paths` の外で触ったもの: 風の時刻を読む `RenderingCoordinator.h` の取得関数 1 つ、引数を場面へ渡す `Game/GameApplicationHandler.h` と `Game/GameModes/Rendering3DTest` の 4 ファイル、文書 2 つ。
+  - 限界: Animator を後から付けたフレームや、部品を再開したフレームより前に始まった窓は受け取れない。途中で部品か Animator を止めると、その窓の残りでは身震いしない。
+- U5 身震いの窓を最初のフレームから受け取り、時刻を割合で合わせ、Shake の開始を遅らせられるようにする: 着地(直し 0 回)
+- U6 --coat-shake-at を開発ビルドだけにし、予約とログの時刻をゲーム時刻に合わせる: 着地(直し 0 回)
+## 2026-12-27 G11-GR36-WETNESS-DYNAMICS（run 20261227-222212 の反復 4、評価の差し戻しの直し。完了）
+- Done: 反復 2 の評価で指摘された 4 件を直した（U5 ed649a6ff、U6 91e0b3791）。
+  - 部品を付ける順によって最初の身震いが抜けていた。毎フレーム、Animator が更新を終えてからイベントを配るまでの間に購読先を更新し、最初の更新で始まる窓も受け取れるようにした。
+  - アニメーションと World の時間倍率が違うと、身震いの長さが変わっていた。窓の開閉の時刻をアニメーションの更新時間に対する割合に直し、World の更新時間に掛けるようにした。
+  - `--coat-shake-at` の予約と `COAT_WETNESS` のログの時刻がゲーム時刻とずれていた。どちらも場面に入ってからの World の経過時間で数える。指定時刻をまたぐフレームでは、その時刻から後だけ身震いする。このために `FurCoatComponent::Shake(秒, 開始までの秒)` を足した。
+  - Release でも `--coat-shake-at` が効いていた。引数の処理、受け渡し、予約を開発ビルドの内側に置いた。Release では知らない引数として無視し、`--fur-wetness` は濡れ度を固定する。
+  - `cmake --build build --config Debug --target Game -- /m:1` が 91e0b3791 で終了コード 0。変えたソースのコンパイルと `Game.exe` のリンクが出力に出ていて、警告は無い（`.harness/runs/20261227-222212/verify-G11-GR36-WETNESS-DYNAMICS-2.txt`）。
+  - Release では、変えた 5 つのソース（Game の 3 つと、`FurCoatComponent.cpp`・`CoatWetness.cpp`）のコンパイルだけを通した。リンクはしていない。Release の `GameApplicationHandler.cpp.obj` に文字列 `coat-shake-at` は入っていない。
+  - 動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`（Debug か RelWithDebInfo）。
+  - ゲーム時刻 2 秒で身震いが始まり、毛が急に明るくなって束がほどけるか。その後はゆっくり乾くか。
+  - ログの `COAT_WETNESS` の `wetness` が、身震いの 1.5 秒の後に始めの 25% 以下になっているか。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+  - 円筒の左右の動きも World の経過時間に合わせた。ポーズ中は止まる。
+  - 限界: 購読する前にすでに始まっていた窓は受け取れない。窓の途中で部品か Animator を止めると、その窓の残りでは身震いしない。反復 2 の記録にある「Animator を後から付けたフレーム」の限界は、この直しで無くなった。
+  - 限界: 決定的な撮影の時刻はフレーム数と固定の時間刻みから求めるので、World の時間倍率やポーズと組み合わせるとゲーム時刻と異なる場合がある。
+- U7 身震いの窓と Shake() の残り時間を別々に持ち、乾きの風を環境の今の状態から求める: 着地(直し 0 回)
+- U8 決定的な撮影でも、場面の時刻を基準フレームからの World の経過秒で数える: 着地(直し 1 回)
+## 2026-12-27 G11-GR36-WETNESS-DYNAMICS（run 20261227-233139 の反復 1、判断役の決定に沿った直し。完了）
+- Done: 反復 4 の評価で指摘された 3 件を直した（U7 26192b8ba、U8 385e37567）。
+  - `Shake()` で指定した秒数が、窓の終了や中断で消えていた。「窓が開いているか」と「`Shake()` の残り時間」を別々に持ち、どちらかが続く間は身震いするようにした。残り時間は窓が開いている間も減る。`GetShakeRemainingSeconds()` は、窓が開いていれば無限大、閉じていれば `Shake()` の残り時間を返す。
+  - 環境の風を変えた直後の 1 フレームだけ、前の風で乾いていた。環境が有効なら、その時点の環境から求めた風を使う。無効なら描画側に設定された風を使う。
+  - 決定的な撮影では、`--coat-shake-at` の予約と `COAT_WETNESS` のログの時刻がフレーム数で進んでいた。基準フレームの終わりを 0 秒とし、World の経過秒を足して数えるようにした。基準を取り直すと時刻もログも 0 秒から始まる。
+- コードで追った結果（1 フレーム 20 ms、`Shake()` は 1.5 秒。実行はしていない）:
+  - (a) `LateTick` の後に `SetGraph({})`、続けて `Shake()`: 次の更新の始めに窓だけが閉じ、更新後の残りは 1.480 秒で身震いが続く。
+  - (b) 窓の途中で `Shake()`、その後に窓の `End`: 窓が閉じても残りは消えず、更新後は 1.480 秒。
+  - (c) `End` の配送中か直後の同じフレームで `Shake()`: 呼ぶ順によらず、更新後は 1.480 秒。
+  - (d) 窓だけの開始・終了・中断: `End` の時刻で止まる。5 ms で開いて 15 ms で閉じれば、その 10 ms だけ身震いする。
+  - World を 0.5 倍にした撮影では、`--coat-shake-at=2` は基準フレームから約 240 フレーム後（World の 2 秒）に始まる。
+  - `cmake --build build --config Debug --target Game -- /m:1` が 385e37567 で終了コード 0。変えたソースのコンパイルと `Game.exe` のリンクが出力に出ていて、変えたソースに警告は無い（`.harness/runs/20261227-233139/verify-G11-GR36-WETNESS-DYNAMICS-1.txt`）。
+  - Release では `FurDebugScene.cpp` のコンパイルだけを通した。リンクはしていない。
+  - 試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`。
+  - ログの `time` が 2 秒になる時点で身震いが始まり、毛が急に明るくなって束がほどけるか。その後はゆっくり乾くか。
+  - 身震いの 1.5 秒の後に、ログの `wetness` が始めの 25% 以下になっているか。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+  - 身震いの決まりが変わった。窓の途中で `Shake(1.5)` を呼ぶと、窓が先に閉じても呼び出しから 1.5 秒が経つまで続く。
+  - 採った判断: 濡れ度の係数が無効な値でも、`Shake()` の残り時間は減らす（固定中と同じ扱い）。基準を取り直しても、実行済みの `--coat-shake-at` はもう一度実行しない。
+  - 限界: 決定的な撮影と `--coat-shake-at` を一緒に使うと、読み込みの間にも毛が乾き、基準フレームでの濡れ度が読み込みの長さで変わる。撮影は回さない決まりなので直していない。
+  - 限界: 窓の開閉が `GetShakeRemainingSeconds()` に表れるのは、次に濡れ度を更新したときになる。
+  - 反復 4 の記録にある「撮影の時刻はフレーム数から求める」という限界は、この直しで無くなった。
+- U9 アニメーションの更新の後に呼んだ Shake() を今回の更新区間の終わりから数え、撮影のログを基準フレームの次の Tick から出す: 着地(直し 0 回)
+## 2026-12-28 G11-GR36-WETNESS-DYNAMICS（run 20261228-001607 の反復 1、判断役の決定に沿った直し。完了）
+- Done: run 20261227-233139 の評価で指摘された 3 件を直した（U9 cff123194）。
+  - 窓の中断と同じフレームで呼んだ `Shake()` の秒数が、呼ぶより前の時間に使われて消えていた。その Tick のアニメーションの更新が終わった後から濡れ度の更新までに呼んだときは、今回の更新区間の終わりから数えるようにした。それ以外のときは次の更新区間の始めから数える。
+  - 決定的な撮影で `--coat-shake-at=0` を指定すると、`COAT_WETNESS time=0.000` が読み込み中と基準フレームの後の 2 回出ていた。基準フレームの次の Tick からだけ出すようにした。
+  - 「毛の更新と描画の風の時刻は同じ」という文書の説明が、決定的な撮影では成り立たなかった。両者がずれる場合とその理由を `FurRendering.md` に書いた。コードは変えていない。
+- コードで追った結果（実行はしていない。(a)〜(d) は 1 フレーム 20 ms、窓が開いた状態から始める）:
+  - (a) `Tick` → `SetGraph({})` → `Shake(0.01)` → `LateTick`: 更新後の残りは 0.01 秒。
+  - (b) (a) の `SetGraph({})` と `Shake(0.01)` を入れ替えた順: 更新後の残りは 0.01 秒。
+  - (c) `LateTick` の後に中断と `Shake(0.01)`: 次の更新の始めに窓が閉じ、始めの 10 ms だけ身震いする。更新後の残りは 0 秒。
+  - (d) `Tick` の前に `Shake(0.01)`: 次の更新区間の始めから数え、更新後の残りは 0 秒。開いている窓の分の身震いは続く。
+  - (e) 撮影で `--coat-shake-at=0`: 身震いは基準フレームの終わりに始まる。`time=0.000` の行は、基準フレームの次の Tick の 1 つだけ。基準を取り直したときは、新しい基準ごとに 1 つ出る。
+  - `cmake --build build --config Debug --target Game -- /m:1` が cff123194 で終了コード 0。変えたソースのコンパイルと `Game.exe` のリンクが出力に出ていて、警告は無い（`.harness/runs/20261228-001607/verify-G11-GR36-WETNESS-DYNAMICS-1.txt`）。
+  - Release では `FurDebugScene.cpp` のコンパイルだけを通した。リンクはしていない。
+  - 試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`。
+  - ログの `time` が 2 秒になる時点で身震いが始まり、毛が急に明るくなって束がほどけるか。その後はゆっくり乾くか。
+  - 身震いの 1.5 秒の後に、ログの `wetness` が始めの 25% 以下になっているか。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+  - アニメーションの更新の後に呼んだ `Shake()` は、始まりが最大 1 フレーム遅れる。指定した秒数がすべて使われることを優先した。
+  - 限界: アニメーションの更新の後に部品を止めて同じフレームのうちに再開し、続けて `Shake()` を呼ぶと、今回の区間の始めから数える。止めたときに、アニメーションの更新が済んだ印も消すため。
+  - 限界: 決定的な撮影と `--coat-shake-at` を一緒に使うと、読み込みの間にも毛が乾き、基準フレームでの濡れ度が読み込みの長さで変わる。撮影は回さない決まりなので直していない。
+- U10 待ち時間なしの Shake() を、いつ呼んでも次の濡れ度の更新の終わりから数える: 着地(直し 0 回)
+## 2026-12-28 G11-GR36-WETNESS-DYNAMICS（run 20261228-024947 の反復 1、判断役の決定に沿った直し。完了）
+- Done: run 20261228-001607 の評価で指摘された 1 件を直した（U10 75313be71）。
+  - 待ち時間なしの `Shake(秒)` は、いつ呼んでも、呼んだ後に最初に濡れ度を更新する区間の終わりから秒数を数えるようにした。アニメーションの更新の前か後かの判定（`m_bAnimationUpdated`）は消した。
+  - 正の待ち時間を付けた予約、窓イベント、部品を止めたときに身震いを消す動きは変えていない。
+  - `FurCoatComponent.h` のコメント、`FurRendering.md`、`TickStages.md` の説明を新しい数え方に合わせた。
+- コードで追った結果（実行はしていない。窓は閉じていて、1 フレームは 20 ms）:
+  - `Tick` → `Disable` → `Enable` → `Shake(0.01)` → `LateTick`: 今回の区間に身震いは掛からず、更新後の残りは 0.01 秒。
+  - `Disable` → `Tick` → `Enable` → `Shake(0.01)` → `LateTick`: 同じく掛からず、残りは 0.01 秒。
+  - `Shake(0.01)` → `Tick` → `LateTick`: 同じく掛からず、残りは 0.01 秒。
+  - `Tick` → `Shake(0.01)` → `Disable` → `Enable` → `LateTick`: 部品を止めたときに消えるので掛からず、残りは 0 秒。
+  - 部品が有効かどうかは `World` が更新の直前に確かめるため、同じフレームで止めて再開した部品も `LateTick` で更新される。
+- 前の記録（run 20261228-001607）から変わった点:
+  - (d) の「`Tick` の前に `Shake(0.01)` を呼ぶと、更新後の残りは 0 秒」は、残り 0.01 秒になった。
+  - (c) の `LateTick` の後に呼んだ `Shake(0.01)` も、次の更新の終わりから数えるので、その更新の後の残りは 0.01 秒になった。
+  - 「部品を止めて同じフレームのうちに再開し、続けて `Shake()` を呼ぶと、今回の区間の始めから数える」という限界は無くなった。
+  - `cmake --build build --config Debug --target Game -- /m:1` が 75313be71 で終了コード 0。`FurCoatComponent.cpp` のコンパイルと `Game.exe` のリンクが出力に出ていて、コンパイルとリンクの警告は無い（`.harness/runs/20261228-024947/verify-G11-GR36-WETNESS-DYNAMICS-1.txt`）。
+  - 試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: 前の記録と同じ。Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2` を起動し、ログの `time` が 2 秒になる時点で身震いが始まるか、毛が急に明るくなって束がほどけるかを見る。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。続きは `G11-GR36-DROPLETS`（身震いや走りで飛ぶ水滴）。
+  - 待ち時間なしの `Shake()` は、`Tick` の前に呼んだときも始まりが最大 1 フレーム遅れる。指定した秒数がすべて使われることを優先した。
+  - 部品が止まっている間に呼んだ `Shake()` は捨てず、再開後の最初の更新の終わりから数える。
+  - 通常の起動で `--coat-shake-at=0` を指定すると、最初に濡れ度を更新するフレームの終わりから身震いが始まる。
+
+- U1 設定の読み取りを最初の取り消しの確認より前に移す: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME-P2（run 20261228-031059 の反復 1、完了）
+
+- Done: `TextureResources::LoadMaterialTextureAsync` が、`callback.IsBound()` の確認の直後、`request.IsCancelled` を最初に呼ぶより前に、設定 `IsMaterialVirtualTextureEnabled()` を 1 回だけ読む。仮想テクスチャ（以下 VT）を試すかは、その値と `request.bPreferVirtualTexture` で決める。
+- コードを追って確かめたこと（`RenderResources.cpp`）:
+  - (1) この関数と、中で呼ぶ `SelectMaterialVirtualTexture` は、ほかに設定を読まない。
+  - (2) 最初の `IsCancelled` の中で設定を有効から無効に変えて `false` を返すと、先に読んだ真の値で VT を試す。無効から有効に変えて `false` を返すと、先に読んだ偽の値で VT を試さず、`LoadTextureAsync` による全常駐の読み込みへ進む。
+  - (3) 最初の `IsCancelled` が `true` を返すと、VT も全常駐の画像も作る前に、無効なハンドルを 1 回だけ通知して戻る。
+  - (4) `callback` が空なら、設定も読まずに戻る。`IsCancelled` を呼ぶ 3 か所（最初・VT の待ちの後・全常駐の読み込みの後）、全常駐へ戻す規則、`VT_FALLBACK` の警告の処理は変えていない。
+- 証拠: 3d5c714ec で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`.harness/runs/20261228-031059/verify-1-G12-GR105-MODEL-VT-RUNTIME-P2.txt`）。`RenderResources.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（`.harness/runs/20261228-031059/unit-verify-G12-GR105-MODEL-VT-RUNTIME-P2-U1.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。設定を途中で変えたときの動きは、コードを読んで確かめただけ。
+- Next: ランナーの評価。
+- Notes: 今の呼び手の `IsCancelled` は設定を変えないので、画面の見た目は変わらない。人が見るときの見どころは特にない。
+
+### G12-GR111-PACKAGE-READ パッケージの範囲読み
+
+- U1 パッケージの先頭だけから作る索引 PackageIndex: 着地(直し 0 回)
+- U3 検証の方針 AssetVerifyMode とハッシュしたバイトの数のカウンタ、ParseCookedTexture の方針への追従: 着地(直し 1 回)
+- U2 範囲読みのソース(IPackageSource・FilePackageSource・MemoryPackageSource)と AssetBlob のゼロ埋めしない確保: 着地(直し 0 回)
+- U4 AssetPackageStore と AssetSystem の読み込みの一本化(OpenCookedEntry): 着地(直し 1 回)
+- U5 TextureAssetLoader の重複した流れを OpenCookedEntry へ移す: 着地(直し 0 回)
+- U6 検証の方針の試験と新旧の経路の同値性の試験、タスクの verify: 着地(直し 0 回)
+- G12-GR111-PACKAGE-READ: 6 単位は着地済み。verify はビルドが通り、ctest は 14 本のうち ModelResourcesAssetCookSmoke だけが落ちる(「exactly three GPU buffers must be created」。be18928f で頂点・インデックス・クラスタが共有のジオメトリのプールへ移った後の古い期待で、この項目の変更の前からある)。試験の直しは BUILD-HEALTH-1109 の 41c1c20b にあり統合ブランチへ未着地なので、after に足して待つ。統合されたら統合ブランチを取り込み、verify の 2 行を回し直して done にする。
+- Done: パッケージの先頭だけから作る索引（`PackageIndex`）、1 つのハンドルを複数のスレッドから同時に読む範囲読み（`PackageSource`）、索引のキャッシュ（`AssetPackageStore`）を足し、`AssetSystem::ResolveAsset` と `TextureAssetLoader` の読み込みを `AssetSystem::OpenCookedEntry` の 1 本にした。資産 1 つの解決で読むのは、初回の先頭の表と対象のエントリだけになり、ハッシュは最大 1 回。Release はハッシュせず、開発構成は同じエントリの初回だけハッシュする。
+- 取り込み: 統合ブランチ `feature/scene-launcher` を取り込んだ（590121e03）。`Test/` は統合ブランチで消えているので、この項目で足した試験 3 本（`PackageIndexTest`・`PackageRangeReadTest`・`AssetVerifyModeTest`）と、変更していた `AssetSystemTest.cpp`・`Test/Core/Asset/CMakeLists.txt` も消した。コードの衝突は無かった。
+- 証拠（`.harness/runs/20261227-122344/`）:
+  - `verify-G12-GR111-PACKAGE-READ.txt`: 取り込んだ後の `cmake --build build --config Debug -- /m:1`（verify の 1 行目から試験のターゲットを外した形）。エラー 0 で、変更したファイルのコンパイルと `AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。exit=0 は `units.mjs verify` の記録で確認した。
+  - `release-objects-G12-GR111-PACKAGE-READ.txt`: 変更した .cpp 9 本と使い手の `TextureAssetRuntime.cpp` だけを Release でコンパイルし、エラー・警告 0。Release の全体のビルドはしていない。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: verify の 2 行目と done-when (5) の試験（作らない・回さない決まり）、撮影・計測の確かめ。取り込んだ後のコードを実際に動かした確かめは無い。
+- Next: ランナーの評価（資産の読み込みと寿命の危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。続きは G12-GR111-MANIFEST-INDEX。
+- Notes:
+  - Release は壊れたパックを読み込み時に見つけない。クックの時の全検証（G12-GR111-PACK-WRITER の `--verify-pack`）が前提になる。
+- U8 長いパスとリンクのパックを開けるようにし、メインスレッドの初回のハッシュをワーカーへ渡す: 着地(直し 0 回)
+- U7 パッケージ側で検証を済ませた印を Blob に持たせ、解析時の二重のハッシュをなくす: 着地(直し 0 回)
+- U10 クラスタ化した v1 のメッシュの構造検査でも、検証済みの Blob のハッシュを省く: 着地(直し 0 回)
+- U9 パッケージの読み込みと索引の作成の時間を分けて記録し、使わなくなった欄を消す: 着地(直し 0 回)
+- 反復 2（評価の差し戻し 1〜5 の直し）:
+  - 指摘 1: `AssetSystem` がクック済みのエントリの Blob に「検証済み」の印（`AssetBlob::IsPackageVerified`）を付け、テクスチャ・メッシュ・音声・地形・草・ナビ・散布・スケルタルの解析は、印のある Blob の中身をハッシュし直さない。ばらのファイルと、クックの道具が自分で作った Blob は今までどおり検証する。
+  - 指摘 2: 開発構成でメインスレッドから初めて開いたエントリのハッシュは、ジョブのワーカーで計算して結果を待つ。100 ms たっても始まらないとき、ジョブを受け付けていないとき、ワーカーが 1 本だけのときは、待ち続けないようにその場で計算する。
+  - 指摘 3・4: 属性の取得を `Platform::GetFileInfo`、ファイルを開くパスを `Platform::ToNativePath` にした。260 文字を超えるパスのパックを開け、パック自体がリンクでも索引と検証の結果を再利用する。
+  - 指摘 5: `texture_prepare_package_read` の `read_ms` から索引を作る時間を除き、`texture_prepare_package_parse` の `parse_ms` に入れた。
+  - 指摘 6（失敗の理由が英語）は変えていない。前の経路と `Reason` を一致させる完了条件があるため。
+- 証拠（`.harness/runs/20261227-122344/`）:
+  - `verify2-G12-GR111-PACKAGE-READ.txt`: 4 件を取り込んだ後の `cmake --build build --config Debug -- /m:1`。exit=0、エラー 0。変えた .cpp と使い手の `TerrainComponent.cpp`・`AssetPreviewReloadTexture.cpp` のコンパイル、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `G12-GR111-PACKAGE-READ-U8-verify.txt`・`-U9-verify.txt`・`-U10-verify.txt`: Release のコンパイル。U8 は `Core` 全体、U9 と U10 は変えた .cpp だけで、どれも exit=0。U7 の変更を含む Release の `Core` 全体のビルドはしていない。
+- 回していないもの: 試験、撮影・計測。長いパス・リンクのパック・ワーカーへの受け渡しは、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャを使うシーン）。続きは G12-GR111-MANIFEST-INDEX。
+- Notes:
+  - 採った判断: ワーカーへ渡すのはメインスレッドから開いたときだけ。描画や通信の専用スレッドから開いたときは、そのスレッドで計算する。ジョブシステムに「今のスレッドはワーカーか」を聞く口が無く、足すとこの項目の `paths:` の外の変更になるため。
+  - Release の道具（`AssetCook` の問い合わせなど）が `AssetSystem` 経由で読むときも、中身のハッシュは確かめない。壊れたパックはクックの時の全検証で見つける前提。
+  - 起票済み（G12-GR111-PACKAGE-READ-P1）: リグを骨格・メッシュ・クリップに分けた形式の読み込み（`RigSplitAssetLoader.cpp`）は、`AssetSystem` が検証した後に `RigSplitWire.cpp:189` で中身をもう一度ハッシュする。解析が Blob でなくバイト列だけを受け取るので印が届かない。直すには `Library/Core/Private/Resource` の変更が要る。
+
+- G12-GR111-PACKAGE-READ 起票済み（G12-GR111-PACKAGE-READ-P1）: パック内の分割リグ資産を `LoadRigSplitForWorker`（`Library/Core/Private/Resource/RigSplitAssetLoader.cpp`）から `AssetSystem::ResolveAsset` 経由で読み込むと、解析側がバイト列スパンしか受け取らないため `AssetBlob::IsPackageVerified()` が伝わらず `Library/Core/Private/Asset/RigSplitWire.cpp:189` で `RigBytesHash` によるペイロードの再ハッシュが毎回走る（Release でも 0 回にならない）。
+- U11 地形に埋め込んだテクスチャの中身の検証を、単独のファイルで元どおりに行う: 着地(直し 0 回)
+- U12 位置だけを返す解決でも検証の方針に従い、ハッシュを呼び出したスレッドで計算する: 着地(直し 0 回)
+- 反復 3（評価の 2 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 単独の地形ファイル: 地形に埋め込んだテクスチャ（NVTEX）の中身のハッシュを、元どおり確かめる。検証を省くかどうかは Blob の「検証済み」の印だけで決まり、使い手の無くなった `ParseCookedTexture` の `verifyMode` の引数は消した。
+  - 位置だけを返す `AssetSystem::TryResolveCookedRange`（仮想テクスチャが使う）: 検証の方針に従うようにした。Release の既定（None）は中身を読まない。開発構成の既定（IndexOnly）は未検証のエントリの初回だけ、Full は毎回、中身を読んで検証し、壊れていれば失敗を返す。検証済みの印は `OpenCookedEntry` と共有する。
+  - ハッシュは、読み込みを呼んだスレッドで計算する。反復 2 で足した、メインスレッドからワーカーへ渡して最大 100 ms 待つ処理は消した（反復 2 の「指摘 2」と、その Notes の「ワーカーへ渡すのはメインスレッドから開いたときだけ」は、今は当てはまらない）。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-131602/`。コミット ce836f5b7 のソース）:
+  - `verify3-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー・警告 0。`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `verify3-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れた中身を見つける動きと、2 回目に読み直さないことは、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと。
+- Notes:
+  - 開発構成で同期の読み込みをすると、初めて開くエントリのハッシュは呼び出したスレッド（メインスレッドを含む）で計算される。仮想テクスチャを初めて開くときは、検証のためにエントリ全体を 1 回読む。
+  - 開発構成で、未検証の同じエントリを複数のスレッドが同時に初めて開くと、読み込みは重なることがある。先に終わった検証が成功していれば、ハッシュは計算し直さない。
+- U13 破損の見つけ方の順を変更前にそろえ、位置だけの解決で要らないファイルを読まないようにする: 着地(直し 0 回)
+- 反復 4（3 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 破損の見つけ方の順: エントリの中身を検証するとき（Full と、IndexOnly の未検証の初回）は、中身と索引のハッシュの不一致（`CookedPackageParseFailed`）を、索引とマニフェストのハッシュの不一致（`CookedEntryHashMismatch`）より先に返す。変更前の `ResolveAsset` と同じ順。中身を検証しないとき（None と、IndexOnly の検証済み）は、中身を読まずに `CookedEntryHashMismatch` を返す。
+  - 先頭の 4 バイトが `NVPK` で識別子の壊れたファイルは、ヘッダ（最大 96 バイト）だけを読んで解析の失敗を返す。全体を読むのは、先頭が `NVPK` でない旧形式と、`WholeFile` を選んだときだけ。
+  - `AssetSystem::TryResolveCookedRange` は、マニフェストにクック済みの参照が無ければ、ファイルを開かずに「クック済みのエントリが使えない」で失敗を返す。
+  - `Package::OpenEntry` の動きは変えず、検証済みの印を付けない理由（AssetCook の自己検証がファイル内部のハッシュまで確かめる）をコメントに書いた。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-135226/`。コミット 44e9cc8f0 のソース）:
+  - `verify4-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー 0。変えた .cpp 3 本のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。警告は、手を付けていない FreeType の CMake の非推奨の 1 件だけ。
+  - `verify4-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れたファイルでの失敗の返し方は、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと）。
+- Notes:
+  - Release では、索引のハッシュの欄だけが壊れたパックは、解析の失敗でなくハッシュの不一致として失敗する。中身を読まないので両者を区別できない。
+  - `Package` を直接使って読むコードを後で足すと、その読み込みでは解析のときにもう一度ハッシュする。今、ゲームの実行中にそう読む所は無い。
+- U14 壊れたと分かったエントリを読み直さず、パッケージを開けない理由を変更前の判定にそろえる: 着地(直し 0 回)
+- 反復 5（4 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 壊れたと分かったエントリ: パッケージの索引が持つ検証の記録を、未検証・一致・不一致の 3 つにした。開発構成の既定（IndexOnly）では、中身が索引のハッシュと合わなかったエントリは、同じパッケージ（パス・大きさ・更新の時刻）の索引がキャッシュにある間、2 回目から中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` で同じ。索引とマニフェストのハッシュも食い違うときも、解析の失敗を先に返す。`Full` は毎回ハッシュし、`None` はハッシュしない。
+  - パッケージを開けない理由: 判定を `AssetFileReader::DiagnoseOpenFailure` の 1 か所にまとめ、`AssetFileReader` の読み込みと、索引を使う `AssetPackageStore` の両方で使う。パスを UTF-8 から変換できなければ `InvalidPath`、パス自体が無ければ `FileNotFound`、リンク先だけが無いときなど、それ以外は `OpenFailed`。使い手の無くなった `PackageSourceOpenStatus` は消した。
+- Done: 完了条件 (1)〜(3) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-140830/`。コミット 084096a49 のソース）:
+  - `verify5-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー 0。変えた .cpp 3 本のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。警告は、手を付けていない FreeType の CMake の非推奨の 1 件だけ。
+  - `verify5-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。`Platform/` と分割リグのファイル、`CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れたエントリを読み直さないことと、リンク切れ・不正なパスでの失敗の返し方は、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと）。
+- Notes:
+  - 開発構成では、壊れていると分かったエントリは、ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すまで失敗を返し続ける。どちらも変えずに中身だけを直したファイルは読み直されない。
+- U15 Full の検証に成功しても、記録済みの不一致を消さないようにする: 着地(直し 0 回)
+- 反復 6（5 回目の差し戻しと、判断役の判断に沿った直し）:
+  - `Full` でエントリを開いて検証に成功しても、`IndexOnly` が記録した「中身が索引と一致しない」という記録は消えない。`Full` の成否は、記録に関わらず、その回に計算したハッシュだけで決まる。
+  - 不一致の記録は、パッケージの索引がキャッシュから外れるまで残る。その間の `IndexOnly` は中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` で同じ。
+  - 変えたのは `AssetPackageStore.cpp` の `OpenInternal` の検証の部分と、`AssetPackageStore.h` の説明の 1 文だけ。
+- Done: 完了条件 (1) を実装し、(2) の Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261228-024414/`。コミット 3326b78e6 のソース。新しく構成した `build` での全体のビルド）:
+  - `verify6-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー・警告 0。`AssetPackageStore.cpp` のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `verify6-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`AssetPackageStore.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。記録が消えないことはコードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ。
+- Notes:
+  - 開発構成の既定（`IndexOnly`）では、大きさも更新の時刻も変えずに中身だけを直したファイルは、`Full` で成功した後でも失敗のままになる。ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すと元に戻る。
+
+- U9 古い衝突形状の登録を探す読みでも、不正な記録を見つけたら書き込む前に中止する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST（run 20261228-031919 の反復 2、完了）
+
+- Done: 統合ブランチ `feature/scene-launcher`（1694e0977）を取り込んだ。衝突した 4 件（`AssetCookOutput.cpp`・`ModelCookCache.h`・`RigSplitCook.cpp`・`TextureAssetSetCli.cpp`）は、両側の変更を残して解いた。
+  - 骨格の分割の書き出しは、統合側の `SerializeRigSplitManifest` にそろえた。衝突形状のエントリも含めて、記録（`provenance`）を書く処理を通る。
+  - 予算超過でレポートを保存できなかったときの表示は、統合側の文にした。予算超過の診断と保存に失敗した理由の両方が出て、終了コードは 2 のまま。
+- Done: 取り込みで、静的モデルの単体の cook が、古い衝突形状の登録を探すために既存のマニフェストを読むようになった。この読みで不正な記録が見つかったときも、理由と `logical_path` を出し、何も書かずに中止するようにした（U9、89da46a）。`AssetProvenance.md` の単体の cook の説明も今の動きに合わせた。
+- 証拠: 89da46a で `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` が終了コード 0（`.harness/runs/20261228-031919/verify-1-G17-GR97-MANIFEST.txt`）。RelWithDebInfo の AssetCook を wine で動かし、不正な記録の 4 通りは終了コード 1 でファイルが変わらず、正しい記録・記録なし・JSON の破損・マニフェストなしは今までどおり進むことを確かめた。記録に問題がないときの出力は変更前とバイト一致（`.harness/runs/20261228-031919/unit-verify-G17-GR97-MANIFEST-U9.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）、アプリの起動・撮影・計測（回さない決まり）。`--asset-set` は wine では動かないので、予算超過の表示はコードを読んで確かめただけ。
+- Next: ランナーの評価。
+- Notes: 不正な記録があるマニフェストに、画像も衝突形状もない静的モデルを `--skip-if-unchanged` なしで cook すると、以前は全体を作り直していたが、今は中止する。`raw`・単体のテクスチャ・通常の骨格モデルは既存のマニフェストを読まないので、今までどおり作り直す。
+- U1 生成元・ライセンスの記録の型を作り、マニフェストの読みで保持する: 着地(直し 0 回)
+- U2 マニフェストのすべての書き手が provenance を書き出す: 着地(直し 0 回)
+- U3 管理 store の状態に provenance を記録し、作り直さない資産の記録を戻す: 着地(直し 0 回)
+- U4 欄・上限・規則の文書を書き、仕上げの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-160325 の反復 3、判断待ち）
+- Done: マニフェストの各エントリに、生成元とライセンスの記録（`provenance`）を持てるようにした。実装と文書は終わり、作業単位は 4 件とも着地した。
+  - 読み込み: 記録を検証して `AssetCookedReference` に持つ。1 件でも不正ならマニフェスト全体の読み込みを失敗にし、`logical_path` と欄の位置を出す。
+  - 書き出し: 単体の cook の統合・旧形式のテクスチャ一式・管理 store・骨格の分割・BVH のすべてが記録を書く。記録の無いエントリの出力は変わらない。
+  - 管理 store: 状態のファイルにも記録を持つ。作り直さない資産と、今回の依頼に無いが残す資産の記録を引き継ぐ。
+  - 文書: `Docs/Architecture/AssetProvenance.md` に欄・上限・規則・書き手ごとの扱いを書いた。
+- 証拠: `.harness/relay/G17-GR97-MANIFEST-U4-verify.txt`（Debug の `AssetCook` と `Game` が exit=0。cook の比較は、記録なしの 4 形式がバイト一致、別の資産を足しても記録が残る、不正な記録 11 件を拒否）、`.harness/runs/20261227-160325/verify-G17-GR97-MANIFEST-AssetCook-ImpostorBaker.txt`（c79907d25 で exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`）と BVH の cook の実際の出力。`--asset-set` はこの PC の wine では動かない。どちらもコードとの照合だけ。試験は作らない・回さない決まり。
+- Next: `verify` の 3 行目が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んで必ず落ちる。判断役が `verify` を直したら、統合ブランチを取り込んで回し直し、完了にする（`blocked/G17-GR97-MANIFEST.md`）。
+  - 同じキーの資産を作り直すと、新しい側に記録が無ければ古い記録は消える。作り直した資産に古い記録を付けないため。cook の入力から記録を付ける口は G17-GR97-COOK-INPUT で入る。
+  - 管理 store で、記録がマニフェストにだけあり、ほかに変更が無い更新では、記録は状態のファイルに書かれない。マニフェストには残り、次に書き込む更新で状態にも入る。
+  - 要起票: G17-GR81-COOK-ENTRY と G17-GR97-COOK-INPUT の `verify` が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んでいる（`python: can't open file`、終了コード 2）。今あるターゲットのビルドの 1 行に直す。
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-160325 の反復 4、完了）
+- Done: 統合ブランチを 2 回取り込み（ファーの材質と、メッシュの修復）、取り込んだ後のコードで `verify` を通した。実装は足していない。
+  - `verify` の 3 行は、判断役の決定で `AssetCook`・`ImpostorBaker`・`Game` のビルドの 1 行に置き換えた。元の行は、消えた試験のターゲットとスクリプトを名指ししていて必ず落ちるため。
+  - 衝突は 2 回とも `PROGRESS.md` だけで、両方の記述を残した。自動で混ざった 6 ファイルを開き、`AssetKind::Material` の追加と、`provenance` の読み・保持・書き出しが両方残っていることを確かめた。
+  - 材質の cook も既存の統合の書き出し（`BuildMergedManifestJson`）を通るので、新しい書き手への対応は要らなかった。
+- 証拠（取り込み後の c7944976c で回した）:
+  - `.harness/runs/20261227-160325/verify-G17-GR97-MANIFEST-merge-iter4.txt`: Debug の `AssetCook`・`ImpostorBaker`・`Game`。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-160325/prov-merge-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果（台本は同じフォルダの `prov-merge-check.sh`）。
+    - 記録の無いテクスチャ・球・骨格の分割の出力は、この項目の変更が入る前の `AssetCook` とバイト単位で同じ（8 ファイル）。
+    - 記録を持つマニフェストに材質を 2 回足しても、前からある行は記録を含めてすべて同じ。
+    - 不正な記録があるマニフェストに材質を足すと exit=1 で止まり、マニフェストは変わらない。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`）と BVH の cook の実際の出力。`--asset-set` はこの PC の wine では動かない。どちらもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (4) の試験の部分は無いものとして扱い、文書の部分は済んでいる。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+- U5 空のハッシュを拒み、管理 store の読みで文字を変えず、不正な記録の理由を必ず出す: 着地(直し 1 回)
+- Notes: 対応済み（次の回で直した）: 不正な `provenance`（`origin` が `robot` など）を持つマニフェストに `AssetCook --kind material` で材質を足すと、「参照先の manifest を解析できません。」とパスだけが出て、不正な欄と `logical_path` が出ない（`SingleAssetCook.cpp:1380`）。モデルの cook では両方出る。
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-172222 の反復 1、評価の差し戻しの直し）
+- Done: 評価で指摘された 3 件を直した（作業単位 U5）。
+  - ハッシュの欄（`output_hash`・後処理の `input_hash` と `output_hash`・`records` と `inputs` の `hash`）に空文字列を書くと、読み込みで拒む。欄を省くのは今までどおり通る。
+  - 管理 store のマニフェストの読み 2 か所を、新しい `AssetManifest::LoadFromJsonUtf8` にそろえた。「あ」が `B` に変わって検査を通ることはなくなり、ASCII でない文字として拒む。
+  - 不正な記録の `logical_path`・欄・理由が、材質・BVH・地形・管理 store・状態のファイルのどの読みでもエラーに出る。管理 store は不正な記録だけを見分け（`AssetManifestParseStatus::InvalidProvenance`）、`--force` でも更新を中止する。JSON 自体が壊れているときは、今までどおり作り直す。
+  - 文書 `Docs/Architecture/AssetProvenance.md` に、空のハッシュの扱いと、管理 store が更新を中止する条件を足した。
+- 証拠（`.harness/runs/20261227-172222/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の 84ef30d45 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。警告とエラーは 0 件。
+  - `G17-GR97-MANIFEST-U5-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。不正な記録 10 種類を、材質とメッシュの両方で拒む（20 件とも exit=1 で理由が出て、マニフェストは変わらない）。BVH でも拒む。ハッシュを省いた記録と `created` が空の記録は通る。記録の無い出力 8 ファイルは、この項目の変更が入る前とバイト単位で同じ。
+  - この項目の差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`。この PC の wine では動かない）、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力。どれもコードとの照合だけ。
+  - `paths` に無い `CookManagedTransactionController.cpp`・`CookManagedTransactionIntent.cpp`・`SingleAssetCook.cpp`・`CookedTerrainQuery.cpp` も変えた。先の 3 つは評価の指摘が名指しした場所で、最後の 1 つは同じ形で理由を捨てていた読みのため。変えたのはマニフェストの読みと、その失敗の伝え方だけ。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+- U6 --skip-if-unchanged の判定で不正な記録を見つけたら、書き込む前に理由を出して中止する: 着地(直し 0 回)
+  - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、この回では変えなかった。埋め込み画像の無いモデルと通常の骨格モデルで不正な記録が上書きされていたので、次の回（run 20261227-181811）で直した。
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-181811 の反復 1、評価の差し戻しの直し）
+- Done: モデルと骨格モデルの `--skip-if-unchanged` で、既存のマニフェストに不正な生成元の記録（`provenance`）があると、何も書かずに中止するようにした（作業単位 U6）。
+  - 標準エラー出力に、マニフェストのパス・`logical_path`・欄・理由が出る。終了コードは 1。
+  - マニフェストが無い、JSON が壊れている、記録以外の欄が不正、内容が一致しないときは、今までどおり cook に進む。
+  - `AssetManifest.cpp` の英語のエラー文 2 か所を日本語にした。
+  - 文書 `Docs/Architecture/AssetProvenance.md` に、単体の cook が既存のマニフェストを読む場合と、読まずに作り直す場合を資産の種類ごとに書いた。`Docs/Architecture/ImportSettings.md` に、不正な記録で中止することを足した。
+  - 統合ブランチを取り込んだ（ab6cede7b）。衝突は `PROGRESS.md` だけで、両方の記述を残した。`SingleAssetCook.cpp` には、音声の圧縮形式の変更と、材質の参照先の理由表示の両方が残っている。
+- 証拠（`.harness/runs/20261227-181811/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の 2572f04c2 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。
+  - `G17-GR97-MANIFEST-U6-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。
+    - `sphere.gltf` と骨格モデルで、`origin` が `robot` の記録があると、入力が同じでも変わっていても exit=1。マニフェストとパッケージの中身も更新時刻も変わらない。画像を埋め込んだモデルでも同じ。
+    - 記録が無いときと正しい記録があるときは、cook を省略してファイルを変えない。
+    - JSON の破損・マニフェストの不在・`source_hash` の不一致では作り直し、出力は最初の cook とバイト単位で同じ。
+    - 記録の無い出力は、この項目の変更が入る前の版とバイト単位で同じ（3 種類のモデル）。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`。この PC の wine では動かない）、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力。どれもコードとの照合だけ。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+  - `--skip-if-unchanged` を付けない単体の cook のうち、既存のマニフェストを読まないもの（埋め込み画像の無いモデルなど）は、今までどおり全体を作り直し、前の記録も残さない。クリップ最適化のレポートを指定したときも同じ。
+  - 画像を埋め込んだモデルは、JSON が壊れていると省略の判定の後で統合の読み込みに進み、そこで中止する。この動きは前から同じ。
+- U7 不正な記録をほかの欄の誤りより先に見つけ、生成処理の起動前にも止め、診断を消さない: 着地(直し 0 回)
+- Notes: 対応済み（run 20261227-183730 で、生成処理の起動前にも検査するように直した）: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-183730 の反復 1、評価の差し戻しの直し）
+- Done: 評価で指摘された 3 件を、判断役の決定に沿って直した（作業単位 U7）。
+  - マニフェストの読み込みで、全エントリの生成元の記録（`provenance`）をほかの欄より先に検査する。`source_hash` などにも誤りがあるときや、前のエントリに別の誤りがあるときも、記録の不正として中止し、理由と `logical_path` を出す。`logical_path` が読めないときは `assets[0]` のように番号を出す。
+  - 管理 store の更新に `--run-generators` を付けたとき、生成処理を起動する前にも既存のマニフェストを検査する。不正な記録があれば、生成処理を 1 つも起動せずに中止する。更新時の検査も残した。
+  - cook の失敗に続いてレポートの保存も失敗したとき、元の理由を残し、その後ろに保存の失敗を足す。保存の途中で例外が出たときも同じ。戻り値は変えていない。
+  - 文書 `Docs/Architecture/AssetProvenance.md` と `Docs/Architecture/ManagedTextureAssetSetCli.md` を、今の動きに合わせた。
+  - 統合ブランチを取り込んだ（207cce1a5）。変わったのは `TASKS.md` だけで、衝突は無い。
+- 証拠（`.harness/runs/20261227-183730/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の c9a9335d1 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。警告は freetype の CMake の非推奨の 1 件だけ。
+  - `G17-GR97-MANIFEST-U7-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。`sphere.gltf` と骨格モデルで 9 件ずつ、`--skip-if-unchanged` を付けて確かめた。
+    - 中止（exit=1、マニフェストとパッケージの中身も更新時刻も変わらない）: `source_hash` と `origin` が同じエントリで不正、前のエントリの `source_hash` と後のエントリの `origin` が不正、`logical_path` が無く `origin` が不正。
+    - 作り直し（exit=0、最初の cook とバイト単位で同じ）: `source_hash` だけが不正（記録なし・正しい記録つき）、JSON の破損、`version` が 2。
+    - 省略（exit=0、ファイルは変わらない）: 正しい記録だけ、記録なし。
+    - 記録の無い最初の cook の出力は、この項目の変更が入る前の版とバイト単位で同じ。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、生成処理の起動前の検査と、レポートの保存に失敗したときの文は、コードとの照合だけ。管理 store・旧形式のテクスチャ一式、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力も同じ。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。その `verify` は消えた試験を呼んでいるので、先に直さないと落ちる。
+  - 不正な記録で中止したときも、spec v2 の `--asset-set` は `<RuntimeRoot>.reports` に失敗のレポートを書く（判断役の決定。完了条件に明記されている）。
+  - 状態のファイルは、ほかの欄の誤りが先に見つかると、記録の理由を出さずに失敗する（`CookOwnedState.cpp:406–491`）。更新は止まり、ファイルは変わらない。完了条件が求めるのはマニフェストの検査なので、変えていない。
+  - 要起票: 予算を超えた `--asset-set` で、`<RuntimeRoot>.reports` が通常のファイルなどでレポートを保存できないとき、`TextureAssetSetCli.cpp:252–255` は「see adjacent .reports run directory」とだけ表示し、保存に失敗したことを出さない（コードから確認）。
+- U8 logical_path が読めないときも不正な記録の理由を切らさず、予算超過でレポートを保存できなかった理由を出す: 着地(直し 0 回)
+## 2026-12-28 G17-GR97-MANIFEST（run 20261228-031919 の反復 1、評価の差し戻しの直し）
+- Done: 評価で指摘された残りの 2 件を、判断役の決定に沿って直した（作業単位 U8）。
+  - マニフェストの読み込みで生成元の記録（`provenance`）が不正なとき、そのエントリの `logical_path` が文字列でない・空・印字できる ASCII 以外の文字（ヌル文字を含む）を含むなら、`assets[0]` のように番号を出す。後ろの欄と理由は途中で切れない。読める `logical_path` のときの文は変えていない。
+  - spec v2 の `--asset-set` が予算超過で止まり、レポートの保存にも失敗したとき、予算超過の診断と保存に失敗した理由を標準エラー出力に出す。終了コードは 2 のまま。レポートを保存できたときの表示は変えていない。
+  - 文書 `Docs/Architecture/AssetProvenance.md` の、番号で示す条件の 1 文を今の動きに合わせた。
+- 証拠（`.harness/runs/20261228-031919/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の 5c2e06b0d で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。警告は freetype の CMake の非推奨の 1 件だけ。
+  - `G17-GR97-MANIFEST-U8-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。`sphere.gltf` を cook し、マニフェストを書き換えて `--skip-if-unchanged` を付けた 9 件。
+    - `logical_path` がヌル文字入り・制御文字入り・日本語・数値・空・キーなしで `origin` が不正な 6 件は、`assets[0] reason=origin: 定義されていない値です` を出して exit=1。
+    - 読める `logical_path` では `logical_path=Models/sphere.gltf`、2 件目のエントリが不正なときは `assets[1]` を出して exit=1。
+    - 正しい記録では省略して exit=0。9 件ともマニフェストとパッケージの中身と更新時刻は変わらない。
+  - この変更のコミットで `git show --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、予算超過とレポートの保存の失敗が重なったときの表示は、コードとの照合だけ。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+  - 前の反復で「要起票」とした、予算超過のときにレポートの保存の失敗が表示されない件は、ここで直した。起票は要らない。
+  - レポートの保存の途中、親のフォルダを開いてから `.reports` を開くまでの間に別の処理が親のフォルダを差し替えると、保存の失敗は理由が空のまま返る（`CookBatchReport.cpp:348–353`。コードから確認、再現はしていない）。このときも予算超過の診断と終了コード 2 は出る。判断役が変更を 2 か所に絞っているので、変えていない。
+
+- G17-GR97-MANIFEST 要起票: 予算超過後、`CookBatchReport.cpp:334` で親フォルダを確認してから350行目で `.reports` を開くまでに、親を別の `.reports` を含むフォルダへのジャンクションに差し替えると、`Direct` が false を返して保存失敗の理由が空になります。コードから確認したもので、`CookManagedUpdate.md:50` が前提とする安定した作業環境の範囲外です。
+
+- U1 取り付けの解除を持ち主とのつながりが残る間に行い、覚えた World を参照しない: 着地(直し 0 回)
+
+## G6-GR35-WETNESS-STATE-P7（2026-12-28）
+
+- Done: `SocketAttachmentComponent` は、持ち主か World から外れるとき、持ち主とのつながりが残っている間（`OnEcsRowDetaching`・`OnRemovingFromOwnerOutsideWorld`）に取り付けを解除する。覚えた World（`m_BoundWorld`）は今の World と同じかを比べるだけに使い、参照外しをしない。`AnimatorComponent::OnEvent` の購読は、呼び出し先を無効にできる共有の構造体を通す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`HoldSlotComponent.cpp`・`SocketAttachmentComponent.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/relay/G6-GR35-WETNESS-STATE-P7.verify/verify-1.txt`）。試験とアプリの起動はしていない。
+- コードで追った結果（行は `SocketAttachmentComponent.cpp`。ほかは名前を書く）:
+  - (1)(2) `RemoveComponent` は `Entity::RemoveInner` → `World::ReleaseComponentRow` を通り、Outer を外す前に上の 2 つの関数（87〜98 行）のどちらかが `Detach` を呼ぶ。購読・保持・`m_BoundWorld` はここで消える。`ObjectHeap` の回収が後で `Finalize` を呼んでも、付け先の番号が 0 で持ち主も無いので World を探さない（135〜142 行）。デストラクタは購読の呼び出し先を null にするだけ。
+  - (1) 外れる途中の取り付け直し: 親 P と子 C を部分木の外の T の同じスロット（容量 2）に取り付け、P の `OnDetached` で C の `Attach` を呼ぶ。`Attach` は、ECS の行も行の作成の予約も無い部品では、何も変えずに false を返す（202〜213 行）。
+    - `World::RemoveInner(P)`: `ReleaseEntitySubtreeRows` が子の C から行を外す（`World.cpp` 5930〜5942 行）。C の解除で T の保持は 2 件から 1 件になり、C の購読と `m_BoundWorld` が消え、その後で C の行が空になる（同 6022〜6031 行）。P の通知が届く時点の C は、行なし・予約なし・`GetWorld()` は有効なので、`Attach` は false。終わると T の保持は 0 件で、C の購読と `m_BoundWorld` は空のまま。
+    - `DestroyEntitySubtree`（Entity の破棄と `World::Finalize`）: 木から切り離す前に同じ関数で行を外すので、通知が届く時点の状態も結果も同じ。
+    - World に居る Entity の `Entity::Finalize`: 先に部分木の行を全部外し（`Entity.cpp` 221〜234 行）、その後で部品と子を 1 つずつ片付ける。片付けの間も `GetWorld()` は有効だが、行も予約も無いので、途中のどの通知から呼んでも `Attach` は false。
+    - `RemoveComponent` で C だけを外す: 通知が届く時点の C は行がまだあるが、行を外している最中の印（`m_bRemoving`）で false。P は World に残るので、P の保持 1 件は残る。
+    - 行の作成を予約中の C: 予約があるので取り付けは今までどおり成立する。C だけを外すときは、予約を取り消した後に `OnRemovingFromOwnerOutsideWorld` が届いて解除され、通知の中の `Attach` は false。部分木ごと外すときは C への知らせが無いので (4) の扱いになる。P の通知の時点では予約も取り消し済みで、解除してから取り付け直そうとしても `Attach` は false。
+    - 通常の取り付け: `Entity::AddComponent`・`World::AttachRootEntity`・`World::AttachChildEntity` は、どれも `Initialize`・`BeginPlay` より先に行か予約を付けるので変わらない（`Entity.cpp` 836〜848 行、`World.cpp` 5496〜5501・5531〜5537 行）。
+  - (3) `World::RemoveInner` と、World の破棄が通る `DestroyEntitySubtree` は、どちらも切り離す前に `UnbindEntitySubtreeRows` で行を外すので、そこで解除される。`ObjectHeap` が持つ Entity は、後で破棄されるときには解除済み。
+  - (4) 行ができる前に部分木ごと外れると取り付けの状態は残るが、後の解除は `GetOwner()->GetWorld()` が null なので World に触らない。残った購読は解除かデストラクタで呼び出し先が null になり、破棄済みの部品を呼ばない。残った保持は、持ち物が World に居ないことを見て `HoldSlotComponent::Prune` が外す。
+  - (5) どの解除も同じ `Detach`（285〜320 行）を通る。`OnDetached` の情報と速度は、保持を返す前に控える。保持を返す間は `HoldSlotComponent::OnReleased` が同期で届くが、この間の同じ部品の `Detach` は先頭で戻る（287 行）ので、保持の返却・`OnDetached`・`GetReleaseVelocity` の更新は 1 回ずつ。付け先が先に破棄待ちになった場合の保持は、`HoldSlotComponent` 側の `ReleaseAll` か `Prune` が 1 回だけ返す（変更前と同じ）。
+  - (5) の通知中の解除: `OnAcquired`・`OnReleased` の受け手が別の Entity B の取り付けを解除すると、`HoldSlotComponent.cpp` の `ReleaseInternal`（204〜219 行）が通知中でも受け付け、B の保持を消してから `OnReleased` を 1 回配る。消してから配るので、同じ保持の通知は重ならない。B の `OnDetached` は B の `Detach` が 1 回配る。外側の通知ごとの結果は次のとおり（行は `HoldSlotComponent.cpp`）。
+    - `Detach`・公開の `Release`: `ReleaseInternal` は通知の内容を控えてから配り、配った後はすぐ戻る。古い添字を使わない。
+    - `TryAcquire`: 先に呼ぶ `Prune` の通知で B が外れても、スロットと保持はその後で調べ直す。`OnAcquired` は手元の写しで配り、配った後はすぐ戻る。
+    - `Prune`（145〜163 行）: 配った後は先頭から調べ直すので、途中で手前の保持が消えても次を飛ばさない。
+    - `ReleaseAll`（232〜242 行）: 末尾を取り除いてから配り、残りがあれば末尾を取り直す。`HoldSlotComponent` が持ち主から外れた後の `Finalize` から呼ばれた場合、B の `Detach` は付け先から `HoldSlotComponent` を見つけられず、B の保持は続きの `ReleaseAll` が 1 回だけ返す。
+    - 入れ子の通知が終わると、通知中の印は入る前の値に戻る（22〜39 行）。外側の残りの受け手の中でも、公開の `Release`・`TryAcquire`・`SetTransitioning`・`SetSlots` は断られる。
+    - 外側が `RemoveComponent` で行を外す途中でも、`World::MoveComponentValuesToFallback` は通知の後に列を引き直すので、受け手が別の Entity の部品を外しても後始末は壊れない。World の更新・回収の最中の `RemoveComponent` は後回しになり、保持は次の回収で返る。
+  - (6) `World::MoveEntityInnerAtomic` は行をつなぎ直すだけで、上の 2 つの関数を呼ばない。
+  - (7) 付け先は毎回 ObjectId と部品の ID で探し、ポインタを覚えない。見つからないときは購読の呼び出し先を null にするだけで終わる。
+- 採った判断: World から外れる途中に届く `OnDetached` の受け手が、解除中の部品か、同じ操作で先に World から外れた部品の `Attach` を呼ぶと、false を返す。許すと、購読と保持を残したまま World から外れるため。ヘッダの説明にも書いた。
+- Done（評価の指摘への対応）: 保持を返す通知の途中で同じ部品の `Detach` が呼ばれると `OnDetached` が 2 回届く不具合を直した。`OnDetached` の受け手が `Attach` を呼べる動きは変えていない。
+- Done（外れる途中の取り付け直し）: 部分木を World から外す途中で、行を外し終えた子を親の `OnDetached` から取り付け直せる不具合を直した。`Attach` は、ECS の行も行の作成の予約も無い部品では false を返す。保持を取得した後の確かめ（258 行）にも同じ条件を足した。
+- Done（同じ形の箇所）: `Attach` が保持を取得する通知の途中で、部品が持ち主や World から外れたり破棄されたりしたら、取得した保持を返して false を返す（258 行）。この通知の途中に同じ部品の `Attach` を呼ぶと false を返す。保持を返す通知の途中の追従の更新は、何もしない（430 行）。
+- 既知の限界: `OnDetached`・`OnAcquired`・`OnReleased` の受け手が、解除の途中の部品とその持ち主、同じ操作で World から外れるほかの Entity と部品、付け先の Entity、通知を配っている `HoldSlotComponent` を外す・破棄する使い方と、同じ操作で World から外れる Entity を別の親へ付け替える・その Entity に部品や子を足す使い方は扱わない。`SocketAttachmentComponent.h` と `HoldSlotComponent.h` の説明に書いた。今のコードに `OnReleased`・`OnAcquired` を購読する箇所は無い。
+- 既知の限界: 行の作成を予約中に取り付けた部品を部分木ごと外すと、その場では解除されず、保持は次の `HoldSlotComponent::Prune` で返る（(4)。World には触らない）。
+- 既知の限界: ECS の行の作成に失敗した部品（エラーのログが出る）は取り付けられない。予約中に取り付けた後で失敗した場合は、次の追従の更新で解除する（535 行）。その更新より前に部品だけを外すと、持ち主が World に居る間は保持が残る。
+- Done（通知中の別の取り付けの解除）: 同じ `HoldSlotComponent` の通知の途中に別の Entity の取り付けを解除すると、その保持が残る不具合を直した。解除による返却だけをその場で受け付け、`OnReleased` が入れ子で届く。`Docs/Architecture/AnimationRuntime.md` の `HoldSlotComponent` の段落も今の動きに直した。
+- Next: ランナーの評価。
+- 要起票: `TerrainComponent` も `m_World` を覚え、`EndPlay`（`TerrainComponent.cpp` 1051 行）で `FindEntityByObjectId` を呼ぶ。World から外れるときに `m_World` を消す処理が無いので、`ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（コードを読んで確かめた。実行はしていない）。
+- U2 保持の通知の途中で同じ部品の解除が重なっても、解除の通知を 1 回にする: 着地(直し 1 回)
+- U3 保持の通知の途中でも、取り付けの解除による保持の返却を受け付ける: 着地(直し 0 回)
+- U4 ECS の行も作成の予約も無い部品では取り付けを断る: 着地(直し 0 回)
+
+- G6-GR35-WETNESS-STATE-P7 要起票: `ObjectHeap` が持つ `TerrainComponent` を地形の区画配置後に `RemoveComponent` で外し、回収前に World を破棄すると、回収時の `TerrainComponent.cpp:1051` で解放済みの World を参照します。
+
+- U1 検証済みのエントリでは、分割リグの読み込みが中身のハッシュを計算し直さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-PACKAGE-READ-P1（run 20261228-050357 の反復 1、完了）
+
+- Done: 骨格・メッシュ・クリップに分けたリグの読み込みで、パッケージの層の検証済みの印があるエントリは、中身の全体をハッシュし直さない。
+  - 検証済みかどうかとエントリ全体のハッシュを持つ型 `RigEntryVerification`（`CookedClipBankV1.h`）を足し、`ParseSkeletonV1`・`ParseSkinMeshV1`・`ParseClipBankV1`・`ReadEnvelope` の末尾の引数にした。既定値は未検証。
+  - 検証済みのとき、`ContentHash` と `FullBlobHash` には索引にあるエントリ全体のハッシュ、クリップの `PayloadHash` と `BankPayloadHash` にはヘッダの 48 バイト目の値が入る。圧縮データのハッシュも計算しない。
+  - 印の無い入力（AssetCook と書き出し直後の自己検査）は、全部のハッシュを確かめる。構造・範囲・件数・padding の検査、小さなハッシュの照合、`RigSplitPublicationIdentity.cpp` の照合は変えていない。
+  - `RigSplitV1Wire.md` と `RigSplitPublicationRuntime.md` のハッシュの説明を今の動きに直した。
+- 確かめ: Debug の Game・AssetCook と Release の Game のビルドがどちらも終了コード 0。ハッシュの回数はコードを読んで確かめた（実行はしていない）。
+- Next: ランナーの評価。
+- Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。
+
+- U1 レポートの保存に失敗しても、復旧や保存済みを示す結果をそのまま返す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST-P1（run 20261228-054404 の反復 1、完了）
+
+- Done: `--asset-set` の cook が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` で終わり、レポートの保存にも失敗したとき（保存の途中の例外を含む）、`CookTextureAssetSetWithOutcome` が結果を `Error` に替えずに返す。`error` は `<元の理由>; report: <保存の理由>`。
+- 確かめ: Debug と RelWithDebInfo の AssetCook のビルドがどちらも終了コード 0。
+- `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合の流れ（コードを読んで確かめた。実行はしていない）:
+  1. `CookManagedUpdate.cpp` の `UpdateImpl` は、公開した pending が残ると理由に `; pending_preserved` を足して `NeedsRecovery` を返す。`CookImpl` はそれをそのまま返す。
+  2. `WriteCookBatchReport` は `.reports` があるのを見て `ManagedStoreNative::Directory` を呼ぶ。通常のファイルなので属性の検査で落ち、`cook_managed_store: type_reparse_or_identity` で失敗する。
+  3. `CookTextureAssetSetWithOutcome` は保存の理由を後ろに足し、`NeedsRecovery` を返す。
+  4. `TextureAssetSetCli.cpp` は `--recover --runtime-root <directory>` の案内を stderr に出し、続けて `reject` が両方の理由を出して終了コードを 1 にする。
+  - `StorePublishedButError` は「published store preserved」、`CommittedButError` は「committed state preserved」の案内を同じ流れで出す。
+- 変えていないもの: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき、`BudgetExceeded`（終了コード 2）、`Busy`・`Conflict`・`Error`（保存にも失敗すると `Error`）。
+- Next: ランナーの評価。
+- Notes: レポートを書くのは spec v2 だけなので、この変更で表示が変わるのも spec v2 の `--asset-set` だけ。
+- U2 レポートの保存に失敗した理由が空のとき、理由を補う: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-MANIFEST-P1（run 20261228-054404 の反復 2、完了）
+
+- Done: 差し戻しの指摘を直した。`NeedsRecovery`・`StorePublishedButError`・`CommittedButError` で終わり、レポートの保存が理由を設定せずに失敗したとき、`CookTextureAssetSetWithOutcome` が `cook_report: レポートの保存先を確認できませんでした` を補う。`error` の `; report: ` の後ろが空にならない。
+- 理由が空のまま失敗する経路は、`CookBatchReport.cpp` の 438 行（既存の `.reports` を開けたが、`RuntimeRoot` の親フォルダの直下にあると確認できない）の 1 つだけ（コードを読んで確かめた。実行はしていない）。
+- 確かめ: Debug と RelWithDebInfo の AssetCook のビルドがどちらも終了コード 0。
+- Next: ランナーの評価。
+- Notes: ほかの結果の表示は完了条件 (4) に従って変えていない。
+- 要起票: `WriteCookBatchReport` は、既存の `.reports` が `RuntimeRoot` の親フォルダの直下にあると確認できないとき（`CookBatchReport.cpp` 438 行）、理由を設定せずに失敗する。cook が成功した後にこうなると、CLI の `AssetCook error: ` の後ろが空になる。予算超過と `Busy`・`Conflict`・`Error` でも保存に失敗した理由が空になる（コードを読んで確かめた。実行はしていない）。
+
+- G17-GR97-MANIFEST-P1 要起票: spec v2 の cook 成功後、`CookBatchReport.cpp:438` で既存の `.reports` を開けても `N::Direct(parent, reports)` が偽になると、CLI にレポートの保存失敗の理由が表示されない。
+
+- U1 地形の部品が World を覚えず、持ち主とのつながりが残る間に区画の子を外す: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P8（run 20261228-054408 の反復 1、完了）
+
+- Done: `TerrainComponent` が World のポインタと持ち主の ObjectId を覚えるのをやめ、World は使うたびに `GetOwner()->GetWorld()` から取るようにした。部品だけを外すときは、持ち主とつながっている間に、区画の子 Entity とモデルを片付ける。`TerrainComponent.h` の寿命の説明も直した。
+- 確かめ: Debug の Game のビルドが終了コード 0（`TerrainComponent.cpp` のコンパイルと `Game.exe` のリンクを出力で確認）。以下の (1)〜(7) はコードを読んで確かめた（実行はしていない）。行番号は断りが無ければ `TerrainComponent.cpp`。
+  - (1) `RemoveComponent` は `Entity::RemoveInner` から `OnEcsRowDetaching`（1136 行）を呼び、この時点で区画を片付ける。その後の `EndPlay`（1157 行）では持ち主が null なので子を探さない。`EndPlay`・`Finalize`・デストラクタに World を使う処理は無い。区画を置く前は記録が無く、何もしない。
+  - (2) `World::RemoveInner` も World の破棄も、部分木の行を外してから Entity を切り離す。その後の Entity の破棄では `GetWorld()` が null になり、World に触らない。`ObjectHeap` が持つ Entity も同じ。
+  - (3) 行ができる前に部分木ごと外れて通知が 1 つも来なくても、覚えている World が無いので触りようがない。
+  - (4) `PlaceTile`（843 行）は、持ち主か World が無ければ資産を読む前に false を返す。`RemoveTileAt`（957 行）は、残っている記録のモデルを返し、World の外の持ち主に区画の子が残っていればそれも外す。`GetTileSite()` の出し入れも同じ 2 つを通る。
+  - (5) 部品だけを外すとき、World は先に部品の行の `EcsHierarchy::Parent` を null にする。部分木ごと外すときは残る。これで見分けるので、行の作成を予約中の区画も外れる。Tick か回収の途中では `World::RemoveEntity` が破棄を予約し、部品の後に Entity を処理する同じ回収で消える。`ObjectHeap` が持つ部品でも、子は部品を外した時点で外れる。World の中で `EndPlay` を直接呼んだときも子を外す。
+  - (6) 持ち主ごと・祖先ごと・World ごとの破棄では、`OnEcsRowDetaching` は何もせず、子は Entity の連鎖で消える。World の外の持ち主を破棄するときは、連鎖で先に消えた子は見つからない。モデルは、配置の記録を先に空にしてから返すので 1 回だけ（`ReleaseTile`、992 行）。高さ場を返すのは `EndPlay` と、外周の読み込みに失敗したときだけで、返した後は登録の番号を空にする。
+  - (7) 子は、今の持ち主の直下にあり、置いたときに覚えた番号の `MegaGeometryComponent` を持つ Entity だけを外す（`FindTileChild`、966 行）。この番号（`GetComponentId()`）はプロセス全体の通し番号なので、別の World の Entity と重ならない。
+- 採った判断: 子を覚える番号を、World ごとに振り直される ObjectId から `MegaGeometryComponent` の番号に替えた。ObjectId のままでは、別の World に加え直した後に、番号が偶然同じになった直下の別の子を外すおそれがある。
+- 採った判断: World の外では、配置済みの区画でも `PlaceTileAt` は false を返す（以前は true）。
+- 既知の限界: `Entity::RemoveInner` で部品を切り離して別の Entity に付け直しても、外した区画は自動では置き直されない。流し込みを使う地形では `PlaceTileAt` で置ける。
+- 既知の限界: 区画の子を別の親へ付け替えると、持ち主の直下ではなくなるので、この部品は外さない。
+- Next: ランナーの評価。
+- U2 区画の子を Entity 自身の通し番号で見分ける(差し戻しの直し): 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P8（run 20261228-054408 の反復 2、完了）
+
+- Done: 区画の子 Entity を、メッシュ部品の番号ではなく、子の Entity 自身が持つ番号で見分けるようにした。反復 1 の版では、区画の子からメッシュ部品を同じ持ち主の別の子へ付け替えると、別の子を外して区画の子を残していた。
+- 確かめ: Debug の Game のビルドが終了コード 0。以下はコードを読んで確かめた（実行はしていない）。行番号は `TerrainComponent.cpp`。
+  - (5) 区画の子からメッシュ部品を外した後でも、別の子に付け替えた後でも、`RemoveComponent`・`RemoveTileAt`・`EndPlay` は区画の子だけを外す。`FindTileChild`（990 行）はメッシュ部品を見ない。
+  - (7) 反復 1 の (7) と「採った判断」の 1 つ目（`MegaGeometryComponent` の番号で探す）は、この方法に置き換えた。区画の子は `TerrainTileEntity`（36 行）として作り、プロセス全体の通し番号を持つ。持ち主の直下でこの型と番号の両方が一致する Entity だけを外すので、別の World に加え直した後でも無関係な Entity には当たらない。
+  - (1)〜(4)、(6) は反復 1 の結果のまま。外す順序とモデル・高さ場を返す処理（`ReleaseTile` 1008 行、`OnEcsRowDetaching` 1152 行、`EndPlay` 1173 行）は変えていない。
+- 採った判断: `TerrainTileEntity` は `GhostPoseComponent` の子と同じく、リフレクションに登録しない。保存・Prefab・複製・ECS では今までどおり普通の Entity として扱われる。
+- 既知の限界: 別の子へ付け替えたメッシュ部品は、区画を外すとモデルが返されるので、元のメッシュを使い続けられない。
+- Next: ランナーの評価。
+
+- U2 ファーの領域マップの CPU の写しを材質に持たせ、UV から濡れやすさを引く関数を足す: 着地(直し 0 回)
+- U3 骨 1 本の確認用の円筒に表面の標本の表を持たせる: 着地(直し 0 回)
+- U1 表面の点の選び方・位置と速度・放出の要求を決める純関数と、水滴の効果のデータを足す: 着地(直し 0 回)
+- U4 FurCoatComponent から毎フレーム水滴を計画し、GPU パーティクルの単発の放出へ積む: 着地(直し 1 回)
+
+## 2026-12-28 G11-GR36-DROPLETS（run 20261228-031842 の反復 1。完了）
+- Done: 濡れた毛の表面の点の速さと濡れ度から水滴の放出の要求を作り、毎フレーム GPU パーティクルへ渡すようにした。
+  - U2（269761a4c）: 毛の材質に領域マップの CPU の写し（`FurRegionMap`）を持たせ、UV から濡れやすさを引く `EvaluateFurWetSusceptibility` を足した。引き方はシェーダーと同じ。
+  - U3（e2c46a885）: `SkinnedMeshResource::SetSurfaceSamples` を足し、`--fur-debug` の円筒に表面の標本 4096 点を持たせた。
+  - U1（ade8e1438）: `CoatDroplets.h/.cpp`（点の選び方、位置と速度、`CoatDropletPlanner`、生存数の記録）と、効果のデータ `Assets/Vfx/CoatDroplet.vfx.json`（4、8、12 mm の 3 エミッタ、寿命 0.4〜1.0 秒、重力、画面の深度との衝突）を足した。
+  - U4（117a6a93d）: `FurCoatComponent` が `PostPhysics` の最後に放出の要求を作り、`RaiseGpuBurst` へ積む。設定 14 個をシーンに保存する。`FurRendering.md` と `TickStages.md` に説明を書いた。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が 117a6a93d で終了コード 0。変えたソース 6 本のコンパイルと `Game.exe` のリンクが出力に出ていて、警告は無い（`.harness/runs/20261228-031842/verify-G11-GR36-DROPLETS-1.txt`）。
+  - RelWithDebInfo の `AssetCook.exe --cook-vfx` で `CoatDroplet.vfx.json` を焼き、終了コード 0、948 バイト、3 エミッタ。欄の名前を壊した入力は `unknown_key` で拒否された（同じフォルダの `aux-coat-droplet-cook.txt`）。
+  - 次の点はコードを読んで確かめた。実行はしていない: 固定ステップの無いフレームでも直近の固定ステップの速度を使うこと、材質スロットの表が無い円筒でもスロット 0 の毛の材質を引けること、部品やエンジンを先に壊しても効果のシステムに触れないこと。
+  - 試験は作っていない。試験、Game の起動、撮影、GPU の計測も回していない（しない決まり）。
+- Notes（採った判断）:
+  - 領域マップは GPU にしか無く、濡れやすさを CPU で引けなかった。そのため `paths` の外の `FurTypes.h`、`MaterialTypes.h`、`RenderMaterialStore.cpp`、`FurMaterialAsset.cpp` を変えた。
+  - 水滴を人が見られる場面が無かったので、`paths` の外の `SkinnedMeshResource.h/.cpp` と `FurDebugScene.cpp` も変えた。後続の `G11-GR36-SHAKE-CHECK` もこの円筒を使う。
+  - 放出の型とシェーダーは変えず、要求した大きさに最も近いエミッタを選ぶ。粒の大きさは 3 段階になる。
+  - 固定ステップで動く持ち主は、位置の差をフレームの時間で割ると速さが揺れ、画面の更新が速いほど水滴が増える。固定ステップで進んだ分だけ、固定ステップの時間で割った速度に置き換えた。
+- Notes（限界）:
+  - 固定ステップの補正は移動だけに掛かり、回転には掛からない。
+  - 衝突は画面の深度だけを使うので、画面の外や物の裏の面には当たらない。
+  - 表面の標本の表が無いメッシュからは水滴が出ない。ログに `COAT_DROPLETS_NO_SAMPLES` が出る。
+  - 骨の少ない骨格では、体の一部だけの細かい揺れから水滴は出ない。
+  - 放出率や大きさなどの係数はすべて仮の値で、見た目では調整していない。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2` を起動する。
+  - ログの `time` が 2 秒になる時点から身震いの間、円筒の側面から外向きに水滴が飛ぶか。濡れ度が下がるにつれて減るか。
+  - `--fur-wetness=0` では水滴が出ないか。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。続きは `G11-GR36-SHAKE-CHECK`。
+- U5 確認用の円筒に足した表面の標本と、そのための公開の口を取り除く: 着地(直し 0 回)
+- U6 放出数の分布と 1 粒ごとの初速を直し、効果のデータの余分な速度と容量を直す: 着地(直し 0 回)
+- U7 部品の効果のパス・材質の引き方・速度・生きている数の上限を直し、文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-28 G11-GR36-DROPLETS（run 20261228-031842 の反復 2。完了）
+- Done: 評価の差し戻し 8 件を直した。反復 1 の記録のうち、円筒の標本、固定ステップの速度の補正、円筒の見どころは、この記録で置き換える。
+  - U5（af17f34d1）: 確認用の円筒に足した表面の標本と `SkinnedMeshResource::SetSurfaceSamples` を取り除き、3 ファイルをタスクの始まりの版に戻した。標本は焼いた資産の `SURF` 節からだけ読む。
+  - U6（f48b038f0）: 残りの枠が少ないときも、放出数の期待値を変えないようにした。水滴 1 粒ごとに初速と大きさを決め、効果データが足していた乱数の速度を 0 にした。3 つのエミッタの容量は 256、512、256（合計 1024）にした。英語の `// namespace` は日本語に直した。
+  - U7（f956c833d）: `FurCoatComponent` の 4 件を直した。
+    - 効果のパスを資産のルートから解決する。
+    - 標本の材質を、頂点の並びが同じ LOD0 の三角形から引く。
+    - 点の速度は、前フレームとの位置の差を `dt` で割った値をそのまま使う。
+    - 使うエミッタの容量の合計を `DropletMaxLive` 以下に割り振る。GPU は容量を超えた分を古い粒に上書きするので、部品と GPU の時計がずれても上限を超えない。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が f956c833d で終了コード 0。変えたソース 4 本のコンパイルと `Game.exe` のリンクが出力に出ていて、警告は無い（`.harness/runs/20261228-031842/verify-G11-GR36-DROPLETS-2.txt`）。
+  - RelWithDebInfo の `AssetCook.exe --cook-vfx` で `CoatDroplet.vfx.json` を焼き、終了コード 0、948 バイト、3 エミッタ（同じフォルダの `aux-coat-droplet-cook-2.txt`）。
+  - 動作はコードを読んで確かめた。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- Notes（採った判断）:
+  - 同じ並びの三角形が複数の材質にあって区別できないときは、最も小さい濡れやすさを使う。濡れない面から水滴を出さないことを優先した。
+  - 要求した大きさのエミッタに空きが無いときは、次に大きさの近いエミッタへ回す。
+  - 実行中に `DropletMaxLive` を変えると効果を作り直すので、飛んでいる水滴は消える。
+- Notes（限界）:
+  - 持ち主が固定ステップで動き、画面の更新間隔がそれと違うと、点の速度がフレームごとに 0 と大きな値に分かれる。画面の更新が速いほど水滴が増える。
+  - 確認用の円筒からは水滴が出ない（ログに `COAT_DROPLETS_NO_SAMPLES` が出る）。後続の `G11-GR36-SHAKE-CHECK` で水滴を見るには、`SURF` 節を焼いたスキンのメッシュが要る。
+- 人が見るときの見どころ: 今は水滴を見られる場面が無い。`SURF` 節を焼いたスキンのメッシュに毛の材質と `FurCoatComponent` を付け、濡らして身震いさせたとき、表面から外向きに水滴が飛ぶか、濡れ度が下がるにつれて減るかを見る。
+- 要起票: `FootSplashComponent` は既定の効果 `Assets/Vfx/FootSplash.vfx.json` を資産のルートから解決せずに読む（`FootSplashComponent.cpp:50,380`）。起動時に作業フォルダが実行ファイルの場所へ変わる（`AppLauncher.cpp:274`）ので、そこに `Assets` が無い配置では `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` になる（コードを読んだだけで、実行はしていない）。
+- Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+- U8 濡れやすさを点の選択だけに使い、選んだ点の期待値から重みを外す: 着地(直し 0 回)
+- U9 領域マップの描画用テクスチャと CPU の写しを同じ画素列から作り、テクスチャの持ち主を材質にして、文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-28 G11-GR36-DROPLETS（run 20261228-053006 の反復 1。完了）
+- Done: 評価の差し戻し 2 件を直した。以前の記録のうち、点の重みと領域マップの読み方は、この記録で置き換える。
+  - U8（306f0cd43）: 濡れやすさは点を選ぶときだけに使い、水滴の個数の期待値には掛けないようにした。選ぶ数は、点数の設定と、濡れやすさが正の有効な標本の数の小さい方。いつも濡れやすさの累積和を等分して選ぶ。濡れやすさ 1 の点が 256 点でも 257 点でも、期待値の合計は同じ約 4.27 個になる（評価者の例で計算）。
+  - U9（0697ca3c1）: 領域マップを材質の読み込みで 1 回だけ読み、同じ配列から CPU の写しと描画用のテクスチャ（R8、1 ミップ）を作るようにした。
+    - テクスチャは `FurMaterialAsset` が持つ。材質の更新が成功してから前のテクスチャを手放し、失敗したら前のテクスチャと写しの組を残す。
+    - 読み込み中の再読み込み、`Reset`、破棄、取り消しでも、作ったテクスチャを 1 回だけ手放す。手放すときは `ReleaseCachedTexture` を使い、描画中のフレームが使い終わるまで待つ。
+    - 領域マップの指定があるのに写しが無い材質は、濡れやすさを 0 とする。警告を出し、水滴は出さない。
+  - `FurRendering.md` の期待値の式、点の選び方、設定の説明、領域マップの説明を実装に合わせた。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が 0697ca3c1 で終了コード 0。変えたソース 3 本のコンパイルと `Game.exe` のリンクが出力に出ている。警告は FreeType の CMake の非推奨だけ（`.harness/runs/20261228-053006/verify-G11-GR36-DROPLETS-1.txt`）。
+  - 画像の差し替えと、テクスチャを手放す各経路は、コードを読んで確かめた。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- Notes（採った判断）:
+  - 写しを作れないとき（ブロック圧縮など）は、描画用だけを今までの `LoadTextureAsync` で読む。読めないファイルと sRGB の画像は、今までどおり材質の読み込みが失敗する。
+- Notes（限界）:
+  - 領域マップはゲームスレッドで読むので、大きな画像では材質の読み込みに時間がかかる。
+  - 水滴の総数は、濡れやすさの値の大きさや濡れる面積の割合では減らない。体の一部だけが濡れやすい毛では、そこに水滴が集中する。
+  - `Docs/Architecture/NVMATv0.md` の「テクスチャはキャッシュが所有し」は、領域マップには当てはまらなくなった。変更範囲の外なので直していない。使う側が個別に解放しないことは変わらない。
+- 人が見るときの見どころ: 今は水滴を見られる場面が無い。`SURF` 節を焼いたスキンのメッシュに毛の材質と `FurCoatComponent` を付け、濡らして身震いさせたとき、濡れやすい所から外向きに水滴が飛ぶかを見る。多すぎたら `DropletGain` と `DropletShakeRate` を下げる。
+- Next: ランナーの評価（危険地帯: Public API・GPU の資源の寿命）。
+- U10 領域マップの読み込みの失敗を CPU で扱えない形式と分け、失敗なら材質の読み込みを失敗にして前の組を残す: 着地(直し 0 回)
+
+## 2026-12-28 G11-GR36-DROPLETS（run 20261228-060753 の反復 1。完了）
+- Done: 評価の差し戻し 1 件を直した（U10、35f4f21a8）。以前の記録のうち、領域マップの写しを作れないときの扱いは、この記録で置き換える。
+  - 領域マップの読み込み結果を「成功」「CPU で扱えない形式」「読み込み失敗」の 3 つに分けた。
+  - 読み込みに失敗したら、同じパスのテクスチャがキャッシュにあっても使わず、材質の読み込みを失敗にする。再読み込みなら、前のテクスチャと写しの組を使い続ける。
+  - キャッシュも見る `LoadTextureAsync` で描画用だけを読むのは、画像は読めたが CPU で扱えない形式（ブロック圧縮など）のときだけにした。この材質は警告を出し、水滴を出さない。
+  - `FurRendering.md` に 2 つの扱いの違いを書き、`NVMATv0.md` のテクスチャの持ち主の説明を実装に合わせた。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が 35f4f21a8 で終了コード 0。`FurMaterialAsset.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている。警告は FreeType の CMake の非推奨だけ（`.harness/runs/20261228-060753/verify-G11-GR36-DROPLETS-1.txt`）。
+  - 評価者の再現手順をコードで追った（行番号は `FurMaterialAsset.cpp`）。画像 A をキャッシュに入れ、B に差し替えて材質を読み、画像を壊して再読み込みする。
+    - B を読んだ時点で、材質の登録は B のテクスチャと写しの組になり、B のテクスチャは `ActiveRegion` が持つ（245〜271 行）。
+    - 再読み込みの先頭で、材質のハンドルと `ActiveRegion` を新しい状態へ移す（342〜347 行）。
+    - 画像の復号に失敗すると、`LoadTextureAsync` の前に `FailTexture` を呼んで終わる（410〜418 行）。`Fail` が手放すのは読み込み中の `PendingRegion` だけで（159〜165 行）、材質の登録も `ActiveRegion` も B のまま残る。
+    - 画像を直して読み込み直すと、同じ材質を更新してから B のテクスチャを 1 回だけ手放す。
+  - 試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- Notes（限界）:
+  - CPU で扱えない形式の領域マップは、同じパスのテクスチャがキャッシュにあれば、画像を読み直さずにそれを使う（完了条件どおり）。
+  - 再読み込みに失敗した後は、登録済みの材質は前のまま描画されるが、`FurMaterialAsset::GetMaterial()` は無効なハンドルを返す（以前と同じ）。
+- 人が見るときの見どころ: 開発中に領域マップの画像を壊して材質を再読み込みすると、読み込みは失敗と表示され、毛の見た目は前のまま残る。水滴を見られる場面は今も無い（`SURF` 節を焼いたスキンのメッシュが要る）。
+- Next: ランナーの評価（危険地帯: Public API・GPU の資源の寿命）。
+
+- U1 複数のエントリを 1 つの NVPKG v1 に書く PackWriter を足し、1 件用の関数をそれに載せ替える: 着地(直し 0 回)
+- U2 生データ・テクスチャ・音の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
+- U3 モデル（静的・骨格）の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
+- U4 パックの検査 `AssetCook --verify-pack <dir>` と `Scripts/VerifyDistribution.ps1` を足す: 着地(直し 0 回)
+- U5 `AssetCook --pack-spec <json>` で N 件のパックと参照のマニフェストを 1 回で作る: 着地(直し 1 回)
+### G12-GR111-PACK-WRITER 複数の資産を 1 つのパックに焼く（run 20261228-042208、完了）
+- Done: 5 単位を着地した。
+  - `Tools/AssetCook/PackWriter.{h,cpp}` が、N 件のエントリを 4096 の整列で 1 つの NVPKG v1 に書く。1 件用の `BuildSingleEntryPackage` もこれを呼び、出力は変わらない。
+  - `CookAssetPayloads`（`SingleAssetCook.h`）が、生データ・テクスチャ・音・モデル（静的と `nvskel.v0` の骨格）を焼いてバイト列を返す。単発の CLI も同じ内側の関数を使う。
+  - `AssetCook --pack-spec <json> --runtime-root <dir>` が、spec の割り当て（`world_cell`・`terrain_tile`・`character`・`shared`）どおりにパックを作り、全部の参照を 1 つのマニフェストに書く。書いた後に `AssetSystem` で全件を解決して、ハッシュを確かめる。
+  - `AssetCook --verify-pack <dir>` が、全パックの索引・中身のハッシュ・埋め草と、マニフェストの参照を検査する。`Scripts/VerifyDistribution.ps1` がそれを配布のフォルダへ回す。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 着地した後の Debug の AssetCook のビルド。exit=0。
+  - `G12-GR111-PACK-WRITER-U5-verify.txt`: RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    テクスチャ 3・メッシュ 1・音 1 を 1 つのパックにして参照が 5 件、4096 の整列、`cooked_hash` と索引の PayloadHash の一致、パックの中の 1 ミップの範囲だけの読み取り（確認用の Python で読んだ）、単発の CLI で焼いた中身との一致、中身・埋め草・索引を 1 バイト壊した複製で `--verify-pack` が失敗、まで通った。
+  - 同じファイルに、単発の CLI を変更前の exe と 47 件比べて一致した結果（増えた使い方の表示を除く）と、`--verify-pack` の 45 件が想定どおりだった結果もある。台本は `pack-writer-scripts/`。
+- 回していないもの: 試験（PackWriterTest・AssetCookPackSmoke は作っていない。ctest も回していない）。撮影・計測は回さない決まり。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: モデルから出る画像と衝突形状は、モデルと同じパックに別のエントリとして入れる。spec に同じ資産の行があれば、その行を優先する（共有の画像を `shared` へ移せる）。どのマニフェストからも参照されないパックは、`--verify-pack` で失敗にする。
+  - マニフェストは、その spec の参照だけで作り直す。spec から外したパックは消さずに警告を出すので、残したままだと `--verify-pack` が失敗する。
+  - 焼きの途中で失敗したときは前の出力が残る。全部焼けた後の置き換えの途中で OS のエラーが起きると、新旧のパックが混ざることがある。そのときは `--verify-pack` が失敗するので、焼き直せばよい。
+  - 確かめていないこと: `Scripts/VerifyDistribution.ps1` の実行（この PC に PowerShell が無い）。`--asset-set` が作った本物の管理フォルダでの拒否（この PC の wine では `--asset-set` が動かないので、管理の印は台本で用意した）。
+- U6 検査が目録を JSON の項目名で見分ける: 着地(直し 0 回)
+- U7 `--pack-spec` が、検査できない名前の目録と、読み込めない目録を置き換えの前に断る: 着地(直し 0 回)
+- U8 地形の焼きが読んだ画像を入力の一覧に入れ、形式の誤りの説明を日本語にする: 着地(直し 0 回)
+### G12-GR111-PACK-WRITER 反復 4: 評価の指摘 5 点を直した（run 20261228-042208）
+- Done:
+  - `--verify-pack` は、フォルダの下の `.json` を全部 JSON として解析し、項目名でマニフェストかどうかを決める。項目名が `"cooked\u005fpackage"` のように書かれていても、参照を照合する。
+  - `--pack-spec` の `--manifest` は、拡張子が `.json` の名前だけを受ける。
+  - `--pack-spec` は、出力を置き換える前に、作ったマニフェストを Core の `AssetManifest` で読み、参照の数まで確かめる。読めなければ前の出力をそのまま残して失敗する。
+  - 地形の区画の焼きは、設定が指す画像（高さ・外周の高さ・塗り分け）も読んだ入力として返す。`--pack-spec` は、出力先がその画像と同じなら何も書かずに断る。DEM と遠景の記述、遠景のメッシュも同じ一覧に入れた。
+  - 引数の組み合わせの誤りの説明（`ValidateCookOptionsImpl`）に残っていた英語の文 9 件を日本語にした。引数の名前と値、終了コードは変えていない。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify4-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の Debug の AssetCook のビルド。exit=0、エラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U8-verify.txt`: 同じソースでの RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 出力先を高さ・外周の高さ・塗り分けの画像と同じにした 4 件は、どれも exit=1 で、画像は変わらない。
+    - 地形（近景・外周・DEM・遠景 1 件）を単発の CLI で焼いた結果は、変更前の exe とバイト単位で一致した。そのほかの単発の CLI の 47 件も、日本語にした文の 3 件を除いて一致した。
+    - `--verify-pack` の 54 件（前からの 45 件と追加の 9 件）は想定どおり。リポジトリの `Assets` の JSON 99 件を混ぜても失敗にならない。
+  - `G12-GR111-PACK-WRITER-U7-verify.txt`: `.json` 以外のマニフェスト名の拒否と、読めないマニフェストになる spec で前の出力が変わらないこと。
+  - 台本は `pack-writer-scripts/fix4/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。DEM・遠景の入力と出力先が重なる場合と、遠景の段全体を読む焼きは動かしていない。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: JSON として解析できない `.json` が配布のフォルダにあれば、`--verify-pack` は失敗にする。壊れたマニフェストと見分けられないため。注釈入りの JSON のような厳密でないファイルを配布に入れると失敗する。
+  - 要起票: 単発の AssetCook で地形の区画を焼くとき、`--out` を高さの画像と同じパスにすると、画像がパックで上書きされて失われる。手順: `AssetCook --kind model --generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png …`（`terrain.json` の `height_source.path` が `height.png`）。exit=0 で、528 バイトの PNG が 9096 バイトの NVPKG になる。今回の変更より前の exe でも同じ（`G12-GR111-PACK-WRITER-U8-verify.txt` の `ref-nvtrn-base`）。
+
+
+- U9 検査が、文字列の値だけの JSON を目録と取り違えない: 着地(直し 0 回)
+- U10 DEM の格子の記述と格子ファイルを入力の一覧に入れ、テクスチャの説明を日本語にする: 着地(直し 0 回)
+
+### G12-GR111-PACK-WRITER 判断役の判断に沿った直し（run 20261228-060405 の反復 1、完了）
+- Done:
+  - 統合ブランチ（0604503cd）を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。`AssetCookOutput.cpp` と `SingleAssetCook.cpp` の provenance（資産の出どころの記録）の引数と検査は、統合ブランチと同じまま残っている。
+  - `--pack-spec` は、DEM の格子の記述（`height.json`）と格子ファイル（`height.r32`）も読んだ入力として扱う。近景の区画と、法線を格子から補う遠景のメッシュの両方で、出力先が重なれば何も書かずに断る。
+  - `--verify-pack` は、解析した JSON の項目名だけでマニフェストを見分ける。`{"label":"cooked_package"}` のような、値に文字列があるだけの JSON は無視する。
+  - テクスチャの焼きに残っていた英語の説明 3 件を日本語にした。
+- 証拠（`.harness/runs/20261228-060405/`）:
+  - `verify-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の verify（Debug の AssetCook と ImpostorBaker）。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U10-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 地形の写しで、出力先を `height.json`・`height.r32`・遠景の段のメッシュと重ねた 5 件（遠景の 93 番、近景の 0,0、遠景の 17 番）は、どれも exit=1。写しの全ファイルの SHA-256 と一覧は前後で同じで、一時ファイルも残らない。
+    - 重ならない出力先では、93 番（格子から法線を補う頂点 18,596 個）と近景の 0,0 を 1 つのパックに焼けて、`--verify-pack` も exit=0。
+    - 単発の CLI は、統合ブランチのソースから作った exe と、地形の 3 件・そのほかの 47 件で一致した（使い方の表示と日本語にした説明を除く）。
+    - `--verify-pack` の 62 件（前からの 54 件と追加の 8 件）は想定どおり。`assets` の名前を壊したマニフェストは失敗する。
+  - 台本は `pack-writer-scripts/fix5/`、実行の記録は `G12-GR111-PACK-WRITER-U10-logs/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。UTF-8 に変換できないパスのエラーの表示 2 件。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 前の版の 54 件のうち、`{"version":1,"cooked_package":"unused","assets":[]}` だけのフォルダは、マニフェストの件数の期待を 1 から 0 に変えた。項目が根の直下にあるだけなので、完了条件 (3) の決まりではマニフェストではない。パックが無いので、失敗するのは同じ。
+  - AssetCook は環境変数 `NORVES_ASSET_ROOT` を見ず、ビルドのときに決まった `Assets` を読む。写しでの確かめは、その場所に写しを読み取り専用で割り当てて行った。
+
+- G12-GR111-PACK-WRITER 要起票: 単発CLIで `terrain.json` の `height_source.path` を `height.png` にして `--generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png` を指定すると、高さ画像がパックで上書きされます。変更前からの挙動です。
+
+- U1 記録の入力の型・読み取り・照合・警告と、依存の採取への登録を作る: 着地(直し 0 回)
+- U2 asset-set の spec v2 で provenance と provenance_ref を受け、誤りを拒否する: 着地(直し 0 回)
+- U4 管理 store の更新で、作り直さない資産の記録を入力の記録に置き換える: 着地(直し 0 回)
+- U5 骨格の分割・リターゲット・BVH・ナビの入口でも記録を受けて転記する: 着地(直し 0 回)
+- U3 単体の cook の入口で記録を読み、今回の出力の全エントリに書く: 着地(直し 1 回)
+- U6 asset-set の入口で記録を決め、警告・中止・レポートに出す: 着地(直し 0 回)
+- U7 文書を書き、仕上げの確かめを回す: 着地(直し 1 回)
+## G17-GR97-COOK-INPUT（2026-12-28）
+- Done: 生成元の記録（`provenance`）を cook の入力に付けられるようにした。口は 3 つ: ソースの隣の `<ソースのファイル名>.prov.json`、単体の CLI の `--provenance <file>`、asset-set の spec v2 の `provenance` か `provenance_ref`。明示した指定が隣のファイルより優先する。
+  - 欠けは `PROVENANCE_MISSING`、`output_hash` と主ファイルの食い違いは `PROVENANCE_STALE` の警告を入力 1 件に 1 回出す。`--require-provenance`・`--strict-provenance` を付けると、何も書かずに終了コード 1 で止まる。
+  - 記録は `source_hash`・パッケージのバイト・増分の判定の指紋に入れない。一括 cook では記録のファイルを依存の一覧（`CookDependencySnapshot::Files`）に入れ、採取のたびに読んだ時のままかを照合する。
+  - `cook_report.json/.md` の各行に `present` と `stale` を出す（省いた行と、記録が理由の中止の行にも出る）。
+  - 骨格の分割・リターゲット・BVH と役割の指定・ナビの入口でも同じ 3 つの指定を受ける。
+- 確かめ（証拠は `.harness/relay/` の下）:
+  - `G17-GR97-COOK-INPUT-U7-verify.txt`: Debug の `AssetCook`・`ImpostorBaker`・`Game` と RelWithDebInfo の `AssetCook` のビルドが exit=0、コンパイルの警告 0 件（freetype の CMake の非推奨の警告が 1 件）。
+  - 同じファイル: RelWithDebInfo の `AssetCook` を wine で動かし、静的モデル・音声・骨格モデル・`--rig-split`・`--retarget-clip`・`--bvh`・ナビの 7 経路で、全エントリへの転記、記録の有無でパッケージの SHA-256 が同じこと、`--require-provenance` の中止（exit=1・出力なし）を確かめた。静的モデルで `--strict-provenance` の中止も見た。
+  - `G17-GR97-COOK-INPUT-U3-verify.txt`: 静的モデルの `--provenance` の優先、`.prov.json` だけを変えた `--skip-if-unchanged` の 2 回目でパッケージが変わらずマニフェストの記録だけが新しくなること。
+  - `G17-GR97-COOK-INPUT.verify/`: タスクの verify は 1 行目（ビルド）が exit=0、2 行目（ctest）は回さない決まり、3 行目は `Test/Tools/AssetCookCliParityTest.py` が無いため exit=2。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の警告・中止・レポート・記録だけの更新はコードとの照合だけ。
+- 採った判断:
+  - 記録だけの変更は再 cook で代えず、マニフェストのエントリを書き直す形にした。一括 cook では `CookManagedUpdate.cpp` が、単体では `SingleAssetCook.cpp` が、作り直さない資産の記録を入力の記録に置き換える。入力に記録が無ければ今ある記録を残す。
+  - 記録は入口で 1 度だけ読む。音声・テクスチャなど一部の単体の cook は、処理中に記録のファイルが変わっても失敗にせず、最初に読んだ記録を書く。変えた記録は次の実行で入る。どの入口が再確認するかは `AssetProvenance.md` に表で書いた。
+  - `--asset-set` は `--provenance <file>` を受けない（資産ごとに spec で指定する）。
+  - 試験と smoke（`AssetCookProvenanceSmoke`）は、試験を作らない決まりに従って作っていない。
+- `paths` に無いのに変えたファイル: 記録を要求に載せて運ぶための `SingleAssetCook.h`・`AssetCookLegacyOptions.h`・`RigSingleCook.cpp`、一括 cook の引数とレポートのための `TextureAssetSetCli.cpp`・`TextureAssetSetCook.h`・`CookManagedOutputs.h`、独自に引数を読む単体の入口の `RigSplitCook.h`・`RigSplitFileCli.cpp`・`RigSplitFileCook.cpp`・`RigRetargetCli.cpp`・`SkeletalRoleFileCli.cpp`・`SkeletalRoleFileCook.cpp`・`NavCooker.cpp`（すべて `Tools/AssetCook/`）、レポートの欄の説明の `Docs/Architecture/AssetCookWorkflow.md`。
+- 判断役の決定を受けた直し（run 20261228-045828 の反復 4）:
+  - `TASKS.md` の `verify` を `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行にした。元の 3 行目が呼ぶ `Test/Tools/AssetCookCliParityTest.py` は試験をやめる決定で消えていて必ず落ち、残りの行も消えた試験を名指ししていたため。
+  - `TASKS.md` の `paths` を実際に変えたファイルに合わせた。上の「`paths` に無いのに変えたファイル」を足し、作っていない smoke の雛形と `Test/Core/Asset/` の 3 件を外した。
+  - 統合ブランチを取り込み（衝突は `PROGRESS.md` だけで、両方の記述を残した）、取り込んだ後のコードで新しい `verify` を回した。exit=0、エラーと警告は 0 件。出力は `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-merged.txt`。
+- Next: ランナーの評価。実装の残りは無い。
+- 要起票: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` は、入力の内容から変更の有無を自分で判定して `AssetCook` の呼び出しを省く。判定に `.prov.json` を含めないので（`CookAssets.ps1:955–969` は `.import.json` だけを足す）、cook した後に `.prov.json` だけを変えて再実行しても、マニフェストの記録が古いまま残る（コードから確認。実行はしていない）。
+
+
+- U8 照合した主ファイルと違う中身を cook したら、公開する前に中止する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT の評価の指摘への対応（run 20261228-045828 の反復 5、完了）
+
+- Done: 生成元の記録の `output_hash` と照合した後に主ファイルの中身が変わったら、`--strict-provenance` の有無によらず終了コード 1 で中止し、パッケージとマニフェストを公開しないようにした。
+  - 単体の cook は、変換に使うバイト列そのもののハッシュを、照合した時の値と比べる（raw・テクスチャ・静的モデル・骨格モデル・材質・音声・動画・リグ単体・骨格の分割・リターゲット。BVH と役割の指定は依存の採取と読み直しの照合で比べる）。
+  - 地形・草の配置・散布・ナビと、地形の spec から作る静的モデルは、内側の関数が主ファイルをパスから読み直す。cook の間は主ファイルを書き込み禁止で開いたままにし、開いた後の中身で照合する。
+  - 一括 cook は、依存を採取するたびに主ファイルのハッシュも照合した時の値と比べる。計画・判定・公開前の再確認の全部に効く。
+  - `CookManagedUpdate.cpp` で、計画の失敗の理由が `texture_v1_only` に書き換わるのをやめ、元の理由を返す。
+  - `AssetProvenance.md` と `ManagedTextureAssetSetCli.md` に、この中止の条件とレポートの表示を書いた。
+- 確かめ:
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-iter5.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0、エラーと警告は 0 件。
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-U8-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かした。384 MiB の raw を照合した後、cook の読み直しの途中で末尾の 1 バイトを書き換えると、strict の有無の両方で exit=1・出力なし。差し替えなしの 9 種類は、一致する記録で成功し、パッケージの SHA-256 が記録なしと同じ。地形の cook 中の書き込みは共有違反になり、終わった後は書ける。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の途中の差し替えはコードとの照合だけ。
+- 採った判断と限界:
+  - 主ファイルを書き込み禁止で開く形にしたのは、`TerrainSpec`・`ScatterSpec`・`GrassFieldCooker` の結果にハッシュを足す形が `paths` の外の変更になるため。書き込みを禁じるのは Windows だけで、ほかの環境では開いた時の照合だけになる。
+  - 記録が無い入力と `output_hash` の無い記録では主ファイルを照合しないので、途中で変わっても中止しない。
+  - 一括 cook の公開前の再確認で見つけた場合のエラーは、依存が変わったことを示す今ある符号（`dependencies_changed` など）のままになる。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:955–969,654–681` でモデルを一度 cook し、隣の `.prov.json` の `license.id` だけを変更して同じ引数で再実行すると、前回のマニフェストに古い値が残ります。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略され、マニフェストの記録が更新されません。
+
+## 2026-12-28 G17-GR97-COOK-INPUT に統合ブランチを取り込む（run 20261228-063840 の反復 1、完了）
+
+- Done: 統合ブランチ `feature/scene-launcher`（2534e11a3）を取り込み、`Main.cpp` と `SingleAssetCook.cpp` の衝突を解いた。
+  - 統合ブランチは、cook の中身を「バイト列を返す関数」（`CookRawPayload`・`CookTexturePayload`・`CookMeshPayload`・`CookSkeletalModelPayload`・`CookAudioPayload`）と書き出しに分けていた。主ファイルの照合と、地形の spec を書き込み禁止で開いておく処理は、分かれた後の読み込みと変換の関数へ移した。記録の転記は書き出し側に残した。
+  - 省略した資産の記録の更新、衝突形状だけの焼き直し・削除のときの記録の更新は、新しい `WriteModelPackages` の引数に合わせて残した。
+  - 統合ブランチで増えた `CookAssetPayloads` は、要求に記録が付いていれば同じように照合し、返す全部の資産に写す。
+  - 記録のファイルを出力で上書きしない確認は、出力先を使う `CookSingleAsset` に置いた。
+- 確かめ（`.harness/runs/20261228-063840/`）:
+  - `G17-GR97-COOK-INPUT-merge-build.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0。コンパイルのエラーと警告は 0 件（freetype の CMake の非推奨の警告が 1 件）。
+  - `G17-GR97-COOK-INPUT-relwithdebinfo-build.txt`: RelWithDebInfo の `AssetCook` が exit=0。
+  - `G17-GR97-COOK-INPUT-merge-run.txt`（台本は `merge_check.py`）: その exe を wine で動かし、77 件すべて想定どおり。raw・テクスチャ・音声・静的モデル・内包画像つきのモデル・骨格モデル・地形の区画で、転記・欠けと食い違いの警告・2 つの中止・記録ファイルの上書きの拒否を見た。内包画像つき・骨格・衝突形状つきのモデルで、記録だけを変えた 2 回目にパッケージが変わらず記録だけが新しくなることも見た。raw の照合後の差し替えは exit=1 で出力なし。
+  - raw・音声・静的モデル・衝突形状・地形の区画のパッケージの SHA-256 は、取り込み前の確かめの値と同じ。`--pack-spec` と `--verify-pack` も成功する。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
+- Next: ランナーの評価。実装の残りは無い。
+- G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` は生成元の記録を読まない。手順: spec の `source_path` が指す `data.bin` の隣に正しい `data.bin.prov.json` を置いて `--pack-spec` を回すと、exit=0 で、マニフェストに `provenance` が 1 件も入らず、`PROVENANCE_MISSING` の警告も出ない（`G17-GR97-COOK-INPUT-merge-run.txt` の pack の「観察」）。配布用のパックのマニフェストから申告とライセンスの一覧を作れない。
+- U9 ORM の元画像を分けて渡す cook でも、記録を探して主ファイルと照合する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT の評価の指摘への対応（run 20261228-063840 の反復 2、完了）
+
+- Done: `--usage orm` で元画像を `--orm-*` に分けて渡す cook でも、生成元の記録を探して `output_hash` を照合するようにした。
+  - 原因: 分けて渡すと `--input` の値が空になり、記録の探索も照合も飛ばしていた。隣に正しい記録があっても `--require-provenance` で失敗し、`--provenance` で明示しても `--strict-provenance` が食い違いを見つけなかった。
+  - 主ファイルは AO・粗さ・金属度・遮蔽の順で最初に指定のある画像にした。引数を書く順序は問わない。規則は `AssetCookLegacyOptions.h` の 1 か所に置き、入口の照合と、変換に使うバイト列の照合の両方が使う。
+  - `AssetProvenance.md` に、この決まりと、残りの画像の隣の記録は読まないことを書いた。
+  - 記録を受けるほかの入口（ナビ・骨格の分割・リターゲット・BVH と役割の指定・一括 cook）は入力が必須で、同じ形の箇所は無かった。
+- 確かめ（`.harness/runs/20261228-063840/`）:
+  - `G17-GR97-COOK-INPUT-verify-iter2.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0。エラーと警告は 0 件。
+  - `G17-GR97-COOK-INPUT-U9-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かし、43 件すべて想定どおり。4 つの枠の 1 枚だけの指定、2 枚と 4 枚の指定、引数の順の入れ替え、明示の優先、欠けと食い違いの警告と中止を見た。約 256 MiB の PNG を照合の後に差し替えると、strict の有無の両方で exit=1・出力なし。記録の有無でパッケージの SHA-256 と `source_hash` は変わらない。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
+- 採った判断と限界: 元画像が複数枚のとき、主ファイル以外の画像の記録は読まず、警告も出さない（glTF の外部の画像と同じ扱い）。残りの画像の出どころは主ファイルの記録の `inputs` に書く。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` で入力ファイルの隣に正しい `.prov.json` を置いても、マニフェストに生成元の記録が入りません。`G17-GR97-COOK-INPUT-merge-run.txt:443–447` で確認しました。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:654–681,955–969` でモデルを cook した後、`.prov.json` だけを変更して再実行すると、以前の記録が残ります。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略されて記録が更新されません。
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-070708 の反復 1）
+
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `Docs/Architecture/AssetProvenance.md` と `PROGRESS.md` の 2 つ。文書は、統合ブランチの「入力の記録」の説明に、このタスクの `metadata` の規則を合わせた。`PROGRESS.md` は統合ブランチの版を採ったので、このタスクの以前の記録はコミット 83a21e580 の版にある。コードは自動で合わさり、手で直した所は無い。
+- このタスクで入れたもの: ハッシュの索引による重複の検出と `Resolve`、`TextureAssetResolver` での解析結果の共有、種別の名前の表とメタデータの読み手の表、読み手の無い種別の `metadata` の保持と書き戻し、`Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1`。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、取り込んだ後のコードを追って確かめた。`Tools/AssetCook/CookManagedUpdate.cpp` の行番号）
+  - 依頼のうち cook を省略した資産は 316 行、依頼に無いが残す資産は 343 行で状態ファイルから取り出す。
+  - 入力に生成元の記録があるときは、先に 325 行で `provenance` を入れ替える。`SameReference` は `provenance` を比べないので、`metadata` の照合には影響しない。
+  - 355〜366 行で既存のマニフェストの同じキーのエントリと照合し、一致したら 360 行で `metadata` を補う。
+  - 作り直した資産は 536 行で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが 376 行、それ以外が 576 行。書き手は v2 が `AssetCookOutput.cpp:1151-1156`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）は `metadata` を扱わない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0。
+  - `merge-wine-audio.txt`: 音声 2 件のうち 1 件を作り直した。作り直さない資産の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した資産には今回の `provenance` だけが付いた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。
+  - `merge-wine-model.txt`: 画像を埋め込んだモデルで、生成元の記録ファイルだけを足して `--skip-if-unchanged` で回した。画像のエントリの `metadata` は残り、`provenance` だけが加わり、パッケージの SHA-256 は変わらなかった。省略せずに作り直すと `metadata` は消えた。
+  - `merge-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回動かし、表が出ること。
+- Notes:
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。
+  - 種別 `model` の `metadata` は、静的モデルでも骨格の数の欄として検査する（統合ブランチと同じ）。ほかの欄を入れるとマニフェストが不正になり、`--skip-if-unchanged` でも作り直す。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。`provenance` は入力側の記録ファイルに置けば残る。
+- U9 マニフェストの読み込みで、入力を読み終えるまで前の参照の表を手放さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX の評価の指摘への対応（20261228-070708 の反復 2、完了）
+
+- Done: `AssetManifest` の読み込みで、入力の JSON と読み込み元の名前を読み終えるまで、前の参照の表とエラー文を手放さないようにした。
+  - 原因: `LoadFromDocument` が最初に `Reset()` で前の表を手放し、そのあとで入力を読んでいた。入力が同じマニフェストの参照の中を指していると、解放済みの領域を読むことがあった。
+  - 直し: 最初の `Reset()` を無くした。状態は、成功なら末尾で、失敗なら `SetParseFailure` で 1 回だけ入れ替える。失敗の 14 か所と成功の 1 か所で、最後の状態は前と同じ。失敗したときに前の参照を残さない動きも変わらない。
+  - `AssetManifest` の中で入力を受け取るほかの関数、`TextureAssetResolver`、`AssetSystem` も見たが、同じ形の箇所は無かった。
+- Done: 索引の統計（`AssetManifestIndexStats`・`ComputeIndexStats`）を Debug と RelWithDebInfo だけに置いた。`PackageBenchmark` は、Release では索引の統計の 4 つの欄を書かない。Debug と RelWithDebInfo の JSON の欄は変わらない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-iter2-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0、警告とエラーは 0 件。
+  - `verify-2-iter2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0、警告とエラーは 0 件。
+  - `U9-unit-verify.txt`: Release は、変えた 2 つの cpp のコンパイルだけを確かめた。exit=0。
+  - `iter2-wine-audio.txt`: 作り直さない音声の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した音声からは消えた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。壊れたマニフェストは読み込み元の付いたエラーで exit=1 になり、ファイルは変わらなかった。
+  - `iter2-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころは反復 1 と同じ（Rendering3DTest と、クック済みのテクスチャを使うシーン。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回）。
+- Notes:
+  - 自分の参照の中を指す入力は、コードの順序で確かめた。試験は作らない決まりなので、実際に動かして再現してはいない。
+  - 読み込みの間は前の表と新しい表の両方がメモリにある。
+- U1 AssetManifest の参照の表を共有できる不変のデータにし、ハッシュの索引で重複の検出と解決をする: 着地(直し 0 回)
+- U2 TextureAssetResolver のスナップショットの作成で JSON を読み直さない: 着地(直し 0 回)
+- 反復 1（G12-GR111-MANIFEST-INDEX）:
+  - `AssetManifest` は、読み込んだ参照の配列とハッシュの索引を、書き換えない 1 つの表として持つ。複製した `AssetManifest` は同じ表を共有する。重複の検出と `Resolve` は、正規化した logical_path・kind・variant の FNV-1a64 で索引を引き、ハッシュが同じときは 3 つとも比べる。衝突したら次の枠へ進む。
+  - `AssetManifest::ComputeIndexStats` は、全参照を 1 回ずつ引いたときに見る枠の数の合計と最大を返す。呼んだときだけ集計する。
+  - `TextureAssetResolver` は JSON の文の代わりに解析済みのマニフェストを持つ。資産のルートが変わって `AssetSystem` を作り直すとき、JSON を解析し直さない。解析に失敗した状態も今までどおり引き継ぐ。
+- Done: 完了条件の (1) と (2)。
+- 証拠（`.harness/relay/`）:
+  - `G12-GR111-MANIFEST-INDEX-U1-verify.txt`: Debug の Game・AssetCook のビルド。exit=0。`AssetManifest.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクの行がある。途中の `exit=143` は、並列数を 16 に固定する `cmake` の包みを、ビルドの開始前に止めた記録。
+  - `G12-GR111-MANIFEST-INDEX-U2-verify.txt`: Debug の Core のビルド。exit=0。
+- まだ確かめていないこと: 2 つを合わせた後のビルドと、ImpostorBaker のビルド（最後の単位でまとめて回す）。索引の動きはコードを読んで確かめただけで、動かしてはいない。
+- Next: U3（種別の表、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し）、U4（計測の道具と `Scripts/RunAssetPackBenchmark.ps1`）、仕上げのビルド。
+  - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
+  - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
+- U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
+- U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
+- 反復 2（G12-GR111-MANIFEST-INDEX）:
+  - 種別の名前を 1 つの表にまとめ、`TryParseAssetKind` と `GetAssetKindName` が使う。メタデータの読み方も表にし、分割リグの 3 形式・動画・骨格つきモデルの読み手を行として持つ。種別を足すときは、`AssetKind` と名前の表、検査が要るなら読み手の表に書く。
+  - 読み手の無い種別の `metadata` と、種別に依らない `provenance`（出所・ライセンスの欄）を、JSON の文のまま参照に保持する。AssetCook が既存のマニフェストへ書き足すとき、`SerializeCookedManifestReferences` がそのまま書き戻す。マニフェストの version は 1 のまま。
+  - 既存のマニフェストは UTF-8 として読む。保持した文の ASCII 以外の文字は `\uXXXX` で書く。
+  - `Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1` を足した。合成したデータ（既定 2000 資産・200 パック）で、登録・解決・資産の読み込み・起動の時間を旧と新の経路で測り、JSON に書く。旧と新の結果が違えば失敗で終わる。`-Quick` は 50 資産。
+- Done: 完了条件の (1)・(2)・(3) と、(5) の計測の口。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U4-verify-G12-GR111-MANIFEST-INDEX.txt`: 4 つの単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick.json`: RelWithDebInfo の PackageBenchmark を wine で 50 資産・5 パック・500 参照だけ動かした結果。exit=0。索引と線形の走査が同じ参照を返し、旧と新で読んだ中身も一致した。1 件を引くときに見る枠は、500 参照で平均 1.376・最大 7。読んだバイト数は旧 20,308,960、新 2,030,896。
+- まだ確かめていないこと:
+  - 既定の規模（2000 資産・10000 参照）では動かしていない。速さの記録は G12-GR111-PACK-BENCH-CHECK の範囲。
+  - `metadata` と `provenance` の書き戻しは、コードを読んで確かめただけで動かしていない。
+  - 保持する `metadata`・`provenance` に絶対値が 2^53 以上の整数があると、JSON の読み手が double で持つため元の値を復元できない。読み込みは成功させ、書き戻しは理由を出して失敗させる。値を黙って丸めない。
+  - 欄を書き戻すのは `SerializeCookedManifestReferences` を通る経路だけ。分割リグ専用の書き出し（`RigSplitCook.cpp`）、旧テクスチャ形式の書き出し（`TextureAssetSetOutput.cpp`）、AssetCook の保存状態（`CookOwnedState.cpp`）は 2 つの欄を持たない。今の AssetCook はどちらの欄も作らない。`provenance` の型・検査と残りの書き手は G17-GR97-MANIFEST が受け持つ。
+  - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
+  - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
+- U5 保持したメタデータを元の JSON の文のまま書き戻し、同じ資産を出し直しても消さない: 着地(直し 0 回)
+- 反復 3（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの前半）:
+  - 読み手の無い種別の `metadata` と `provenance` は、解析に成功した元の JSON の文から値の範囲をそのまま持つ。数を変換しないので、2^53 以上の整数・小数・指数の書き方が変わらず、マニフェストの更新も断らない。変わるのは、文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることだけ。反復 2 の Notes の「2^53 以上の整数があると書き戻しを失敗させる」は、これで無くなった。
+  - AssetCook が既存のマニフェストの同じキー（logical_path・kind・variant）の項目を置き換えるとき、新しい参照に無い欄を引き継ぐ。`provenance` は `source_hash` が同じとき、`metadata` は形式・`source_hash`・`cooked_hash` が全部同じとき。
+  - 骨格つきモデルの `metadata` のエラーを、どの数の欄が不正かが分かる日本語にした。
+- Done: 差し戻しの指摘 1・2・5。
+- 証拠（`.harness/runs/20261228-041252/U5-verify-G12-GR111-MANIFEST-INDEX.txt`）:
+  - Debug の Game・AssetCook・ImpostorBaker と、RelWithDebInfo の AssetCook のビルドが exit=0。
+  - RelWithDebInfo の AssetCook を wine で動かし、音声の項目に `9007199254740993`・`-9223372036854775809`・重複したキー・日本語などを足して確かめた。別の資産の追加と、同じ入力での出し直しの後も、数字とエスケープが元の書き方のまま残る。別の wav に替えると 2 つの欄は消え、形式だけを変えると `provenance` だけが残る。
+- まだ確かめていないこと: 音声のほかの書き手（モデル・動画・ナビ・地形など）の引き継ぎは、同じ関数を通ることをコードで確かめただけ。
+- Next: U6（差し戻しの指摘 3・4。計測の道具の旧と新の測る範囲をそろえ、資産 1 件の内訳を 1 回の処理の中で測る）、仕上げのビルド。
+  - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
+  - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
+  - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
+- U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)
+- 反復 4（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの後半）:
+  - `Tools/PackageBenchmark` で、登録と起動の旧方式を、JSON の解析から線形の登録の終わりまで通す 1 つの処理にした。旧の時間に、新しい索引を作る時間は入らない。登録は同じ文の解析から、起動はファイルを読み始めてから、旧と新のどちらも同じ所までを 1 つの時計で測る。
+  - 資産の読み込みは、`lookup`・`read`・`copy`・`hash`・`parse` の 5 段を、1 件の処理の中で 1 本の時計を区切って測り、1 件あたりの平均を書く。引き算や足し算で作った値は無い。段ごとの処理が返す中身・読んだバイト数・検証したバイト数は、1 件ごとに本物の `ResolveAsset` と照らし合わせ、違えば失敗で終わる。
+  - `Scripts/RunAssetPackBenchmark.ps1` の表を新しい JSON に合わせた。
+- Done: 差し戻しの指摘 3・4。指摘 1〜5 と、完了条件の (1)・(2)・(3)・(5) がそろった。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-U6-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U6-verify-G12-GR111-MANIFEST-INDEX.txt`: 全部の単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick-U6.json`（50 資産、0.9 秒）と `asset-pack-benchmark-default-U6.json`（既定の 2000 資産・200 パック・10000 参照・3 回、31.8 秒）: RelWithDebInfo の PackageBenchmark を wine で動かした結果。どちらも exit=0 で、5 段の合計は `total_ms` と一致した。索引で 1 件を引くときに見る枠は、2000 参照で平均 1.444、10000 参照で平均 1.189。`asset-pack-benchmark-quick.json` は直す前の古い形式。
+- まだ確かめていないこと: `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個の鍵が 2 つの JSON にあることだけ照らし合わせた。
+  - 旧のパック全体の読み込みは、道具の中では旧版どおり線形の走査でマニフェストを引く。参考の `asset_system_per_asset_ms` は今の `AssetSystem` を測るので、引くのは索引になる。2 つの差にはこの違いも入る。
+  - `--repeat` が偶数のときは、中央の 2 回のうち長い方を使う。平均を取ると、実際に測った 1 回の値でなくなるため。
+  - 反復 2 の見どころ（Windows で台本を `-Quick` で回す）は同じ。表は、登録・起動・解決の旧と新、読み込みの 1 件あたりの内訳、読んだバイト数の 3 つになった。
+- U7 作り直さない資産の metadata を --asset-set の更新でも残し、規則を文書に書く: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 1）
+- Done: 統合ブランチを取り込み、`provenance` は型つきの `Provenance` だけにした。作り直したエントリへの `metadata`・`provenance` の引き継ぎは外した。`LoadFromJsonUtf8` でも `metadata` の原文を保持する。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、コードを追って確かめた）
+  - 依頼のうち cook を省略した資産は `Tools/AssetCook/CookManagedUpdate.cpp:306`、依頼に無いが残す資産は同 `311-325` で状態ファイルから取り出す。
+  - どちらも同 `329-346` で既存のマニフェストの同じキーのエントリと `SameReference` で照合し、一致したら `metadata` を補う。
+  - 作り直した資産は同 `514` で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが同 `347-355`、一部を作り直したときが同 `542-559`。書き手は v2 が `AssetCookOutput.cpp:1365-1370`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
+- 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
+- Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
+- U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 2）
+- Done: `Tools/PackageBenchmark/Main.cpp` で、資産 1 つの読み込みの 5 段（`lookup`・`read`・`copy`・`hash`・`parse`）の区切りを旧と新でそろえた。これで、判断役が直すと決めた点はすべて直した。
+  - 旧方式: パスの解決を `lookup` に移した。`read` は `AssetFileReader::Read` を使わず、解決した絶対パスを `AssetFileReader.cpp` の `ReadResolvedPath` と同じ手順（開く・大きさの取得・ゼロ埋めの確保・全体の読み）で読む。
+  - 新方式: ヘッダの検査は `parse`、ヘッダの複製は `copy`、検証済みかどうかの確認は `lookup` に入れた。
+  - 5 段の合計が全体と一致する検査と、中身・読んだバイト数・検証したバイト数が `ResolveAsset` と一致する検査は残した。JSON のキーは変えていない。
+- 証拠（`.harness/runs/20261228-055908/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game）。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: verify の 2 行目（RelWithDebInfo の AssetCook・PackageBenchmark）。exit=0。
+  - `U8-verify-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の `PackageBenchmark.exe` を wine で 50 資産・5 パック・繰り返し 1 回だけ動かした記録と JSON の全文。exit=0。どの方式も 5 段の合計が `total_ms` と丸めの範囲で一致し、作業フォルダには何も残らなかった。
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個のキーがすべて JSON にあることは照らし合わせた。
+  - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
+  - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
+- U1 AssetManifest の参照の表を共有できる不変のデータにし、ハッシュの索引で重複の検出と解決をする: 着地(直し 0 回)
+- U2 TextureAssetResolver のスナップショットの作成で JSON を読み直さない: 着地(直し 0 回)
+- 反復 1（G12-GR111-MANIFEST-INDEX）:
+  - `AssetManifest` は、読み込んだ参照の配列とハッシュの索引を、書き換えない 1 つの表として持つ。複製した `AssetManifest` は同じ表を共有する。重複の検出と `Resolve` は、正規化した logical_path・kind・variant の FNV-1a64 で索引を引き、ハッシュが同じときは 3 つとも比べる。衝突したら次の枠へ進む。
+  - `AssetManifest::ComputeIndexStats` は、全参照を 1 回ずつ引いたときに見る枠の数の合計と最大を返す。呼んだときだけ集計する。
+  - `TextureAssetResolver` は JSON の文の代わりに解析済みのマニフェストを持つ。資産のルートが変わって `AssetSystem` を作り直すとき、JSON を解析し直さない。解析に失敗した状態も今までどおり引き継ぐ。
+- Done: 完了条件の (1) と (2)。
+- 証拠（`.harness/relay/`）:
+  - `G12-GR111-MANIFEST-INDEX-U1-verify.txt`: Debug の Game・AssetCook のビルド。exit=0。`AssetManifest.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクの行がある。途中の `exit=143` は、並列数を 16 に固定する `cmake` の包みを、ビルドの開始前に止めた記録。
+  - `G12-GR111-MANIFEST-INDEX-U2-verify.txt`: Debug の Core のビルド。exit=0。
+- まだ確かめていないこと: 2 つを合わせた後のビルドと、ImpostorBaker のビルド（最後の単位でまとめて回す）。索引の動きはコードを読んで確かめただけで、動かしてはいない。
+- Next: U3（種別の表、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し）、U4（計測の道具と `Scripts/RunAssetPackBenchmark.ps1`）、仕上げのビルド。
+  - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
+  - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
+- U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
+- U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
+- 反復 2（G12-GR111-MANIFEST-INDEX）:
+  - 種別の名前を 1 つの表にまとめ、`TryParseAssetKind` と `GetAssetKindName` が使う。メタデータの読み方も表にし、分割リグの 3 形式・動画・骨格つきモデルの読み手を行として持つ。種別を足すときは、`AssetKind` と名前の表、検査が要るなら読み手の表に書く。
+  - 読み手の無い種別の `metadata` と、種別に依らない `provenance`（出所・ライセンスの欄）を、JSON の文のまま参照に保持する。AssetCook が既存のマニフェストへ書き足すとき、`SerializeCookedManifestReferences` がそのまま書き戻す。マニフェストの version は 1 のまま。
+  - 既存のマニフェストは UTF-8 として読む。保持した文の ASCII 以外の文字は `\uXXXX` で書く。
+  - `Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1` を足した。合成したデータ（既定 2000 資産・200 パック）で、登録・解決・資産の読み込み・起動の時間を旧と新の経路で測り、JSON に書く。旧と新の結果が違えば失敗で終わる。`-Quick` は 50 資産。
+- Done: 完了条件の (1)・(2)・(3) と、(5) の計測の口。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U4-verify-G12-GR111-MANIFEST-INDEX.txt`: 4 つの単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick.json`: RelWithDebInfo の PackageBenchmark を wine で 50 資産・5 パック・500 参照だけ動かした結果。exit=0。索引と線形の走査が同じ参照を返し、旧と新で読んだ中身も一致した。1 件を引くときに見る枠は、500 参照で平均 1.376・最大 7。読んだバイト数は旧 20,308,960、新 2,030,896。
+- まだ確かめていないこと:
+  - 既定の規模（2000 資産・10000 参照）では動かしていない。速さの記録は G12-GR111-PACK-BENCH-CHECK の範囲。
+  - `metadata` と `provenance` の書き戻しは、コードを読んで確かめただけで動かしていない。
+  - 保持する `metadata`・`provenance` に絶対値が 2^53 以上の整数があると、JSON の読み手が double で持つため元の値を復元できない。読み込みは成功させ、書き戻しは理由を出して失敗させる。値を黙って丸めない。
+  - 欄を書き戻すのは `SerializeCookedManifestReferences` を通る経路だけ。分割リグ専用の書き出し（`RigSplitCook.cpp`）、旧テクスチャ形式の書き出し（`TextureAssetSetOutput.cpp`）、AssetCook の保存状態（`CookOwnedState.cpp`）は 2 つの欄を持たない。今の AssetCook はどちらの欄も作らない。`provenance` の型・検査と残りの書き手は G17-GR97-MANIFEST が受け持つ。
+  - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
+  - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
+- U5 保持したメタデータを元の JSON の文のまま書き戻し、同じ資産を出し直しても消さない: 着地(直し 0 回)
+- 反復 3（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの前半）:
+  - 読み手の無い種別の `metadata` と `provenance` は、解析に成功した元の JSON の文から値の範囲をそのまま持つ。数を変換しないので、2^53 以上の整数・小数・指数の書き方が変わらず、マニフェストの更新も断らない。変わるのは、文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることだけ。反復 2 の Notes の「2^53 以上の整数があると書き戻しを失敗させる」は、これで無くなった。
+  - AssetCook が既存のマニフェストの同じキー（logical_path・kind・variant）の項目を置き換えるとき、新しい参照に無い欄を引き継ぐ。`provenance` は `source_hash` が同じとき、`metadata` は形式・`source_hash`・`cooked_hash` が全部同じとき。
+  - 骨格つきモデルの `metadata` のエラーを、どの数の欄が不正かが分かる日本語にした。
+- Done: 差し戻しの指摘 1・2・5。
+- 証拠（`.harness/runs/20261228-041252/U5-verify-G12-GR111-MANIFEST-INDEX.txt`）:
+  - Debug の Game・AssetCook・ImpostorBaker と、RelWithDebInfo の AssetCook のビルドが exit=0。
+  - RelWithDebInfo の AssetCook を wine で動かし、音声の項目に `9007199254740993`・`-9223372036854775809`・重複したキー・日本語などを足して確かめた。別の資産の追加と、同じ入力での出し直しの後も、数字とエスケープが元の書き方のまま残る。別の wav に替えると 2 つの欄は消え、形式だけを変えると `provenance` だけが残る。
+- まだ確かめていないこと: 音声のほかの書き手（モデル・動画・ナビ・地形など）の引き継ぎは、同じ関数を通ることをコードで確かめただけ。
+- Next: U6（差し戻しの指摘 3・4。計測の道具の旧と新の測る範囲をそろえ、資産 1 件の内訳を 1 回の処理の中で測る）、仕上げのビルド。
+  - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
+  - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
+  - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
+- U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)
+- 反復 4（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの後半）:
+  - `Tools/PackageBenchmark` で、登録と起動の旧方式を、JSON の解析から線形の登録の終わりまで通す 1 つの処理にした。旧の時間に、新しい索引を作る時間は入らない。登録は同じ文の解析から、起動はファイルを読み始めてから、旧と新のどちらも同じ所までを 1 つの時計で測る。
+  - 資産の読み込みは、`lookup`・`read`・`copy`・`hash`・`parse` の 5 段を、1 件の処理の中で 1 本の時計を区切って測り、1 件あたりの平均を書く。引き算や足し算で作った値は無い。段ごとの処理が返す中身・読んだバイト数・検証したバイト数は、1 件ごとに本物の `ResolveAsset` と照らし合わせ、違えば失敗で終わる。
+  - `Scripts/RunAssetPackBenchmark.ps1` の表を新しい JSON に合わせた。
+- Done: 差し戻しの指摘 3・4。指摘 1〜5 と、完了条件の (1)・(2)・(3)・(5) がそろった。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-U6-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U6-verify-G12-GR111-MANIFEST-INDEX.txt`: 全部の単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick-U6.json`（50 資産、0.9 秒）と `asset-pack-benchmark-default-U6.json`（既定の 2000 資産・200 パック・10000 参照・3 回、31.8 秒）: RelWithDebInfo の PackageBenchmark を wine で動かした結果。どちらも exit=0 で、5 段の合計は `total_ms` と一致した。索引で 1 件を引くときに見る枠は、2000 参照で平均 1.444、10000 参照で平均 1.189。`asset-pack-benchmark-quick.json` は直す前の古い形式。
+- まだ確かめていないこと: `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個の鍵が 2 つの JSON にあることだけ照らし合わせた。
+  - 旧のパック全体の読み込みは、道具の中では旧版どおり線形の走査でマニフェストを引く。参考の `asset_system_per_asset_ms` は今の `AssetSystem` を測るので、引くのは索引になる。2 つの差にはこの違いも入る。
+  - `--repeat` が偶数のときは、中央の 2 回のうち長い方を使う。平均を取ると、実際に測った 1 回の値でなくなるため。
+  - 反復 2 の見どころ（Windows で台本を `-Quick` で回す）は同じ。表は、登録・起動・解決の旧と新、読み込みの 1 件あたりの内訳、読んだバイト数の 3 つになった。
+- U7 作り直さない資産の metadata を --asset-set の更新でも残し、規則を文書に書く: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 1）
+- Done: 統合ブランチを取り込み、`provenance` は型つきの `Provenance` だけにした。作り直したエントリへの `metadata`・`provenance` の引き継ぎは外した。`LoadFromJsonUtf8` でも `metadata` の原文を保持する。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、コードを追って確かめた）
+  - 依頼のうち cook を省略した資産は `Tools/AssetCook/CookManagedUpdate.cpp:306`、依頼に無いが残す資産は同 `311-325` で状態ファイルから取り出す。
+  - どちらも同 `329-346` で既存のマニフェストの同じキーのエントリと `SameReference` で照合し、一致したら `metadata` を補う。
+  - 作り直した資産は同 `514` で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが同 `347-355`、一部を作り直したときが同 `542-559`。書き手は v2 が `AssetCookOutput.cpp:1365-1370`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
+- 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
+- Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
+- U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 2）
+- Done: `Tools/PackageBenchmark/Main.cpp` で、資産 1 つの読み込みの 5 段（`lookup`・`read`・`copy`・`hash`・`parse`）の区切りを旧と新でそろえた。これで、判断役が直すと決めた点はすべて直した。
+  - 旧方式: パスの解決を `lookup` に移した。`read` は `AssetFileReader::Read` を使わず、解決した絶対パスを `AssetFileReader.cpp` の `ReadResolvedPath` と同じ手順（開く・大きさの取得・ゼロ埋めの確保・全体の読み）で読む。
+  - 新方式: ヘッダの検査は `parse`、ヘッダの複製は `copy`、検証済みかどうかの確認は `lookup` に入れた。
+  - 5 段の合計が全体と一致する検査と、中身・読んだバイト数・検証したバイト数が `ResolveAsset` と一致する検査は残した。JSON のキーは変えていない。
+- 証拠（`.harness/runs/20261228-055908/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game）。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: verify の 2 行目（RelWithDebInfo の AssetCook・PackageBenchmark）。exit=0。
+  - `U8-verify-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の `PackageBenchmark.exe` を wine で 50 資産・5 パック・繰り返し 1 回だけ動かした記録と JSON の全文。exit=0。どの方式も 5 段の合計が `total_ms` と丸めの範囲で一致し、作業フォルダには何も残らなかった。
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個のキーがすべて JSON にあることは照らし合わせた。
+  - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
+  - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
+
+- U1 足の水しぶきの効果と、雨の効果・調整値のファイルを選んだ資産のルートから読む: 着地(直し 0 回)
+
+## 2026-12-28 G11-GR36-SHAKE-CHECK-P1（run 20261228-062836 の反復 1。完了）
+- Done: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートの下から読むようにした（U1、c0192a59a）。
+  - `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。`EffectPath` の値と保存される値は元の文字列のまま。
+  - `EnvironmentSystem::Enable` は `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` を、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。
+  - 読み込み失敗の警告には、解決した後のパスを出す。読めないときの動きは変えていない。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が c0192a59a で終了コード 0。変えた 2 ファイルのコンパイルと `Game.exe` のリンクが出力に出ている。警告は FreeType の CMake の非推奨だけ（`.harness/runs/20261228-062836/verify-G11-GR36-SHAKE-CHECK-P1-1.txt`）。
+  - 変えた 2 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
+  - 絶対パス、資産のルートが決まらないとき、`m_PresetLocation` が未設定のときに今と同じパスを開くことは、`ResolveContentPath` と `EnvironmentDataLocation::Resolve` のコードを読んで確かめた。実際の起動では確かめていない（起動・撮影・試験はしない決まり）。
+- 人が見るときの見どころ:
+  - 雨の引数（`--environment-preset` など）を付けて草原を起動し、カメラの近くに雨筋が出るか。引数の無い起動では何も変わらない。
+  - 濡れた地面を歩いたとき、足元に水しぶきが出るか。ログに `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` が出ないか。
+- Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
+- Next: ランナーの評価。
+
+- U1 生成するモデルと地形本体の単発の cook で、入力と同じ出力先を拒む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1（run 20261228-073723 の反復 1。完了）
+- Done: `--generate` のモデルと地形本体（`--kind world --format nvtrn.v0.height16`）の単発の cook で、`--out` か `--manifest` が読んだ入力と同じファイルなら、何も書かずに終了コード 1 で終わるようにした（U1、2beb2d041）。
+  - エラーは「出力先がモデルの入力ファイル「<パス>」と重なっています。--out に別のパスを指定してください。」の形。マニフェストが重なるときは `--manifest`、地形本体では「地形の入力ファイル」になる。
+  - 判定は既存の `SameModelFile`（`SingleAssetCook.cpp:609`）。入力は同 692 行、出力は同 629 行で正規化し、同 638 行で比べる。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に、地形の区画と地形本体の場合を書いた。
+- 種類ごとの比べる入力と行番号（S = `Tools/AssetCook/SingleAssetCook.cpp`、M = `MeshCooker.cpp`、T = `TerrainSpec.cpp`）。`--generate` はどれも S1330 で `--input` を一覧に足し、S1331 で比べる。最初の書き出しは S1434（通常）か S936（衝突形状の古い登録を外すとき。S1331 より後に呼ばれる `WriteModelPackages` の中）。
+  - `displaced-sphere`: `--input` の高さの画像（S1330）。
+  - `terrain-tile:<x>,<z>`: `--input`（S1330）。高さは関数から作るので、ほかに読むファイルは無い。
+  - `dem`・`dem-plain` の近景: `--input`、格子の記述と格子のファイル（M4064・M4065、M4102 から呼ぶ。結果へは M4763）。
+  - `dem`・`dem-plain` の遠景: `--input`、遠景の記述とメッシュのファイル（M4526・M4527）、法線を近景の格子から補うときは格子の記述と格子のファイル（M4566）。`dem` で崖の細部を調べるときに読む段のメッシュも入る（M4405）。結果へは M4664。
+  - `nvtrn`・`nvtrn:outer`: `--input`。地形スペックのときは、スペックと高さの画像（T1277・T1278）、外周の高さの画像（T1298）、ペイントの画像（T1323）も入る。結果へは M4953。
+  - 地形本体（`CookWorldAsset`）: スペックと上の画像の全部。S2774 で比べ、最初の書き出しは S2824。
+  - `MeshCookResult::InputFiles` に欠けは無かったので、`MeshCooker.*` は変えていない。`CookerRevisions.h` も変えていない。
+- 証拠（`.harness/runs/20261228-073723/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX-P1.txt`: Debug の AssetCook と ImpostorBaker のビルド。exit=0。C++ の警告は無い。
+  - `U1-verify-G12-GR111-MANIFEST-INDEX-P1.txt`: RelWithDebInfo の AssetCook を変更の前後で wine で動かした記録。重なる 40 件はすべて exit=1 で、全ファイルのバイト列と一覧が実行の前と同じ。重ならない 12 件は、パッケージ・マニフェスト・標準出力が変更前とバイト一致。大文字小文字だけ違うパスとハードリンクも 1 件ずつ拒んだ。
+- Notes:
+  - 単発の cook は、`dem` の格子をビルド時に決まる資産フォルダから読む。`NORVES_ASSET_ROOT` では切り替わらない。`--input` に写しを渡しても、比べる格子は実際に読んだ側のファイルになる。
+  - 照合してから書き終わるまでの間に、外からファイルやリンク先が変わる場合は防げない（既存のモデルの cook と同じ前提）。
+- Next: ランナーの評価。
+
+- G12-GR111-MANIFEST-INDEX-P1 要起票: 生成モデルの通常の単発 cook で、入力と異なる未作成の同一パスを `--out result.nvpkg --manifest result.nvpkg` に指定すると、パッケージをマニフェストで上書きしてから検証に失敗する。`SingleAssetCook.cpp:1434–1444` で確認した変更前からの不具合。
+
+- U1 入力の隣の生成元の記録を 2 つの台本の変更の検出に足す: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT-P2（run 20261228-081217 の反復 1。完了）
+- Done: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook をやり直すようにした（U1、5128a0409）。
+- 差分とコードを読んで確かめたこと（台本は実行していない。この PC に `pwsh` が無く、構文の検査もしていない）:
+  - (1) `Invoke-CookEntry` が `$SourceTexts[0]` の隣の記録を、あるときだけ `$StampTexts` の最後（NVTRN のソース一覧より後ろ）に足す。textures・models（`generate` 付きも）・worlds はすべてこの関数を通る。印は `src:<パス>=<SHA-256>;` の並びから求めるので、記録を足す・変える・消すのどれでも変わる。通常の実行と `-CheckStamps` は同じ印を使い、地形の `terrain_stamp` にも同じ並びが入る。
+  - (2) 元画像を分けて渡す orm の `$sourceTexts` は `orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順に作られ、先頭が AssetCook の `PrimaryInputPath` と同じ画像になる。残りの画像の隣は見ない。
+  - (3) `BuildMap.ps1` は `textures`・展開した `tile_textures`・`raws` が通る 1 つのループで、記録があれば `source_provenance` として `$cookInputs` に足す。撮影と合成の印は変えていない。
+  - (4) 記録が無いときは何も足さないので、印の元の文字列は前と同じ。`$SourceTexts` には足さないので `COOK_ASSETS missing=` にも数えない。リポジトリに `.prov.json` は 1 つも無い。
+  - (5) `CookAssets.ps1` の冒頭と `Scripts/Map/README.md` の説明に、記録も含むことを書いた。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が 5128a0409 で終了コード 0（`.harness/relay/G17-GR97-COOK-INPUT-P2.verify/verify-1.txt`）。変えた 3 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
+- Next: ランナーの評価。
+
+- U1 --pack-spec で入力の隣の生成元の記録を読み、マニフェストに書く: 着地(直し 0 回)
+
+## G17-GR97-COOK-INPUT-P3（2026-12-28）
+- Done: `AssetCook --pack-spec` が、資産ごとに主ファイルの隣の `<ソース>.prov.json` を読み、パックのマニフェストの `provenance` に書くようにした。`Docs/Architecture/AssetProvenance.md` に、読み方・警告・まとめたときの決まりを足した。
+- 確かめ（差分とコードを読んだ。実行ファイルは動かしていない）:
+  - (1) `PackSpecCook.cpp` の `CookPack` が、焼く前に `PrepareSingleCookProvenance` を呼ぶ。主ファイルは単体の cook と同じ `PrimaryInputPath()` で決まり、`orm_sources` では AO・粗さ・金属度・遮蔽の順になる。
+  - (2) `CookAssetPayloads` が、要求に付いた記録を本体・自動で作る画像・衝突形状のすべてに写し、`SerializeCookedManifestReferences` が書き出す。
+  - (3) 警告は `WarnCookProvenance` が標準エラーに出す。必須・厳格の指定は付けないので、cook は続く。
+  - (4) 記録が不正なら、資産の位置・論理パス・理由を出して終了コード 1 で終わる。出力の置き換えは全パックを焼いた後なので、前のパックとマニフェストは残る。
+  - (5) 記録のパスを `Destinations.CheckInput` に渡し、出力先と同じなら失敗する。
+  - (6) `AddGenerated` は最初の出力を残し、spec に明示した資産があれば自動で作った側を省く。記録もそれに従う。
+  - (7) パックのバイト列は中身と名前・型だけで決まる。記録が無ければ `provenance` 欄は書かれない。`CookerRevisions.h` は変えていない。
+  - 記録は `.harness/runs/20261228-081457/G17-GR97-COOK-INPUT-P3-build.txt`: Debug の `AssetCook` のビルド。exit=0。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes:
+  - 記録のファイルがまだ無い場所も、出力先にすると失敗する。そこへマニフェストを書くと、次の実行で記録として読んでしまうため。
+  - cook の途中で記録のファイルが変わったかは再確認しない（単体の cook の多くの種類と同じ）。文書にも書いた。
+- Next: ランナーの評価。
+
+- U1 zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置き、Core がリンクする: 着地(直し 0 回)
+- U2 NVPKG v1.1 の形式の定義と、索引の読み取りを足す: 着地(直し 0 回)
+- U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
+- U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)
+- U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
+- U5 資産の解決・`Package`・範囲読みが、圧縮したエントリを展開して返す: 着地(直し 0 回)
+- U7 `--pack-spec` がエントリごとに圧縮を選び、種別の既定を使う。全体を通して確かめる: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS パックのエントリの zstd 圧縮（run 20261228-063825 の反復 1〜4、完了）
+- Done:
+  - zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置いた（`LICENSE`・`UPSTREAM.json` つき。ライセンスは BSD-3-Clause を採る）。Core と AssetCook が使う。TinyEXR の中の zstd は変えていない。
+  - NVPKG v1.1 を足した。圧縮したエントリは、先頭にチャンクの表を持ち、展開後 256 KiB ごとに独立した zstd のフレームで保存する。読み手は VersionMinor 0 と 1 を受け、2 以上を断る。ハッシュは保存したバイトに対する値のまま。
+  - 範囲読みは、重なるチャンクだけを読んで展開する。展開は JobSystem のワーカーで行う。資産の全体読み・範囲読み・`FileStream::Package` のどれも、展開した中身を返す。
+  - `--pack-spec` の資産の行に `compression`（`none`・`zstd`）を足した。モデルの行には、生成される画像と衝突形状を名前ごとに選ぶ `generated_compression` もある。省略すると、テクスチャ・音・動画のエントリ（Tex0・Aud0・Aud1・Vid0）は無圧縮、ほかは zstd。
+  - `--verify-pack` は、圧縮の表と全チャンクの展開も確かめる。
+- 証拠（`.harness/runs/20261228-063825/`）:
+  - `verify-debug-G12-GR111-ZSTD-CHUNKS.txt`: 全単位を入れた後の Debug の AssetCook のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `G12-GR111-ZSTD-CHUNKS-U7-verify.txt`: 同じソースでの RelWithDebInfo の AssetCook と、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 既定のまま焼いた 9 件のパックは、エントリごとの圧縮が既定どおりで、展開した中身が圧縮前と一致。
+    - 全件を `none` にしたパックとマニフェストは、圧縮を足す前の書き手の出力とバイト単位で一致（VersionMinor は 0）。
+    - 壊したパック 11 件（チャンクの中身、表の大きさ・位置・件数、展開後の大きさ、版）は、`--verify-pack` も読み手も落ちずに失敗を返す。
+    - 範囲読みは、両端の 1 バイト、チャンクの境、乱数の 512 件が元と一致。JobSystem を起動しない場合と、ワーカー 4 本・8 スレッドの同時読みの両方。1 バイトの読みで読むのは 1 チャンク分だけ。
+    - 単発の CLI の 47 件と、無圧縮のパックの検査 62 件は前と同じ結果。
+  - `G12-GR111-ZSTD-CHUNKS-U7-lead.txt`: `clustered` 形式の静的モデルを含むパックを、既定と `none` の両方で焼いて `--verify-pack` が exit=0。
+  - 台本は `G12-GR111-ZSTD-CHUNKS-U7-scripts/`。作業中の置き場 `/tmp/zstd-chunks-check/`（4.2 GB）は、評価が済めば消してよい。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み（メッシュのページ・ナビとテクスチャのタイル）。
+- Next: ランナーの評価。大きさと時間の比べは G12-GR111-PACK-BENCH-CHECK。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 採った判断: 圧縮したエントリが 1 件も無いパックは v1.0 のまま書く。圧縮の水準は 9（大きさと時間は未測）。BC でないテクスチャも既定は無圧縮。行の `compression` は本体だけに効く。
+  - 圧縮したメッシュのページも範囲読みできるように、`paths` に無い公開ヘッダ 5 件（`AssetFileReader.h`・`AssetReadRequest.h`・`AssetResolveResult.h`・`AssetSystem.h`・`PackageIndex.h`）も変えた。
+  - 骨格・メッシュ・クリップを別々に持つ形式（`nvskel.v1.*`）は、索引のハッシュを展開後の中身のハッシュとして使う（`RigSplitAssetLoader.cpp:108`）。今は圧縮して書く道具が無いので問題は出ない。この形式を圧縮できるようにするときは、先にここを直す。
+  - 圧縮の指定を変えて焼き直すと `cooked_hash` も変わる。地形の `cooked_hash` を記録している配置の地面のデータは、同じマニフェストから作り直す必要がある。
+- U8 ワーカーの外からの展開を JobSystem のワーカーへ渡す: 着地(直し 0 回)
+- U9 圧縮の既定を `PackWriter` に置き、モデルから出るエントリも名前ごとに選べる: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS 評価の指摘の直し（run 20261228-063825 の反復 5、完了）
+- Done:
+  - 展開をワーカーへ渡すようにした。呼び手がワーカーでなく、ワーカーが動いていれば、1 チャンクでもジョブとして渡して待つ。ワーカーの上から読んだときは、その場で展開する。
+  - モデルから生成される画像と衝突形状の圧縮を、`--pack-spec` のモデルの行の `generated_compression`（書き出すエントリ名 → `none`・`zstd`）で選べるようにした。その行から書き出されない名前を書くと、パックを書く前にエラーで止まる。
+  - `PackWriter` で圧縮を省略すると、種別ごとの既定を使うようにした（Raw・メッシュなどは zstd）。`None` の明示とは区別する。単発の CLI は `None` を明示し、出力は変わらない。
+- 証拠（`.harness/runs/20261228-063825/`）:
+  - `verify-debug-iter5-G12-GR111-ZSTD-CHUNKS.txt`: 両方の変更を入れた後の Debug の AssetCook のビルド。exit=0、エラー・警告 0。
+  - `G12-GR111-ZSTD-CHUNKS-U8-verify.txt`: Debug の Game と AssetCook、RelWithDebInfo の AssetCook のビルドが exit=0。RelWithDebInfo の Core を使う確認用のプログラムを wine で動かした結果も入っている。
+    - ワーカー 4 本で 1 バイトの読みを 200 回: ワーカーの処理が 200 件増え、CPU 時間は呼び手が 10 ms、全体が 200 ms。13 チャンクの全体の読みを 200 回では、20 ms と 1,920 ms。
+    - ワーカーを全部塞いだとき、8 スレッドの同時読み、読んでいる間の JobSystem の停止 48 回のどれでも、止まらずに元と同じ中身を返す。壊したパック 11 件は失敗を返す。
+  - `G12-GR111-ZSTD-CHUNKS-U9-verify.txt`: 既定のパックと全件 `none` のパックは前回とバイト単位で一致。生成されるエントリの指定 4 通りが指定どおりで、展開した中身も一致。誤った指定 12 件は exit=1 で、今ある出力を書き換えない。単発の CLI 47 件も前と一致。
+  - 台本は `G12-GR111-ZSTD-CHUNKS-U8-scripts/` と `-U9-scripts/`。作業中の置き場 `/tmp/zstd-chunks-check/`（7.2 GB）は、評価が済めば消してよい。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み。
+- Next: ランナーの評価。
+- Notes:
+  - 採った判断: 渡したジョブが 5 ms のうちに始まらなければ、取り消して呼び手が展開する。ログの常駐タスクはワーカーを 1 本占め続けるので、`--job-workers=1` では空きのワーカーが無く、待ち続けると止まるため。この場合だけは、ワーカーの外で展開する。
+  - 呼び手がワーカーかを調べるため、`paths` に無い `JobSystem.h`・`JobSystem.cpp` に `IsWorkerThread()` を足した。ほかの動きは変えていない。
+  - `raw` の行でも、`entry_type` に Tex0・Aud0・Aud1・Vid0 を書いて `compression` を省くと無圧縮になる（以前は zstd）。
+- U10 展開をどのスレッドで行うかの約束を `PackageChunks.h` の `Decompress` の説明に書く: 着地(直し 0 回)
+
+### G12-GR111-ZSTD-CHUNKS 判断役の決定の反映（run 20261228-081753 の反復 1、完了）
+- 決定（完了の条件 (3)）: 圧縮したエントリの展開は、通常はワーカーへ渡す。渡したジョブが 5 ms までに始まらなければ、取り消して、呼び出したスレッドで展開してよい。ワーカーが塞がっている理由（一時的な混雑か、常駐タスクによる占有か）は問わない。期限なしで待つと、`--job-workers=1` ではログの常駐タスクがワーカーを占めるので、読み込みが止まる。
+- Done:
+  - 統合ブランチを取り込んだ（2 回。`PROGRESS.md` の衝突は両方の追記を残した）。
+  - 上の約束を `Library/Core/Private/Asset/PackageChunks.h` の `Decompress` の説明に書いた。取り消したジョブが後から実行されず、読み込み先に書かないことも書いた。展開の動きは変えていない。
+- 証拠（`.harness/runs/20261228-081753/`）:
+  - `verify-debug-iter1-G12-GR111-ZSTD-CHUNKS.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game の全体のビルド。exit=0、コンパイルのエラー・警告 0。
+  - `verify-debug-iter1-merge2-G12-GR111-ZSTD-CHUNKS.txt`: 2 回目の取り込みの後の差分ビルド。exit=0、4 つともリンクした。
+  - 展開と圧縮の指定の動作の記録は、前の実行の U7・U8・U9 の `*-verify.txt` と台本を同じ場所に写した。今回は動かし直していない。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。Game での圧縮したパックの読み込み。
+- Next: ランナーの評価。今ある資産は焼き直していないので、画面で見る所は無い。
+- Notes:
+  - 全ワーカーが塞がっている間にゲームスレッドから圧縮した資産を読むと、約 5 ms の待ちと展開の時間がそのスレッドにかかる。
+  - 要起票: `Tools/PackageBenchmark` は無圧縮のパックしか作れず、読めない（`Main.cpp` の `Compression == None` の検査）。G12-GR111-PACK-BENCH-CHECK の (d)「圧縮あり・なしのパックの大きさと展開の時間」を測る機能が、どのタスクにも無い。
+
+- U1 単発の cook で --out と --manifest が同じファイルなら何も書かずに失敗させる: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1（run 20261228-082900 の反復 1。完了）
+- Done: `AssetCook` の単発の cook が、`--out` と `--manifest` に同じファイルを指定されたとき、何も書かずに日本語の理由を出して終了コード 1 で終わるようにした（U1、e1f4d8f55）。`Docs/Architecture/AssetCookWorkflow.md` に「単発の cook の出力先」の節を足した。
+- 差分とコードを読んで確かめたこと（実行ファイルは動かしていない。行番号は e1f4d8f55 の `Tools/AssetCook/` の下）:
+
+  | 種類 | 比較 | 最初の書き出し |
+  |---|---|---|
+  | raw・texture | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:258` |
+  | model（`--generate` の全種類と静的モデル） | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:1434`。パッケージを複数書くときは `936`、マニフェストだけを直すときは `773` か `953` |
+  | model（骨格。`CookSkeletalModelAsset`） | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:1721`。クリップのレポートを書くときは `98`、マニフェストだけを直すときは `773` |
+  | audio | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2417` |
+  | world 地形本体 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2824` |
+  | world 草の場 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2642` |
+  | world 散布 | `SingleAssetCook.cpp:3582` | `SingleAssetCook.cpp:2709` |
+  | world ナビ | `NavCooker.cpp:810` | `NavCooker.cpp:879` |
+
+  - 比較は種類ごとの関数へ分かれる前（3605 行）にある。その前の処理は、引数と要求の検査、生成元の記録の読み込みだけで、何も書かない。
+  - 両方を絶対パスにして正規化してから比べる。Windows では大文字小文字を区別せず、両方が在れば同じ実体かも調べる。パスを確かめられないときも止まる。
+  - 今も拒む種類はそのまま。material・video・`nvmesh.v1.mesh3d.pnt.u32.clustered` は新しい比較で先に止まる。骨格の v1 の形式（`RigSingleCook.cpp:520`）と役割ファイルの cook（`SkeletalRoleFileCook.cpp:161`）は、書き出す前に `CookCacheDecision.cpp` の `GuardTargets` が拒む（`output_alias_or_prefix`）。
+  - 比較に使う絶対パスは別の変数に入れ、cook に渡すパスは変えていない。違うファイルを指定したときの処理は同じで、`CookerRevisions.h` も変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が exit=0（`.harness/runs/20261228-082900/verify-1-G12-GR111-MANIFEST-INDEX-P1-P1.txt`）。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes: 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
+- Next: ランナーの評価。
+- U2 未作成のファイルを指すリンクと、確かめられないパスを、書き出しの前に止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1（run 20261228-082900 の反復 2。差し戻しの直し。完了）
+- Done: 反復 1 の評価の指摘 2 件を直した（U2、e5577a561）。
+  - リンク先のファイルやフォルダがまだ無いシンボリックリンク・ジャンクションも、行き先を解決してから `--out` と `--manifest` を比べる。未作成の `a.nvpkg` を指す `m.json` を渡すと、何も書かずに止まる。
+  - 未作成と扱うのは Windows のエラー番号 2 と 3 だけ。`bad?.json` のような不正な名前（123）や、つながらないネットワークのパス（53）は、確認できないパスとして何も書かずに止める。親フォルダが無いと不正な名前でも 3 が返るので、使えない文字は自分で調べる。
+  - 比較は `SingleAssetCook.cpp:2966` の `SameSingleCookOutputFile` にまとめ、ナビも同じ関数を呼ぶ。`AssetCookWorkflow.md` にもリンクと確認できないパスの扱いを書いた。
+- 差分とコードを読んで確かめたこと（実行ファイルは動かしていない。行番号は e5577a561 の `Tools/AssetCook/` の下。反復 1 の表はこの表で置き換える）:
+
+  | 種類 | 比較 | 最初の書き出し |
+  |---|---|---|
+  | raw・texture | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:258` |
+  | model（`--generate` の全種類と静的モデル） | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:1531`。パッケージを複数書くときは `1033`、マニフェストだけを直すときは `870` か `1050` |
+  | model（骨格。`CookSkeletalModelAsset`） | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:1818`。クリップのレポートを書くときは `98`、マニフェストだけを直すときは `870` |
+  | audio | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2514` |
+  | world 地形本体 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2921` |
+  | world 草の場 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2739` |
+  | world 散布 | `SingleAssetCook.cpp:3697` | `SingleAssetCook.cpp:2806` |
+  | world ナビ | `NavCooker.cpp:798` | `NavCooker.cpp:867` |
+
+  - 解決したパスは比較だけに使い、cook に渡すパスは変えていない。`CookerRevisions.h` も変えていない。
+- 確かめ: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が exit=0（`.harness/runs/20261228-082900/verify-2-G12-GR111-MANIFEST-INDEX-P1-P1.txt`）。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes:
+  - 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
+  - 骨格の v1 の形式と役割ファイルの cook は、今までどおり `CookCacheDecision.cpp` の `GuardTargets` が同じ指定を拒む。リンク先がまだ無いリンクをこの経路に渡したときの動きは、変えておらず、確かめてもいない。
+- Next: ランナーの評価。
+
+- G12-GR111-MANIFEST-INDEX-P1-P1 要起票: 同じフォルダに既存ファイル `a.nvpkg` とディレクトリ `m.json` を用意し、正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを書き換えた後でマニフェストを開けずに失敗します（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:408,436`）。変更前からある別件です。
+
+- U1 生成元の記録を検査・整形する共通部品と、注意が要るモデルの表を作る: 着地(直し 2 回)
+- U2 マニフェストから申告の一覧と監査の一覧を出す: 着地(直し 0 回)
+- U3 生成の記録 3 種類から provenance を作る normalize: 着地(直し 1 回)
+- U4 登録簿の register・chain・verify: 着地(直し 1 回)
+- U5 道具の使い方と登録簿の形を文書に書き、AssetCook まで通して確かめる: 着地(直し 0 回)
+- U6 文字コードの混在や NaN を含む生成の記録も normalize で読めるようにする: 着地(直し 1 回)
+## 2026-12-28 G17-GR97-REPORT 申告と監査の一覧、生成の記録の変換、工程の登録簿の道具（run 20261228-081354 の反復 1）
+- Done: `Scripts/Provenance/` に道具を置き、使い方と登録簿の形を `Docs/Architecture/AssetProvenance.md` に書いた。
+  - `provenance_report.py`: マニフェストから、生成 AI の使用の申告の一覧とライセンスの監査の一覧を Markdown と JSON で出す。旗は 7 種類。許可していない旗が残れば終了コード 1、入力の誤りは 2。
+  - `provenance.py`: `normalize`（画像・3D・UniRig の記録の変換）、`register`（工程の登録）、`chain`（cook の入力からさかのぼって `.prov.json` を書く）、`verify`（末端のファイルと登録の照合）。
+  - `known_models.json`: 注意が要るモデルとライセンスの表。
+  - 文書に、UniRig の記録の候補のキー名が実物と未照合であることと、値があるのに「欠けた欄」に出たときに名前を足す場所（`provenance_normalize.py` の `_REPORT_KEYS`）を書いた。
+- 判断役の判断に従い、`Y:` の実物の確かめと試験をこの項目から外した。統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ（`.harness/runs/20261228-081354/`）:
+  - `G17-GR97-REPORT-verify-1.txt`〜`3.txt`: 取り込みの後の verify の 3 行がどれも exit=0。Debug の `AssetCook` は最初からビルドして、エラーは 0 件（CMake の非推奨の警告が FreeType に 1 件）。
+  - `G17-GR97-REPORT-rerun.txt`: 文書の例のコマンドを合成のファイルで、登録から一覧まで回し直した。許可していない旗が 3 件で exit=1、許可すると exit=0。末端のファイルを差し替えると `verify` が exit=1。cook は回さず、手で組んだマニフェストを使った。途中の exit=2 の 2 回は、そのマニフェストの鍵を書き誤ったもので、直して回し直した。
+  - `prev-20261228-070719-U1〜U6-verify.txt`: 取り込みの前の記録の写し。3 つの形の記録、文字コードの混在や NaN、登録簿の輪・複数の入力・作り直しのほか、wine の `AssetCook`（RelWithDebInfo）を使った cook まで通してある。
+- 採った判断と限界:
+  - UniRig の記録は、ありそうなキー名の表で探す。見つからない欄は推測で埋めず「欠けた欄」に出す。
+  - 資産のライセンスは、モデルのライセンスから決めない。指定が無ければ `unknown` にして旗を残す。
+  - Blender のような道具は工程の記録にだけ残し、申告の一覧には出さない。
+  - `verify` が見るのは末端のファイルだけ。途中の段だけを作り直して後の段が古いままでも見つけない。
+  - 取り込みの後の `AssetCook` では、記録付きの cook を回し直していない。
+- 人が Windows で確かめること（`Y:` ドライブのある PC で、リポジトリの直下から回す。ファイルは書き換えない）:
+  1. `python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input Y:/AI/UniRig/outputs/dog_rigged_s12345_report.json --tool-license-file Y:/AI/UniRig/LICENSE`
+     - 見る点: 標準エラーの「欠けた欄」「写せなかった欄」「ライセンスの判定が要る所」。記録に値があるのに「欠けた欄」に出ていれば、不具合として起票する（足す場所は上の `_REPORT_KEYS`）。
+  2. `python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input Y:/AI/UniRig/outputs/dog_rigged_s12345_report.json --tool-license-file Y:/AI/MoCapAnything/LICENSE`
+     - 見る点: ライセンスを判別できるかだけ。「ライセンスの判定が要る所」に出れば、本文を人が読んで決める。
+  - 済むまでは、実物の UniRig の記録を正しく読めるかと、Windows の Python で動くかは未確認のまま。`G19-GR122-AI-DISCLOSURE` の一覧を実際の申告に使う前に済ませる。
+- Next: ランナーの評価。実装の残りは無い。
+- G17-GR97-REPORT 要起票: 生成の側の道具（DogGame の `generate.py`・`make3d.py`・`make_video.py`）が書く記録に、出力ファイルのハッシュを足す（ロードマップ 3118 行の「最小の変更」）。このリポジトリに無い道具なので、ここでは変えていない。
+- U7 文書に、UniRig の記録の候補のキー名が実物と未照合であることと、候補を足す場所を書く: 着地(直し 0 回)
+- U8 登録簿の verify と chain が、段とブロックの片方だけを見て食い違いや道具を落とさないようにする: 着地(直し 0 回)
+- U9 空白だけのライセンスを、監査で不明のライセンスとして扱う: 着地(直し 0 回)
+- U10 normalize が、分からない道具名を形式名で埋めず、空白だけの値を転記しないようにする: 着地(直し 0 回)
+- U11 直した動きを文書に書き、仕上げの確かめを回す: 着地(直し 0 回)
+## 2026-12-28 G17-GR97-REPORT の評価の指摘への対応（run 20261228-081354 の反復 2、完了）
+- Done: 評価で見つかった 3 点と、同じ形の箇所を直した。
+  - `provenance.py verify`: 同じパスの出力が `blocks` と `steps` の両方にあるとき、片方が別の処理の入力に使われていると、もう片方の食い違いも見逃していた。行ごとに末端かどうかを決めるようにした。差し替えは `PROVENANCE_REGISTRY_STALE`、削除は `PROVENANCE_REGISTRY_MISSING` で、どちらも終了コード 1。
+  - `provenance.py chain`: 同じ形の抜け。モデル名の無い UniRig の記録があると、`register --stage unirig` で登録した UniRig が `tools` から消え、申告の一覧に出なかった。段の記録から補うようにした。
+  - `provenance_report.py`: 空白だけのライセンス名を記載なしとして扱い、`unknown-license` を付ける。前後に空白のある名前は、除いた名前と同じ行に数える。
+  - `provenance.py normalize`: 道具名が分からないとき、形式名（`unirig-report`・`image`・`model3d`）を書くのをやめた。引数やハッシュが残るなら `tool` を `unknown` にし、残す情報が無ければ行を作らない。どちらも「欠けた欄」に出る。空白だけの値は転記せず「写せなかった欄」に出す。指定の無い資産のライセンスを「転記した欄」に出すのもやめた。
+  - `Docs/Architecture/AssetProvenance.md` の説明を、直した動きに合わせた。
+- 確かめ（`.harness/runs/20261228-081354/`）:
+  - `G17-GR97-REPORT-review-fix.txt`: 指摘 3 点の再現手順を取り込んだ後のコードで回し、3 点とも直っている。
+  - `G17-GR97-REPORT-U8-verify.txt`〜`U11-verify.txt`: 変更前の道具と同じ入力で比べた記録。モデル名やライセンスのそろった記録の変換と、空白の無いマニフェストの一覧は、変更前とバイト単位で同じ。
+  - `G17-GR97-REPORT-verify-iter2-1.txt`〜`-3.txt`: 直した後の verify の 3 行がどれも exit=0。Debug の `AssetCook` のビルドはエラーも警告も 0 件。
+- 採った判断と限界:
+  - `verify` は、ファイルが同じパスの末端でない行と一致したときも合格にする。`blocks` と `steps` のどちらを後に登録したかが登録簿に残らず、末端でない行のほうが新しい場合があるため。
+  - 人が Windows で確かめる 2 つのコマンドと見る点は、反復 1 の記録のとおりで変わらない。実物の UniRig の記録と Windows の Python での動作は未確認のまま。
+- Next: ランナーの評価。実装の残りは無い。
+
+
+
+
+
+- U12 登録簿の各行に登録順の番号を持たせ、verify が最後に登録した行だけと照合するようにする: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-REPORT 登録簿に登録順の番号を足し、verify の照合先を直す（run 20261228-085215 の反復 1。完了）
+
+- Done:
+  - 登録簿の `blocks` と `steps` の各行に、両方を通した登録順の番号 `order` を足した。無い・1 未満・整数でない・配列の中で昇順でない・重複している登録簿は、欄の位置を出して終了コード 1 で断る。`order` は `.prov.json` には出ない。
+  - `provenance.py verify` は、出力のパスごとに最後に登録した行だけと照合する。古い版に戻したファイルは `PROVENANCE_REGISTRY_STALE` で終了コード 1。最後の行が別の処理の入力に使われているパスは照合しない。
+  - 同じ内容を再登録したとき、間に別の版が登録されていれば番号を振り直して最新の行にする。最新のままなら登録簿を書き換えない。
+  - `Docs/Architecture/AssetProvenance.md` の登録簿の形・再登録の決まり・照合する範囲・終了コードの説明を合わせた。
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 採った判断:
+  - 反復 2（run 20261228-081354）に書いた「末端でない行と一致したときも合格にする」はやめた。登録の前後が `order` で分かるようになったため。
+  - 評価で勧められた「照合先を末端の候補だけに変える」直しは採らなかった。段で A、ブロックで B を登録して B をベイクに使うと、正しい B を食い違いと判定する。どちらも入力に使っていなければ、A に戻しても見逃す。
+- 確かめ（`.harness/runs/20261228-085215/`）:
+  - `G17-GR97-REPORT-order.txt`: 段とブロックの登録順を変えた 5 通りを、取り込んだ後の道具で回した。終了コードはどれも期待どおり。
+  - `G17-GR97-REPORT-U12-verify.txt`: 番号の検査、再登録で登録簿が変わらないこと、`chain` の結果が変更前とバイト単位で同じこと。
+  - `G17-GR97-REPORT-verify-1.txt`〜`-3.txt`: verify の 3 行がどれも exit=0。Debug の `AssetCook` のビルドはエラー 0 件（CMake の非推奨の警告が FreeType に 1 件）。
+- 限界:
+  - 同じ中身のファイルを別のパスで `normalize --registry` に登録すると、前のパスのブロックの行が置き換わる（以前からの決まり）。前のパスにそれより古い行が残っていれば、`verify` はその行と比べて食い違いと判定する。前のパスを登録し直せば直るが、今度は新しいパスの行が置き換わる。
+  - 人が Windows で確かめる 2 つのコマンドと見る点は、run 20261228-081354 の反復 1 の記録のとおりで変わらない。実物の UniRig の記録と Windows の Python での動作は未確認のまま。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-REPORT 要起票: `p.glb` の旧版を `register`、新版を `normalize --registry` で登録し、新版をコピーした `q.glb` も登録すると、`p.glb` の新版の行が消えます。変更していない `p.glb` を `verify` が旧版と比べて `STALE` と判定します（`G17-GR97-REPORT-order.txt:51–56`）。
+- G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
+
+- U1 単発の cook の出力先を、書き出す前に調べて止める: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1 単発の cook の出力先を、書き出す前に調べて止める（run 20261228-093041 の反復 1。完了）
+
+- Done:
+  - 単発の cook とナビが、同じ関数 `ValidateSingleCookOutputs` で `--out` と `--manifest` を最初の書き出しより前に調べる。フォルダなど通常のファイルでないものがある、親の途中がフォルダでない、一方がもう一方の親、同じファイル、のどれかなら、日本語の理由とパス、直す引数を出して失敗する。
+  - モデルの埋め込み画像と衝突形状のパッケージの場所も、本体を書く前に同じ基準で調べる。
+  - `AssetCookWorkflow.md` の「単発の cook の出力先」に、何も書かずに止まる指定を書いた。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`）: 共通の検査は 3030 行、`CookSingleAsset` からの呼び出しは 3784 行（種類ごとの処理は 3798 行から）。親の途中のファイルは 593 行、通常のファイルかどうかは 610 行、親子の比較は 637 行と 651 行。モデルの派生パッケージは 783 行と 1010 行。ナビは `NavCooker.cpp` 795 行。
+- 種類ごとの最初の書き出し（ナビのほかは `SingleAssetCook.cpp`）:
+  - raw・texture: 258 行
+  - 静的モデルと `--generate`: 1595 行。埋め込み画像か衝突形状があるとき: 1097 行。生成元の記録だけを更新するとき: 934 行
+  - 骨格モデル（`CookSkeletalModelAsset`）: 1882 行
+  - 音声: 2578 行、地形本体: 2985 行、草の場: 2803 行、散布: 2870 行、ナビ: `NavCooker.cpp` 857 行
+- 採った判断:
+  - `out/` のように末尾が区切り文字の指定もファイルを作れないので、同じように止める。
+  - `--manifest` が埋め込み画像や衝突形状のパッケージの下になる指定（例: `a.nvpkg.img0.nvpkg/m.json`）も、書き出しの前に止める。
+- 確かめ（`.harness/runs/20261228-093041/`）:
+  - `G12-GR111-MANIFEST-INDEX-P1-P1-P1-verify-1.txt`: Debug の `AssetCook` と `ImpostorBaker` のビルドが exit=0。
+  - `G12-GR111-MANIFEST-INDEX-P1-P1-P1-U1-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かした。raw・ナビ・生成モデル・埋め込み画像・衝突形状の使えない指定はどれも終了コード 1 で、前後のファイル一覧と SHA-256 が同じ。まだ無いフォルダへの出力、上書き、日本語のフォルダ、画像や衝突形状のあるモデルは終了コード 0。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。`CookerRevisions.h` は変えていない。
+- 限界:
+  - シンボリックリンクは wine で状態を調べられず、通常のファイルを指すものも終了コード 1 になる。Windows でのリンクとジャンクションの動きは、コードを読んで確かめただけで実行していない。
+  - 音声・地形・草・散布・骨格モデルは、共通の検査を通ることをコードで確かめただけで、個別には動かしていない。
+  - 出力のバイト列は変更前の版と比べていない。書き出す中身を作るコードには触れていない。
+  - リンク先の親フォルダがまだ無いリンクは今回の条件に入らないので、今までどおり書き出しの途中で失敗することがある。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G12-GR111-MANIFEST-INDEX-P1-P1-P1 要起票: Windows で既存の `a.nvpkg` を用意し、存在しない `missing` フォルダを参照するリンクを `mklink m.json missing\m.json` で作成する。正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを上書きした後でマニフェストの作成に失敗する経路が残ります（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:382–391,436`）。コード上で確認した変更前からの別件です。
+
+- U1 登録簿のブロックを、パスとハッシュの両方が同じ行だけ置き換える: 着地(直し 0 回)
+- U2 normalize --out が読むファイルを上書きしないようにする: 着地(直し 0 回)
+- U3 文書を合わせ、仕上げの確かめを回す: 着地(直し 0 回)
+
+## G17-GR97-REPORT-P1（run 20261228-093045）
+
+- Done:
+  - `normalize --registry` が置き換えるブロックの行を、出力パス（登録簿のフォルダを基準に絶対パスへ直したもの）と `output_hash` の両方が同じ行だけにした。同じ中身を別のパスで登録しても前のパスの行は残る。
+  - 登録簿の読み込みは、`output_hash` が同じでもパスが違うブロックを受け付ける。両方が同じ 2 行は終了コード 1 で断る。
+  - 同じ内容の再登録で登録簿を書き換えないのは、後ろに同じ `output_hash` のブロックが無いときだけにした。`chain` は最後に登録したブロックを使う。
+  - `normalize --out` が読むファイルや登録簿と同じなら、何も書かずに終了コード 1 で断る。`--dry-run` は今までどおり。
+  - `Docs/Architecture/AssetProvenance.md` を上の動きに合わせ、移動・改名の後は前のパスの行が残って `PROVENANCE_REGISTRY_MISSING` が出ることも書いた。
+- 手で回した確かめ（一時フォルダの小さなファイル。`.harness/runs/20261228-093045/G17-GR97-REPORT-P1-manual.txt`）:
+  - `p.glb` の旧版を `register`、新版と写しの `q.glb` を `normalize --registry` で登録した後の `verify` は終了コード 0。`p.glb` を旧版へ戻すと `PROVENANCE_REGISTRY_STALE path=p.glb` で 1。
+  - `--out` が `--artifact` と同じ場合、`--input` と同じ場合はどちらも終了コード 1。生成物・元の記録・登録簿の SHA-256 は前後で同じ。
+  - 記録から見つけた入力画像（シンボリックリンク越し）・入力モデル・生成物、`--tool-license-file`、相対パスで渡した `--input` でも 1。ファイルは変わらない。
+  - 改名して登録し直すと、ブロックでも段でも前のパスの `PROVENANCE_REGISTRY_MISSING` で 1。
+  - 同じ順で登録したときの `chain` の出力は、変更前の道具とバイト単位で同じ（同じフォルダの `G17-GR97-REPORT-P1-U1-verify.txt`）。
+- verify（同じフォルダの `G17-GR97-REPORT-P1-verify-1.txt`・`-2.txt`）: 2 行とも exit=0。Debug の `AssetCook` は既定構成でビルドのエラー 0 件（FreeType の CMake に非推奨の警告 1 件）。変えたファイルの numstat は 2 通りで一致。
+- 限界: 移動・改名した前のパスの行を登録簿から消すコマンドは無い（このタスクの範囲の外）。Windows の Python での動作は未確認。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-REPORT-P1 要起票: 道具一式のコピーで `{}` を保存した `record.json` に対し `normalize --format model3d --input record.json --out Scripts/Provenance/known_models.json` を実行すると、モデル照合用の配列が JSON オブジェクトに置き換わり、次回の読み込みに失敗します。条件（5）の列挙対象外です。書き込みを表示に差し替え、保存先と終了コード 0 を確認しました。

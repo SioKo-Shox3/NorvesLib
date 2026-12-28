@@ -4,7 +4,6 @@
 #include "Asset/CookedCollisionFormat.h"
 #include "CollisionFitter.h"
 #include "Resource/ImportSettings.h"
-#include <filesystem>
 
 namespace NorvesLib::Core::Asset
 {
@@ -37,7 +36,6 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t SourceHash = 0;
         Core::Container::VariableArray<uint8_t> Payload; // ヘッダを含む NVCOL v0 全体。
         CollisionCookReport Report;
-        Core::Container::VariableArray<std::filesystem::path> ExternalInputPaths; // 上書きを防ぐために正規化した入力パス。
     };
 
     [[nodiscard]] const char* GetCollisionImportModeName(Core::AssetImport::CollisionImportMode mode) noexcept;

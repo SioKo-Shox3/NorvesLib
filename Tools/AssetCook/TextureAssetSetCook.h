@@ -11,6 +11,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t Jobs = 1;
         bool bForce = false, bPrune = false;
         bool bRunGenerators = false;
+        bool bRequireProvenance = false, bStrictProvenance = false;
     };
     enum class TextureAssetSetCookResult
     {

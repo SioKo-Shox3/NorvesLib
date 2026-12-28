@@ -433,7 +433,7 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedTerrainParseStatus::ReservedFieldNonZero);
         }
         const uint64_t fileHash = ReadLe64(data, HeaderOffset::PayloadHash);
-        if (ComputeCookedTerrainFileHash(bytes) != fileHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeCookedTerrainFileHash(bytes) != fileHash)
         {
             return Fail(CookedTerrainParseStatus::PayloadHashMismatch);
         }
@@ -833,19 +833,22 @@ namespace NorvesLib::Core::Asset
                 return Fail(CookedTerrainParseStatus::HeightSizeMismatch);
             }
         }
-        for (const auto& range : terrain.LayerRanges)
+        if (!sourceBlob.IsPackageVerified())
         {
-            if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+            for (const auto& range : terrain.LayerRanges)
             {
-                return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+                {
+                    return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                }
             }
-        }
-        for (const auto& tile : terrain.OuterTiles)
-        {
-            const auto& range = tile.Height;
-            if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+            for (const auto& tile : terrain.OuterTiles)
             {
-                return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                const auto& range = tile.Height;
+                if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+                {
+                    return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                }
             }
         }
         for (uint64_t tileIndex = 0; tileIndex < tileCount; ++tileIndex)

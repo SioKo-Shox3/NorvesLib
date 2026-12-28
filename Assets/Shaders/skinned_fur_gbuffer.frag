@@ -31,6 +31,11 @@ layout(location = 11) flat in uint fragShellCount;
 #include "Common/ThinGeometry.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "Common/SparseResidencySampling.glsl"
+#include "Common/PbrMaterialTextureSamplingCore.glsl"
+#define VT_FEEDBACK_BINDING 11
+// 毛の隙間で破棄した画素の深度を書かないようにする。
+#define NORVES_VT_FEEDBACK_LATE_DEPTH_TESTS 1
+#include "Common/VirtualTextureFeedback.glsl"
 #include "Common/ParallaxOcclusionMapping.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D albedoTexture;
@@ -56,7 +61,16 @@ float FurRadiusAtHeight(float height, float strandLength, float thicknessScale)
 void main()
 {
     uint mapMask = mvp.fur.counts.z;
-    vec3 albedo = texture(albedoTexture, fragTexCoord).rgb;
+    bool bVirtualTexture = mvp.frameParams.z > 0.5;
+    float albedoLod = bVirtualTexture ? textureQueryLOD(albedoTexture, fragTexCoord).y : 0.0;
+    MaterialTextureFootprint albedoFootprint = MaterialTextureFootprint(
+        dFdx(fragTexCoord), dFdy(fragTexCoord), albedoLod, 0.0, 0.0, 0.0, 0.0);
+    bool bAlbedoEscaped;
+    vec3 albedo = SampleMaterialTextureTracked(albedoTexture, fragTexCoord, albedoFootprint, albedoLod,
+                                               bVirtualTexture, bAlbedoEscaped).rgb;
+    WriteVirtualTextureFeedback(albedoTexture, fragTexCoord, DecodeVirtualTextureFeedbackParam(mvp.frameParams.w),
+                                bAlbedoEscaped, albedoLod);
+
     float lengthSample = 1.0;
     vec2 flowSample = vec2(0.5);
     vec2 densityClump = vec2(1.0);

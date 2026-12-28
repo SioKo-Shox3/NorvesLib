@@ -157,7 +157,7 @@ namespace NorvesLib::Core::Skeletal::SplitWire
         }
     } // namespace
     RigV1Status ReadEnvelope(View b, uint32_t role, C::Span<Section> expected, const RigV1Limits& limits,
-                             RigImportProfile profile)
+                             RigImportProfile profile, RigEntryVerification verification)
     {
         if (!IsValidRigProfileLimits(profile, limits) || !b.data() || expected.empty() || expected.size() > 16 ||
             (role != 1 && role != 2) || !IsSupportedRigImportProfile(profile))
@@ -186,7 +186,7 @@ namespace NorvesLib::Core::Skeletal::SplitWire
         {
             return RigV1Status::BadWire;
         }
-        if (U64(b, 48) != RigBytesHash({b.data() + 256, b.size() - 256}))
+        if (!verification.bVerified && U64(b, 48) != RigBytesHash({b.data() + 256, b.size() - 256}))
         {
             return RigV1Status::HashMismatch;
         }

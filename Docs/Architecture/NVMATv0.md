@@ -367,7 +367,7 @@ if (fur.GetState() == FurMaterialAssetState::Ready)
 `Ready` になるまで `GetMaterial()` は無効なハンドルを返す。`Failed` の理由は `GetError()` で読める。
 `SkinnedMeshComponent::SetMaterial(slot, handle)` は指定したスロットに割り当てられたときに `true` を返す。
 使い終えたら、`RenderResources` を破棄する前に `fur.Reset()` で材質を解放する。
-テクスチャはキャッシュが所有し、他の材質も共有するので個別に解放しない。
+CPU に写せる領域マップのテクスチャは材質（`FurMaterialAsset`）ごとに持つ。CPU で扱えない形式の領域マップとほかのマップのテクスチャはキャッシュが持ち、複数の材質で共有する。使う側はどちらも個別に解放しない。
 
 実行時は目録の `default` の材質を優先する。元の JSON（loose）を読めるのは開発ビルド（Debug、RelWithDebInfo）だけ。
 目録に材質がなければ元の JSON を読む。登録済みのパッケージから材質を取得できないときは警告を出して元の JSON を読む。
