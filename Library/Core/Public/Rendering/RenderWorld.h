@@ -289,6 +289,13 @@ namespace NorvesLib::Core::Rendering
         void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
 
+        /**
+         * @brief ワールド座標 (x, z) で雨を遮り得る物を集める（GameThread 専用）。
+         * 手置きの遮蔽物は雨を遮る印があるものに限る。散布の遮蔽物にはこの印がないが、
+         * 雨の遮蔽マップは印に関係なく散布の物体を描くため、この位置に掛かるものをすべて含める。
+         */
+        void CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const;
+
         LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
         void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
         void UnregisterLocalFogVolume(LocalFogVolumeHandle handle);

@@ -608,6 +608,8 @@ namespace NorvesLib::Core::Rendering
         void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
         uint32_t GetSkyOccluderCount() const { return static_cast<uint32_t>(m_SkyOccluders.size()); }
+        /// GameThread 専用。出力を空にし、ワールド座標 (x, z) で雨を遮り得る物を集める。
+        void CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const;
 
         LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
         void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);

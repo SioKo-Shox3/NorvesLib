@@ -34,8 +34,12 @@ namespace NorvesLib::Core::Component
         float GetRainRate() const;
 
         /// 雨の当たり方。0 で当たらず、既定の 1 ですべて当たる。
+        /// 濡れ度の計算には、この値と真上の遮蔽物から求めた値の小さい方を使う。
         void SetRainExposure(float rainExposure);
         float GetRainExposure() const;
+
+        /// 直近の PostPhysics で真上に雨を遮る物があれば 0、なければ 1。既定は 1。
+        float GetOverheadRainExposure() const;
 
         /// 現在の濡れ度。既定は乾いた状態の 0。
         void SetWetness(float wetness);
@@ -74,11 +78,13 @@ namespace NorvesLib::Core::Component
         void SetDefaults();
         void CapturePreStepPosition();
         void TickFurCoat(float dt);
+        float EvaluateOverheadRainExposure() const;
         bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
 
         Rendering::CoatWetnessState m_WetnessState;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
+        float m_OverheadRainExposure = 1.0f;
         bool m_bWetnessFrozen = false;
 
         MotionHistory m_Motion;
