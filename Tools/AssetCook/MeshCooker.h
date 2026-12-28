@@ -332,7 +332,8 @@ namespace NorvesLib::Tools::AssetCook
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
         const ClipOptimizeCookOptions* clipOptimize = nullptr);
-    // glTF/GLB の外部バッファと画像のうち、実在するファイルのパスを中身を読まずに集める。
+    // glTF/GLB の外部バッファと画像の URI のうち、読み込み側が受け付けるものだけを調べる。
+    // 参照先が実在するファイルなら、中身を読まずにパスを集める。
     // 文書を解析できないときは空の一覧で成功し、元のモデルのフォルダを正規化できないときは失敗する。
     [[nodiscard]] bool CollectGltfExternalFilePaths(
         Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,

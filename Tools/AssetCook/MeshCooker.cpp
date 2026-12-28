@@ -5725,7 +5725,7 @@ namespace NorvesLib::Tools::AssetCook
                     continue;
                 }
                 const auto& text = uri.AsString();
-                // 読み込み側がクエリやフラグメントを含む URI を拒否するため、外部ファイルとして集めない。
+                // %23 や %3F と区別するため、# と ? は復号前に調べる。
                 if (text.find('#') != String::npos || text.find('?') != String::npos)
                 {
                     continue;
@@ -5733,19 +5733,20 @@ namespace NorvesLib::Tools::AssetCook
                 const Core::Container::Span<const uint8_t> encoded{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
                 VariableArray<uint8_t> decoded(encoded.size());
                 const auto result = Gltf::DecodePercentBytes(encoded, {decoded.data(), decoded.size()});
-                if (result.Result != Gltf::BufferSourceResult::Success || result.Size == 0)
+                // 読み込み側が受け付けない URI は出力先と照合しない。
+                if (result.Result != Gltf::BufferSourceResult::Success ||
+                    !Gltf::IsValidRelativeBufferUri({decoded.data(), result.Size}))
                 {
                     continue;
                 }
                 String utf8Uri;
                 utf8Uri.append(reinterpret_cast<const char*>(decoded.data()), result.Size);
                 const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
-                if (relative.empty() || relative.has_root_path() || !Gltf::IsValidNativeSourcePath(relative))
+                if (relative.empty())
                 {
                     continue;
                 }
 
-                // 参照先の保護には、元のモデルのフォルダより上にあるファイルも含める。
                 auto path = std::filesystem::weakly_canonical(directory / relative, ec);
                 if (!ec && std::filesystem::is_regular_file(path, ec))
                 {
