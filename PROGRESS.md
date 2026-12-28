@@ -23651,3 +23651,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
 - Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
+- U1 散布の種に衝突形状の資産の論理パスを足し、チャンクの通知に載せる: 着地(直し 0 回)

@@ -1,7 +1,7 @@
 ﻿// 焼いた散布の要求・常駐予算・解放と、種ごとの描画経路を GameThread で管理する。
 // セルからチャンクの常駐を固定・解除し、休眠を切り替える口を持つ。
 // 常駐個体の空間照会と個体ごとの非表示、および非表示集合の保存・復元を提供する。
-// 常駐する当たり付き個体をチャンク単位で登録・解除する通知を出す。
+// 常駐個体の当たりをチャンク単位で登録・解除し、登録時に NVSCT の形か衝突形状の資産の論理パスを渡す。
 // ScatterSystem は Engine::Engine が所有し、Entity は Load に渡した World の木が所有する。
 // Unload で Entity を World に返し、CookedScatterData は共有参照で保持する。
 // World が先に終了する場合は、その場で描画の結び付きを外し、散布の取っ手を残す。
@@ -41,7 +41,7 @@ namespace NorvesLib::Core::Rendering
 
 namespace NorvesLib::Core::Scatter
 {
-    /// NVSCT の種の名前と描画先の対応。表にない種は描かない。
+    /// NVSCT の種の名前に描画先と任意の衝突形状の資産を対応付ける。表にない種は描かない。
     struct ScatterSpeciesBinding
     {
         Container::AnsiString Name;
@@ -57,6 +57,8 @@ namespace NorvesLib::Core::Scatter
         Rendering::MegaMeshImpostorDesc Impostor;
         /// 登録を解除するまでテクスチャを保持する共有参照。空の場合は呼び出し側が寿命を保証する。
         Container::TSharedPtr<const void> ImpostorResources;
+        /// 任意の衝突形状の資産の論理パス。NVSCT に手で書いた形がある種に指定すると Load は失敗する。
+        Container::AnsiString CollisionAsset;
     };
 
     struct ScatterBudget
@@ -100,12 +102,14 @@ namespace NorvesLib::Core::Scatter
         uint32_t Index = 0;
     };
 
-    /// 当たりを持つ種 1 種分。形は種の局所座標で、個体は非表示を除く。
+    /// 当たりを持つ種 1 種分。非表示の個体は除く。
+    /// CollisionAsset が空なら種の局所座標で表した Shapes を使う。両方が入ることはない。
     struct ScatterColliderSpecies
     {
         uint32_t Species = 0;
         Container::Span<const Asset::CookedScatterCollisionShape> Shapes;
         Container::Span<const ScatterColliderInstance> Instances;
+        Container::AnsiStringView CollisionAsset;
     };
 
     /// チャンクの当たりの出し入れ。解除時の Species は空で、ビューは呼び出し中だけ有効。
@@ -123,6 +127,11 @@ namespace NorvesLib::Core::Scatter
     public:
         virtual ~IScatterColliderListener() = default;
         virtual void OnScatterColliderChunk(const ScatterColliderChunkEvent& event) = 0;
+        /// 散布を外すとき、全チャンクの解除を通知した後に 1 回呼ぶ。受け手は散布ごとの資産をここで手放せる。
+        virtual void OnScatterUnloaded(ScatterHandle scatter)
+        {
+            (void)scatter;
+        }
     };
 
     /// 散布の 1 本の識別子。Index は種の番号順に各種の範囲を続けて数えたチャンク内の通し番号。
@@ -282,6 +291,7 @@ namespace NorvesLib::Core::Scatter
             uint64_t ImpostorMegaMeshId = 0;
             Rendering::SkyOccluderSpeciesDesc SkyOccluderDesc;
             Container::VariableArray<ChunkUnit> Chunks;
+            Container::AnsiString CollisionAsset;
         };
 
         struct MegaImpostorRegistration
@@ -335,7 +345,7 @@ namespace NorvesLib::Core::Scatter
             Container::TSharedPtr<const Asset::CookedScatterData> Data;
             Container::AnsiString Name;
             bool bDistanceResidency = true;
-            /// 当たりの形がある種を記憶し、形のない散布の照合を省く。
+            /// 先頭 64 種のうち、NVSCT に当たりの形がある種と衝突形状の資産を指定した種を記憶する。
             uint64_t ColliderSpeciesMask = 0;
             Container::VariableArray<ChunkState> Chunks;
             Container::VariableArray<SpeciesState> Species;
