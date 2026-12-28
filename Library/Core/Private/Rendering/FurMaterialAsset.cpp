@@ -24,12 +24,25 @@ namespace NorvesLib::Core::Rendering
         using Slot = Asset::FurMaterialTextureSlot;
         using State = FurMaterialAssetState;
 
+        constexpr const char* MapLoadError = "参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。";
         constexpr const char* SrgbMapError = "このマップは sRGB なので使えません。線形の形式で焼き直してください。";
         constexpr const char* SlotNames[] = {"albedo", "normal", "length", "flow", "densityClump", "region"};
         static_assert(sizeof(SlotNames) / sizeof(SlotNames[0]) == Asset::FurMaterialTextureSlotCount);
 
-        Container::TSharedPtr<const FurRegionMap> ReadRegionMap(TextureResources& textures,
-                                                               const Container::AnsiString& logicalPath)
+        enum class RegionMapReadStatus
+        {
+            Failed,
+            UnsupportedFormat,
+            Success
+        };
+
+        struct RegionMapReadResult
+        {
+            RegionMapReadStatus Status = RegionMapReadStatus::Failed;
+            Container::TSharedPtr<const FurRegionMap> Map;
+        };
+
+        RegionMapReadResult ReadRegionMap(TextureResources& textures, const Container::AnsiString& logicalPath)
         try
         {
             const auto prepared = textures.PrepareTextureAssetForWorker("Assets/" + logicalPath, {}, "main_render");
@@ -46,7 +59,7 @@ namespace NorvesLib::Core::Rendering
                     (cooked.PixelFormat != Pixel::R8UNorm && cooked.PixelFormat != Pixel::RG8UNorm &&
                      cooked.PixelFormat != Pixel::RGBA8UNorm))
                 {
-                    return {};
+                    return {RegionMapReadStatus::UnsupportedFormat, {}};
                 }
                 width = cooked.Width;
                 height = cooked.Height;
@@ -74,7 +87,7 @@ namespace NorvesLib::Core::Rendering
                     stride = 4;
                     break;
                 default:
-                    return {};
+                    return {RegionMapReadStatus::UnsupportedFormat, {}};
                 }
                 width = decoded.CreateInfo.Width;
                 height = decoded.CreateInfo.Height;
@@ -103,7 +116,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return {};
             }
-            return map;
+            return {RegionMapReadStatus::Success, std::move(map)};
         }
         catch (...)
         {
@@ -281,7 +294,7 @@ namespace NorvesLib::Core::Rendering
             const auto* texture = handle.IsValid() ? Resources->Textures().GetRHITexture(handle) : nullptr;
             if (!texture)
             {
-                FailTexture(index, "参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。");
+                FailTexture(index, MapLoadError);
                 return;
             }
             const auto slot = static_cast<Slot>(index);
@@ -396,7 +409,13 @@ namespace NorvesLib::Core::Rendering
             const auto slot = static_cast<Slot>(i);
             if (slot == Slot::Region)
             {
-                state->FurRegionTexels = ReadRegionMap(textures, ref.LogicalPath);
+                auto result = ReadRegionMap(textures, ref.LogicalPath);
+                if (result.Status == RegionMapReadStatus::Failed)
+                {
+                    state->FailTexture(i, MapLoadError);
+                    return false;
+                }
+                state->FurRegionTexels = std::move(result.Map);
             }
             const uint32_t pendingBefore = state->Pending;
             uint32_t request;

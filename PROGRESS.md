@@ -22320,3 +22320,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `Docs/Architecture/NVMATv0.md` の「テクスチャはキャッシュが所有し」は、領域マップには当てはまらなくなった。変更範囲の外なので直していない。使う側が個別に解放しないことは変わらない。
 - 人が見るときの見どころ: 今は水滴を見られる場面が無い。`SURF` 節を焼いたスキンのメッシュに毛の材質と `FurCoatComponent` を付け、濡らして身震いさせたとき、濡れやすい所から外向きに水滴が飛ぶかを見る。多すぎたら `DropletGain` と `DropletShakeRate` を下げる。
 - Next: ランナーの評価（危険地帯: Public API・GPU の資源の寿命）。
+- U10 領域マップの読み込みの失敗を CPU で扱えない形式と分け、失敗なら材質の読み込みを失敗にして前の組を残す: 着地(直し 0 回)
