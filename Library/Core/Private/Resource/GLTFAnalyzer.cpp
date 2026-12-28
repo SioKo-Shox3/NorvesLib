@@ -113,13 +113,13 @@ namespace NorvesLib::Core::ResourceIO
         struct AsyncModelLoadKey
         {
             String m_ResolvedPath;
-            Rendering::MaterialTextureLoadMode m_MaterialTextureMode;
+            bool m_bUseMaterialVirtualTexture;
 
             bool operator<(const AsyncModelLoadKey& other) const
             {
-                if (m_MaterialTextureMode != other.m_MaterialTextureMode)
+                if (m_bUseMaterialVirtualTexture != other.m_bUseMaterialVirtualTexture)
                 {
-                    return m_MaterialTextureMode < other.m_MaterialTextureMode;
+                    return m_bUseMaterialVirtualTexture < other.m_bUseMaterialVirtualTexture;
                 }
                 return m_ResolvedPath < other.m_ResolvedPath;
             }
@@ -1336,6 +1336,7 @@ namespace NorvesLib::Core::ResourceIO
     Rendering::ModelHandle GLTFAnalyzer::LoadModel(const String& gltfPath,
                                                    Rendering::ModelLoadResourceContext resources)
     {
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
         ModelStagingData staging;
         String resolvedGltfPath = ResolveAssetPath(gltfPath);
         if (!BuildModelStaging(gltfPath, resolvedGltfPath, staging, "caller", 0))
@@ -1343,23 +1344,15 @@ namespace NorvesLib::Core::ResourceIO
             return Rendering::ModelHandle::Invalid();
         }
 
-        return FinalizeModelStaging(staging, resources, "caller", 0);
+        return FinalizeModelStaging(staging, resources, "caller", 0, bUseMaterialVirtualTexture);
     }
 
     uint32_t GLTFAnalyzer::LoadModelAsync(const String& gltfPath,
                                           Rendering::ModelLoadResourceContext resources,
                                           Delegate<void, Rendering::ModelHandle> callback)
     {
-        using Rendering::MaterialTextureLoadMode;
-        auto materialMode = resources.MaterialTextureMode;
-        if (materialMode == MaterialTextureLoadMode::UseCurrentSetting)
-        {
-            materialMode = resources.Textures.IsMaterialVirtualTextureEnabled()
-                               ? MaterialTextureLoadMode::VirtualTexture
-                               : MaterialTextureLoadMode::FullyResident;
-        }
-
-        AsyncModelLoadKey key{ResolveAssetPath(gltfPath), materialMode};
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
+        AsyncModelLoadKey key{ResolveAssetPath(gltfPath), bUseMaterialVirtualTexture};
         {
             Thread::ScopedLock lock(g_AsyncModelLoadMutex);
             if (!g_bAsyncModelLoadAdmissionOpen)
@@ -1492,10 +1485,10 @@ namespace NorvesLib::Core::ResourceIO
                 }
                 modelHandle = FinalizeModelStaging(
                     request->Result.Staging,
-                    Rendering::ModelLoadResourceContext{
-                        resources.Textures, resources.MegaGeometry, request->m_Key.m_MaterialTextureMode},
+                    resources,
                     "main_render",
-                    request->RequestId);
+                    request->RequestId,
+                    request->m_Key.m_bUseMaterialVirtualTexture);
                 if (modelHandle.IsValid())
                 {
                     ++successCount;

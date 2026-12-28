@@ -5,6 +5,7 @@
 #include "Container/StringView.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#include "Rendering/RenderResources.h"
 #include "Resource/ModelAssetResolver.h"
 #include <utility>
 
@@ -145,6 +146,7 @@ namespace NorvesLib::Core::ResourceIO
         const Container::String& logicalPath,
         Rendering::ModelLoadResourceContext resources)
     {
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
         Asset::AssetResolveResult resolveResult;
         {
             NORVES_STAT_SCOPE_CATEGORY("ModelAsset.Resolve", "AssetLoad");
@@ -194,7 +196,7 @@ namespace NorvesLib::Core::ResourceIO
             return Rendering::ModelHandle::Invalid();
         }
 
-        return ModelStaging::FinalizeModelStaging(staging, resources, "main_render", 0);
+        return ModelStaging::FinalizeModelStaging(staging, resources, "main_render", 0, bUseMaterialVirtualTexture);
     }
 
     bool LoadCookedModelForWorker(const CookedModelLoadPlan& plan,

@@ -21,10 +21,10 @@ namespace NorvesLib::Core::ResourceIO
     {
     public:
         /**
-         * @brief Loads a glTF file and builds a model resource.
-         * @param gltfPath Path to the glTF file.
-         * @param resources Render resources used for texture and model finalization.
-         * @return Model handle, or Invalid on failure.
+         * @brief glTF を同期で読み込み、モデルを作る。材質画像の読み込み方式は呼び出し時の設定で決める。
+         * @param gltfPath glTF ファイルのパス。
+         * @param resources GPU 資源の作成に使う Textures と MegaGeometry。
+         * @return モデルのハンドル。失敗時は Invalid。
          */
         static Rendering::ModelHandle LoadModel(const Container::String& gltfPath,
                                                 Rendering::ModelLoadResourceContext resources);
@@ -37,8 +37,9 @@ namespace NorvesLib::Core::ResourceIO
 
         /**
          * @brief glTF を非同期で読み込み、メインスレッドで GPU 資源を作る。
+         * 材質画像の読み込み方式は要求時の設定で決める。
          * @param gltfPath glTF ファイルのパス。
-         * @param resources 材質画像の読み込み方式を指定する。UseCurrentSetting の場合は要求時の設定で方式を決める。
+         * @param resources GPU 資源の作成に使う Textures と MegaGeometry。
          * @param callback 完了時にモデルのハンドルを受け取る任意のコールバック。
          * @return 要求番号。解決済みパスと方式が同じ読み込み中の要求には同じ番号を返す。失敗時は 0。
          */
@@ -47,8 +48,8 @@ namespace NorvesLib::Core::ResourceIO
                                        Delegate<void, Rendering::ModelHandle> callback = {});
 
         /**
-         * @brief 完了した要求ごとに、要求時に決めた材質画像の読み込み方式で GPU 資源を作る。
-         * @param resources GPU 資源の作成に使う Textures と MegaGeometry。MaterialTextureMode は使わない。
+         * @brief 完了した要求ごとに、要求時の設定で決めた材質画像の読み込み方式で GPU 資源を作る。
+         * @param resources GPU 資源の作成に使う Textures と MegaGeometry。
          * @param maxLoadsPerFrame このフレームで処理する要求数の上限。0 は無制限。
          * @return 取り消しや失敗を含め、処理した要求の数。
          */

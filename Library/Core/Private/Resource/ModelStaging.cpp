@@ -909,16 +909,13 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
     } // anonymous namespace
     Rendering::ModelHandle FinalizeModelStaging(const ModelStagingData& staging,
                                                 Rendering::ModelLoadResourceContext resources, const char* role,
-                                                uint32_t requestId, ModelFinalizeStatus* outStatus)
+                                                uint32_t requestId, bool bUseMaterialVirtualTexture,
+                                                ModelFinalizeStatus* outStatus)
     {
         if (outStatus)
         {
             *outStatus = ModelFinalizeStatus::Failed;
         }
-        using Rendering::MaterialTextureLoadMode;
-        const bool bUseVirtualTexture = resources.MaterialTextureMode == MaterialTextureLoadMode::UseCurrentSetting
-                                            ? resources.Textures.IsMaterialVirtualTextureEnabled()
-                                            : resources.MaterialTextureMode == MaterialTextureLoadMode::VirtualTexture;
         const bool bImported = staging.ImportedMaterial.Layout != ImportedMaterialLayout::Absent;
         AnsiString importedReason;
         if (bImported && !ValidateImportedOpaqueMaterial(staging.ImportedMaterial, importedReason))
@@ -949,7 +946,7 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             bAlbedoFinalizeSuccess = bNormalFinalizeSuccess = bAOFinalizeSuccess = bRoughnessFinalizeSuccess =
                 bMetallicFinalizeSuccess =
                     FinalizeImportedMaterial(staging, resources.Textures, material, role, requestId,
-                                             bUseVirtualTexture, importedReason);
+                                             bUseMaterialVirtualTexture, importedReason);
             if (!bAlbedoFinalizeSuccess)
             {
                 NORVES_LOG_ERROR("ModelAsset", "asset=%s material=0 %s", staging.DebugName.c_str(),
@@ -962,18 +959,18 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             bAlbedoFinalizeSuccess =
                 staging.AlbedoTexture.HasData()
                     ? CreateTextureFromStagedData(resources.Textures, staging.AlbedoTexture, material.AlbedoTexture,
-                                                  role, requestId, bUseVirtualTexture, material.TextureOwners)
+                                                  role, requestId, bUseMaterialVirtualTexture, material.TextureOwners)
                     : CreateStandardTextureFromReference(resources.Textures, staging.TextureReferences.Albedo,
                                                          staging.DebugName + "_Albedo", material.AlbedoTexture, role,
-                                                         requestId, bUseVirtualTexture, material.TextureOwners);
+                                                         requestId, bUseMaterialVirtualTexture, material.TextureOwners);
             bNormalFinalizeSuccess =
                 staging.NormalTexture.HasData()
                     ? CreateTextureFromStagedData(resources.Textures, staging.NormalTexture, material.NormalTexture,
-                                                  role, requestId, bUseVirtualTexture, material.TextureOwners,
+                                                  role, requestId, bUseMaterialVirtualTexture, material.TextureOwners,
                                                   &material.bNormalTwoChannel)
                     : CreateStandardTextureFromReference(resources.Textures, staging.TextureReferences.Normal,
                                                          staging.DebugName + "_Normal", material.NormalTexture, role,
-                                                         requestId, bUseVirtualTexture, material.TextureOwners,
+                                                         requestId, bUseMaterialVirtualTexture, material.TextureOwners,
                                                          &material.bNormalTwoChannel);
             if (staging.AOTexture.HasData() ||
                 staging.RoughnessTexture.HasData() ||
@@ -981,13 +978,13 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             {
                 bAOFinalizeSuccess = CreateTextureFromStagedData(
                     resources.Textures, staging.AOTexture, material.AOTexture, role, requestId,
-                    bUseVirtualTexture, material.TextureOwners);
+                    bUseMaterialVirtualTexture, material.TextureOwners);
                 bRoughnessFinalizeSuccess =
                     CreateTextureFromStagedData(resources.Textures, staging.RoughnessTexture, material.RoughnessTexture,
-                                                role, requestId, bUseVirtualTexture, material.TextureOwners);
+                                                role, requestId, bUseMaterialVirtualTexture, material.TextureOwners);
                 bMetallicFinalizeSuccess =
                     CreateTextureFromStagedData(resources.Textures, staging.MetallicTexture, material.MetallicTexture,
-                                                role, requestId, bUseVirtualTexture, material.TextureOwners);
+                                                role, requestId, bUseMaterialVirtualTexture, material.TextureOwners);
             }
             else
             {
@@ -995,7 +992,7 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                     CreateArmTexturesFromReference(resources.Textures, staging.TextureReferences.Arm, staging.DebugName,
                                                    material.AOTexture, material.RoughnessTexture,
                                                    material.MetallicTexture, material.ORMTexture, role, requestId,
-                                                   bUseVirtualTexture, material.TextureOwners);
+                                                   bUseMaterialVirtualTexture, material.TextureOwners);
             }
         }
         bool bTextureFinalizeSuccess =

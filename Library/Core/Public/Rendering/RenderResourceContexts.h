@@ -4,18 +4,10 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    enum class MaterialTextureLoadMode
-    {
-        UseCurrentSetting,
-        VirtualTexture,
-        FullyResident
-    };
-
     struct ModelLoadResourceContext
     {
         TextureResources &Textures;
         MegaGeometryResources &MegaGeometry;
-        MaterialTextureLoadMode MaterialTextureMode = MaterialTextureLoadMode::UseCurrentSetting;
     };
 
     struct RenderResourceFrameContext

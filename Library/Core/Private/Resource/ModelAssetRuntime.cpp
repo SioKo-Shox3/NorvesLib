@@ -264,14 +264,12 @@ namespace NorvesLib::Core::Rendering
                 {
                     Engine::GEngine->NoteGpuUploadAsset(request->Plan.RequestPath.c_str());
                 }
-                const auto materialMode = request->Plan.bUseMaterialVirtualTexture
-                                              ? MaterialTextureLoadMode::VirtualTexture
-                                              : MaterialTextureLoadMode::FullyResident;
                 ModelHandle candidate = ModelStaging::FinalizeModelStaging(
                     request->Result.Staging,
-                    ModelLoadResourceContext{*pTextures, *pMegaGeometry, materialMode},
+                    ModelLoadResourceContext{*pTextures, *pMegaGeometry},
                     "main_render",
-                    request->RequestId);
+                    request->RequestId,
+                    request->Plan.bUseMaterialVirtualTexture);
 
                 if (candidate.IsValid() && IsRequestCurrent(request))
                 {
