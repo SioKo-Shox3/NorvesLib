@@ -11788,9 +11788,9 @@ TASK にした理由（判断の根拠）:
   G17-GR81-COOK-ENTRY のブランチも同じスクリプトを変えているが、場所が違う（702 行付近の、焼いた後のマニフェストの照合）ので、その完了は待たなくてよい。その部分には触れない。`Docs/Architecture/ImportSettings.md` と `AssetCookWorkflow.md` はそのブランチが書き換えているので、説明はスクリプトの冒頭だけに書く。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
 
 ## G6-GR35-WETNESS-STATE-P2: 毛の濡れ度の雨量を、環境の状態の雨量から毎 Tick 取る
-- status: blocked
+- status: todo
 - after: G6-GR35-WETNESS-STATE
-- done-when: (1) `FurCoatComponent` が `ETickGroup::PostPhysics` の Tick で `AdvanceCoatWetness` を呼ぶ前に、使う雨量を次の順で決める。`SetRainRate` で手動の値が指定されていればその値。指定が無く `GEngine->GetEnvironment().IsEnabled()` が真なら `GetState().RainIntensity`(どちらも 0〜1 なので換算しない)。どちらでもなければ 0。(2) 手動の指定をやめて環境の雨量に戻す口を 1 つ足す(例: `ClearRainRateOverride()`)。(3) `GetRainRate()` は、そのとき実際に使う雨量を返す。(4) `GEngine` が無いときも落ちず、手動の値か 0 を使う。(5) 環境が無効で `SetRainRate` も呼ばれていないときの濡れ方は、今と同じにする。`SetRainExposure`・`SetWetness`・`SetWetnessFrozen` の意味は変えない。(6) `Docs/Architecture/FurRendering.md` の「環境の雨量を自動で渡す処理はまだない」という説明を、上の優先順位と、環境の更新が `PostTick` なので 1 フレーム前の雨量を使うことの説明に直す。(7) Debug で `Game` のビルドが通る。
+- done-when: (1) `FurCoatComponent` が `ETickGroup::PostPhysics` の Tick で `AdvanceCoatWetness` を呼ぶ前に、使う雨量を次の順で決める。`SetRainRate` で手動の値が指定されていればその値。指定が無く `GEngine->GetEnvironment().IsEnabled()` が真なら `GetState().RainIntensity`(どちらも 0〜1 なので換算しない)。どちらでもなければ 0。(2) 手動の指定をやめて環境の雨量に戻す口を 1 つ足す(例: `ClearRainRateOverride()`)。(3) `GetRainRate()` は、そのとき実際に使う雨量を返す。(4) `GEngine` が無いときも落ちず、手動の値か 0 を使う。(5) 環境が無効で `SetRainRate` も呼ばれていないときの濡れ方は、今と同じにする。`SetRainExposure`・`SetWetness`・`SetWetnessFrozen` の意味は変えない。(6) `Docs/Architecture/FurRendering.md` の「環境の雨量を自動で渡す処理はまだない」という説明を、上の優先順位と、環境は `World::Tick` の後の `PostTick` で更新され、`PostPhysics` はその後の `World::LateTick` で走るので、同じフレームで更新された雨量を使うことの説明に直す。(7) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Component/FurCoatComponent.h, Library/Core/Private/Component/FurCoatComponent.cpp, Docs/Architecture/FurRendering.md, TASKS.md, PROGRESS.md
 - effort: high
