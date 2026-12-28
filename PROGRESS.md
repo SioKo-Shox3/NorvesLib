@@ -22546,3 +22546,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 変えていないもの: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき、`BudgetExceeded`（終了コード 2）、`Busy`・`Conflict`・`Error`（保存にも失敗すると `Error`）。
 - Next: ランナーの評価。
 - Notes: レポートを書くのは spec v2 だけなので、この変更で表示が変わるのも spec v2 の `--asset-set` だけ。
+- U2 レポートの保存に失敗した理由が空のとき、理由を補う: 着地(直し 0 回)
