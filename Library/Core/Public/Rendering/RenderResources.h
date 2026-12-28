@@ -474,6 +474,8 @@ namespace NorvesLib::Core::Rendering
         ModelHandle LoadModel(const Asset::AssetSystem& assetSystem,
                               const Container::String& logicalPath);
         bool SetModelAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        /// モデルの読み込みに使う AssetSystem を返す。未設定のときや要求を受け付けていないときは null を返す。
+        [[nodiscard]] Container::TSharedPtr<const Asset::AssetSystem> GetModelAssetSystem() const;
         /// 要求時の材質の VT 設定で読み込み方式を決める。設定ごとにモデルのキャッシュと読み込み中の要求を分ける。
         /// コールバックで受け取った有効なモデルの参照は ReleaseModel で返す。コールバックの省略時は事前読み込みだけを行う。
         /// 現行世代の最後の参照を返すと、仮想テクスチャ（VT）を使うモデルは描画後に解放し、次の要求で読み直す。

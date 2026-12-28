@@ -29,6 +29,7 @@ namespace NorvesLib::Core::Rendering
         void Unbind();
         [[nodiscard]] bool IsBound() const;
         [[nodiscard]] bool SetAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        [[nodiscard]] Container::TSharedPtr<const Asset::AssetSystem> GetAssetSystem() const;
         uint32_t LoadModelAsync(const Container::String& logicalPath,
                                 ResourceIO::ModelAsyncLoadQueue::Callback callback);
         uint32_t FlushCompletedModelLoads(uint32_t maxLoadsPerFrame);

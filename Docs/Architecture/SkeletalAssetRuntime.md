@@ -153,7 +153,7 @@ ImGui を有効にした開発ビルドで `--imgui` を付けて起動し、シ
 
 #### 監視するファイル
 
-監視が動くのは Windows の開発ビルド（Debug・RelWithDebInfo）で統計が有効なときだけ。統計が無効なら `ASSET_VIEWER_RELOAD_DISABLED reason=watcher_unavailable` を記録する。Release にはこのシーン自体が含まれない。
+監視が動くのは Windows の開発ビルド（Debug・RelWithDebInfo）で統計が有効なときだけ。`CookedOnly` では `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` を記録し、監視を始めない。それ以外のモードで統計が無効なら `ASSET_VIEWER_RELOAD_DISABLED reason=watcher_unavailable` を記録する。Release にはこのシーン自体が含まれない。
 
 - 資産のルートを基準に論理パスから求めた元の `.gltf` または `.glb`。
 - 元のファイルと同じ場所の取り込み設定 `<元のファイル名>.import.json`。`model.gltf` なら `model.gltf.import.json` が対象で、監視開始時になくても後から追加すると検知する。
@@ -239,7 +239,7 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 | 差し替え後に前の版のクリップ名が見つからないとき | `ASSET_VIEWER_RELOAD_WARNING path=… version=… reason=clips_missing clips=…` |
 | 試行の失敗 | `ASSET_VIEWER_RELOAD_FAILED path=… version=… reason=…` |
 | 失敗時の出力 | `ASSET_VIEWER_RELOAD_OUTPUT path=… line=…` |
-| 監視を開始できないとき | `ASSET_VIEWER_RELOAD_DISABLED reason=watcher_unavailable` または `ASSET_VIEWER_RELOAD_DISABLED reason=assetcook_missing tried=…`。個別の資産では `ASSET_VIEWER_RELOAD_DISABLED path=… reason=…`（`source_missing` または `source_not_gltf`）。 |
+| 監視を開始できないとき | `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only`、`ASSET_VIEWER_RELOAD_DISABLED reason=watcher_unavailable` または `ASSET_VIEWER_RELOAD_DISABLED reason=assetcook_missing tried=…`。個別の資産では `ASSET_VIEWER_RELOAD_DISABLED path=… reason=…`（`source_missing` または `source_not_gltf`）。 |
 | シーンを出るときに子プロセスの停止を要求 | `ASSET_VIEWER_RELOAD_CANCELLED path=… version=…` |
 | 初回の配置と差し替えの成功時に資産ごとに記録 | `ASSET_VIEWER_ASSET path=… kind=… version=… triangles=… vertices=… joints=… clips=… load_ms=… violations=…` |
 | 初回の監視開始処理の後と差し替えの成功時に GPU 資源を集計 | `ASSET_VIEWER_RESOURCES trigger=… path=… version=… textures=… buffers=… texture_bytes=… buffer_bytes=… materials=… meshes=… models=…` |

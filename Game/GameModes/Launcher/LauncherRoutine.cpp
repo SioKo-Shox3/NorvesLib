@@ -3,7 +3,6 @@
 #include "Core/Public/Component/CameraComponent.h"
 #include "Core/Public/Component/SpringArmComponent.h"
 #include "Core/Public/Engine/Engine.h"
-#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/GameMode/IGameModeController.h"
 #include "Core/Public/Input/InputRouter.h"
@@ -11,14 +10,13 @@
 #include "Core/Public/Module/ModuleRegistry.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
-#include "Core/Public/Platform/PlatformFile.h"
-#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Core/Public/Rendering/SceneProxy.h"
 #include "Core/Public/Rendering/SkyAtmosphere.h"
 #include "Core/Public/Rendering/VolumetricFog.h"
 #include "GameModes/Rendering3DTest/SkySunControl.h"
+#include "Scenes/SceneAssetAvailability.h"
 #include "Scenes/SceneCatalog.h"
 #include "Scenes/SceneReadiness.h"
 
@@ -55,10 +53,7 @@ namespace Game::GameModes
         {
             for (std::size_t index = 0; index < scene.RequiredAssetCount; ++index)
             {
-                // 作業ディレクトリは実行ファイルのディレクトリなので、内容のルート（資産のルートの親）を基準に探す。
-                const Container::String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(
-                    Container::String(scene.RequiredAssets[index]));
-                if (!Platform::PathExists(resolvedPath))
+                if (!Game::Scenes::IsRequiredAssetAvailable(scene.RequiredAssets[index]))
                 {
                     return true;
                 }

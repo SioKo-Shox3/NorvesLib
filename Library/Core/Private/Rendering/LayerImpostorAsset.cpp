@@ -225,7 +225,8 @@ namespace NorvesLib::Core::Rendering
         const Container::AnsiStringView logicalPath(metadata.Path.GetLogicalPath());
         const size_t lastSlash = logicalPath.rfind('/');
         const auto directory = logicalPath.substr(0, lastSlash == logicalPath.npos ? 0 : lastSlash + 1);
-        // 正規化済みのパスが Assets/ で始まる場合も、その階層を保って読み直す。
+        // ばらのファイルから読んだ JSON と同じフォルダーの論理パスで、マニフェストの NVTEX を探す。
+        // 開発時の既定設定では、登録がない場合だけ同じ場所のばらの NVTEX を読む。
         Container::AnsiString directoryPath("Assets/");
         directoryPath.append(directory.data(), directory.size());
 
@@ -233,21 +234,22 @@ namespace NorvesLib::Core::Rendering
         for (size_t i = 0; i < AtlasCount; ++i)
         {
             const auto& atlas = AtlasSlots[i];
-            request.InputPath = directoryPath;
-            request.InputPath.append(filenames[i].data(), filenames[i].size());
-            const auto file = reader.Read(request);
-            if (!file.Succeeded())
+            Container::AnsiString texturePath = directoryPath;
+            texturePath.append(filenames[i].data(), filenames[i].size());
+            const auto resolved = assets.ResolveAsset(texturePath, Asset::AssetKind::Texture);
+            if (!resolved.Succeeded())
             {
-                LOG_WARNING_F("LAYER_IMPOSTOR_ASSET path=%s atlas=%s texture=%s status=%u NVTEX を読めません",
-                              path.c_str(), atlas.Name, request.InputPath.c_str(), static_cast<uint32_t>(file.Status));
+                LOG_WARNING_F("LAYER_IMPOSTOR_ASSET path=%s atlas=%s texture=%s status=%u reason=%s NVTEX を読めません",
+                              path.c_str(), atlas.Name, texturePath.c_str(),
+                              static_cast<uint32_t>(resolved.Status), resolved.Reason.c_str());
                 return LayerImpostorAssetStatus::Failed;
             }
 
-            auto parsed = Asset::ParseCookedTexture(file.Blob);
+            auto parsed = Asset::ParseCookedTexture(resolved.Blob);
             if (!parsed.Succeeded())
             {
                 LOG_WARNING_F("LAYER_IMPOSTOR_ASSET path=%s atlas=%s texture=%s status=%u NVTEX を解析できません",
-                              path.c_str(), atlas.Name, request.InputPath.c_str(), static_cast<uint32_t>(parsed.Status));
+                              path.c_str(), atlas.Name, texturePath.c_str(), static_cast<uint32_t>(parsed.Status));
                 return LayerImpostorAssetStatus::Failed;
             }
             auto& texture = parsed.Texture;

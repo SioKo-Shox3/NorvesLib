@@ -9007,12 +9007,11 @@
 
 ## G14-GR127-VIDEO-OVERLAY: 動画のフレームを overlay のパスで全画面に描き、カットシーンの VideoClip のトラックと動画の GameMode で流す
 - status: todo
-- after: G14-GR127-VIDEO-RUNTIME, G14-GR66-GAMEMODE
+- after: G14-GR127-VIDEO-RUNTIME, G14-GR66-GAMEMODE, G14-GR127-DAV1D
 - gr: GR127
-- done-when: (1) `NorvesModule_Video` に `IRenderModule`（Library/Core/Public/Module/IRenderModule.h:34 の `GetOverlayPass`）を実装し、`VideoOverlayPass`（IViewPass）を返す。スロットごとに GameThread が「表示するフレームの番号と host-visible のステージング」を確定し（`OnAssignedToPacket`）、RenderThread の Execute で `CopyBufferToTexture` で Y・U・V の `R16_UNORM`（RHITypes.h の Format）3 枚へ写し、明示の `TextureBarrier` のあと全画面の三角形で描く。`ITexture::Update`（毎回の waitIdle）も RenderWorld のアセットの窓も使わない。ステージングの再利用はパケットのスロットの再利用より後にし、フレームの持ち主から借りられる形があればそれを使う（絶対規則 9）。(2) `Assets/Shaders/video_yuv.vert`・`video_yuv.frag`: BT.709 limited の YUV から RGB（U・V は半解像度を線形に標本）→ 区分的 sRGB を display-linear へ戻す（ImGuiOverlayPass と同じ出力の空間）、8bit の提示の前に三角分布のディザ、フェードの係数、画面のアスペクトから決めたレターボックスの矩形。(3) GR66 のタイムラインの `videoClip` のトラック（動画の論理 ID・開始・音声）を Game の host で結線し、Game の `CutsceneVideo` の GameMode（`Game/GameModes/CutsceneVideo/`、GameModeIds.h に ID。RequestPush で積み、Skip は GR66 と同じ入力と同じ続き（遷移・状態の更新）に合流）を足す。CinematicShowcase に場面 `video`（`--cinematic-video=<論理 ID>` の動画を流す）を足す。Game で Video の module を登録する。(4) 試験 `VideoOverlayPassVulkanTest`（`R8AcesLutToneMappingVulkanTest` の束へ MEMBER、`NorvesModule_Video` をリンク）: カラーバーとランプの YUV（10bit）を入れて読み戻し、CPU の参照（BT.709 limited から区分的 sRGB）と全チャンネル ±2/255、レターボックスの余白が黒、3 つのスロットを回しても表示のフレームが入れ替わらない、検証レイヤーのエラー 0。既存の `GradingLutIdentityVulkanTest`・`VideoPlaybackClockTest`・`CutsceneGameModeTest` が通り、Game が Debug でビルドできる。
-- verify: `cmake --build build --config Debug --target R8AcesLutToneMappingVulkanTest AudioBackendLifetimeTest GameModeStateMachineTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(VideoOverlayPassVulkanTest|GradingLutIdentityVulkanTest|VideoPlaybackClockTest|CutsceneGameModeTest)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Library/Modules/Video, Library/Modules/Cinematic, Assets/Shaders/video_yuv.vert, Assets/Shaders/video_yuv.frag, Game/GameModes/CutsceneVideo, Game/GameModes/CinematicShowcase, Game/GameModes/GameModeIds.h, Game/Cutscene, Game/GameApplicationHandler.cpp, Game/CMakeLists.txt, Test/Modules/Video, Test/Core/Rendering/CMakeLists.txt, TASKS.md, PROGRESS.md
+- done-when: (1) `NorvesModule_Video` に `IRenderModule`（Library/Core/Public/Module/IRenderModule.h の `GetOverlayPass`）を実装し、`VideoOverlayPass`（IViewPass）を返す。スロットごとに GameThread が「表示するフレームの番号と host-visible のステージング」を確定し（`OnAssignedToPacket`）、RenderThread の Execute で `CopyBufferToTexture` で Y・U・V の `R16_UNORM` 3 枚へ写し、明示の `TextureBarrier` のあと全画面の三角形で描く。`ITexture::Update`（毎回の waitIdle）も RenderWorld のアセットの窓も使わない。ステージングは GPU が使い終えてから再利用する（絶対規則 9）。(2) `Assets/Shaders/video_yuv.vert`・`video_yuv.frag`: BT.709 limited の YUV から RGB（U・V は半解像度を線形に標本）→ 区分的 sRGB を display-linear へ戻す（ImGuiOverlayPass と同じ出力の空間）、8bit の提示の前に三角分布のディザ、フェードの係数、画面のアスペクトから決めたレターボックスの矩形。(3) GR66 のタイムラインの `videoClip` のトラック（動画の論理 ID・開始・音声）を Game の host で結線し、Game の `CutsceneVideo` の GameMode（`Game/GameModes/CutsceneVideo/`、GameModeIds.h に ID。RequestPush で積み、Skip は GR66 と同じ入力と同じ続きに合流）を足す。CinematicShowcase に場面 `video`（`--cinematic-video=<論理 ID>` の動画を流す）を足す。Game で Video の module を登録する。(4) G14-GR127-DAV1D の `CreateDav1dVideoDecoder` が、どのビルド構成でも Video の module の既定の復号器になり、`videoClip` と場面 `video` が指定した論理 ID の動画を復号したフレームを表示の経路へ渡す。`CreateFakeVideoDecoder` を既定で選ぶ経路と `decoder=fake` の警告が残っていない（コードで確かめる）。(5) Game と AssetCook が Debug でビルドできる。試験の追加と実行、アプリの起動、撮影は条件に含めない。`shaders.manifest.json` への追加は G14-GR127-VIDEO-OVERLAY-P1 が受け持つ。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Modules/Video, Library/Modules/Cinematic, Assets/Shaders/video_yuv.vert, Assets/Shaders/video_yuv.frag, Game/GameModes/CutsceneVideo, Game/GameModes/CinematicShowcase, Game/GameModes/GameModeIds.h, Game/Cutscene, Game/GameApplicationHandler.cpp, Game/CMakeLists.txt, TASKS.md, PROGRESS.md
 - notes: ロードマップ 2867 行（GR66 に VideoClip のトラックを足す）と 2869 行（`IRenderModule::GetOverlayPass` の `VideoOverlayPass`、`CutsceneVideo` のモード）、要件 `#### GR127` の設計案の (4)(5)。10bit の面は CPU でディザして 8bit にする案（要件）ではなく、既にある `R16_UNORM` の形式で 10bit のまま GPU へ上げてシェーダーでディザする形にした。理由: 形式は RHI に既にあり（G5 の GR29 を待たない）、CPU の 1080p の毎フレームのディザの費用が無くなり、HDR の出力（G19 の GR125）が入ったときもそのまま 10bit を渡せる。overlay は撮影に載らない（ApplicationProcessor の撮影の経路）ので、試験は自前の読み戻し。UNCERTAIN: `CopyBufferToTexture` の中でレイアウトの遷移を扱うかは RHI の実装を読んで確かめ、扱わなければ明示の `TextureBarrier` を入れる。Skip の UI・ポーズの画面は非ゴール（G15）。共有のファイル（GameApplicationHandler.cpp・GameModeIds.h）は差分を登録の数行に絞る。危険地帯（RenderThread・RHI の転送・フレームの寿命）。評価者を通す。
 
 ## G14-GR127-DAV1D: AV1 のデコーダ dav1d を ThirdParty に切り出し、IVideoDecoder の実装と、cook のときのデコードの検査・決定性の golden を足す
@@ -9851,15 +9850,17 @@
 - notes: ロードマップ 3332 行と完了条件 3428 行、リスク 3475 行（段階の導入: 未実装のパスはログで再起動を促す）。各パスは Initialize で LoadShader してパイプラインを持つ（ロードマップ 3328 行の GBufferPass の例）ので、キャッシュの差し替えだけでは古いパイプラインのまま描く。10-02 の後に既定の不透明の経路が可視バッファになったので、ロードマップの一覧（GBuffer・Lighting・Sky・Volumetrics・Tonemapping・Bloom）に VisibilityRaster・VisibilityResolve を足した。新しいパス（ファー・草など）は作るときからこの口を実装する決まりを `Docs/Architecture/RenderingFlow.md` に 1 段落で書く。開発では起動時のランタイムのコンパイル（shaderc）を保ち、出荷用のオフラインの SPIR-V は G19 の GR106。危険地帯（RenderThread・GBuffer・照明）なので評価者を通す。起動画面の見た目はリロードしないかぎり変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。
 
 ## G19-GR122-AI-DISCLOSURE: 出荷する資産の出所の記録から生成 AI の使用の申告（JSON と日本語・英語の文）を手元で書き出し、記録の欠けとライセンスの外れをビルドの関門で止める
-- status: blocked
+- status: todo
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）が、cook 済みのマニフェスト（1 つ以上）の `provenance` と許可の表 `Scripts/AiDisclosure/license_allowlist.json` から、`AiDisclosure.json`（スキーマは `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語）を書き出す。中身は、生成 AI を使った素材の種別、モデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重みは別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力になる（並べ替え済み・時刻を入れない）。系譜は `inputs`・`postprocess`・`output_hash` のハッシュのつながりで読む。
-  (2) `--check` は、次のどれかで理由の一覧を出し、何も書き出さずに終了コード 1 を返す。資産に記録が無い。資産か道具のライセンスが許可の表に無い。モデルの名前か seed が欠ける。生成の工程に対応するモデルが `tools` に無い。系譜が途切れている。出力がスキーマに合わない。工程とモデルの対応は、`tools[].name`、`tools[].file` のファイル名の部分、`tools[].page` で見る。`file` の親フォルダだけに工程の名前があるときは `FIELD_MISSING` にする。
-  (3) 系譜は次の 2 つで調べ、外れたら `LINEAGE_BROKEN` にする。(a) 各工程の出力が、出荷する資産までつながる。どの工程の `input_hash` にも無い `inputs` を副入力と認めるのは、出荷する資産から主入力で遡った工程のどれかに `input_hash` があるときだけ。(b) AI 由来の資産のうち、`source_hash` が入力ファイル 1 つの全体のハッシュになる形式では、`source_hash` と記録の `output_hash` が一致する。対象は `raw.v0`、`nvaud.v0.pcm16`、`nvtex.v0.r8.linear`、`nvtex.v0.rg8.linear`、`nvtex.v0.2.bc4.linear`、`nvtex.v0.2.r16.linear`、`nvtex.v0.2.rg16.linear`、`nvtex.v0.2.bc6h.linear`、`nvtex.v0.2.rgba16f.linear`、`nvtex.v0.2.bc3.srgb` の 10 形式。
-  (4) 記録からは判定できない次の範囲は検査の対象外とし、`Scripts/AiDisclosure/README.md` に書く。記録の内容が事実と違う場合。`tools` にも `seed` にも手がかりが無い、既知の表に無いモデルの工程。副入力をどの工程で使ったか。(b) の 10 形式以外の、記録した後のファイルの変更（モデルから取り出した画像や複数の画像をまとめた ORM では、正しい資産でも値が違う。cook のときに `AssetCook --strict-provenance` で止める）。この範囲の見逃しは差し戻しの理由にしない。
-  (5) 一時フォルダの小さなマニフェストで道具を手で回し、終了コードを `PROGRESS.md` に書く。終了コード 0 になるもの: 正常の記録（2 回の出力がバイト一致）、AI の素材を副入力に使った焼き込み、`provenance.py` の `chain` で作った入力 2 つの焼き込み、モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像。終了コード 1 になるもの: 非商用のライセンス、間引きの未記録、seed の欠け、記録の無い資産、`tools` から UniRig を消して別のモデルの親フォルダだけに UniRig がある記録、`nvtex.v0.r8.linear` で `source_hash` が違う記録、最後の工程に `input_hash` が無い記録（加工が 1 段のものと 2 段以上のもの）。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、閉じていない seed の値を認めない。`seed=`・`--seed=`・`--seed` の値が引用符か `[`・`{` で始まり、正しく閉じていないときは、`args` の末尾までを 1 つの不正な値とし、その途中から次の引数を探さない。それより前に書かれた正しい seed は認める。seed 以外の引数の閉じていない引用符は、今までどおり空白で区切る。
+  画像の生成の工程の `args` で、`--check` の終了コードが次のとおりになる。1（`FIELD_MISSING`）: `seed=[1 seed=4`、`seed="foo seed=7`、`--seed "foo seed=7`。0: `seed=5 seed=[1`、`note='tis seed=5`、`seed={"shape":23,"my stage":4}`。
+  (2) 工程に seed の指定があるかを、(1) と同じ区切り方で分けた引数で判定し、閉じた引用符や括弧の中の `seed=` を数えない。正常の記録の間引きの工程の `args` を `ratio=0.5 label="original seed=11 copy"` にすると終了コード 0。同じ工程を `seed=3` にすると、対応するモデルが `tools` に無いので今までどおり 1。
+  (3) 入力の記録の規則を次のとおりにする。`--check` が止める条件の 1 つで、今の動きを保つ。生成の工程に `input_hash` が無く、対応するモデルの役割がすべて `shape`・`texture`・`rig`・`weights`・`motion` のどれかなら、`args` に `input=none` が無いかぎり `LINEAGE_BROKEN` にする。`image`・`audio`・`other` の工程には求めない。`input=none` も (1) と同じ区切り方で読み、閉じた引用符や括弧の中のものは数えない。
+  入力の記録が無い 1 工程だけの資産で、終了コードが次のとおりになる。1: 役割が `texture` で `seed=1`、役割が `shape` で `seed=1 prompt="a input=none b"`。0: 役割が `texture` で `seed=1 input=none`、役割が `image` で `seed=1`。
+  (4) `Scripts/AiDisclosure/README.md` に、閉じていない seed の値は末尾まで不正な値になることと、(3) の規則（`input=none` が要る役割と要らない役割）を書く。
+  (5) (1)〜(3) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
@@ -10202,7 +10203,7 @@
 - notes: 設計はロードマップ 3643〜3649 行（■設計 1・2・4）とリスク 4155〜4164 行、要件 `#### GR110`（11323 行〜）。決めたこと: (a) ソースのパスを焼かない構成は、ロードマップの「Release の既定で OFF」でなく、配布専用の `NORVES_DISTRIBUTION_BUILD`（別のビルドのディレクトリ）にする。理由: AGENTS.md の絶対規則 8 は Release に「ビルドが通って動くこと」を求め、普通の `build` の Release の Game は build の下から起動して開発のソースの資産を読む。Release を一律に切ると build の下の Release が資産を見つけられず動かない。(b) 文字コード: 全部のルートを G19-GR123-UTF8-PATHS（G19 の後半）の規則（内部は UTF-8 の `Container::String`、Win32 の境界で `Platform::Utf8ToWide`）で持つ。exe のディレクトリは同じタスクが wide の API にする `GetExecutablePath`・`GetExecutableDirectory`（`PlatformProcess.h:23,43`）から取る。パスの API を二度直さないよう、そのタスクの後にする（ロードマップ 4207 行の GR123 のリスク）。(c) exe の横の `portable.flag`（GR112 の保存先の案）は採らない。理由: セーブ（G8-S11 で `%LOCALAPPDATA%` に決めた）と保存先が分かれ、利用者が二か所を探すことになる。上書きは `--user-data-dir` で足りる。危険地帯（資産の読み込み）なので評価者を通す。置き換えは箇所が多く、結合の細部が箇所ごとに違う（ロードマップ 4159 行）ので、旧い結合と同じ結果を試験の表で固定してから置き換える。試験を足す理由: 反証する契約は「引数 > 環境変数 > exe 相対 > 開発の定義の順」「旧い結合と同じパス」。破れると配布先でだけ資産が見つからず、開発機では気づけない。共有のファイル（`GameApplicationHandler.cpp`・`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp`）は差分を小さくする。`build/Distribution/cmake` は build の下（`.gitignore` の `/build/`）に置く。やらないこと: cooked だけの読み込み（G19-GR110-COOKED-ONLY）、配布物の組み立て（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-COOKED-ONLY: 配布の構成では texture・model・audio を cooked だけで読み、マニフェストの欠け・バリアントの欠け・ばらのパスを失敗にする
-- status: todo
+- status: done
 - after: G19-GR110-RUNTIME-PATHS, G12-GR111-PACKAGE-READ, G12-GR111-MANIFEST-INDEX
 - gr: GR110
 - done-when: (1) `AssetFallbackMode` に `CookedOnly` があり、`NORVES_BUILD_DISTRIBUTION` の構成の既定になる。開発の構成(Debug・RelWithDebInfo・普通の `build` の Release)の既定は変えない。`--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose` で開発でも選べる。
@@ -12181,7 +12182,7 @@ TASK にした理由（判断の根拠）:
   - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR110-COOKED-ONLY-P1: クック済みだけを読む設定のとき、ランチャーのカードと起動時の「資産が足りない」の判定を、元のファイルの有無でなくマニフェストの登録の有無で行う
-- status: todo
+- status: done
 - after: G19-GR110-COOKED-ONLY
 - gr: GR110
 - effort: high
@@ -12225,7 +12226,7 @@ TASK にした理由（判断の根拠）:
   範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスがリンクを変えた場合。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
 
 ## G17-GR97-REPORT-P1-P1: 生成元の記録の道具が、保存先に道具自身のファイル（`known_models.json` など）を指定されたとき、何も書かずに理由を出して失敗するようにする
-- status: todo
+- status: done
 - done-when: (1) 次の 3 つの保存先が、道具自身のフォルダ `Scripts/Provenance` の中を指すとき、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の保存先（`--out` と、省略時に決まる `<入力>.prov.json`）、`provenance_report.py` の `--out-md` と `--out-json`。終了コードは今の保存先の誤りと同じで、`normalize` と `chain` が 1、`provenance_report.py` が 2。
   (2) 相対パスと絶対パスの違いや、シンボリックリンク越しの指定でも、同じ場所と判定する。判定は `provenance_common.py` の 1 つの関数に置き、3 つのコマンドから呼ぶ。
   (3) `--dry-run` と、保存先を省いて標準出力に出すときの動きは変えない。読むファイルや登録簿と同じ保存先を断る今の動きも残す。
@@ -12268,3 +12269,64 @@ TASK にした理由（判断の根拠）:
   - Python の探し方と日本語の出力の文字コードの扱いは、`Scripts/Map/BuildMap.ps1`（286 行・385〜394 行）に合わせる。
   - 範囲の外: 資産への記録の追加、許可するライセンスの決定（作者が決める）、申告の文書の同梱、ストアへの提出、配布物の起動の確かめ。
   - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
+
+## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のとき、読まない元画像や glTF を「読みます」と書く警告を、実際の動きに合わせる
+- status: todo
+- done-when: (1) `CookedOnly` のとき、次の 6 か所のログが「元画像を読む」「glTF の実行時の経路で読む」「glTF の経路へ戻した」と書かず、クック済みだけを読む設定なので元のファイルは開かないことを書く。
+  - `Game/GameApplicationHandler.cpp` の `COOKED_ASSETS_MISSING` と `COOKED_ASSETS_UNUSABLE`
+  - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の `COOKED_MODEL_MISSING` 2 か所(岩と小屋)、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
+  (2) `CookedOnly` でないときは、6 か所の文言が今と変わらない。
+  (3) どちらの設定でも、ログの先頭の印(`COOKED_MODEL_MISSING` など)、`manifest=`・`path=`・`albedo=` などの項目、ログの重要度、出る条件と回数が今と変わらない。
+  (4) 資産の読み込みの処理と、失敗したときの動きは変えない。
+  (5) Debug と Release の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Game/GameApplicationHandler.cpp, Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-COOKED-ONLY
+- notes: 不具合は統合ブランチの 69c88d0e9 のコードを読んで確かめた(起動はしていない)。どの警告も設定を見ずに固定の文を出す。一方 `CookedOnly` では、`TextureAssetLoader.cpp` の `CanLoadLegacyFile` と `GLTFAnalyzer.cpp` の `CanReadGltfFile` が元のファイルを開く前に止める。
+  - 提案の 3 か所のほかに、同じ誤りが 3 か所ある。`GameApplicationHandler.cpp:5280`(マニフェストはあるが読めないとき)、`Rendering3DTestRoutine.cpp:754`(材質のテクスチャを読めないとき)、同 718 行(読み込みを始められないとき)。
+  - 設定の判定は `Asset::IsCookedOnly(GEngine.GetAssetFallbackPolicy(), 種別)` を使う。種別は、元画像の警告では `Texture`、モデルの警告では `Model` にする。設定は `ApplicationProcessor::Initialize` が `OnPreInitialize` より前に決めるので、`COOKED_ASSETS_MISSING` を出す時点でも正しい値が取れる。
+  - `CookedOnly` では、岩と小屋の警告の後に呼ぶ `GLTFAnalyzer::LoadModelAsync` が、同じ論理パスのクック済みのモデルをもう一度読もうとする。成功することもあるので、「モデルは表示されません」とは書かない。
+  - 印は `Scripts/CaptureScene.ps1` と `Scripts/CaptureStartupScene.ps1` が文字列で探すので変えない。
+  - `COOKED_MODEL_TEXTURES_FAILED` は、代わりの読み方を持たない資産では「この資産は置きません」と出す。この文は正しいので残す。
+  - 2 つのファイルは CRLF と LF が混ざっている。触った行の行末を変えない。
+  - `G19-GR110-COOKED-ONLY-P1` も `GameApplicationHandler.cpp` を変えるが、直す所は別で、どちらが先でもよい。
+  - やらないこと: 読み込みの処理の変更、ほかのシーンのログの見直し、試験の追加、Game の起動。
+  - 人が後で見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
+
+## G14-GR127-VIDEO-OVERLAY-P1: 動画を描くシェーダー 2 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、`{ "file": "video_yuv.frag", "stage": "pixel", "entry": "main" }` と `{ "file": "video_yuv.vert", "stage": "vertex", "entry": "main" }` の 2 行がある。位置は今のファイル名の順に合わせ、`upscale.frag` と `vignette.frag` の間にする。どちらも `VideoOverlayPass` が読み込むので、`exclude` には入れない。(2) 既にある項目・`exclude`・シェーダーの中身・C++ のコードは変えない。ファイルの UTF-8 の BOM と CRLF を保つ。(3) RelWithDebInfo の AssetCook がビルドできる。そのビルドで `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out <build の下の一時の場所>/shaders.nvspv` を 1 回回す（CPU だけ。Linux の PC では wine を使う）。`SHADER_COVERAGE` の行が `missing=0` になり、足した 2 本の変換も通って終了コード 0 で終わることを確かめ、コマンドと出力を `PROGRESS.md` に書く。Game は起動しない。試験は作らない・回さない。
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Assets/Shaders/shaders.manifest.json, TASKS.md, PROGRESS.md
+- weight: light
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: コードで確かめた不具合（起動はしていない）。元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）の `VideoOverlayPass.cpp:118–119` は `video_yuv.vert` と `video_yuv.frag` を読み込むが、同じブランチの `shaders.manifest.json` には `shaders` にも `exclude` にもこの 2 本が無い。`--shader-bundle-required` では一括ファイルに無いシェーダーの読み込みを失敗にするので、`VideoOverlayPass::Initialize` が false を返し、動画が描かれない。同じパスが使う `line_overlay.frag` は一覧にある。シェーダーのファイルは元のタスクが統合されるまで統合ブランチに無いので、`after` に元のタスクを置いた。着手の時点で 2 行が既に入っていれば、(3) の確かめだけを行う。同じ形の前例は G15-GR120-HIGHLIGHT-P2。
+
+## G14-GR127-VIDEO-OVERLAY-P2: ウィンドウがフォーカスを失うか最小化されている間は、カットシーンの時刻も止め、戻った後に音と動画が遅れないようにする
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `CutsceneGameMode` は、`SimulationPauseState` の有効な理由に `FocusLost` か `Minimized` がある間、再生中のプレイヤーを一時停止する。両方が外れ、ほかに止める理由（`bUserPaused`・`bSuspendPaused`・`bContextPaused`）が無ければ再開する。利用者が一時停止していた場合や、上に別のモードが積まれている場合は、フォーカスが戻っても再開しない。
+  (2) 準備中（`Preparing`）にフォーカスを失っても資産の準備は進み、再生に入った時点で止まる。
+  (3) `DrivePlayer` が設定されているモードには (1) を適用しない。連番の書き出し（`CutsceneSequenceDriver`）と、動画だけを流す `CutsceneVideo` の動きは今と変わらない。
+  (4) `CutsceneSubRoutine` も、同じ 2 つの理由がある間は演出の時刻を進めない。準備は進める。`GetPlayer()` を通して呼び出し側が一時停止したプレイヤーを、勝手に再開しない。
+  (5) `Menu`・`Loading`・`Dialog` だけが有効なときの動きは今と変わらない。`bPauseOnFocusLoss` が false なら、フォーカスを失っても `FocusLost` が積まれないので、今と同じく再生が続く。
+  (6) `CutsceneGameMode.h` と `CutsceneSubRoutine.h` のコメントが、変えた後の動きと合っている。
+  (7) Debug の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target NorvesCinematicDomain Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/CutsceneGameMode.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneGameMode.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneSubRoutine.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneSubRoutine.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: 不具合は統合ブランチの 5b9890d7d と、元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）のコードを読んで確かめた（起動はしていない）。
+  - 原因: フォーカスを失うと `ApplicationProcessor::DispatchInputFocusEvents` が `FocusLost` を積む。`AudioServiceModule::OnPauseStateChanged`（`AudioServiceModule.cpp:220`）は音の全体を止め、`VideoModule::OnPauseStateChanged` は動画を止める。一方、GameMode の更新はポーズ中も回る（`ApplicationProcessor.cpp:5163`）。`UpdatePlaybackPause`（`CutsceneGameMode.cpp:95`）は 3 つの旗しか見ないので、`CutscenePlayer::Tick` が時刻を進め続ける。
+  - 再現手順: `bPauseOnFocusLoss` が既定の true の状態で、音声のトラックか `videoClip` を持つカットシーンを流し、数秒だけ別のウィンドウへ切り替えて戻る。戻った後、音と動画が離れていた時間だけ遅れる。音の側は統合ブランチに既にある不具合。
+  - 直し方の案: `CutsceneData` に旗を 1 つ足し、`Tick` と `Resume` で `ctx.EngineRef.GetSimulationPauseState().GetActiveReasons()` から求めて、`UpdatePlaybackPause` の条件に加える。`CutsceneSubRoutine` は、理由がある間だけ `m_Player.Tick(0.0f)` を呼べば、準備と中断の処理を進めたまま時刻だけを止められる。
+  - (3) の理由: 連番の書き出しは、プレイヤーが `Playing` でないと `playback_stopped` で失敗する。`GameApplicationHandler.cpp:7010` のコメントも、書き出し中は一時停止できないと書いている。`CutsceneVideo` は動画の再生位置に合わせて進むので、もともとずれない。`DrivePlayer` を設定しているのはこの 2 つだけ。
+  - 止める理由を `FocusLost` と `Minimized` に限るのは、音の全体と動画が止まる条件に合わせるため。
+  - 動画の側の変更は要らない。`VideoPlayer` は、モジュールによる停止と `Pause`・`Resume` を別々に持ち、両方が外れたときに再開する。
+  - `CutsceneSubRoutine` を作っている所は今は無いが、同じ不具合を持つ公開の部品なので一緒に直す。カットシーンの編集画面は `Seek` で動かし、音を出さないので対象外。
+  - 元のタスクも `CutsceneGameMode.cpp` を変えるので、`after` に置いた。4 つのファイルは UTF-8 の BOM と CRLF。
+  - やらないこと: 利用者の一時停止の間に音を止める変更、`Menu` などのポーズの扱いの変更、止まる・戻るときの 1 フレーム分のずれの補正、試験の追加、Game の起動。
+  - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。

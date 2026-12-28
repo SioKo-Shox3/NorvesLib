@@ -41,7 +41,9 @@ namespace NorvesLib::Core::Rendering
     /// メッシュの論理パスの拡張子を `.impostor.json` に替えたパスを返す（拡張子が無ければ付け足す）。
     Container::AnsiString MakeLayerImpostorMetadataPath(Container::AnsiStringView meshLogicalPath);
 
-    /// ばらのルートから JSON と同じディレクトリの NVTEX 4 枚を読む。成功時に outAsset を置き換える。
+    /// JSON はばらのファイルのルートから読み、NVTEX 4 枚はマニフェストの登録に従って読む。
+    /// 開発時の既定設定では、未登録の画像だけ JSON と同じフォルダーの NVTEX から読む。
+    /// CookedOnly では未登録の画像があれば失敗する。成功時に outAsset を置き換える。
     LayerImpostorAssetStatus LoadLayerImpostorAsset(const Asset::AssetSystem& assets,
                                                    Container::AnsiStringView metadataPath,
                                                    const LayerImpostorAssetParams& params,

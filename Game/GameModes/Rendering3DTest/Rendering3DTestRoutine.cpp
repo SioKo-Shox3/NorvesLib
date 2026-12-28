@@ -1091,7 +1091,7 @@ namespace Game::GameModes
         }
 
         // 大きな球のクック済みのメッシュ（NVMESH v1。AssetSets の一覧が焼く）を解決・解析して outCooked に入れる。
-        // クック済みが無い・解析できないときは outCooked を空のまま false を返す（呼び出し側が実行時の生成へ戻す）。
+        // 取得や解析に失敗したら outCooked を空のまま false を返す。
         // 別スレッドで走る（約 77 MB の読み込みと検証を、メインスレッドと石畳のテクスチャの読み込みから外すため）。
         // assetSystem はマニフェストの変更が走っていない読み取り専用のスナップショットなので、並行に引ける。
         bool TryLoadCookedBigSphere(const TSharedPtr<const Asset::AssetSystem> &assetSystem,
@@ -1109,7 +1109,7 @@ namespace Game::GameModes
             {
                 NORVES_LOG_WARNING("Rendering3DTest",
                                    "COOKED_BIG_SPHERE_MISSING path=%s "
-                                   "クック済みの大きな球が無いため、実行時に生成します",
+                                   "クック済みの大きな球を取得できませんでした",
                                    meshPath);
                 return false;
             }
@@ -1118,8 +1118,7 @@ namespace Game::GameModes
             {
                 NORVES_LOG_WARNING("Rendering3DTest",
                                    "COOKED_BIG_SPHERE_INVALID path=%s status=%u "
-                                   "クック済みの大きな球を解析できないため、"
-                                   "実行時に生成します",
+                                   "クック済みの大きな球を解析できませんでした",
                                    meshPath,
                                    static_cast<unsigned int>(parsed.Status));
                 return false;
@@ -1148,9 +1147,8 @@ namespace Game::GameModes
             return true;
         }
 
-        // 大きな球のメッシュを用意するジョブの中身。既定はクック済みを読み、読めなければ（警告して）実行時に生成する。
-        // どちらか一方だけが outCooked / outRuntime に入る（クック済みを読めたら outCooked が空でなくなる）。
-        void PrepareBigSphereMeshData(bool bTryCooked,
+        // CookedOnly で読み込みに失敗したら、仮の球を残すため outCooked と outRuntime を両方とも空のまま返す。
+        void PrepareBigSphereMeshData(bool bTryCooked, bool bCookedOnly,
                                       const TSharedPtr<const Asset::AssetSystem> &assetSystem,
                                       Asset::CookedMeshData &outCooked,
                                       TSharedPtr<MegaGeometry::IGeometryPageSource> &outPageSource,
@@ -1159,6 +1157,18 @@ namespace Game::GameModes
             if (bTryCooked && TryLoadCookedBigSphere(assetSystem, outCooked, outPageSource))
             {
                 return;
+            }
+            if (bCookedOnly)
+            {
+                NORVES_LOG_ERROR("Rendering3DTest",
+                                 "COOKED_BIG_SPHERE_LOAD_FAILED path=%s クック済みの大きな球を読み込めませんでした。"
+                                 "クック済みのデータだけを読む設定のため、元の高さ画像からは生成しません",
+                                 MegaGeometry::StartupBigSphere::kCookedMeshLogicalPath);
+                return;
+            }
+            if (bTryCooked && assetSystem)
+            {
+                NORVES_LOG_INFO("Rendering3DTest", "大きな球を実行時に生成します");
             }
             BuildBigSphereMegaData(outRuntime);
         }
@@ -2359,10 +2369,8 @@ namespace Game::GameModes
 
             data.m_bMeshesRegistered = bSphereOk && bGroundOk;
 
-            // 大きな球の高ポリのMegaGeometry。既定はクック済み（NVMESH v1。クッカーが変位した球の階層を焼いてある）を
-            // 別スレッドで読み、クック済みが無ければ同じジョブの中で BuildBigSphereMegaData の頂点・変位・クラスタを作る。
-            // どちらも石畳のテクスチャがそろったら MegaMesh にして、上の通常のメッシュの球（仮の球）と差し替える。
-            // ジョブを投げられなければここで用意する。
+            // 大きな球は別スレッドで用意し、石畳のテクスチャがそろったら仮の球と差し替える。
+            // CookedOnly では実行時の生成を指定されてもクック済みのメッシュだけを読む。
             {
                 auto sphereData = MakeShared<ProceduralMegaSphereData>();
                 auto cookedSphere = MakeShared<Asset::CookedMeshData>();
@@ -2370,20 +2378,31 @@ namespace Game::GameModes
                 data.m_pBigSphereMegaData = sphereData;
                 data.m_pBigSphereCooked = cookedSphere;
                 data.m_pBigSpherePageSource = cookedSpherePageSource;
-                const bool bTryCooked = !data.m_bBigSphereFromRuntime;
+                const bool bCookedOnly = Asset::IsCookedOnly(
+                    NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model);
+                if (bCookedOnly && data.m_bBigSphereFromRuntime)
+                {
+                    NORVES_LOG_WARNING("Rendering3DTest",
+                                       "クック済みのデータだけを読む設定のため、大きな球を実行時に生成する指定"
+                                       "（--rendering3dtest-big-sphere-source=runtime または --no-cooked-textures）を無視します");
+                }
+                const bool bTryCooked = bCookedOnly || !data.m_bBigSphereFromRuntime;
                 const TSharedPtr<const Asset::AssetSystem> assetSystem =
                     bTryCooked && data.m_GetAssetSystem.IsBound() ? data.m_GetAssetSystem.Invoke()
                                                                   : TSharedPtr<const Asset::AssetSystem>();
-                NorvesLib::Thread::TaskPtr buildTask = NorvesLib::Thread::Task::Create(
-                    [sphereData, cookedSphere, cookedSpherePageSource, assetSystem, bTryCooked]()
-                    { PrepareBigSphereMeshData(bTryCooked, assetSystem, *cookedSphere, *cookedSpherePageSource, *sphereData); });
+                const auto prepare = [sphereData, cookedSphere, cookedSpherePageSource, assetSystem, bTryCooked, bCookedOnly]()
+                {
+                    PrepareBigSphereMeshData(bTryCooked, bCookedOnly, assetSystem, *cookedSphere,
+                                             *cookedSpherePageSource, *sphereData);
+                };
+                NorvesLib::Thread::TaskPtr buildTask = NorvesLib::Thread::Task::Create(prepare);
                 if (buildTask && NorvesLib::Thread::JobSystem::Get().SubmitTask(buildTask))
                 {
                     data.m_BigSphereBuildTask = buildTask;
                 }
                 else
                 {
-                    PrepareBigSphereMeshData(bTryCooked, assetSystem, *cookedSphere, *cookedSpherePageSource, *sphereData);
+                    prepare();
                 }
             }
 

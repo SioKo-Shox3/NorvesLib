@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from provenance_common import (
     MAX_ARRAY_SIZE, MAX_STRING_LENGTH, ProvenanceError, fnv1a64_file, is_block_string,
-    load_known_models, match_known_models, read_json, record_path, validate_block, write_json,
+    load_known_models, match_known_models, read_json, record_path, validate_block,
+    validate_output_path, write_json,
 )
 
 
@@ -537,7 +538,7 @@ def run(args) -> int:
     block = normalize(args, report)
     out = None if args.dry_run else args.out
     if out:
-        target = out.resolve()
+        target = validate_output_path(out)
         protected = (*report.read_paths, args.registry)
         if any(target == path.resolve() for path in protected if path is not None):
             raise ProvenanceError("--out", "読み込むファイルや登録簿とは別のファイルを指定してください。")
