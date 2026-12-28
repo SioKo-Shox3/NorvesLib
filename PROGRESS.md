@@ -24307,3 +24307,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
 
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
+
+- U1 保存済みの固定の反映を登録の最後に回し、途中で無効化・再有効化されたら残りを止める: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1-P1（run 20261228-143019 の反復 1）
+- Done（U1）: `RegisterTuning` は `environment`・`rain`・`rain_splash` の登録と項目の設定をすべて済ませ、最後に `environment` の変更時の処理を設定する。保存済みの固定の反映と通知はこの時点で起きる。通し番号（`m_TuningRegistrationSerial` に改名）を `Disable` でも進め、`ApplyEnvironmentTuning` は固定の操作から戻るたびに番号を比べ、変わっていれば残りを行わず true を返す。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-P1-P1.verify/verify-1.txt`・`verify-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) 通知が届く時点で 3 つとも登録済みで、ポインタも `m_Tuning` にある。通知の中の `Disable` は `UnregisterTuning` で 3 つとも外す。`RegisterTuning` は変更時の処理の設定が最後の文なので、戻った後に登録されるものは無い。
+  - (2) 通知の中の `Enable` は、先に外側の 3 つを外し、番号を進めて 3 つを登録し直す。外側に登録の処理は残っていないので、内側のグループとポインタがそのまま残る。その後の `Disable` で 3 つとも外れ、名前が空くので次の `Enable` で登録できる。
+  - (3) 時刻の固定の通知で番号が変われば、`m_Tuning` に触らず、天候の固定へ進まずに true を返す。時計が動かない設定では `HoldClock` が通知を出さずに false を返して天候の固定へ進むが、その通知で `Disable` が呼ばれれば番号が変わるので true を返す。`NotifyChanged` が `m_LastResult` に書くのは false のときだけなので、解除済みのグループには書かない。`ReleaseClock` と `PopOverride` の後も同じ。
+  - (4) グループを登録する順番・見出し・項目・保存先は変えていない。`rain` と `rain_splash` は専用の保存先を持つので、登録中に変更の通知を出さない。登録は今までどおり `Enabled` の通知の後。その通知の中で `Enable` を呼ぶと番号の違いで外側は登録しない。`Disable` だけを呼んだときも、今までどおり登録しない。変更はすべて `NORVES_BUILD_DEVELOPMENT` の中なので、Release の動きは同じ。
+- Next: このタスクに残りは無い。
+
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで「天候を固定する」をオンにして保存し、「再読込」で届く `OverridePushed` の通知中に `Disable` を呼ぶと、`TuningRegistry.cpp:903–907` が解除済みのグループから `m_pRegistry` を読みます。
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで天候を固定し、「既定へ戻す」で届く `OverridePopped` の通知中に `Disable` を呼ぶと、`TuningImGuiView.cpp:193–201` が解除済みのグループで `CanReload()` を呼びます。
