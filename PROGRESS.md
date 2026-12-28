@@ -21872,3 +21872,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0（`.harness/runs/20261228-013924/verify-1.txt`）。`MeshCooker.cpp` のコンパイルと両方の exe のリンクは `.harness/runs/20261228-013924/G17-GR81-RUNTIME-BUILDER-P1-U3-verify.txt` の 902・916・917 行にある。
 - Next: ランナーの 3 回目の評価。
 - Notes: `../Textures/a.png` のようにモデルのフォルダより上を指す画像は、上書きから守る対象に入らない。読み込み側が受け付けない `uri` なので、守るなら読み込み側の対応と合わせて決める。
+
+- U1 論理パスの先頭の Assets を全部除き、何度通しても同じ結果にする: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-RUNTIME-BUILDER-P2（run 20261228-013931 の反復 1、完了）
+- Done:
+  - `AssetPath::Normalize` が、区切りと `.`・`..` を片付けた後のパスから先頭の `Assets` を無くなるまで除くようにした。`Assets/Assets/a.collision`・`Assets/./Assets/a.collision`・`x/../Assets/a.collision` は 1 回で `a.collision` になり、もう一度通しても変わらない。
+  - 除いて空になるパス（`Assets`・`Assets/Assets`）は無効になる。
+  - `Assets/Assets/a.collision` と `a.collision` を同じ kind・variant で持つマニフェストは、今ある重複の検査で読み込みに失敗する（`AssetManifest.cpp` は変えていない）。
+  - `AssetPath.h` のコメントを日本語にし、先頭の `Assets/` を全部除くことと、何度通しても同じ結果になることを書いた。
+- 証拠: 4150c0ec8 で `cmake --build build --config Debug --target Game AssetCook -- /m:1` が終了コード 0。`AssetPath.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクを含む（`.harness/runs/20261228-013931/G17-GR81-RUNTIME-BUILDER-P2-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。各パスの結果は、コードを読んでたどって確かめただけ。
+- Next: ランナーの評価。
+- Notes:
+  - 片付ける前に `Assets/` を 1 回除く処理は残した。消すと、今は拒否している `Assets/../a` が `a` として通るため。
+  - 採った判断: `Assets/C:/a`・`./C:/a` のように、除いた後がドライブ名で始まる相対パスは無効にした。論理パスとして返すと、もう一度通したときに絶対パスや無効に変わるため。

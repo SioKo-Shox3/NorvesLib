@@ -11922,7 +11922,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合は統合ブランチの da64cf094 のコードを読んで確かめた。nvmesh v0 の読み込みは、材質の参照に論理パス(`RequestPath`)だけを入れる(`ModelAssetLoader.cpp:135-137`)。`TextureAssetResolver::BuildPreparedTexturePlan` は元画像の場所を求めて `prepared.ResolvedFallbackPath` に入れるが、`CreateStandardTextureFromReference` の最後と `CreateArmTexturesFromReference` の後半は元の参照をそのまま `DecodeStandardTextureFallback`・`DecodeArmTextureFallback` に渡す。どちらも空のパスなら偽を返すので、`FinalizeModelStaging` が無効なハンドルを返す。外部画像の参照を残して焼いたモデル(`--model-external-images=reference`)で、画像を manifest に載せずに元画像だけを置くと起きる。同じファイルを G12-GR105-MODEL-VT-RUNTIME も書き換えるので、着手時に最新の実装を読む。そのタスクで直っていたら、(1)〜(5) を満たすかを確かめ、足りない所だけを直す。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY の仕事なので、ここでは入れない。危険地帯(資産の読み込み)なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
 
 ## G17-GR81-RUNTIME-BUILDER-P2: 論理パスの正規化を何度通しても同じ結果にし、`Assets/Assets/…` の検索で別の資産を返さない
-- status: todo
+- status: done
 - done-when: (1) `AssetPath::Normalize` が返した論理パスをもう一度 `Normalize` に渡しても、同じ論理パスが返る。区切りと `.`・`..` を片付けた後のパスから、先頭の `Assets` の要素を無くなるまで除く。`Assets/Assets/a.collision`・`Assets/./Assets/a.collision`・`x/../Assets/a.collision` は、どれも 1 回で `a.collision` になる。`GetResolvedPath` も同じ論理パスから作る。(2) 除いた結果が空になるパス（`Assets`・`Assets/Assets`）は無効を返す。(3) 途中の `Assets`（`x/Assets/a`）、絶対パス、`Assets` の大文字小文字の区別、`..` で根より上へ出るパスの拒否は今と変えない。(4) その結果、同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` の両方を持つマニフェストは、既にある重複の検査で読み込みに失敗し、`FindCookedVariant` と `ResolveAsset` が片方の名前でもう片方の参照を返すことが無い。(5) `AssetPath.h` のコメントに、先頭の `Assets/` を全部除くことと、何度通しても結果が同じことを書く。(6) Debug の Game と AssetCook のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
 - paths: Library/Core/Private/Asset/AssetPath.cpp, Library/Core/Public/Asset/AssetPath.h, TASKS.md, PROGRESS.md
