@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Asset/AssetBlob.h"
+#include "Asset/AssetPackageFormat.h"
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
@@ -23,6 +24,33 @@ namespace NorvesLib::Core::Asset
          * size が 0 の場合、ソース内または末尾の offset なら dst が nullptr でも成功する。
          */
         [[nodiscard]] virtual bool ReadRange(uint64_t offset, size_t size, uint8_t* dst) const = 0;
+    };
+
+    class PackageChunkTable;
+
+    /** @brief エントリの展開後の先頭を基準に、指定範囲を読み込む。 */
+    class PackageEntrySource final : public IPackageSource
+    {
+    public:
+        /** @brief 圧縮されている場合は表だけを読み込む。位置や表が不正な場合、読み込めない場合は空のポインタを返す。 */
+        [[nodiscard]] static Container::TSharedPtr<PackageEntrySource> Open(
+            Container::TSharedPtr<const IPackageSource> package, const AssetPackageEntryLocation& location);
+
+        ~PackageEntrySource() override;
+        PackageEntrySource(const PackageEntrySource&) = delete;
+        PackageEntrySource& operator=(const PackageEntrySource&) = delete;
+
+        [[nodiscard]] uint64_t GetSize() const noexcept override;
+        [[nodiscard]] bool ReadRange(uint64_t offset, size_t size, uint8_t* dst) const override;
+
+    private:
+        PackageEntrySource(Container::TSharedPtr<const IPackageSource> package, const AssetPackageEntryLocation& location,
+                           Container::TUniquePtr<const PackageChunkTable> chunks) noexcept;
+
+        Container::TSharedPtr<const IPackageSource> m_Package;
+        uint64_t m_DataOffset;
+        uint64_t m_Size;
+        Container::TUniquePtr<const PackageChunkTable> m_Chunks;
     };
 
     /** @brief 所有する Blob からパッケージの範囲を読み込む。 */

@@ -63,6 +63,8 @@ set(PRIVATE_SOURCES
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
     Private/Asset/PackageIndex.cpp
+    Private/Asset/PackageChunks.h
+    Private/Asset/PackageChunks.cpp
     Private/Asset/PackageSource.cpp
     Private/Asset/AssetPackageStore.h
     Private/Asset/AssetPackageStore.cpp

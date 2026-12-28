@@ -1,4 +1,5 @@
 ﻿#include "Asset/PackageIndex.h"
+#include "PackageChunks.h"
 
 #include <cstring>
 #include <limits>
@@ -51,29 +52,6 @@ namespace NorvesLib::Core::Asset
         bool IsAligned(uint64_t value, uint32_t alignment) noexcept
         {
             return alignment != 0 && value % alignment == 0;
-        }
-
-        bool IsValidEntrySize(uint16_t minorVersion, AssetPackageCompression compression,
-                              uint64_t storedSize, uint64_t uncompressedSize) noexcept
-        {
-            if (uncompressedSize > SIZE_MAX)
-            {
-                return false;
-            }
-            if (compression == AssetPackageCompression::None)
-            {
-                return storedSize == uncompressedSize;
-            }
-            if (minorVersion != VersionMinorCompressed || compression != AssetPackageCompression::Zstd)
-            {
-                return false;
-            }
-
-            // 表を読まず、最大のチャンクで分けても必要な件数が表に収まるかを調べる。
-            using namespace AssetPackageZstdFormat;
-            const uint64_t minimumChunkCount = uncompressedSize == 0 ? 0 : 1 + (uncompressedSize - 1) / MaximumChunkSize;
-            return minimumChunkCount <= UINT32_MAX &&
-                   storedSize >= TableHeaderSize + minimumChunkCount * ChunkRecordSize;
         }
 
         PackageIndexBuildStatus ParseHeader(Container::Span<const uint8_t> bytes, HeaderFields& out) noexcept
@@ -207,7 +185,7 @@ namespace NorvesLib::Core::Asset
             const uint64_t uncompressedSize = ReadLe64(data, recordOffset + EntryOffset::UncompressedSize);
 
             if (nameSize == 0 ||
-                !IsValidEntrySize(header.MinorVersion, compression, storedSize, uncompressedSize) ||
+                !IsValidPackageEntrySize(header.MinorVersion, compression, storedSize, uncompressedSize) ||
                 ReadLe32(data, recordOffset + EntryOffset::Flags) != 0 ||
                 ReadLe64(data, recordOffset + EntryOffset::Reserved0) != 0 ||
                 !IsAligned(dataOffset, header.Alignment) ||
