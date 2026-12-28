@@ -12197,7 +12197,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合は統合ブランチの cd4cf4c16 のコードを読んで確かめた(起動はしていない)。`LauncherRoutine.cpp:54-67` と `GameApplicationHandler.cpp:6809-6820` は、どちらも `ResolveContentPath` と `PathExists` で元のファイルだけを見る。配布物には元の glTF・GLB・画像を入れないので、クック済みがそろっていても `rendering3dtest` などのカードに「資産が足りません」と出る。設定の判定には、元のタスクが足す `GEngine.GetAssetFallbackPolicy()` と `IsCookedOnly`(`AssetManifest.h`)を使う。登録の有無は `AssetSystem::FindCookedVariant(論理パス, 種別).ShouldUseCooked()` で分かり、パッケージは開かない。今の `RequiredAssets` のモデルと画像は、どれも `Assets/AssetSets` の一覧に同じ論理パス・既定のバリアントで載っているので、パスの対応表は要らない。`ResolveStartupScene` は `OnPreInitialize` の中で動き、マニフェストは後の `OnPostInitialize` の `ReloadConfiguredAssetManifest` で読むので、その場で判定を差し替えるだけでは全部「足りない」になる。`CookedOnly` のときだけ、起動するシーンの判定と報告への追記をマニフェストの読み込みの後に移す。ランチャーの `Enter` は最初の更新で動くので、マニフェストの読み込みの後になる。`SceneCatalog.h` は撮影の台本や Python の道具も文字列として読むので、定義の並びと書式は変えず、直すなら `RequiredAssets` の説明のコメントだけにする。やらないこと: 資産の読み込みの処理の変更、パッケージの中身の検査、カードに出す取得のコマンドの文言の変更、試験の追加、Game の起動。人が後で見るところ: 配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
 
 ## G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1: `AssetCook` の単発の cook が、`--out` や `--manifest` にリンク先のフォルダが無いリンクを指定されたとき、何も書かずに理由を出して失敗するようにする
-- status: doing
+- status: done
 - done-when: (1) 単発の cook が、最初の書き出しより前に、`--out` と `--manifest` に含まれるリンクの行き先を調べる。次のどちらかに当たれば、ファイルもフォルダも作らず、既存のファイルも変えず、0 以外で終わる。
   (a) 指定した場所そのものがリンクで、リンク先のファイルがまだ無く、そのファイルを置くフォルダも無い（例: `mklink m.json missing\m.json` で作った `m.json` を `--manifest` に指定し、`missing` が無い）。リンクが別のリンクを指すときは、最後の行き先で判定する。
   (b) 親をたどる途中のフォルダがリンクかジャンクションで、その行き先のフォルダが無い（例: 行き先の無い `link` に対する `--manifest link\m.json` と `--manifest link\new\m.json`）。

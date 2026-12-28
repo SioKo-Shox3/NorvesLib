@@ -23418,3 +23418,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: この PC の wine ではリンクの状態を調べられないので、リンクを使った実行はしていない。止める場合と通す場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U1-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
 - U2 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す（run 20261228-094947 の反復 2。完了）
+- Done:
+  - 評価の指摘を直した。`nvmesh.v1.mesh3d.pnt.u32.clustered` の単発の cook で、埋め込み画像か衝突形状のパッケージの場所が、フォルダの無い行き先を指すリンクのとき、「出力先「…」を使えません。リンク先のフォルダがありません。--out に別のパスを指定してください。」と出して止まる。これまでも何も書かずに止まっていたが、表示が `cook_cache: unsafe_output_target` だけだった。
+  - `Docs/Architecture/AssetCookWorkflow.md` に、この形式と動画では、リンク先があってもリンクを含む出力先を使えないことを足した。以前からの制限で、変えていない。
+- 検査の場所（`Tools/AssetCook/SingleAssetCook.cpp`。反復 1 の行番号はこれに置き換える）:
+  - リンクをたどる判定: 563〜570 行と 596〜606 行。エラーにする所: `CheckCookOutput` の 637〜640 行。
+  - 全種類の入口: `ValidateSingleCookOutputs` の 3125 行。3879 行で種類ごとの cook より前に呼ぶ。ナビは `NavCooker.cpp:795`。
+  - v1 の派生パッケージ: 3889 行の `PrepareCookOutputPlan` が失敗したときだけ、`DiagnoseMissingModelLinkDirectory`（1220 行）で調べ直す。該当するリンクが無ければ元のエラーを返す。
+  - ほかのモデルの派生パッケージ: `NormalizeAndGuardOutputs` の 815 行。最初の書き出しは 1131 行。
+- 同じ形の箇所: `ValidateSingleCookOutputs` を通るほかの種類には、派生パスを先に拒む検査は無い。
+- verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
+- Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
+- Next: ランナーの評価。実装の残りは無い。
