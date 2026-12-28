@@ -23116,3 +23116,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
 - Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
 - U8 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、5 回目。評価の差し戻しの直し)
+
+- Done: U8。`Docs/Architecture/AssetFallbackPolicy.md` と `Docs/Architecture/SkeletalAssetRuntime.md` を、差し戻しを直した後のコードに合わせた。これで 8 単位すべてが着地した。
+  - 大きな球の高さ画像は配布物に入れない、と書き直した。配布するのは、クック済みの球のモデルと、クック済みの材質用テクスチャである。
+  - 大きな球・Sandbox の群れ・資産プレビューの監視は、`CookedOnly` では元のファイルを開く前に止まる。`GLTFAnalyzer` の非同期のモデルの要求は自分の列で扱う。この 2 点を文書に書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U8-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版 98de584ad の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、`AssetFallbackPolicy.md` の「種別と用途ごとの配置」の表にある。
+- Notes: 3 回目の「既知の限界」に書いた 2 点(群れが glTF を自分で開く、資産プレビューの監視が元のファイルを開く)は、4 回目の直しで解消した。`CookedOnly` では、群れは表示されず、監視も始まらない。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
