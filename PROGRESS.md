@@ -22523,3 +22523,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 管理 store の更新で、作り直さない資産の記録を入力の記録に置き換える: 着地(直し 0 回)
 - U5 骨格の分割・リターゲット・BVH・ナビの入口でも記録を受けて転記する: 着地(直し 0 回)
 - U3 単体の cook の入口で記録を読み、今回の出力の全エントリに書く: 着地(直し 1 回)
+- U6 asset-set の入口で記録を決め、警告・中止・レポートに出す: 着地(直し 0 回)
