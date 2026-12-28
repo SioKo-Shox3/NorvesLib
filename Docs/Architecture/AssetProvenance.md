@@ -122,22 +122,24 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 | 終了コード | `provenance.py` の意味 |
 |---|---|
 | 0 | 処理が完了した。欠けた欄や警告があっても 0 の場合がある。 |
-| 1 | ファイルの読み書きや記録の検査に失敗した、生成元までたどれなかった、または `verify` で末端のファイルがないか内容が違った。 |
+| 1 | ファイルの読み書きや記録の検査に失敗した、または生成元までたどれなかった。`verify` でファイルが見つからない場合や、ハッシュがどの候補とも一致しない場合も含む。 |
 | 2 | 引数が不正。登録時の `--artifact` の指定漏れや `--input-kind` の件数違いも含む。 |
 
 ### 生成時の JSON と転記先
 
 `normalize` は最上位がオブジェクトの JSON を読み、`schema` を 1、`origin` を `ai_generated` にする。元の JSON は `records[0]` にパスとハッシュだけを残す。`graph` やプロンプトの本文は複製しない。記録内の相対パスは JSON のあるフォルダ、コマンドを実行したフォルダの順に探す。
 
-`normalize --input` で生成記録を読むときだけ、UTF-8 として読めないバイトを置換文字に変え、同じキーが複数あれば最後の値を使う。置換文字を含む文字列や `NaN`、`Infinity`、`-Infinity` が転記対象にあれば、その値を省き、理由を「写せなかった欄」に示す。
+`normalize --input` で生成記録を読むときだけ、UTF-8 として読めないバイトを置換文字に変え、同じキーが複数あれば最後の値を使う。置換文字を含む文字列や `NaN`、`Infinity`、`-Infinity` が転記対象にあれば、その値を省き、理由を「写せなかった欄」に示す。生成記録や引数の値が空白だけの場合も転記せず、「写せなかった欄」に示す。
 
 | `--format` | 入力と生成物 | 道具と設定 |
 |---|---|---|
-| `image` | `input_image` があれば `inputs` に種類 `image` で入れる。生成物は `image`。 | `models` を `tools` に入れ、役割を `image` にする。モデルを読めた場合、`pipeline` は `postprocess[0].args` に `pipeline=…` として残す。モデルを読めなければ `pipeline` も `tools` に加える。 |
+| `image` | `input_image` があれば `inputs` に種類 `image` で入れる。生成物は `image`。 | `models` を `tools` に入れ、役割を `image` にする。モデルを読めた場合、`pipeline` は `postprocess[0].args` に `pipeline=…` として残す。モデルを読めなければ `pipeline` を `tools` に加え、`--tool-name` の指定もなければ `pipeline` の値を処理名 `postprocess[0].tool` にも使う。 |
 | `model3d` | `input_image` は種類 `image`。生成物は `files` の `model`、`output`、`mesh`、`path` の順に探す。配列なら 1 件だけのファイルか、3D ファイルを 1 件に絞れる場合に使う。 | `models` の役割は `shape`。`model` は処理名 `postprocess[0].tool` になり、モデル一覧に該当するものがなければ `tools` にも加わる。`model` 自体が `.glb` などのファイル名なら生成物として優先する。 |
 | `unirig-report` | `input_path` などの入力は種類 `model3d`。`output_path` などが生成物。 | `model_name` などから 1 モデルにつき `rig` と `weights` の 2 件を作る。`created_at` は `created`、`random_seed` は `seed` として扱う。 |
 
 `models` はモデル名、オブジェクト、その配列、またはモデル名をキーにした表で指定できる。`name`、`file`、`page`、`license`、`version` は `tools[]` の同名の欄に入る。`name` がなければ配布ページのパスの末尾、次にファイル名を使う。モデルのライセンスと資産の `license` は別に記録する。
+
+生成記録にも `--tool-name` にも道具の名前がないときは、「欠けた欄」に `postprocess[].tool` が出る。処理の引数や入出力のハッシュが 1 つでもあれば、`postprocess` の行にそれらを残し、`tool` を `unknown` にする。残す情報がなければ行を作らない。
 
 `created` は生成日時になる。`seed` は各ブロックの `postprocess` の先頭行の `args` に `seed=17` のように入る。最上位の `seeds`（配列の順序や段の名前を保つ）は、`image` と `model3d` では `seed` より優先し、`unirig-report` では `seed` やその別名で値が見つからないときだけ使う。`steps` と `cfg` も同じ行に入る。画像と 3D では最上位にない場合に `settings` から読む。
 
@@ -172,7 +174,7 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 `chain` は cook の入力から求めたハッシュで登録簿の出力を探し、各入力のハッシュをたどる。同じ出力に異なる入力が登録されていれば警告し、最後の段を使う。途中に未登録の入力があればその旨を知らせる。生成元のブロックが 1 件も見つからなければ記録を作れない。
 
-`inputs`、`records`、`tools` は同じ内容を重複させずにまとめる。`register` で登録した道具は `postprocess` に残る。`script` にはパスの後ろに `#fnv1a64=` とハッシュが付く。加工後のファイルに生成元のブロックがない場合だけ、次の道具を `tools` にも補う。
+`inputs`、`records`、`tools` は同じ内容を重複させずにまとめる。`register` で登録した道具は `postprocess` に残る。`script` にはパスの後ろに `#fnv1a64=` とハッシュが付く。加工後のファイルに生成元のブロックがない場合や、そのブロックに `tools` がない場合は、段の記録から次の道具を `tools` にも補う。
 
 - `unirig` の段では `rig` と `weights` の 2 件。
 - ほかの段では道具の名前が `known_models.json` に一致するもの。役割は `retarget` なら `motion`、それ以外なら `other`。
@@ -188,7 +190,9 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 ### verify が照合する範囲
 
-`verify` が調べるのは末端の出力だけである。登録した出力のハッシュが別のブロックや段の入力に使われていれば、その出力は照合しない。同じパスに対して `blocks` の最後の行と `steps` の最後の行があれば、現在のファイルのハッシュがどちらか一方と一致すればよい。ファイルがなければ `PROVENANCE_REGISTRY_MISSING`、一致しなければ `PROVENANCE_REGISTRY_STALE` を標準エラーに出す。
+`verify` は出力のパスごとに `blocks` の最後の行と `steps` の最後の行を取り出し、それぞれの出力が末端かどうかを調べる。片方にしか登録がなければ、その最後の行だけを調べる。その行の `output_hash` がどのブロックや段の入力にも使われていなければ末端になる。両方の出力が別の処理の入力に使われていれば、そのパスのファイルは照合しない。
+
+末端の行が 1 つでもあれば、現在のファイルのハッシュと各行の `output_hash` を比べる。`blocks` と `steps` のどちらを後に登録したかは登録簿から分からないため、末端でない行と一致してもよい。ファイルがなければ `PROVENANCE_REGISTRY_MISSING`、どの行とも一致しなければ `PROVENANCE_REGISTRY_STALE` を標準エラーに出す。
 
 途中の段だけをやり直し、後の段の出力が古いままでも検出できない。例えば `small.glb` だけを作り直しても、`rigged.glb` が登録時と同じなら、両者の組み合わせが古いことは分からない。
 
@@ -206,10 +210,12 @@ python -B Scripts/Provenance/provenance_report.py work/manifest.json --out-md wo
 
 ### 旗の付く条件
 
+資産の `license.id` と道具の `tools[].license` は前後の空白を除いて一覧に載せ、旗の条件と照合する。空白だけのライセンス名は記載なしとして扱う。
+
 | 旗 | 意味と条件 |
 |---|---|
 | `noncommercial` | 商用利用の制限。`license.commercial` が `no`、または非商用や研究限定などの規則に一致する。RMBG-1.4 も対象。 |
-| `unknown-license` | 条件が不明。`license.commercial` が `unknown`、ライセンス名が `unknown` などの規則に一致、または `ai_generated`・`mixed` で `tools` がないかライセンス未記載の道具がある。 |
+| `unknown-license` | 条件が不明。資産の `license.id` が空白だけ、`license.commercial` が `unknown`、またはライセンス名が `unknown` などの規則に一致する。`ai_generated`・`mixed` では `tools` がない場合やライセンス未記載の道具がある場合にも付く。 |
 | `territory` | 利用地域の条項を要確認。Hunyuan3D、MiniMax H3、Hunyuan のコミュニティライセンスなどの規則に一致する。 |
 | `attribution-required` | 著作者名などの表示を要確認。`license.attribution` に内容があるか、CC BY などの規則に一致する。 |
 | `training-unverified` | 学習データの条件が未確認。`training_data[].status` が `unverified`。 |
@@ -296,7 +302,7 @@ python -B Scripts/Provenance/provenance_report.py work/manifest.json --allow wor
 | `inputs[].kind` | 文字列 | 必須 | 素材の種類 | 自由 |
 | `inputs[].path` | 文字列 | 必須 | 素材のパス | 自由 |
 | `inputs[].hash` | 文字列 | 必須 | 素材のハッシュ | ハッシュ |
-| `postprocess` | 配列 | 任意 | 生成後の処理 | `postprocess[]` の各欄 |
+| `postprocess` | 配列 | 任意 | 生成とその後の加工 | `postprocess[]` の各欄 |
 | `postprocess[].tool` | 文字列 | 必須 | 処理に使ったツール | 自由 |
 | `postprocess[].script` | 文字列 | 任意 | 実行したスクリプト | 自由 |
 | `postprocess[].args` | 文字列 | 任意 | 実行時の引数 | 自由 |
