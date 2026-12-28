@@ -21663,3 +21663,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。7 パッケージの内訳はコードを読んで確かめた。
 - Next: ランナーの評価。後続は G17-GR129-BAKE-BLENDER-P1（接線を描画まで渡す）と G17-GR129-BAKE-BLENDER-P2（`--asset-set` で BC 形式を受け付ける）。
 - Notes: 定数の拒否は `common.py` を通る読み取りすべて（設定・予算・`.gltf` など）に効く。どれも JSON の規格に無い値なので、正しいファイルの扱いは変わらない。
+
+### G12-GR105-MODEL-TEXTURE-COOK-P1（骨格モデルの基本色の焼き込みの説明）
+
+- Done: `Docs/Architecture/CookedMaterialV1.md` の該当の節は、元のタスクの直し（5ca77aa48）で今の実装に合う内容になっていた。完了条件の (1)〜(5) を実装と突き合わせ、直す所はなかった。
+- 証拠: `verify` の `git grep` は終了コード 0。突き合わせの結果と合わせて `.harness/runs/20261228-003450/verify.txt` に保存した。
+- ビルド: 変更は帳簿だけで、ビルドは回していない。
+- Next: ランナーの評価。
