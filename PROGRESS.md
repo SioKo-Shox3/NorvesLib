@@ -23653,3 +23653,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 - U2 復号のスレッド数を動画の module の設定からデコーダの工場へ渡す: 着地(直し 0 回)
 - U4 フレームごとの Y・U・V のハッシュを収める形式と、動画の package の組み立てを足す: 着地(直し 0 回)
+- U1 dav1d 1.5.5 の原本を取り込み、CMake で静的ライブラリに組む: 着地(直し 1 回)
