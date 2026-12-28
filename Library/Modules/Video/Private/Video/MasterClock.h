@@ -1,16 +1,10 @@
 ﻿#pragma once
 
-#include <cstdint>
+#include "Video/VideoTypes.h"
 
 namespace NorvesLib::Modules::Video
 {
     class VideoAudioTrack;
-
-    enum class MasterClockKind : uint8_t
-    {
-        Frame,
-        Audio,
-    };
 
     /// GameThread で動画の表示時刻を決める。時刻は動画の先頭を 0 とするナノ秒で表す。
     class IMasterClock

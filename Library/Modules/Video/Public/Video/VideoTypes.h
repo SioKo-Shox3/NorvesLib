@@ -7,6 +7,12 @@
 
 namespace NorvesLib::Modules::Video
 {
+    enum class MasterClockKind : uint8_t
+    {
+        Frame,
+        Audio,
+    };
+
     enum class VideoPlaybackState : uint8_t
     {
         Idle,      // 再生する動画が指定されていない。
