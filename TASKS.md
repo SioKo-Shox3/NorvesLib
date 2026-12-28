@@ -12354,7 +12354,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 配布物を起動し、ログの出る構成（RelWithDebInfo）で `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
 
 ## G18-GR99-TUNING-GROUPS-P1: 環境を有効にした通知の中で設定の置き場を替えても、雨としぶきの調整値を、読み込んだ元のファイルへ保存する
-- status: todo
+- status: done
 - done-when: (1) 開発ビルドの `EnvironmentSystem::Enable` で、雨と雨のしぶきの調整項目の保存先と再読込元が、その `Enable` が値を読んだファイルと必ず同じになる。`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` の通知の中で `SetPresetRoot(B)` か `SetPresetLocation` を呼んでも、保存と再読込は A のファイルに対して行い、B のファイルは書き換えない。次に `Enable` を呼んだときは、B から読んで B へ保存する。
   (2) `Enabled` の通知の中で `Enable` をもう一度呼んだ場合は、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` をそのまま使い、外側の `Enable` は登録し直さない。その後の `Disable` で 3 つとも登録簿から外れる。通知の中で `Disable` を呼んだ場合は、今と同じく何も登録しない。
   (3) `Enabled` の通知は、今と同じく、調整項目の登録で起きうる通知（保存済みの値による時刻や天候の固定）より先に届く。通知の中で置き場を替えない普通の使い方と、Release の動きは変えない。

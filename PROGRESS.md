@@ -24186,3 +24186,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - (3) 見出し（`草 <種別名>`）・項目・保存先（種別表のファイル）は変えていない。種別名が `dryness` のとき、種別の値は `species[name=dryness].<項目>`、共通の枯れ方は `dryness.<項目>` へ保存される。
 - Next: このタスクに残りは無い。
 - 人が見るときの見どころ: 開発ビルドの草のある場面で「調整値」の窓を開き、「草の枯れ方」「草の踏み倒し」と、種別ごとの「草 <種別名>」が並ぶこと。
+
+- U1 雨としぶきの調整値を、Enable が読んだファイルへ保存する: 着地(直し 0 回)
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1（run 20261228-135454 の反復 1）
+- Done（U1）: `EnvironmentSystem::Enable` は、雨と雨のしぶきの設定ファイルのパスを先頭で 1 回だけ求め、読み込みと調整項目の登録（保存先と再読込元）の両方に使う。開発ビルドでは `Enable` の呼び出しに通し番号を付け、`Enabled` の通知から戻ったときに番号が進んでいれば、外側の `Enable` は登録しない。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-135454/verify-G18-GR99-TUNING-GROUPS-P1-1.txt`・`-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果:
+  - (1) `SetPresetRoot(A)` → `Enable` → 通知の中で `SetPresetRoot(B)` か `SetPresetLocation`: 登録に渡すのは通知の前に求めた A のパスなので、保存と再読込は A に対して行い、B は書き換えない。`RegisterTuning` は置き場を見ない。次の `Enable` は先頭でパスを求め直すので、B から読んで B へ保存する。
+  - (2) 通知の中で `Enable`: 内側が番号を進めて `environment`・`rain`・`rain_splash` を登録する。外側は番号が違うので登録せず、内側のポインタが残る。その後の `Disable` で 3 つとも登録簿から外れる。通知の中で `Disable` だけを呼ぶと、番号は同じでも `RegisterTuning` の先頭の有効かどうかの検査で戻り、何も登録しない。
+  - (3) 登録は今までどおり `Enabled` の通知の後なので、保存済みの値による固定の通知はその後に届く。置き場を替えなければ、パスは変更前と同じ。Release で変わるのは、パスをいったん変数に置くことだけで、読むファイルも順番も同じ。
+- Next: なし。
+- Notes: 通知の中で `Disable` の後に `Enable` を呼んだ場合も、内側の登録を使う。
+- G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存した状態で `Enable` を呼び、`OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`environment` の登録の途中で登録が外された後も `RegisterTuning` が続き、無効なのに `rain` と `rain_splash` が登録されたまま残る。同じ通知の中で `Enable` を呼ぶと、外側が `pRain`・`pSplash` を null で上書きし、`Disable` で外せなくなる（`EnvironmentTuning.h` の `RegisterTuning`、`TuningRegistry.cpp:780–796`。コードで追っただけで、起動はしていない）。
+
+- G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存し、時計が動く設定で `Enable` を呼ぶ。登録中の最初の `OverridePushed` 通知で `Disable` を呼ぶと、無効化後も `rain` と `rain_splash` が登録される。同じ通知で `Enable` を一度だけ呼び直すと、その後の `Disable` で両方を解除できない（`EnvironmentTuning.h:230–268`、変更前からの不具合）。
