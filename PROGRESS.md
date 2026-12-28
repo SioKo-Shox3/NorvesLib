@@ -21186,43 +21186,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
 - Next: ランナーの評価。
 - Notes: なし。
-- U1 段 bake の設定・計算・spec の組み立てを bake_core に、静的メッシュの書き出しの表を rig_core に足す: 着地(直し 0 回)
-- U2 Cycles の焼きを bake_cycles.py に切り出し、張り直しの出力にも膨張を通す: 着地(直し 0 回)
-- U4 pipeline.py に段 bake と --texture-formats を足し、設定の例を置く: 着地(直し 0 回)
-- U5 A・間引きだけの低ポリ・焼いた低ポリを同じ条件で描く render_compare.py を作る: 着地(直し 0 回)
-- U3 低ポリへ焼く段の本体 bake_lowpoly.py を作る: 着地(直し 1 回)
-- U6 BakeLowPoly.md と BlenderRigPipeline.md を実装に合わせて書く: 着地(直し 0 回)
-
-## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 1〜3。実装は完了、確かめのコマンドの直しを判断役に依頼）
-- Done: 高密度のメッシュの色と凹凸を低ポリのメッシュへ Cycles で焼き、glTF・PNG 3 枚・AssetCook に渡すファイルの一覧（spec v2）を出す `Scripts/Blender/bake_lowpoly.py` を作った。`pipeline.py` では `--stages bake` で単独で選ぶ。`--texture-formats rgba8|bc` で形式を選べる。設定の例は `Scripts/Blender/configs/bake_fixture.json`。
-- Done: 焼きの処理を `bake_cycles.py` に分け、`rebuild_on_base.py` と共有した。張り直しの色と法線にも、`bake_core` の「UV の島の外を島の色で埋める処理」を通す。
-- Done: 元のメッシュ・間引きだけの低ポリ・焼いた低ポリを、同じカメラと光で 1 枚ずつ描く `render_compare.py` を作った。
-- Done: 使い方・設定の全部の欄・契約・制限を `Docs/Architecture/BakeLowPoly.md` と `BlenderRigPipeline.md` に書いた。
-- 証拠: 変えた Python 9 本の構文の確かめが終了コード 0（`.harness/runs/20261227-210723/verify-proposal-py_compile.txt`）。`pipeline.py --dry-run` は rgba8・bc とも終了コード 0 で、`bake` とほかの段の併用は 2 で拒む（同じフォルダの `scripts-check.txt`）。文書の設定の表とコードの一致は `.harness/relay/G17-GR129-BAKE-BLENDER-U6-verify.txt`。行末の 2 通りの numstat は一致。C++ は変えていないので、AssetCook と Game はビルドしていない。
-- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を cook する通し。Blender は起動しない決まりなので、コードを読んで確かめただけである。
-- Next: 判断役の判断待ち。`verify` の `BlenderStagesCoreTest.py` は、試験を作らない決まりのため存在せず、必ず終了コード 2 になる（`blocked/G17-GR129-BAKE-BLENDER.md`）。実装の残りは無い。
-- Notes: 人が見るときの見どころ: `render_compare.py` の 3 枚で、焼いた低ポリの凹凸の向きが元と同じか、UV の継ぎ目に暗い線が出ないか、輪郭の近くに光線の外れによる色の抜けが無いか。外れの割合は `BAKE` の行の `miss_ratio` に出る。
-- Notes: 採った判断: 光線の当たり外れは、白い発光を余白なしで焼いた画像で決める（法線の画像のアルファでは外れを見分けられないため）。`bake` は骨格を出力しないので、骨格用の 5 段とは併用できず、段を省いたときは今までの 5 段だけを選ぶ。
-- Notes: `BakeCoreTest.py`・`test_bake_lowpoly.py` は、試験を作らない決まりにより作っていない。
-- 要起票: cook した静的モデルの接線が描画に届かない。NVMESH v0 は接線を持ち、`CookedMeshLoader.cpp:746` が `VertexExtras` に読むが、`ModelAssetLoader.cpp:38` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 しか写さない。`ModelStaging.cpp:984` は空なら渡さないので、焼いた法線は頂点の接線でなく画面の微分から作る基底で解かれる（コードを読んで確かめた）。
-- 要起票: `AssetCook --asset-set` が BC の形式名を受けない。`TextureCooker.cpp:100` の `ParseTextureFormat` は無圧縮の 4 形式だけを通すので、`--texture-formats bc` で出した spec（`nvtex.v0.2.bc7.srgb` など）は一括で cook できない（コードを読んで確かめた）。
-
-## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 4。確かめのコマンドを直して完了）
-- Done: 判断役の判断に従い、`verify` のうち試験のスクリプトを呼ぶ 2 行（`BakeCoreTest.py`・`BlenderStagesCoreTest.py`）を、試験を作らない決まり（絶対規則 11）により外し、変えた Python 9 本の構文の確かめ（`py_compile`）1 行に置き換えた。`pipeline.py --dry-run` の行は変えていない。実装と文書には手を入れていない。
-- 証拠: 先頭 7e638d710 のコードで 2 行を手で回し、どちらも終了コード 0（`.harness/runs/20261227-210723/iter4-verify.txt`）。C++ は変えていないので、ビルドの対象は無い。
-- Notes: `units.mjs verify` は 2 行とも実行せずに終了コード 0 を返す。構文の確かめの行も、引数の `Scripts/Blender/pipeline.py` が「起動しない」の決まりの文字列に一致して飛ばされるため。合格の根拠は、上の手で回した出力である。
-- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を AssetCook で cook する通し。Blender は起動しない決まりなので回していない。人が見るときの見どころは、すぐ上の反復 1〜3 の節に書いた。
-- Notes: `G6-GR103-BLENDER-CHECK` と `G17-GR129-BAKE-CHECK`（どちらも backlog）の `verify` も、存在しない `Test/Tools/Blender/` のスクリプトを呼んでいる。着手する前に直す必要がある。
-- Next: この項目の残りは無い。
-- U7 評価の差し戻し 3 点（参照ファイルの上書き・UV の重なり・境界ボックスの許容値）を直す: 着地(直し 0 回)
-
-## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-222216 の反復 1。評価の差し戻し 3 点を直して完了）
-- Done: (1) A・B の glTF / GLB が参照する外部のバッファと画像を、書き出す前の重複の検査に含めた（`bake_core.referenced_files`）。`.blend` の参照先は読み込んだ直後に調べる（`bpy_stage.check_blend_paths`）。`bake_lowpoly.py`・`render_compare.py`・`bake_core.bake()` の 3 つとも、重なれば何も書き換えずに止まる。参照先のハッシュは `bake_record.json` の `inputs` に残る。
-- Done: (2) UV 上で三角形の内部どうしが重なるときも、展開し直す理由（`overlap`）にした。食い込みが UV で 1e-5 以下のものは丸めの揺れとして数えない。(3) `bbox_tolerance` の上限を 0.005 にし、それより大きい設定は設定の誤りにした。`BakeLowPoly.md` も合わせた。
-- 証拠: `verify` の 2 行を先頭 935bb28b2 で手で回し、どちらも終了コード 0（`.harness/runs/20261227-222216/verify.txt`）。差し戻しの例・参照の重なり・許容値・変更前の `bake()` の出力との一致は使い捨ての台本で確かめた（同じフォルダの `u7_check.txt`、終了コード 0）。重なりの判定は、全組の総当たりと 672 組で食い違い 0（`brute-1.txt`〜`brute-3.txt`）。C++ は変えていないので、ビルドの対象は無い。
-- 採った判断: 展開し直した後にも重なりが残ったときは、ほかの理由と同じく警告と記録（`remaining_reasons`）に残して続ける。張り直しの段（`rebuild_on_base.py`）は土台の UV を固定で使う作りなので、重なりの判定は足していない。
-- 未確認: Blender の上での動きと、Blender の出力を AssetCook で cook する通し（Blender は起動しない決まり）。`.blend` の参照先の検査は、Blender の代わりの部品で確かめた。人が見るときの見どころは、run 20261227-210723 の反復 1〜3 の節に書いた。
-- Next: この項目の残りは無い。
 
 - U1 スロットの個別設定を読む関数を足し、「元に戻す」で個別設定を保つ: 着地(直し 0 回)
 - U2 Release では「保存」のボタンを出さず、文書にも書く: 着地(直し 0 回)
@@ -21640,6 +21603,44 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころは無い（どのシーンもまだ呼んでいないので、見た目も動きも変わらない）。
 
 - G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
+
+- U1 段 bake の設定・計算・spec の組み立てを bake_core に、静的メッシュの書き出しの表を rig_core に足す: 着地(直し 0 回)
+- U2 Cycles の焼きを bake_cycles.py に切り出し、張り直しの出力にも膨張を通す: 着地(直し 0 回)
+- U4 pipeline.py に段 bake と --texture-formats を足し、設定の例を置く: 着地(直し 0 回)
+- U5 A・間引きだけの低ポリ・焼いた低ポリを同じ条件で描く render_compare.py を作る: 着地(直し 0 回)
+- U3 低ポリへ焼く段の本体 bake_lowpoly.py を作る: 着地(直し 1 回)
+- U6 BakeLowPoly.md と BlenderRigPipeline.md を実装に合わせて書く: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 1〜3。実装は完了、確かめのコマンドの直しを判断役に依頼）
+- Done: 高密度のメッシュの色と凹凸を低ポリのメッシュへ Cycles で焼き、glTF・PNG 3 枚・AssetCook に渡すファイルの一覧（spec v2）を出す `Scripts/Blender/bake_lowpoly.py` を作った。`pipeline.py` では `--stages bake` で単独で選ぶ。`--texture-formats rgba8|bc` で形式を選べる。設定の例は `Scripts/Blender/configs/bake_fixture.json`。
+- Done: 焼きの処理を `bake_cycles.py` に分け、`rebuild_on_base.py` と共有した。張り直しの色と法線にも、`bake_core` の「UV の島の外を島の色で埋める処理」を通す。
+- Done: 元のメッシュ・間引きだけの低ポリ・焼いた低ポリを、同じカメラと光で 1 枚ずつ描く `render_compare.py` を作った。
+- Done: 使い方・設定の全部の欄・契約・制限を `Docs/Architecture/BakeLowPoly.md` と `BlenderRigPipeline.md` に書いた。
+- 証拠: 変えた Python 9 本の構文の確かめが終了コード 0（`.harness/runs/20261227-210723/verify-proposal-py_compile.txt`）。`pipeline.py --dry-run` は rgba8・bc とも終了コード 0 で、`bake` とほかの段の併用は 2 で拒む（同じフォルダの `scripts-check.txt`）。文書の設定の表とコードの一致は `.harness/relay/G17-GR129-BAKE-BLENDER-U6-verify.txt`。行末の 2 通りの numstat は一致。C++ は変えていないので、AssetCook と Game はビルドしていない。
+- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を cook する通し。Blender は起動しない決まりなので、コードを読んで確かめただけである。
+- Next: 判断役の判断待ち。`verify` の `BlenderStagesCoreTest.py` は、試験を作らない決まりのため存在せず、必ず終了コード 2 になる（`blocked/G17-GR129-BAKE-BLENDER.md`）。実装の残りは無い。
+- Notes: 人が見るときの見どころ: `render_compare.py` の 3 枚で、焼いた低ポリの凹凸の向きが元と同じか、UV の継ぎ目に暗い線が出ないか、輪郭の近くに光線の外れによる色の抜けが無いか。外れの割合は `BAKE` の行の `miss_ratio` に出る。
+- Notes: 採った判断: 光線の当たり外れは、白い発光を余白なしで焼いた画像で決める（法線の画像のアルファでは外れを見分けられないため）。`bake` は骨格を出力しないので、骨格用の 5 段とは併用できず、段を省いたときは今までの 5 段だけを選ぶ。
+- Notes: `BakeCoreTest.py`・`test_bake_lowpoly.py` は、試験を作らない決まりにより作っていない。
+- 要起票: cook した静的モデルの接線が描画に届かない。NVMESH v0 は接線を持ち、`CookedMeshLoader.cpp:746` が `VertexExtras` に読むが、`ModelAssetLoader.cpp:38` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 しか写さない。`ModelStaging.cpp:984` は空なら渡さないので、焼いた法線は頂点の接線でなく画面の微分から作る基底で解かれる（コードを読んで確かめた）。
+- 要起票: `AssetCook --asset-set` が BC の形式名を受けない。`TextureCooker.cpp:100` の `ParseTextureFormat` は無圧縮の 4 形式だけを通すので、`--texture-formats bc` で出した spec（`nvtex.v0.2.bc7.srgb` など）は一括で cook できない（コードを読んで確かめた）。
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-210723 の反復 4。確かめのコマンドを直して完了）
+- Done: 判断役の判断に従い、`verify` のうち試験のスクリプトを呼ぶ 2 行（`BakeCoreTest.py`・`BlenderStagesCoreTest.py`）を、試験を作らない決まり（絶対規則 11）により外し、変えた Python 9 本の構文の確かめ（`py_compile`）1 行に置き換えた。`pipeline.py --dry-run` の行は変えていない。実装と文書には手を入れていない。
+- 証拠: 先頭 7e638d710 のコードで 2 行を手で回し、どちらも終了コード 0（`.harness/runs/20261227-210723/iter4-verify.txt`）。C++ は変えていないので、ビルドの対象は無い。
+- Notes: `units.mjs verify` は 2 行とも実行せずに終了コード 0 を返す。構文の確かめの行も、引数の `Scripts/Blender/pipeline.py` が「起動しない」の決まりの文字列に一致して飛ばされるため。合格の根拠は、上の手で回した出力である。
+- 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を AssetCook で cook する通し。Blender は起動しない決まりなので回していない。人が見るときの見どころは、すぐ上の反復 1〜3 の節に書いた。
+- Notes: `G6-GR103-BLENDER-CHECK` と `G17-GR129-BAKE-CHECK`（どちらも backlog）の `verify` も、存在しない `Test/Tools/Blender/` のスクリプトを呼んでいる。着手する前に直す必要がある。
+- Next: この項目の残りは無い。
+- U7 評価の差し戻し 3 点（参照ファイルの上書き・UV の重なり・境界ボックスの許容値）を直す: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-BLENDER（run 20261227-222216 の反復 1。評価の差し戻し 3 点を直して完了）
+- Done: (1) A・B の glTF / GLB が参照する外部のバッファと画像を、書き出す前の重複の検査に含めた（`bake_core.referenced_files`）。`.blend` の参照先は読み込んだ直後に調べる（`bpy_stage.check_blend_paths`）。`bake_lowpoly.py`・`render_compare.py`・`bake_core.bake()` の 3 つとも、重なれば何も書き換えずに止まる。参照先のハッシュは `bake_record.json` の `inputs` に残る。
+- Done: (2) UV 上で三角形の内部どうしが重なるときも、展開し直す理由（`overlap`）にした。食い込みが UV で 1e-5 以下のものは丸めの揺れとして数えない。(3) `bbox_tolerance` の上限を 0.005 にし、それより大きい設定は設定の誤りにした。`BakeLowPoly.md` も合わせた。
+- 証拠: `verify` の 2 行を先頭 935bb28b2 で手で回し、どちらも終了コード 0（`.harness/runs/20261227-222216/verify.txt`）。差し戻しの例・参照の重なり・許容値・変更前の `bake()` の出力との一致は使い捨ての台本で確かめた（同じフォルダの `u7_check.txt`、終了コード 0）。重なりの判定は、全組の総当たりと 672 組で食い違い 0（`brute-1.txt`〜`brute-3.txt`）。C++ は変えていないので、ビルドの対象は無い。
+- 採った判断: 展開し直した後にも重なりが残ったときは、ほかの理由と同じく警告と記録（`remaining_reasons`）に残して続ける。張り直しの段（`rebuild_on_base.py`）は土台の UV を固定で使う作りなので、重なりの判定は足していない。
+- 未確認: Blender の上での動きと、Blender の出力を AssetCook で cook する通し（Blender は起動しない決まり）。`.blend` の参照先の検査は、Blender の代わりの部品で確かめた。人が見るときの見どころは、run 20261227-210723 の反復 1〜3 の節に書いた。
+- Next: この項目の残りは無い。
+
+
+
 - U8 pipeline.py が、記録の書き先にある「この道具の記録でないファイル」を消さず・書かずに止まるようにする: 着地(直し 0 回)
 
 ### G17-GR129-BAKE-BLENDER（記録の書き先の保護）
