@@ -23143,3 +23143,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 記録のファイルがまだ無い場所も、出力先にすると失敗する。そこへマニフェストを書くと、次の実行で記録として読んでしまうため。
   - cook の途中で記録のファイルが変わったかは再確認しない（単体の cook の多くの種類と同じ）。文書にも書いた。
 - Next: ランナーの評価。
+- U1 単発の cook で --out と --manifest が同じファイルなら何も書かずに失敗させる: 着地(直し 0 回)

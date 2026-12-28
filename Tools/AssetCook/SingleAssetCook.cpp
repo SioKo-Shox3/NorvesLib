@@ -3575,6 +3575,25 @@ namespace NorvesLib::Tools::AssetCook
             outError = Core::Container::AnsiString(Core::Container::AnsiStringView(error.data(), error.size()));
             return false;
         }
+        std::filesystem::path packagePath, manifestPath;
+        const bool bPathsReady = Detail::MakeAbsolutePath(options.PackagePath, packagePath, error) &&
+                                 Detail::MakeAbsolutePath(options.ManifestPath, manifestPath, error);
+        std::error_code ec;
+        const bool bSameFile = bPathsReady && SameMaterialFile(packagePath, manifestPath, ec);
+        if (!bPathsReady || ec)
+        {
+            outError = "--out " + Detail::DescribeCookPath(options.PackagePath) + " と --manifest " +
+                       Detail::DescribeCookPath(options.ManifestPath) +
+                       " が同じファイルか確認できません。パスとアクセス権を確認してください。";
+            return false;
+        }
+        if (bSameFile)
+        {
+            outError = "--out と --manifest が同じファイルを指しています: " + Detail::DescribeCookPath(packagePath) +
+                       "。別のパスを指定してください。";
+            return false;
+        }
+
         CookPreparedPlan guardedV1;
         const bool bV1 = options.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered";
         if (bV1 && (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError) ||

@@ -508,6 +508,14 @@ failures, or a non-shorter cooked median as failures and retains the evidence.
 
 生成したパッケージ・manifest・ログはビルド出力として `build/` などの管理外の場所に置き、コミットしない。
 
+## 単発の cook の出力先
+
+単発の cook ではアセットの種類にかかわらず、`--out` と `--manifest` に別々のファイルを指定してください。
+同じファイルを指定した場合や、両方のパスが同じファイルを指すか確認できない場合は、何も書き出さずに停止します。既存のファイルも変更しません。
+
+相対パスと絶対パスの違い、`..` の有無、Windows での大文字と小文字の違いがあっても、同じ場所を指すパスは同じファイルとして扱います。
+ハードリンクで同じファイルに別の名前が付いている場合も同様です。
+
 ## モデルの取込設定
 
 source隣の `<source>.import.json` をstatic/skeletalのcookとlooseで共有します。

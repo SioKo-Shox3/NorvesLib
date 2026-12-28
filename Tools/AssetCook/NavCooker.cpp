@@ -719,6 +719,24 @@ namespace NorvesLib::Tools::AssetCook
             BakeTiles(terrain, root.FindMember("bounds_xz"), bake, result);
         }
 
+        bool SameNavOutputFile(const Path& packagePath, const Path& manifestPath, std::error_code& ec)
+        {
+            const auto package = std::filesystem::weakly_canonical(packagePath, ec);
+            if (ec) return false;
+            const auto manifest = std::filesystem::weakly_canonical(manifestPath, ec);
+            if (ec) return false;
+#if defined(_WIN32)
+            if (Detail::CookOutputPaths::SamePath(package, manifest)) return true;
+#else
+            if (package == manifest) return true;
+#endif
+            const bool packageExists = std::filesystem::exists(package, ec);
+            if (ec) return false;
+            const bool manifestExists = std::filesystem::exists(manifest, ec);
+            if (ec) return false;
+            return packageExists && manifestExists && std::filesystem::equivalent(package, manifest, ec);
+        }
+
         void CookCommand(int argc, char** argv)
         {
             // 引数の値は argv に借用し、二重指定と値の欠落を区別する。
@@ -780,10 +798,28 @@ namespace NorvesLib::Tools::AssetCook
             std::string detail;
             Asset::AssetCookedReference ref;
             ref.Variant = find("--variant").Value;
-            if (!Detail::MakeAbsolutePath(find("--input").Value, inputPath, detail) ||
-                !Detail::MakeAbsolutePath(find("--out").Value, packagePath, detail) ||
-                !Detail::MakeAbsolutePath(find("--manifest").Value, manifestPath, detail) ||
-                !Detail::NormalizeSkeletalManifestPath(find("--logical").Value, ref.LogicalPath, detail) ||
+            if (!Detail::MakeAbsolutePath(find("--input").Value, inputPath, detail))
+            {
+                throw InputError("パスまたは variant が不正です: " + detail);
+            }
+            const Path packageArgument = find("--out").Value;
+            const Path manifestArgument = find("--manifest").Value;
+            const bool pathsReady = Detail::MakeAbsolutePath(packageArgument, packagePath, detail) &&
+                                    Detail::MakeAbsolutePath(manifestArgument, manifestPath, detail);
+            std::error_code ec;
+            const bool sameFile = pathsReady && SameNavOutputFile(packagePath, manifestPath, ec);
+            if (!pathsReady || ec)
+            {
+                throw InputError("--out " + Detail::DescribeCookPath(packageArgument) + " と --manifest " +
+                                 Detail::DescribeCookPath(manifestArgument) +
+                                 " が同じファイルか確認できません。パスとアクセス権を確認してください。");
+            }
+            if (sameFile)
+            {
+                throw InputError("--out と --manifest が同じファイルを指しています: " + Detail::DescribeCookPath(packagePath) +
+                                 "。別のパスを指定してください。");
+            }
+            if (!Detail::NormalizeSkeletalManifestPath(find("--logical").Value, ref.LogicalPath, detail) ||
                 !Detail::NormalizeSkeletalManifestPath(find("--entry").Value, ref.EntryName, detail) ||
                 !Detail::ValidateSkeletalAsciiField(ref.Variant, detail) ||
                 !Detail::MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), ref.CookedPackage, detail))
