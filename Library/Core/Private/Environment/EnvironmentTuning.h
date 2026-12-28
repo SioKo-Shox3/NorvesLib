@@ -231,15 +231,16 @@ namespace NorvesLib::Core::Environment
         }
 
         m_Tuning.Rain = m_RainTuning;
+        const Container::String rainTuningPath = m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath);
         m_Tuning.pRain = registry.RegisterGroup("rain", Debug::TuningSource{
-            Rendering::DefaultRainTuningPath,
+            rainTuningPath,
             [](Container::Span<const uint8_t> bytes)
             {
                 return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText);
             },
-            [this]
+            [this, rainTuningPath]
             {
-                if (!TryReloadTuning(Rendering::DefaultRainTuningPath, Rendering::TryLoadRainTuningFromJsonText,
+                if (!TryReloadTuning(rainTuningPath, Rendering::TryLoadRainTuningFromJsonText,
                     m_RainTuning, m_Tuning.Rain))
                 {
                     return false;
@@ -265,15 +266,16 @@ namespace NorvesLib::Core::Environment
         }
 
         m_Tuning.Splash = m_RainSplashBudget;
+        const Container::String rainSplashBudgetPath = m_PresetLocation.Resolve(DefaultRainSplashBudgetPath);
         m_Tuning.pSplash = registry.RegisterGroup("rain_splash", Debug::TuningSource{
-            DefaultRainSplashBudgetPath,
+            rainSplashBudgetPath,
             [](Container::Span<const uint8_t> bytes)
             {
                 return ValidateTuning(bytes, TryLoadRainSplashBudgetFromJsonText);
             },
-            [this]
+            [this, rainSplashBudgetPath]
             {
-                return TryReloadTuning(DefaultRainSplashBudgetPath, TryLoadRainSplashBudgetFromJsonText,
+                return TryReloadTuning(rainSplashBudgetPath, TryLoadRainSplashBudgetFromJsonText,
                     m_RainSplashBudget, m_Tuning.Splash);
             }});
         if (auto* group = m_Tuning.pSplash)

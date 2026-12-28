@@ -197,8 +197,8 @@ namespace NorvesLib::Core::Environment
 #if NORVES_BUILD_DEVELOPMENT
         UnregisterTuning();
 #endif
-        m_RainTuning = Rendering::LoadRainTuningFile(Rendering::DefaultRainTuningPath);
-        m_RainSplashBudget = LoadRainSplashBudgetFile(DefaultRainSplashBudgetPath);
+        m_RainTuning = Rendering::LoadRainTuningFile(m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath));
+        m_RainSplashBudget = LoadRainSplashBudgetFile(m_PresetLocation.Resolve(DefaultRainSplashBudgetPath));
         m_bRainNearRecreatePending = true;
         Container::String rainError;
         m_bRainNearAssetReady = LoadRainNearEffect(rainError);
