@@ -21621,3 +21621,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `--fur-debug` の画面の「雨の当たり方」は体積の値だけを表示する（`Game/` は対象のパスの外）。
   - `Docs/Architecture/FurRendering.md` の「雨量と雨の当たり方の渡し方」と、`OverheadHeightMapMath.h` の `ComputeOverheadRainExposure` の説明は、対象のパスの外なので前のまま。
 - U2 雨の遮蔽マップが描く散布の種にだけ雨を遮る印を付け、毛の判定の集合をその印で絞る: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P1（run 20261228-000805 の反復 2、差し戻しの直し、完了）
+- Done:
+  - 散布の遮蔽物のうち、雨の遮蔽マップが屋根として描く種だけを毛の雨よけにした。前は散布の遮蔽物をすべて雨よけにしていたので、マップに載らない低木の下でも、毛に雨が当たらないと判定していた。
+  - `ScatterSystem` が、影を落とす MegaGeometry の種の遮蔽物にだけ雨を遮る印を付けて公開する。Foliage の種と、影を落とさない種には付けない。休眠中のチャンクは描画されないので、公開する写しから印を外す。
+  - `RenderWorld::CollectRainOccluders` は、手置きと散布のどちらも、雨を遮る印があるものだけを集める。`RenderWorld.h` と `RenderingCoordinator.h` の説明も合わせた。
+- 証拠: 5c89d13c9 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-P1.verify/verify-1.txt`）。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクは `.harness/relay/G6-GR35-WETNESS-STATE-P1-U2-verify.txt` にあり、コンパイラの警告は 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: アプリの起動と試験（回さない決まり）。実行時の動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: 反復 1 に書いた手置きの遮蔽物の確かめに加えて、草原（Grassland）の低木（`shrub`）の真下に毛のある Entity を置くと、雨で濡れる。岩（`rock`）の真下では濡れない。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - 反復 1 の「散布の分は印に関係なく全部を雨よけにする」という判断は取り消した。
+  - `paths` の外で変えたファイル: `ScatterSystem.cpp`。描画の方法・影の有無・休眠の状態を知っているのが公開する側だけで、ここで印を付けないと完了条件の「雨の遮蔽マップと同じ集合」にできないため。
+  - 雨の印は空の遮蔽の計算では読まれないので、空の遮蔽の結果は変わらない。休眠の切り替えではチャンクの版番号を進めず、空の遮蔽の作り直しも起こさない。
+- 既知の限界:
+  - 今の散布の資産で雨よけになるのは草原の `rock` だけ。倒木（`fallen_log`）と森の配置の木・岩は、マップには境界球で載るが、資産に `sky_occluder` の指定が無いので散布の遮蔽物に入らず、毛の判定にも入らない。
+  - そのほかの限界（通常のメッシュと MegaGeometry の境界、形の違い、`--fur-debug` の表示、文書）は反復 1 に書いたとおり。
