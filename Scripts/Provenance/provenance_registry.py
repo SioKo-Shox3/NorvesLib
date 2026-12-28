@@ -1,7 +1,7 @@
 ﻿"""生成物と処理の登録簿から、資産の生成元をたどって照合する。"""
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 import sys
 
 import provenance_common as common
@@ -88,6 +88,25 @@ def _validate_step(row: dict, location: str) -> dict:
     return step
 
 
+def _content(row: dict) -> dict:
+    return {key: value for key, value in row.items() if key != "order"}
+
+
+def _validate_order(row: object, field: str, previous: int, orders: set[int]) -> int:
+    if not isinstance(row, dict):
+        raise ProvenanceError(field, "オブジェクトを指定してください。")
+    if "order" not in row:
+        raise ProvenanceError(f"{field}.order", "必須の欄がありません。")
+    order = row["order"]
+    if type(order) is not int or order < 1:
+        raise ProvenanceError(f"{field}.order", "1 以上の整数を指定してください。")
+    if order in orders:
+        raise ProvenanceError(f"{field}.order", "登録順の番号が重複しています。")
+    if order < previous:
+        raise ProvenanceError(f"{field}.order", "登録順の番号を昇順に並べてください。")
+    return order
+
+
 def _load(path: Path, *, create: bool = False) -> dict:
     if create and not path.exists():
         return {"schema": 1, "blocks": [], "steps": []}
@@ -97,19 +116,48 @@ def _load(path: Path, *, create: bool = False) -> dict:
     if type(registry["schema"]) is not int or registry["schema"] != 1:
         raise ProvenanceError(f"{location}.schema", "整数の 1 を指定してください。")
     # 登録簿の件数には、個々の生成元の記録にある配列の上限を適用しない。
+    orders = set()
+    block_hashes = set()
     for key in ("blocks", "steps"):
         if not isinstance(registry[key], list):
             raise ProvenanceError(f"{location}.{key}", "配列を指定してください。")
-    seen = set()
-    for i, entry in enumerate(registry["blocks"]):
-        field = f"{location}.blocks[{i}]"
-        _validate_entry(entry, field)
-        if entry["output_hash"] in seen:
-            raise ProvenanceError(f"{field}.output_hash", "同じ生成物のブロックが複数あります。")
-        seen.add(entry["output_hash"])
-    for i, row in enumerate(registry["steps"]):
-        registry["steps"][i] = _validate_step(row, f"{location}.steps[{i}]")
+        previous = 0
+        for i, row in enumerate(registry[key]):
+            field = f"{location}.{key}[{i}]"
+            order = _validate_order(row, field, previous, orders)
+            orders.add(order)
+            previous = order
+
+            content = _content(row)
+            if key == "blocks":
+                _validate_entry(content, field)
+                if content["output_hash"] in block_hashes:
+                    raise ProvenanceError(f"{field}.output_hash", "同じ生成物のブロックが複数あります。")
+                block_hashes.add(content["output_hash"])
+            else:
+                content = _validate_step(content, field)
+            registry[key][i] = {**content, "order": order}
     return registry
+
+
+def _next_order(registry: dict) -> int:
+    arrays = (registry["blocks"], registry["steps"])
+    return max((rows[-1]["order"] for rows in arrays if rows), default=0) + 1
+
+
+def _output_path(row: dict) -> str:
+    return row["path"] if "path" in row else row["output_path"]
+
+
+def _latest_by_path(registry: dict, base: Path) -> dict[PurePath, dict]:
+    """ブロックと段を通して、出力パスごとに最後に登録した行を返す。"""
+    latest = {}
+    for rows in (registry["blocks"], registry["steps"]):
+        for row in rows:
+            source = resolve_path(_output_path(row), base)
+            if source not in latest or row["order"] > latest[source]["order"]:
+                latest[source] = row
+    return latest
 
 
 def store_block(path: Path, artifact: Path, block: dict, *, dry_run: bool) -> None:
@@ -121,10 +169,14 @@ def store_block(path: Path, artifact: Path, block: dict, *, dry_run: bool) -> No
     if dry_run:
         return
     blocks = registry["blocks"]
-    previous = next((row for row in reversed(blocks) if row["path"] == entry["path"]), None)
-    if previous == entry:
-        return
-    blocks[:] = [row for row in blocks if row["output_hash"] != entry["output_hash"]]
+    previous = next((row for row in blocks if row["output_hash"] == entry["output_hash"]), None)
+    if previous is not None and _content(previous) == entry:
+        source = resolve_path(entry["path"], path.parent)
+        if _latest_by_path(registry, path.parent)[source]["output_hash"] == entry["output_hash"]:
+            return
+    entry["order"] = _next_order(registry)
+    if previous is not None:
+        blocks.remove(previous)
     blocks.append(entry)
     write_json(path, registry)
 
@@ -152,12 +204,17 @@ def _register(args) -> int:
     step["output_hash"] = fnv1a64_file(args.output)
     step = _validate_step(step, "register")
     steps = registry["steps"]
-    if step in steps:
-        # 過去の内容に戻した場合も、同じ行を増やさずに最新の登録として扱う。
-        index = steps.index(step)
-        if not any(row["output_path"] == step["output_path"] or row["output_hash"] == step["output_hash"]
-                   for row in steps[index + 1:]):
+    index = next((i for i, row in enumerate(steps) if _content(row) == step), None)
+    if index is not None:
+        source = resolve_path(step["output_path"], base)
+        latest = _latest_by_path(registry, base)[source]
+        if latest["output_hash"] == step["output_hash"] and not any(
+            resolve_path(row["output_path"], base) == source or row["output_hash"] == step["output_hash"]
+            for row in steps[index + 1:]
+        ):
             return 0
+    step["order"] = _next_order(registry)
+    if index is not None:
         steps.pop(index)
     steps.append(step)
     write_json(args.registry, registry)
@@ -332,41 +389,23 @@ def _chain(args) -> int:
 def _verify(args) -> int:
     registry = _load(args.registry)
     used = set()
-    candidates = {}
-    block_outputs = set()
     for entry in registry["blocks"]:
         used.update(item["hash"] for item in entry["provenance"].get("inputs", []))
-        source = resolve_path(entry["path"], args.registry.parent)
-        candidates[source] = [(entry["path"], entry["output_hash"])]
-        block_outputs.add((source, entry["output_hash"]))
-
-    steps = {}
     for step in registry["steps"]:
         used.update(item["hash"] for item in step["inputs"])
-        source = resolve_path(step["output_path"], args.registry.parent)
-        steps[source] = (step["output_path"], step["output_hash"])
-
-    # 診断では、段の出力がブロックにもあれば最後のブロック、なければ最後の段を優先する。
-    for source, (path, digest) in steps.items():
-        rows = candidates.setdefault(source, [])
-        if (source, digest) in block_outputs:
-            rows.append((path, digest))
-        else:
-            rows.insert(0, (path, digest))
 
     status = 0
-    for source, rows in candidates.items():
-        terminals = [(path, digest) for path, digest in rows if digest not in used]
-        if not terminals:
+    for source, row in _latest_by_path(registry, args.registry.parent).items():
+        expected = row["output_hash"]
+        if expected in used:
             continue
-        path, expected = terminals[0]
+        path = _output_path(row)
         if not Path(source).is_file():
             print(f"PROVENANCE_REGISTRY_MISSING path={path} expected={expected}", file=sys.stderr)
             status = 1
             continue
         actual = fnv1a64_file(source)
-        # ブロックと段の登録順は分からず、末端でない候補のほうが新しい場合もあるため、どちらとの一致も認める。
-        if all(actual != digest for _, digest in rows):
+        if actual != expected:
             print(f"PROVENANCE_REGISTRY_STALE path={path} expected={expected} actual={actual}", file=sys.stderr)
             status = 1
     return status

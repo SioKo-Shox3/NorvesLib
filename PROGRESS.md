@@ -23322,3 +23322,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 
 - G12-GR111-MANIFEST-INDEX-P1-P1 要起票: 同じフォルダに既存ファイル `a.nvpkg` とディレクトリ `m.json` を用意し、正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを書き換えた後でマニフェストを開けずに失敗します（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:408,436`）。変更前からある別件です。
+- U12 登録簿の各行に登録順の番号を持たせ、verify が最後に登録した行だけと照合するようにする: 着地(直し 0 回)
