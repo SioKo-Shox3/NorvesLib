@@ -62,6 +62,9 @@ namespace Game::GameModes
     /// 全画面のカットシーンを再生するモード。Push で積む。
     inline constexpr NorvesLib::Core::GameMode::GameModeId CutsceneMode = "CutsceneMode"_id;
 
+    /// 動画を全画面で再生するモード。Push で積む。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId CutsceneVideo = "CutsceneVideo"_id;
+
     /// カットシーンの再生とゲームカメラへの復帰を確かめるモード。開発ビルド専用で、ランチャーには載せない。
     inline constexpr NorvesLib::Core::GameMode::GameModeId CinematicShowcase = "CinematicShowcase"_id;
 
