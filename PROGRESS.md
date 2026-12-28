@@ -23417,3 +23417,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-1.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0、エラー 0 件。numstat は 2 通りで一致。`Game` は `AssetCookLib` を使わないのでビルドしていない。
 - Notes: この PC の wine ではリンクの状態を調べられないので、リンクを使った実行はしていない。止める場合と通す場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U1-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
+- U2 nvmesh.v1 の派生パッケージでも、リンク先のフォルダが無い理由を示す: 着地(直し 0 回)

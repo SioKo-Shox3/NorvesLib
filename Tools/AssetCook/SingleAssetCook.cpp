@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <utility>
@@ -797,6 +798,13 @@ namespace NorvesLib::Tools::AssetCook
             Core::Container::VariableArray<std::filesystem::path> Packages;
         };
 
+        void FormatCookOutputError(const std::filesystem::path& output, bool bManifest, std::string& error)
+        {
+            error = "出力先「" + DescribeCookPath(output) + "」を使えません。" + error;
+            error += bManifest ? "--manifest に別のパスを指定してください。"
+                               : "--out に別のパスを指定してください。";
+        }
+
         // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
         bool NormalizeAndGuardOutputs(ModelOutputPaths& outputs, AssetKind kind,
                                       Core::Container::Span<const std::filesystem::path> canonicalInputs, std::string& error)
@@ -806,9 +814,7 @@ namespace NorvesLib::Tools::AssetCook
                 SingleCookOutput resolved;
                 if (!CheckCookOutput(output, resolved, error))
                 {
-                    error = "出力先「" + DescribeCookPath(output) + "」を使えません。" + error;
-                    error += bManifest ? "--manifest に別のパスを指定してください。"
-                                       : "--out に別のパスを指定してください。";
+                    FormatCookOutputError(output, bManifest, error);
                     return false;
                 }
                 output = std::move(resolved.Path);
@@ -957,6 +963,23 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool MakeModelImagePackagePath(const std::filesystem::path& packagePath, uint64_t imageIndex,
+                                       std::filesystem::path& path)
+        {
+            char indexText[32] = {};
+            const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), imageIndex);
+            if (converted.ec != std::errc{})
+            {
+                return false;
+            }
+            Core::Container::AnsiString filename(packagePath.filename().generic_string().c_str());
+            filename += ".img";
+            filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
+            filename += ".nvpkg";
+            path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
+            return true;
+        }
+
         // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
         bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
                                 const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
@@ -980,18 +1003,11 @@ namespace NorvesLib::Tools::AssetCook
                 if (item.Reference.Kind == AssetKind::Texture)
                 {
                     const auto& image = images[imageIndex++];
-                    char indexText[32] = {};
-                    const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
-                    if (converted.ec != std::errc{})
+                    if (!MakeModelImagePackagePath(packagePath, image.ImageIndex, item.Path))
                     {
                         error = "内包画像の番号を文字列に変換できません。";
                         return false;
                     }
-                    AnsiString filename(packagePath.filename().generic_string().c_str());
-                    filename += ".img";
-                    filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
-                    filename += ".nvpkg";
-                    item.Path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
                 }
                 else
                 {
@@ -1189,6 +1205,69 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool FingerprintModelInput(const CookOptions& options, const std::filesystem::path& inputPath,
+                                   Core::Container::Span<const uint8_t> source, Core::Container::AnsiStringView logicalPath,
+                                   ModelCookFingerprint& fingerprint, Core::Container::AnsiString& error,
+                                   const ClipOptimizeCookOptions* clipOptimize = nullptr)
+        {
+            const auto* decode = IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr;
+            return FingerprintModelCookSourceNativePath(source.data(), source.size(), options.Format.c_str(), inputPath,
+                                                        logicalPath, fingerprint, error, &options.ImportSettings, decode,
+                                                        clipOptimize);
+        }
+
+        // 計画が得られないときは、入力から派生パッケージの出力先を求め直す。
+        void DiagnoseMissingModelLinkDirectory(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
+        {
+            try
+            {
+                SingleAssetCookRequest normalized;
+                Core::Container::AnsiString reason;
+                Core::Container::VariableArray<uint8_t> source;
+                std::string error;
+                if (!NormalizeCacheCookRequest(request, normalized, reason) ||
+                    !std::filesystem::is_regular_file(normalized.InputPath) ||
+                    !ReadSkeletalBinaryFile(normalized.InputPath, source, error))
+                {
+                    return;
+                }
+                ModelCookFingerprint fingerprint;
+                const auto options = MakeLegacyCookOptions(normalized);
+                if (!FingerprintModelInput(options, normalized.InputPath, source, normalized.LogicalPath, fingerprint, reason))
+                {
+                    return;
+                }
+
+                const auto diagnose = [&](const std::filesystem::path& path)
+                {
+                    SingleCookOutput output;
+                    if (CheckCookOutput(path, output, error) || !output.bMissingLinkDirectory)
+                    {
+                        return false;
+                    }
+                    FormatCookOutputError(path, false, error);
+                    outError = error;
+                    return true;
+                };
+                for (const auto& image : fingerprint.EmbeddedImages)
+                {
+                    std::filesystem::path path;
+                    if (!MakeModelImagePackagePath(normalized.PackagePath, image.ImageIndex, path) || diagnose(path))
+                    {
+                        return;
+                    }
+                }
+                if (fingerprint.bHasCollision)
+                {
+                    diagnose(MakeModelCollisionPackagePath(normalized.PackagePath));
+                }
+            }
+            catch (const std::exception&)
+            {
+                // 派生パスを確認できないときは、計画を作れなかった理由をそのまま返す。
+            }
+        }
+
         bool TrySkipModelCook(const CookOptions& options, const std::filesystem::path& inputPath,
             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
             NorvesLib::Core::Container::Span<const uint8_t> source,
@@ -1205,10 +1284,8 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
             NorvesLib::Core::Container::AnsiString fingerprintError;
-            if (!NorvesLib::Tools::AssetCook::FingerprintModelCookSourceNativePath(source.data(),source.size(),
-                options.Format.c_str(),inputPath,logicalPath,fingerprint,fingerprintError,&options.ImportSettings,
-                NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr,
-                &options.ClipOptimize))
+            if (!FingerprintModelInput(options, inputPath, source, logicalPath, fingerprint, fingerprintError,
+                                       &options.ClipOptimize))
             {
                 error.assign(fingerprintError.data(),fingerprintError.size());
                 return false;
@@ -3807,10 +3884,17 @@ namespace NorvesLib::Tools::AssetCook
 
         CookPreparedPlan guardedV1;
         const bool bV1 = options.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered";
-        if (bV1 && (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError) ||
-                    !ValidateCookOutputSet({&guardedV1, 1}, {}, outError)))
+        if (bV1)
         {
-            return false;
+            if (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError))
+            {
+                DiagnoseMissingModelLinkDirectory(request, outError);
+                return false;
+            }
+            if (!ValidateCookOutputSet({&guardedV1, 1}, {}, outError))
+            {
+                return false;
+            }
         }
         bool bSucceeded = false;
         if (options.Kind == "raw")
