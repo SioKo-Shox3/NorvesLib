@@ -74,30 +74,55 @@ namespace
         return -RoundUp(-value);
     }
 
-    struct Projection
-    {
-        double Min;
-        double Max;
-    };
-
-    Projection Project(const ConvexHull& hull, const Double3& normal)
-    {
-        const double first = Dot(normal, ToDouble(hull.GetVertex(0)));
-        Projection range{first, first};
-        for (uint32_t i = 1; i < hull.GetVertexCount(); ++i)
-        {
-            const double value = Dot(normal, ToDouble(hull.GetVertex(i)));
-            range.Min = std::min(range.Min, value);
-            range.Max = std::max(range.Max, value);
-        }
-        return range;
-    }
-
     // 点 p を direction へ射影するときの、倍精度の丸め誤差の上限。
     double ProjectionError(const Double3& p, const Double3& direction)
     {
         return 4.0 * DBL_EPSILON
             * (std::abs(p.x * direction.x) + std::abs(p.y * direction.y) + std::abs(p.z * direction.z));
+    }
+
+    struct Projection
+    {
+        double Min;
+        double Max;
+        double MaxError;
+
+        bool HasThickness() const
+        {
+            return Max - Min > 2.0 * MaxError;
+        }
+    };
+
+    Projection Project(const ConvexHull& hull, const Double3& normal)
+    {
+        const Double3 firstVertex = ToDouble(hull.GetVertex(0));
+        const double first = Dot(normal, firstVertex);
+        Projection range{first, first, ProjectionError(firstVertex, normal)};
+        for (uint32_t i = 1; i < hull.GetVertexCount(); ++i)
+        {
+            const Double3 vertex = ToDouble(hull.GetVertex(i));
+            const double value = Dot(normal, vertex);
+            range.Min = std::min(range.Min, value);
+            range.Max = std::max(range.Max, value);
+            range.MaxError = std::max(range.MaxError, ProjectionError(vertex, normal));
+        }
+        return range;
+    }
+
+    uint32_t SupportIndex(const ConvexHull& hull, const Double3& normal)
+    {
+        uint32_t best = 0;
+        double maximum = Dot(normal, ToDouble(hull.GetVertex(0)));
+        for (uint32_t i = 1; i < hull.GetVertexCount(); ++i)
+        {
+            const double value = Dot(normal, ToDouble(hull.GetVertex(i)));
+            if (value > maximum)
+            {
+                best = i;
+                maximum = value;
+            }
+        }
+        return best;
     }
 
     bool ValidatePlane(const ConvexHull& hull, const Plane& plane, double maxCoordinate)
@@ -114,12 +139,7 @@ namespace
 
         const double tolerance = maxCoordinate * 1e-4 + 1e-6;
         const Projection range = Project(hull, normal);
-        double maxError = 0.0;
-        for (uint32_t i = 0; i < hull.GetVertexCount(); ++i)
-        {
-            maxError = std::max(maxError, ProjectionError(ToDouble(hull.GetVertex(i)), normal));
-        }
-        if (std::abs(range.Max - plane.Distance) > tolerance || range.Max - range.Min <= 2.0 * maxError)
+        if (std::abs(range.Max - plane.Distance) > tolerance || !range.HasThickness())
         {
             return false;
         }
@@ -154,7 +174,7 @@ namespace
         }
         const Projection range = Project(hull, ToDouble(out.Normal));
         out.Distance = RoundUp(range.Max);
-        return range.Max > range.Min && std::isfinite(out.Distance);
+        return range.HasThickness() && std::isfinite(out.Distance);
     }
 } // namespace
 
@@ -215,11 +235,6 @@ bool ConvexHull::Transform(const ConvexHull& source, const Vector3& translation,
 
     const Double3 a[3] = {ToDouble(axes[0]), ToDouble(axes[1]), ToDouble(axes[2])};
     const Double3 cofactors[3] = {Cross(a[1], a[2]), Cross(a[2], a[0]), Cross(a[0], a[1])};
-    const double determinant = Dot(a[0], cofactors[0]);
-    if (std::abs(determinant) <= 1e-9 * Length(a[0]) * Length(a[1]) * Length(a[2]))
-    {
-        return false;
-    }
 
     ConvexHull result;
     const Double3 center = ApplyLinear(a, source.m_Center);
@@ -244,9 +259,15 @@ bool ConvexHull::Transform(const ConvexHull& source, const Vector3& translation,
 
     for (uint32_t i = 0; i < source.m_PlaneCount; ++i)
     {
-        Double3 normal = ApplyLinear(cofactors, source.m_Planes[i].Normal);
-        // 余因子行列には行列式の符号が掛かるため、鏡映時は法線を反転して外向きにする。
-        if (determinant < 0.0)
+        const Vector3& sourceNormal = source.m_Planes[i].Normal;
+        const uint32_t index = SupportIndex(source, ToDouble(sourceNormal));
+        Double3 normal = ApplyLinear(cofactors, sourceNormal);
+        const Projection range = Project(result, normal);
+        const double value = Dot(normal, ToDouble(result.GetVertex(index)));
+
+        // 余因子行列には行列式の符号が掛かるため、元の面に触れていた頂点が変換後も触れる側を外向きとする。
+        // 鏡映の場合も、行列式が丸め誤差に埋もれる場合も、この頂点から向きを決められる。
+        if (range.Max - value > value - range.Min)
         {
             normal = {-normal.x, -normal.y, -normal.z};
         }
@@ -948,14 +969,14 @@ namespace
             }
         }
         result.m_Distance -= a.m_Radius;
-        if (a.m_Radius > 0.0 && result.m_Distance > 0.0)
+        if (a.m_Radius > 0.0)
         {
-            // 半径を引いた残りが射影の丸め誤差の範囲内なら、分離を確かめられないので接触とする。
+            // 半径を引いた残りが射影の丸め誤差の範囲内なら、正負を問わず接触（距離 0）とする。
             const SupportPoint support = Support(a, b, result.m_Normal);
             const double error = ProjectionError(a, a.m_Points[support.m_IndexA], result.m_Normal)
                 + ProjectionError(b, b.m_Points[support.m_IndexB], result.m_Normal)
                 + 4.0 * DBL_EPSILON * a.m_Radius;
-            if (result.m_Distance <= error)
+            if (std::abs(result.m_Distance) <= error)
             {
                 result.m_Distance = 0.0;
             }
@@ -1084,18 +1105,23 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
     const CoreShape start = MakeCore(a, origin);
     const CoreShape target = MakeCore(b, origin);
     CoreShape moved = start;
-    double distance = 0.0;
-    double previousDistance = 0.0;
-    Separation previous{};
-    bool bConfirmed = false;
-    for (uint32_t iteration = 0; iteration < settings.MaxIterations; ++iteration)
+    const auto queryAt = [&](double distance)
     {
         for (uint32_t i = 0; i < moved.m_Count; ++i)
         {
             moved.m_Points[i] = start.m_Points[i] + unit * distance;
         }
         moved.m_Error = start.m_Error + DBL_EPSILON * distance;
-        const Separation separation = Query(moved, target, b);
+        return Query(moved, target, b);
+    };
+
+    double distance = 0.0;
+    double previousDistance = 0.0;
+    Separation previous{};
+    bool bConfirmed = false;
+    for (uint32_t iteration = 0; iteration < settings.MaxIterations; ++iteration)
+    {
+        const Separation separation = queryAt(distance);
         if (iteration == 0 && separation.m_Distance <= 0.0)
         {
             return settings.bReportStartOverlap
@@ -1107,28 +1133,46 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
             return {};
         }
 
+        if (separation.m_Distance == 0.0)
+        {
+            return SweepResult(EGeometrySweepResult::Hit, distance, separation, origin);
+        }
+        if (separation.m_Distance < 0.0)
+        {
+            // 接線の根は接触位置を越えないので、距離が負になるのは丸めの分だけ。
+            // 区間を二分して接触位置を絞り込み、離れている側の位置を返す。
+            while (distance - previousDistance > 1e-6)
+            {
+                const double midpoint = (previousDistance + distance) * 0.5;
+                if (midpoint == previousDistance || midpoint == distance)
+                {
+                    break;
+                }
+                const Separation middle = queryAt(midpoint);
+                if (middle.m_Distance > 0.0)
+                {
+                    previousDistance = midpoint;
+                    previous = middle;
+                }
+                else
+                {
+                    distance = midpoint;
+                }
+            }
+            return SweepResult(EGeometrySweepResult::Hit, previousDistance, previous, origin);
+        }
+        const double approach = Dot(unit, separation.m_Normal);
+        if (approach <= 0.0)
+        {
+            return bConfirmed
+                ? SweepResult(EGeometrySweepResult::Hit, previousDistance, previous, origin)
+                : GeometrySweepHit{};
+        }
+
         const double scale = std::max(MaxComponentMagnitude(origin + separation.m_PointA),
                                       MaxComponentMagnitude(origin + separation.m_PointB));
         const double tolerance = std::max(static_cast<double>(settings.DistanceTolerance),
                                           settings.RelativeTolerance * scale);
-        const double approach = Dot(unit, separation.m_Normal);
-        if (bConfirmed && (separation.m_Distance < 0.0 || approach <= 0.0))
-        {
-            return SweepResult(EGeometrySweepResult::Hit, previousDistance, previous, origin);
-        }
-        if (separation.m_Distance < -tolerance)
-        {
-            return SweepResult(EGeometrySweepResult::IterationLimit, previousDistance, previous, origin);
-        }
-        if (separation.m_Distance <= 0.0)
-        {
-            return SweepResult(EGeometrySweepResult::Hit, distance, separation, origin);
-        }
-        if (approach <= 0.0)
-        {
-            return {};
-        }
-
         // 並進する凸形状の距離は移動量の凸関数で、接線の傾きは近づく速さの符号を反転した値。
         // 接線の根まで進んでも接触を越えない。浅い角度では許容内に入った後も距離を詰める。
         bConfirmed = bConfirmed || separation.m_Distance <= tolerance;

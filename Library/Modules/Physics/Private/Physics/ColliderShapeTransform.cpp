@@ -166,6 +166,11 @@ namespace NorvesLib::Modules::Physics
         {
             return false;
         }
+        // 所有者が回転すると、つぶれた凸包にも単精度の丸めで厚さが生じ、変換後の検査では見分けられない。
+        if (owner.scale.x == 0.0f || owner.scale.y == 0.0f || owner.scale.z == 0.0f)
+        {
+            return false;
+        }
 
         const Vector3 translation = owner.TransformPoint(prepared.position);
         const Vector3 axes[3] =

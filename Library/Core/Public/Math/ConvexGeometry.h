@@ -24,6 +24,8 @@ public:
                        const Plane* planes, uint32_t planeCount, ConvexHull& out);
 
     /// axes[i] は各単位軸の変換先。拡大縮小、鏡映、せん断を含められる。source と out は同じでもよい。
+    /// 変換後の頂点に面の法線方向の厚さが残らないと失敗するが、軸を 0 につぶす変換では
+    /// 単精度の丸めで厚さが残ることがあるため、呼び出し側で除くこと。
     static bool Transform(const ConvexHull& source, const Vector3& translation,
                           const Vector3 (&axes)[3], ConvexHull& out);
 
