@@ -36,21 +36,21 @@ namespace NorvesLib::Core::ResourceIO
             const Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr);
 
         /**
-         * @brief Loads a glTF file asynchronously and builds the GPU resources on the main thread later.
-         * @param gltfPath Path to the glTF file.
-         * @param resources Render resources used later for main-thread finalization.
-         * @param callback Optional callback invoked on completion with the final model handle.
-         * @return Async request id, or 0 on failure.
+         * @brief glTF を非同期で読み込み、メインスレッドで GPU 資源を作る。
+         * @param gltfPath glTF ファイルのパス。
+         * @param resources 材質画像の読み込み方式を指定する。UseCurrentSetting の場合は要求時の設定で方式を決める。
+         * @param callback 完了時にモデルのハンドルを受け取る任意のコールバック。
+         * @return 要求番号。解決済みパスと方式が同じ読み込み中の要求には同じ番号を返す。失敗時は 0。
          */
         static uint32_t LoadModelAsync(const Container::String& gltfPath,
                                        Rendering::ModelLoadResourceContext resources,
                                        Delegate<void, Rendering::ModelHandle> callback = {});
 
         /**
-         * @brief Flushes completed asynchronous glTF model loads.
-         * @param resources Fresh render resources used for final GPU creation.
-         * @param maxLoadsPerFrame Maximum number of completed loads to finalize this frame. 0 means no limit.
-         * @return Number of completed loads finalized.
+         * @brief 完了した要求ごとに、要求時に決めた材質画像の読み込み方式で GPU 資源を作る。
+         * @param resources GPU 資源の作成に使う Textures と MegaGeometry。MaterialTextureMode は使わない。
+         * @param maxLoadsPerFrame このフレームで処理する要求数の上限。0 は無制限。
+         * @return 取り消しや失敗を含め、処理した要求の数。
          */
         static uint32_t FlushCompletedModelLoads(Rendering::ModelLoadResourceContext resources,
                                                  uint32_t maxLoadsPerFrame = 1);
