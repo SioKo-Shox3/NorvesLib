@@ -172,7 +172,8 @@ namespace Game::Cutscene
 
     GameCutsceneHost::GameCutsceneHost(GameCutsceneBridge& bridge, GameMode::GameModeContext& ctx)
         : m_Bridge(bridge), m_World(ctx.WorldRef), m_Engine(ctx.EngineRef), m_Scope(ctx.ScopeRef),
-          m_Animation(bridge.GetAnimationBorrows()), m_Environment(m_Engine, bridge.GetEnvironmentScopes())
+          m_Animation(bridge.GetAnimationBorrows()), m_Environment(m_Engine, bridge.GetEnvironmentScopes()),
+          m_Video(bridge.GetVideoOwnership())
     {
     }
 
@@ -193,9 +194,21 @@ namespace Game::Cutscene
         m_EnemyPause.Begin();
     }
 
+    void GameCutsceneHost::PrepareVideo(const TimelineVideoClip& clip)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_Bridge.GetSequenceDriver().IsEnabled())
+        {
+            NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=video_sequence 連番の書き出しには動画が含まれません。");
+            return;
+        }
+#endif
+        m_Video.Prepare(clip);
+    }
+
     CutsceneAssetLoadState GameCutsceneHost::GetAssetLoadState() const
     {
-        return CutsceneAssetLoadState::Ready;
+        return m_Video.GetAssetLoadState();
     }
 
     CutsceneActorHandle GameCutsceneHost::ResolveActor(const TimelineActor& actor)
@@ -603,6 +616,15 @@ namespace Game::Cutscene
             WarnUnsupported(m_bWarnedSubtitles, "subtitle");
     }
 
+    void GameCutsceneHost::ApplyVideo(const Timeline& timeline, const EvaluatedVideo& video)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_Bridge.GetSequenceDriver().IsEnabled())
+            return;
+#endif
+        m_Video.Apply(timeline, video);
+    }
+
     void GameCutsceneHost::PlayAudioCue(const TimelineAudioCue& cue, const CutsceneDispatchContext& context)
     {
         m_Audio.PlayCue(cue, context);
@@ -615,9 +637,14 @@ namespace Game::Cutscene
 
     void GameCutsceneHost::OnPlaybackPauseChanged(bool bPaused)
     {
-        m_bPlaybackPaused = bPaused;
-        NORVES_LOG_INFO("Cutscene", "CUTSCENE_HOST stage=pause paused=%d", static_cast<int>(m_bPlaybackPaused));
+        m_Video.SetPaused(bPaused);
+        NORVES_LOG_INFO("Cutscene", "CUTSCENE_HOST stage=pause paused=%d", static_cast<int>(bPaused));
         m_Bridge.NotifyPauseChanged(bPaused);
+    }
+
+    void GameCutsceneHost::OnModeSuspendChanged(bool bSuspended)
+    {
+        m_Video.SetSuspended(bSuspended);
     }
 
     void GameCutsceneHost::OnCutsceneEnded(CutsceneEndReason reason)
@@ -684,6 +711,7 @@ namespace Game::Cutscene
         m_Animation.Reset();
         m_Environment.Clear();
         m_Post.Reset();
+        m_Video.End();
         m_Audio.End(reason);
         m_EnemyPause.End();
         m_StateEvent.Reset();
