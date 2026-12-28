@@ -23756,3 +23756,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `Assets/Data/disney.ns.bin` は `--raster-direct-brdf=neural` を付けたときだけ読み、無ければ通常の計算で描くので、配布の一覧に入れていない。
 - Notes: 要起票: 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、画面の後処理の設定(`Assets/PostProcess` の場所別・天候別の JSON)が読まれない。`PostProcessLayers` は資産の根を `AssetFileReader::GetCompiledDefaultAssetRoot()` から取り(`Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp:35`)、配布の構成ではこれが空の文字列を返す(`Library/Core/Private/Platform/RuntimePaths.cpp` の `GetDevelopmentAssetDirectory`)。根を設定し直す `PostProcessLayers::SetAssetRoot` を呼ぶ所は Library と Game のどこにも無い。
 - U4 配布物を組み立てる台本を書く: 着地(直し 1 回)
+- U5 配布物の中身を許可の一覧で検査する台本を書く: 着地(直し 1 回)
