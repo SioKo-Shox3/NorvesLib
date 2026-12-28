@@ -10943,7 +10943,7 @@
 - notes: 判断の理由（1. 実際に起きている不具合）: 枠 NorvesLib-2-u2 の反復 2 で、地形を 14 分焼いたあとに 415 行の throw で EXIT=1 になった。原因は、枠のマニフェストが G5-GR42-GRASS-FIELD-ASSET で足された `GrasslandTerrain.json` の草の場の項目より古いこと。資産の一覧に項目が足されるたびに、全体をクックし直していない枠では絞ったクックがすべて落ちる。`-OnlyLogicalPath` を verify に使う todo のタスク（G12-GR47-PLACEMENT-COOK、G5-GR37-TERRAIN-COMPONENT-P1 など）も同じ落ち方をする。
 
 ## G6-GR35-WETNESS-STATE-P1: 毛の濡れの当たり方を、真上の屋根・樹冠の判定と雨宿りの体積の小さい方にする
-- status: done
+- status: blocked
 - after: G6-GR35-WETNESS-STATE
 - done-when: (1) `FurCoatComponent` が `ETickGroup::PostPhysics` の Tick で、Entity の世界位置について `ComputeOverheadRainExposure`(`Library/Core/Private/Rendering/OverheadHeightMapMath.h`)を求める。これを `RainShelterVolume` が `SetRainExposure` で渡す値と別に持ち、小さい方を `AdvanceCoatWetness` の当たり方として使う。(2) 渡す遮蔽物は `RenderWorld::CollectRainOccluders` で GameThread から集め、RenderThread のデータは読まない。集めるのは次の 2 つだけ。手置きは、`RenderWorld::RegisterSkyOccluder` で登録した物のうち雨を遮る印のある物。散布は、`ScatterSystem::PublishSkyOccluders` が出すチャンクの遮蔽物のうち、描画の経路が MegaGeometry で、読み込み時の設定(binding の `bCastShadow` と資産の影なしの印)で影を落とす種の物。休眠中のチャンクと、`ScatterSystem` の口で隠した個体は除く。`GetMegaComponent` で得た部品の表示や影を直接変えた場合の追従、メッシュの材質が地形かどうかの判定、雨の遮蔽マップが描画メッシュから作る箱と境界球との一致は求めない。(3) `RainShelterVolume` の重なりの数え方と `SetRainExposure` の意味は変えない。屋根の無い場所で体積の外にいるときの当たり方は 1 のまま。(4) `CollectRainOccluders`・`GetMegaComponent`・`ComputeOverheadRainExposure` の説明と、`Docs/Architecture/FurRendering.md`・`Docs/Architecture/TickStages.md` の雨の当たり方の説明が、(1)(2) の実装と一致する。(5) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
