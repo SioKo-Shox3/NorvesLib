@@ -9850,7 +9850,7 @@
 - notes: ロードマップ 3332 行と完了条件 3428 行、リスク 3475 行（段階の導入: 未実装のパスはログで再起動を促す）。各パスは Initialize で LoadShader してパイプラインを持つ（ロードマップ 3328 行の GBufferPass の例）ので、キャッシュの差し替えだけでは古いパイプラインのまま描く。10-02 の後に既定の不透明の経路が可視バッファになったので、ロードマップの一覧（GBuffer・Lighting・Sky・Volumetrics・Tonemapping・Bloom）に VisibilityRaster・VisibilityResolve を足した。新しいパス（ファー・草など）は作るときからこの口を実装する決まりを `Docs/Architecture/RenderingFlow.md` に 1 段落で書く。開発では起動時のランタイムのコンパイル（shaderc）を保ち、出荷用のオフラインの SPIR-V は G19 の GR106。危険地帯（RenderThread・GBuffer・照明）なので評価者を通す。起動画面の見た目はリロードしないかぎり変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。
 
 ## G19-GR122-AI-DISCLOSURE: 出荷する資産の出所の記録から生成 AI の使用の申告（JSON と日本語・英語の文）を手元で書き出し、記録の欠けとライセンスの外れをビルドの関門で止める
-- status: todo
+- status: blocked
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
