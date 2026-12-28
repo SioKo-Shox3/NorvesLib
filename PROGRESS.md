@@ -23752,3 +23752,73 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
 - Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
+
+- U2 復号のスレッド数を動画の module の設定からデコーダの工場へ渡す: 着地(直し 0 回)
+- U4 フレームごとの Y・U・V のハッシュを収める形式と、動画の package の組み立てを足す: 着地(直し 0 回)
+- U1 dav1d 1.5.5 の原本を取り込み、CMake で静的ライブラリに組む: 着地(直し 1 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 1、途中）
+- Done:
+  - AV1 のデコーダ dav1d 1.5.5 の原本を `Library/ThirdParty/dav1d/` に取り込み、CMake で静的ライブラリ `NorvesThirdParty_Dav1d` に組めるようにした。既定は C だけ。`NORVES_DAV1D_ENABLE_ASM=ON` で NASM 2.14 以上が見つかれば x86-64 のアセンブリを使う。`UPSTREAM.json`・`COPYING`・AOM の特許の許諾文 `PATENTS` を置き、版の選び方と更新の手順を `Docs/ThirdParty/Dav1d.md` に書いた。
+  - 復号のスレッド数を `VideoModuleOptions::Decoder.ThreadCount` からデコーダを作る関数まで渡すようにした（0 は論理コア数の半分の意味。実際に決めるのは次に入れる dav1d の実装）。
+  - 復号した全フレームの Y・U・V のハッシュを収める形式 `Tools/AssetCook/VideoFrameHashes.h` と、動画とハッシュの 2 つを収める package の組み立てを足した。cook の経路にはまだつないでいない。
+- 確かめ:
+  - 原本 157 件と `COPYING`・`PATENTS` は、公式の配布物（sha256 を公式の値と照合済み）とバイト単位で一致。
+  - dav1d は Debug・RelWithDebInfo・Release とアセンブリありの構成でビルドが終了コード 0。
+  - 使い捨てのプログラムを wine で回し、AOM の公開のストリーム 5 本（18 フレーム）を、スレッド数 1 と 8、アセンブリの有無の 4 通りで復号した。72 件とも付属の md5 と一致した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U1-verify.txt`）。
+  - `NorvesModule_Video` と `AssetCookLib` は Debug のビルドが終了コード 0（同じ場所の `U2-verify.txt`・`U4-verify.txt`）。
+- Next: U3（`IVideoDecoder` の dav1d の実装。動画の module の既定にする）、その後に U5（cook で全フレームを復号して検査し、ハッシュを package に残す。タスクの verify）。指示書は両方とも書いてある。
+- Notes: 採った判断:
+  - 版は 1.5.5。1.6.0 は 2026-12-26 公開で、並列の仕組みを作り直した直後なので採らない。1.5.5 には、複数のフレームを並列に復号している途中でエラーが起きると止まる不具合があるため、フレームの並列は使わない（1 枚の中の並列は使う）。速さは G14-GR127-VIDEO-CHECK で見る。
+  - ハッシュの置き場所は、動画と同じ package の 2 つ目のエントリにする。done-when の「NVVID の任意の区画」は今の形式に無く、manifest の動画の metadata に足した欄は、同じ manifest へ別の資産を cook すると消えるため。
+  - 試験と fixture（done-when の (4)(5)）は、試験を作らない決まりにより作らない。確かめに使った AOM のストリームの名前・出所・sha256 は、U5 で `Docs/ThirdParty/Dav1d.md` に書く。
+- Notes: 未確認: Visual Studio（本物の MSVC）でのビルド。この PC は clang-cl だけ。
+- U3 IVideoDecoder の dav1d の実装を足し、動画の module の既定にする: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 2、途中）
+- Done: `IVideoDecoder` を dav1d で実装した（ターゲット `NorvesVideoDecoder_Dav1d`、公開の関数は `CreateDav1dVideoDecoder`）。10bit・4:2:0 を 16bit の器のまま返す。動画の module は、`VideoModuleOptions::CreateDecoder` が未指定ならこれを使う。
+- 確かめ（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U3-verify.txt`）: Debug の `NorvesVideoDecoder_Dav1d`・`NorvesModule_Video`・`Game` と、RelWithDebInfo の `NorvesVideoDecoder_Dav1d` のビルドが終了コード 0。この実装での実際の復号はまだ確かめていない（U5 の cook で確かめる）。
+- Next: U5（cook で全フレームを復号して検査し、ハッシュを package に残す。AOM のストリームでの照合と、タスクの verify）。指示書は書いてある。残りの単位はこれだけ。
+- Notes: 採った判断: 受け付けるのは、10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。8bit・12bit・白黒・途中で寸法が変わる映像と、AV1 の中の表示寸法が符号化の寸法と違う映像は、復号の失敗にする。一度失敗したデコーダは、作り直すまで失敗を返し続ける。
+- U5 cook のときに全フレームを復号し、golden を package に残す: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 3。完了）
+- Done:
+  - 動画の cook（`--kind video` と `--asset-set` の `video`）が、書き出す前に全フレームを dav1d で復号し、表示時刻の順と枚数を検査する。復号できない IVF は、0 から数えたコマ番号と対応する形式を日本語で表示し、終了コード 1 で止まる。package と manifest は書かない。
+  - 各フレームの Y・U・V の FNV-1a64 を、動画と同じ package の 2 件目のエントリ `Vfh0` に残す。動画本体の `Vid0` と manifest の形式は変えていない。
+  - 動画の cook の版を 5 に上げた。前の版で作った動画の package は、次の `--asset-set` の更新で cook し直しになる（`CookCacheDecision.cpp:527-532` で版の違いを見つけ、589 行で cook に回す）。
+  - `Docs/ThirdParty/Dav1d.md` に、エンジンでの使い方、cook の検査、`Vfh0` の形式と計算の順、AOM の公開のストリーム 6 本の名前・URL・sha256 を書いた。
+- 確かめ:
+  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0、エラー 0 件。numstat は 2 通りで一致。
+  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U5-verify.txt`）:
+    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`Vfh0` の 42 個のハッシュが、付属の md5 と一致した画素から Python で別に計算した値と全部一致。
+    - 同じ入力の 2 回目と、論理コアを 1 つに絞った cook は、3 本とも package がバイト単位で一致。
+    - 8bit、白黒、ヘッダの幅の書き換え、2 コマ目の途中切れ、先頭のコマの 0 埋めは、どれも終了コード 1 で出力なし。
+    - 中身をランダムに書き換えた 60 本は、20 本が成功、40 本が終了コード 1 の失敗。異常終了と 60 秒の打ち切りは 0 件。成功した 20 本は 2 回目も同じ package。
+  - cook した package 2 件は `--verify-pack` でも失敗 0 件。
+- Notes: 既知の限界:
+  - 未確認: Visual Studio（本物の MSVC）でのビルド、`--asset-set` の実行（この PC の wine では動かないので、経路と差分更新はコードで確かめた）、復号の速さ（G14-GR127-VIDEO-CHECK で見る）。
+  - 書き換えた中身でも、AV1 として復号できれば cook は成功する。壊れたかどうかは、復号できるかと、時刻・枚数だけで決める。
+  - 全フレームを復号する分だけ、動画の cook は長くなる。既定は C だけのビルドなので、長い動画で遅ければ `NORVES_DAV1D_ENABLE_ASM=ON` を使う。
+  - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。実装の残りは無い。
+- U6 各面のハッシュを manifest の動画の metadata に移し、書き直しても残す: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 4。評価の指摘を直して完了）
+- Done:
+  - 各フレームの Y・U・V の FNV-1a64 の保存先を、マニフェストの動画の行の `metadata.frame_hashes` に変えた。1 コマが `"<Y>:<U>:<V>"`（各 16 桁の 16 進）の 1 文字列で、表示順に並ぶ。反復 3 で足した package の 2 件目のエントリ `Vfh0` は廃止し、package は `Vid0` の 1 件に戻した。
+  - 同じマニフェストへ別の資産を cook しても、残る動画の行の `metadata` を原文のまま引き継ぐ。単発の cook の統合と、`--asset-set` の初回・差分更新の両方に入れた。`Library/Core` は変えていない（読み手は知らない欄を無視する）。
+  - `frame_hashes` が壊れている動画の行を残すときは、書き出す前に終了コード 1 で止まり、cook し直す動画の名前を表示する。その動画を cook し直せば直る。`--asset-set` の spec に載っている動画は、欄が無い・壊れているときに自動で cook し直す。
+  - `Docs/ThirdParty/Dav1d.md` と AssetCook の使い方の表示を、新しい保存先に合わせた。
+- 確かめ:
+  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify-4.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0。numstat は 2 通りで一致。
+  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U6-verify.txt`）:
+    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`frame_hashes` の 42 個の値が、付属の md5 と一致した画素から別に計算した値と全部一致。2 回目と、論理コアを 1 つに絞った cook は、package とマニフェストがバイト単位で一致。
+    - 1 つのマニフェストに動画 2 本・音声・材質を順に cook しても、2 本の値は変わらない。片方の動画を差し替えると、その動画の値だけが変わる。
+    - 欄が無い行は、別の資産を cook してもそのまま残る。壊れた欄 4 通りは終了コード 1 で、マニフェストも package も書かない。
+    - 復号できない入力 5 種は終了コード 1 で出力なし。`--verify-pack` は 3 件とも失敗 0 件。
+- Notes:
+  - 採った判断: 動画の cook の版は 5 のまま（`Vfh0` を含む版 5 の出力は、統合ブランチには入っていない）。
+  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かないので、値の読み書きの経路をコードで確かめた）。マニフェストは 1 コマあたり約 52 バイト増え、`--asset-set` ではマニフェスト全体の上限 16 MiB に含まれる。
+  - 上の反復 3 の `Vfh0` の説明は古い。ほかの既知の限界は反復 3 のまま。
+- Next: ランナーの評価。実装の残りは無い。
