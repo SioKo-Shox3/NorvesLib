@@ -11817,15 +11817,16 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
-- status: blocked
+- status: todo
 - after: G17-GR81-COOK-ENTRY
 - done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  外部のバッファと画像として調べるのは、glTF の読み込み側が受け付ける URI（復号前に生の `#`・`?` が無く、復号後に `Gltf::IsValidRelativeBufferUri` が真）で、モデルのフォルダから解決して通常のファイルとして実在するものだけ。画像の `mimeType` や、材質が使っているかどうかでは外さない。受け付ける URI の先に実在するファイルなら、前回の cook の出力でも重なりとして止める。
   (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
   (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
   (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
-  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
-  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
-  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、読み込み側が受け付けない URI（生の `#`・`?`、復号後の `\`・`:`・`.` や `..` の区間・空の区間・末尾が点か空白の区間・ASCII の印字できる文字以外）の画像を持つモデルは、今成功するものなら成功のままにする。受け付けない URI の先にファイルが実在しても、重なりとして扱わない。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることと、`..` を含むなど読み込み側が受け付けない URI の先は調べないことを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。`#manifest.json`・`out%5Cmanifest.json`・`./out/manifest.json`・`../out/manifest.json`・`out//manifest.json` を飛ばし、`%23manifest.json` と `textures/a.png` を実在すれば集めることを、行番号つきで示す。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
 - paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
 - effort: high
