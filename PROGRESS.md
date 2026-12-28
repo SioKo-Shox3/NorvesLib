@@ -22838,3 +22838,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 - G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` は生成元の記録を読まない。手順: spec の `source_path` が指す `data.bin` の隣に正しい `data.bin.prov.json` を置いて `--pack-spec` を回すと、exit=0 で、マニフェストに `provenance` が 1 件も入らず、`PROVENANCE_MISSING` の警告も出ない（`G17-GR97-COOK-INPUT-merge-run.txt` の pack の「観察」）。配布用のパックのマニフェストから申告とライセンスの一覧を作れない。
 - U9 ORM の元画像を分けて渡す cook でも、記録を探して主ファイルと照合する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT の評価の指摘への対応（run 20261228-063840 の反復 2、完了）
+
+- Done: `--usage orm` で元画像を `--orm-*` に分けて渡す cook でも、生成元の記録を探して `output_hash` を照合するようにした。
+  - 原因: 分けて渡すと `--input` の値が空になり、記録の探索も照合も飛ばしていた。隣に正しい記録があっても `--require-provenance` で失敗し、`--provenance` で明示しても `--strict-provenance` が食い違いを見つけなかった。
+  - 主ファイルは AO・粗さ・金属度・遮蔽の順で最初に指定のある画像にした。引数を書く順序は問わない。規則は `AssetCookLegacyOptions.h` の 1 か所に置き、入口の照合と、変換に使うバイト列の照合の両方が使う。
+  - `AssetProvenance.md` に、この決まりと、残りの画像の隣の記録は読まないことを書いた。
+  - 記録を受けるほかの入口（ナビ・骨格の分割・リターゲット・BVH と役割の指定・一括 cook）は入力が必須で、同じ形の箇所は無かった。
+- 確かめ（`.harness/runs/20261228-063840/`）:
+  - `G17-GR97-COOK-INPUT-verify-iter2.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0。エラーと警告は 0 件。
+  - `G17-GR97-COOK-INPUT-U9-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かし、43 件すべて想定どおり。4 つの枠の 1 枚だけの指定、2 枚と 4 枚の指定、引数の順の入れ替え、明示の優先、欠けと食い違いの警告と中止を見た。約 256 MiB の PNG を照合の後に差し替えると、strict の有無の両方で exit=1・出力なし。記録の有無でパッケージの SHA-256 と `source_hash` は変わらない。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
+- 採った判断と限界: 元画像が複数枚のとき、主ファイル以外の画像の記録は読まず、警告も出さない（glTF の外部の画像と同じ扱い）。残りの画像の出どころは主ファイルの記録の `inputs` に書く。
+- Next: ランナーの評価。実装の残りは無い。
