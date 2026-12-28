@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Video/IVideoDecoder.h"
 #include "Video/IVideoPlayer.h"
 #include "Video/MasterClock.h"
 #include "Video/VideoAudioTrack.h"
@@ -20,7 +21,8 @@ namespace NorvesLib::Modules::Video::Private
     class VideoPlayer final : public IVideoPlayer
     {
     public:
-        VideoPlayer(Core::Module::ModuleRegistry& registry, VideoDecoderFactory createDecoder);
+        VideoPlayer(Core::Module::ModuleRegistry& registry, VideoDecoderFactory createDecoder,
+                    VideoDecoderOptions decoderOptions);
         ~VideoPlayer() override;
 
         void SetEngine(Core::Engine::Engine* engine) { m_Engine = engine; }
@@ -53,6 +55,7 @@ namespace NorvesLib::Modules::Video::Private
 
         Core::Module::ModuleRegistry& m_Registry;
         VideoDecoderFactory m_CreateDecoder;
+        VideoDecoderOptions m_DecoderOptions;
         Core::Engine::Engine* m_Engine = nullptr;
         VideoPlaybackStatus m_Status;
         Core::Container::TUniquePtr<VideoDecodeWorker> m_Worker;

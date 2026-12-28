@@ -12,7 +12,7 @@ namespace NorvesLib::Modules::Video
         {
         public:
             VideoModule(Core::Module::ModuleRegistry& registry, const VideoModuleOptions& options)
-                : m_Player(registry, options.CreateDecoder)
+                : m_Player(registry, options.CreateDecoder, options.Decoder)
             {
             }
 

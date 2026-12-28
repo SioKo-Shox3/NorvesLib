@@ -13,6 +13,7 @@ namespace NorvesLib::Modules::Video
     {
         /// 動画ごとにデコーダを作る。未指定なら Open は DecoderUnavailable で失敗する。
         VideoDecoderFactory CreateDecoder = nullptr;
+        VideoDecoderOptions Decoder;
     };
 
     /// 音声を使う場合は Audio を Video より先に登録する。
