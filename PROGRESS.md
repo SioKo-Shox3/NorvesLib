@@ -22518,3 +22518,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 ECS の行も作成の予約も無い部品では取り付けを断る: 着地(直し 0 回)
 
 - G6-GR35-WETNESS-STATE-P7 要起票: `ObjectHeap` が持つ `TerrainComponent` を地形の区画配置後に `RemoveComponent` で外し、回収前に World を破棄すると、回収時の `TerrainComponent.cpp:1051` で解放済みの World を参照します。
+
+- U1 検証済みのエントリでは、分割リグの読み込みが中身のハッシュを計算し直さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-PACKAGE-READ-P1（run 20261228-050357 の反復 1、完了）
+
+- Done: 骨格・メッシュ・クリップに分けたリグの読み込みで、パッケージの層の検証済みの印があるエントリは、中身の全体をハッシュし直さない。
+  - 検証済みかどうかとエントリ全体のハッシュを持つ型 `RigEntryVerification`（`CookedClipBankV1.h`）を足し、`ParseSkeletonV1`・`ParseSkinMeshV1`・`ParseClipBankV1`・`ReadEnvelope` の末尾の引数にした。既定値は未検証。
+  - 検証済みのとき、`ContentHash` と `FullBlobHash` には索引にあるエントリ全体のハッシュ、クリップの `PayloadHash` と `BankPayloadHash` にはヘッダの 48 バイト目の値が入る。圧縮データのハッシュも計算しない。
+  - 印の無い入力（AssetCook と書き出し直後の自己検査）は、全部のハッシュを確かめる。構造・範囲・件数・padding の検査、小さなハッシュの照合、`RigSplitPublicationIdentity.cpp` の照合は変えていない。
+  - `RigSplitV1Wire.md` と `RigSplitPublicationRuntime.md` のハッシュの説明を今の動きに直した。
+- 確かめ: Debug の Game・AssetCook と Release の Game のビルドがどちらも終了コード 0。ハッシュの回数はコードを読んで確かめた（実行はしていない）。
+- Next: ランナーの評価。
+- Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。

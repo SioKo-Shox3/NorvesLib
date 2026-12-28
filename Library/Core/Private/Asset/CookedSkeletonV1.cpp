@@ -284,7 +284,7 @@ namespace NorvesLib::Core::Skeletal
         }
     }
     bool ParseSkeletonV1(W::View bytes, SkeletonV1& out, RigV1Report& report, const RigV1Limits& limits,
-                         RigImportProfile profile)
+                         RigImportProfile profile, RigEntryVerification verification)
     {
         report = {};
         try
@@ -301,7 +301,7 @@ namespace NorvesLib::Core::Skeletal
                 sections[i].Record = Records[i];
             }
             sections[5].Required = false;
-            report.Status = W::ReadEnvelope(bytes, 1, {sections, 6}, limits, profile);
+            report.Status = W::ReadEnvelope(bytes, 1, {sections, 6}, limits, profile, verification);
             if (report.Status != RigV1Status::Success)
             {
                 return false;
@@ -445,7 +445,7 @@ namespace NorvesLib::Core::Skeletal
             rest.RootFrame = data->RootTransform;
             data->RootHash = RigBytesHash({bytes.data() + root, 64});
             data->PayloadHash = W::U64(bytes, 48);
-            data->ContentHash = RigBytesHash(bytes);
+            data->ContentHash = verification.bVerified ? verification.EntryHash : RigBytesHash(bytes);
             report.TargetLabel = rest.Label;
             report.SkeletonId = data->Topology.SkeletonId;
             SkeletonV1 candidate;

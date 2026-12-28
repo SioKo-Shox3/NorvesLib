@@ -11654,7 +11654,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR107-DYNAMIC-RES
 
 ## G12-GR111-PACKAGE-READ-P1: 骨格・メッシュ・クリップに分けたリグの読み込みで、パッケージの層が検証を終えたエントリの中身をハッシュし直さない
-- status: todo
+- status: done
 - after: G12-GR111-PACKAGE-READ
 - done-when: (1) `LoadRigSplitForWorker`（`RigSplitAssetLoader.cpp`）が、`ResolveAsset` の返した Blob の `IsPackageVerified()` の印と、索引にあるエントリ全体のハッシュ（`AssetResolveResult::Entry.PayloadHash`。マニフェストの `CookedHash` と照合済み）を、`ParseSkeletonV1`・`ParseSkinMeshV1`・`ParseClipBankV1` に渡す。渡し方は、検証済みかどうかとエントリ全体のハッシュを持つ小さな値の型を 1 つ作り、3 つの関数と `ReadEnvelope` の末尾の引数に足す形にする。既定値は「未検証」にする。(2) 検証済みのときは、次のハッシュを計算しない。`RigSplitWire.cpp` の `ReadEnvelope` の本体のハッシュ（189 行）、`CookedClipBankV1.cpp` の本体のハッシュ（1095 行）と圧縮データのハッシュ（1244 行）、`CookedSkeletonV1.cpp`（448 行）と `CookedSkinMeshV1.cpp`（947 行）の `ContentHash`、`RigSplitAssetLoader.cpp` の `FullBlobHash`（110 行）。`ContentHash` と `FullBlobHash` には渡されたエントリ全体のハッシュを、クリップの `PayloadHash` と `BankPayloadHash` にはヘッダの 48 バイト目の値を入れる。(3) これで、分割リグの 1 エントリの読み込みで中身の全体をハッシュする回数が、Release（`AssetVerifyMode::None`）では 0 回、開発構成ではパッケージの層の最大 1 回だけになる。名前・ROOT の 64 バイト・SkeletonId など、識別や照合に使う小さなハッシュは今のまま残す。(4) 印の無い入力（AssetCook の `CookRigPayload.cpp` と `RigSplitFileCook.cpp`、書き出しの直後の自己検査）は、今までどおり全部のハッシュを確かめる。構造・範囲・個数・padding の検査、`RigSplitPublicationIdentity.cpp` の参照と内容のハッシュの照合、メッシュが持つ骨格のハッシュとの照合は、どの場合も残す。(5) `Docs/Architecture/RigSplitV1Wire.md` と `Docs/Architecture/RigSplitPublicationRuntime.md` のハッシュの説明を、検証済みのエントリでは索引の値を使う今の振る舞いに直す。形式と cook の出力のバイトは変えない。
 - verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
