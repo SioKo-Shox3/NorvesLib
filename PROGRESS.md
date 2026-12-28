@@ -23654,3 +23654,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 復号のスレッド数を動画の module の設定からデコーダの工場へ渡す: 着地(直し 0 回)
 - U4 フレームごとの Y・U・V のハッシュを収める形式と、動画の package の組み立てを足す: 着地(直し 0 回)
 - U1 dav1d 1.5.5 の原本を取り込み、CMake で静的ライブラリに組む: 着地(直し 1 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 1、途中）
+- Done:
+  - AV1 のデコーダ dav1d 1.5.5 の原本を `Library/ThirdParty/dav1d/` に取り込み、CMake で静的ライブラリ `NorvesThirdParty_Dav1d` に組めるようにした。既定は C だけ。`NORVES_DAV1D_ENABLE_ASM=ON` で NASM 2.14 以上が見つかれば x86-64 のアセンブリを使う。`UPSTREAM.json`・`COPYING`・AOM の特許の許諾文 `PATENTS` を置き、版の選び方と更新の手順を `Docs/ThirdParty/Dav1d.md` に書いた。
+  - 復号のスレッド数を `VideoModuleOptions::Decoder.ThreadCount` からデコーダを作る関数まで渡すようにした（0 は論理コア数の半分の意味。実際に決めるのは次に入れる dav1d の実装）。
+  - 復号した全フレームの Y・U・V のハッシュを収める形式 `Tools/AssetCook/VideoFrameHashes.h` と、動画とハッシュの 2 つを収める package の組み立てを足した。cook の経路にはまだつないでいない。
+- 確かめ:
+  - 原本 157 件と `COPYING`・`PATENTS` は、公式の配布物（sha256 を公式の値と照合済み）とバイト単位で一致。
+  - dav1d は Debug・RelWithDebInfo・Release とアセンブリありの構成でビルドが終了コード 0。
+  - 使い捨てのプログラムを wine で回し、AOM の公開のストリーム 5 本（18 フレーム）を、スレッド数 1 と 8、アセンブリの有無の 4 通りで復号した。72 件とも付属の md5 と一致した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U1-verify.txt`）。
+  - `NorvesModule_Video` と `AssetCookLib` は Debug のビルドが終了コード 0（同じ場所の `U2-verify.txt`・`U4-verify.txt`）。
+- Next: U3（`IVideoDecoder` の dav1d の実装。動画の module の既定にする）、その後に U5（cook で全フレームを復号して検査し、ハッシュを package に残す。タスクの verify）。指示書は両方とも書いてある。
+- Notes: 採った判断:
+  - 版は 1.5.5。1.6.0 は 2026-12-26 公開で、並列の仕組みを作り直した直後なので採らない。1.5.5 には、複数のフレームを並列に復号している途中でエラーが起きると止まる不具合があるため、フレームの並列は使わない（1 枚の中の並列は使う）。速さは G14-GR127-VIDEO-CHECK で見る。
+  - ハッシュの置き場所は、動画と同じ package の 2 つ目のエントリにする。done-when の「NVVID の任意の区画」は今の形式に無く、manifest の動画の metadata に足した欄は、同じ manifest へ別の資産を cook すると消えるため。
+  - 試験と fixture（done-when の (4)(5)）は、試験を作らない決まりにより作らない。確かめに使った AOM のストリームの名前・出所・sha256 は、U5 で `Docs/ThirdParty/Dav1d.md` に書く。
+- Notes: 未確認: Visual Studio（本物の MSVC）でのビルド。この PC は clang-cl だけ。
