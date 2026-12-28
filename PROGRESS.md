@@ -21638,3 +21638,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 霧の歩と雲の影を登録する: 着地(直し 0 回)
 - U9 ファーの材質(濡れの応答を含む)と毛の力を登録する: 着地(直し 0 回)
 - U11 調整の画面で、変更の通知・保存先の表示・再読込の可否を扱い、全体をビルドする: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 3、完了）
+- Done（U8〜U11）:
+  - 草の種別ごとの 10 項目を `grass_<種別名>`、枯れ方の 6 項目を `grass_dryness` に登録した。保存先は `Assets/Vegetation/GrassSpecies.json`。草を押す形の半径と強さは `grass_trample`（`Assets/Tuning`）。
+  - ファーの材質の 21 項目（濡れの応答を含む）を `fur` に登録した。保存先は `Assets/Materials/Fur/phantom.furmat.json`。毛の力の 6 項目は `fur_coat`（`Assets/Tuning`）。
+  - 霧の歩と雲の影を `fog`（`Assets/Tuning`）に登録した。「上書きする」を入れたときだけ、描画へ渡す直前に値を差し替える。既定は切。
+  - 調整の画面は、値を変えたら機能へ知らせ、保存先のファイルを表示し、再読込できないグループではボタンを押せなくした。これで反復 2 までに登録したグループも画面から効く。
+- 確かめ: Debug の Game が Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS.verify/verify-1.txt`）。Release は、U10 までを入れた版の Game がリンクまで終了コード 0。その版にあった `FurDebugScene.cpp` の変更は捨てたので、取り込んだ版をあらためて Release でコンパイルし、終了コード 0（`.harness/runs/20261227-223954/release-fur-obj.txt`）。試験は作らず回していない。done-when (3) の試験のケースと `Docs/Testing.md` の 3 点も、試験を作らない決まりにより書いていない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Next: 無し。
+- Notes（採った判断と限界）:
+  - 専用の JSON を保存するときは、登録した項目のうちファイルと値が違うものを全部書く。別の画面や外のエディターで同じファイルを直したときは、先に「再読込」を押さないと、画面が持つ前の値に戻る。ファー材質の編集画面は別の材質を持つので、2 つの画面を並べて使うときも同じ。
+  - `fog` は Game が保存先を決める前に登録されるので、最初のグループとして登録するときだけ、描画の側が同じ `Assets/Tuning` を指定する。
+  - 草の値を動かしている間は、変わるたびに草の描画データと空の遮蔽を作り直す。保持の位置と回転は、変わるたびに 0.1 秒の補間を始め直す。
+  - 草の色と `trampleResponse` は登録していない。色は登録簿に合う型が無く、`trampleResponse` は今の描画で使われていない。
+- 人が見るときの見どころ（「調整値」の窓。開発ビルド）:
+  - Grassland: `grass_wet_grass` の草丈や曲がりを動かすと草が変わる。保存しても `GrassSpecies.json` のほかのキーと並びが残る。
+  - Rendering3DTest のファーの確認の場面: `fur` の長さ・傾き・濡れの応答と `fur_coat` の硬さで、円筒の毛が変わる。
+  - Rendering3DTest のアニメーションの確認の場面: `pose_modifiers` と `hold_profiles` で姿勢と持ち物の位置が変わる。
+  - 天候と時刻を使う場面: `environment` の「時刻を止める」で太陽が止まり、外すと続きから動く。`rain` で雨、`fog` で霧の歩と雲の影が変わる。
