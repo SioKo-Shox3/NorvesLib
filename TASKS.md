@@ -12220,3 +12220,48 @@ TASK にした理由（判断の根拠）:
   リンク先のフォルダを代わりに作る直し方は採らない。
   この PC の wine ではシンボリックリンクの状態を調べられないので、リンクの動きはコードを読んで確かめ、実行していないことを `PROGRESS.md` に書く。
   範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスがリンクを変えた場合。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
+
+## G17-GR97-REPORT-P1-P1: 生成元の記録の道具が、保存先に道具自身のファイル（`known_models.json` など）を指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) 次の 3 つの保存先が、道具自身のフォルダ `Scripts/Provenance` の中を指すとき、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の保存先（`--out` と、省略時に決まる `<入力>.prov.json`）、`provenance_report.py` の `--out-md` と `--out-json`。終了コードは今の保存先の誤りと同じで、`normalize` と `chain` が 1、`provenance_report.py` が 2。
+  (2) 相対パスと絶対パスの違いや、シンボリックリンク越しの指定でも、同じ場所と判定する。判定は `provenance_common.py` の 1 つの関数に置き、3 つのコマンドから呼ぶ。
+  (3) `--dry-run` と、保存先を省いて標準出力に出すときの動きは変えない。読むファイルや登録簿と同じ保存先を断る今の動きも残す。
+  (4) `Docs/Architecture/AssetProvenance.md` の `normalize`・`chain`・`provenance_report.py` の保存先の説明に、道具のフォルダの中へは保存できないことを書く。
+  (5) `Scripts/Provenance` を一時フォルダへ写し、3 つのコマンドの保存先に写しの `known_models.json` を指定して手で回す。終了コードと、`known_models.json` と登録簿が変わっていないこと、フォルダの外への保存は今までどおり成功することを `PROGRESS.md` に書く。verify の 4 行が通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/Provenance/provenance.py normalize --help`
+- verify: `python -B Scripts/Provenance/provenance.py chain --help`
+- verify: `python -B Scripts/Provenance/provenance_report.py --help`
+- paths: Scripts/Provenance/provenance_common.py, Scripts/Provenance/provenance_normalize.py, Scripts/Provenance/provenance_registry.py, Scripts/Provenance/provenance_report.py, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-REPORT-P1
+- notes: 統合ブランチの 27005f60b のコードで、ファイルの読み書きを差し替えて動かした。`normalize --out`、`chain --out`、`provenance_report.py` の `write_report`（`--out-json`）は、どれも `Scripts/Provenance/known_models.json` への書き込みまで進んだ。`normalize` と `chain` の終了コードは 0 だった。
+  - 原因: 保存先と比べる相手が、引数と生成記録から分かるファイルだけになっている。場所は `provenance_normalize.py` の `run`（530〜551 行）、`provenance_registry.py` の `_chain`（382〜393 行）、`provenance_report.py` の `write_report`（349〜361 行）。道具が毎回読む `known_models.json`（`provenance_common.py` の `load_known_models`、279 行）は入っていない。
+  - 影響: `known_models.json` は配列でないと読めないので、上書きの後は `normalize` と `provenance_report.py` が毎回失敗する。`chain` も、加工の記録が残る資産で失敗する。
+  - フォルダごと断る理由: 同じフォルダの `.py` を指定したときも同じように壊れる。生成物をここへ保存する使い方は無い。
+  - `normalize` の判定は、登録簿に書く `store_block` の呼び出しより前に済ませる。
+  - 範囲の外: ハードリンク越しの指定、`Scripts/Provenance` の外にある無関係なファイルの上書き、`register`（`--output` は記録するだけで書かない）。
+  - `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
+
+## G19-GR122-DISCLOSURE-GATE: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）で生成 AI の申告の検査も走らせ、記録の欠けや許可の無いライセンスがあれば配布物の組み立てを止める
+- status: todo
+- after: G19-GR122-AI-DISCLOSURE, G19-GR110-DIST-PACKAGE
+- gr: GR122
+- done-when: (1) `Scripts/VerifyDistribution.ps1` が、今の `AssetCook --verify-pack` に続けて `python -B Scripts/ExportAiDisclosure.py <配布フォルダ>/Assets/manifest.json --check` を走らせる。片方が失敗してももう片方を走らせて両方の結果を表示し、どちらかが失敗なら終了コード 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` のどれかが見つからないときは、検査を省かず、理由を出して終了コード 1 で終わる。Python は `-Python`（既定は `python`）で指定できる。
+  (2) `-SkipAiDisclosure` を付けたときだけ申告の検査を省き、「申告の検査を省いたので頒布には使えない」と分かる警告を出す。`Scripts/BuildDistribution.ps1` にも同じ引数を足して渡す。既定では検査する。
+  (3) `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らず、0 以外の終了コードで終わる。
+  (4) `Docs/Architecture/Distribution.md` と `Scripts/AiDisclosure/README.md` に、組み立ての中で検査が走ること、止まったときの直し方の参照先、`-SkipAiDisclosure` の使いどころ（手元で動かすだけの組み立て）を書く。
+  (5) 一時フォルダに小さなマニフェストを 2 つ作り、(1) と同じ Python のコマンドを手で回す。記録のそろったものは 0、AI 由来の資産の記録が欠けたものは 1 になることを `PROGRESS.md` に書く。PowerShell がある環境なら `VerifyDistribution.ps1` も両方で回す。無ければ、台本を実行していないことを `PROGRESS.md` に書く。verify の 2 行が通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/ExportAiDisclosure.py --help`
+- paths: Scripts/VerifyDistribution.ps1, Scripts/BuildDistribution.ps1, Scripts/AiDisclosure/README.md, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR122-AI-DISCLOSURE
+- notes: 計画の該当箇所は `Docs/Plans/GameFeatureRoadmap.md` の 3905 行。`--check` で記録の欠け・許可の無いライセンス・必須の欄の欠けを失敗にし、「ビルドの関門にする」と書いてある。この検査を配布の流れから呼ぶ作業は、どのタスクにも無い。`G19-GR122-AI-DISCLOSURE` の paths に `VerifyDistribution.ps1` は無く、`G19-GR110-DIST-PACKAGE` の notes は申告を別のタスクとしている。
+  - 今の `VerifyDistribution.ps1` が呼ぶのは `--verify-pack` だけ。`BuildDistribution.ps1` は `G19-GR110-DIST-PACKAGE` で作られ、組み立ての最後に `VerifyDistribution.ps1` を呼ぶ予定。
+  - `ExportAiDisclosure.py` は統合ブランチにまだ無い。`task/G19-GR122-AI-DISCLOSURE` の版は、マニフェストを 1 つ以上と `--check` を受け取り、問題があれば 1、引数の誤りなら 2 を返す。着手時に、統合された版の引数と終了コードを確かめて合わせる。
+  - 今のリポジトリには `.prov.json` が 1 つも無い。上の版は記録の無い資産を全部問題として数えるので、記録がそろうまで既定の組み立ては止まる。これは計画どおりの動きなので、検査を緩めて通さない。`-SkipAiDisclosure` は、それまで手元の組み立てを続けるための引数。
+  - マニフェストの場所は、実行時の既定（`Library/Core/Private/Platform/RuntimePaths.cpp` の 223 行、実行ファイルからの相対で `Assets/manifest.json`）と同じにする。
+  - Python の探し方と日本語の出力の文字コードの扱いは、`Scripts/Map/BuildMap.ps1`（286 行・385〜394 行）に合わせる。
+  - 範囲の外: 資産への記録の追加、許可するライセンスの決定（作者が決める）、申告の文書の同梱、ストアへの提出、配布物の起動の確かめ。
+  - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
