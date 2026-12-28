@@ -22880,3 +22880,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 種別 `model` の `metadata` は、静的モデルでも骨格の数の欄として検査する（統合ブランチと同じ）。ほかの欄を入れるとマニフェストが不正になり、`--skip-if-unchanged` でも作り直す。
   - 同じ資産を作り直すと、マニフェストに手で足した `metadata` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。`provenance` は入力側の記録ファイルに置けば残る。
 - U9 マニフェストの読み込みで、入力を読み終えるまで前の参照の表を手放さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX の評価の指摘への対応（20261228-070708 の反復 2、完了）
+
+- Done: `AssetManifest` の読み込みで、入力の JSON と読み込み元の名前を読み終えるまで、前の参照の表とエラー文を手放さないようにした。
+  - 原因: `LoadFromDocument` が最初に `Reset()` で前の表を手放し、そのあとで入力を読んでいた。入力が同じマニフェストの参照の中を指していると、解放済みの領域を読むことがあった。
+  - 直し: 最初の `Reset()` を無くした。状態は、成功なら末尾で、失敗なら `SetParseFailure` で 1 回だけ入れ替える。失敗の 14 か所と成功の 1 か所で、最後の状態は前と同じ。失敗したときに前の参照を残さない動きも変わらない。
+  - `AssetManifest` の中で入力を受け取るほかの関数、`TextureAssetResolver`、`AssetSystem` も見たが、同じ形の箇所は無かった。
+- Done: 索引の統計（`AssetManifestIndexStats`・`ComputeIndexStats`）を Debug と RelWithDebInfo だけに置いた。`PackageBenchmark` は、Release では索引の統計の 4 つの欄を書かない。Debug と RelWithDebInfo の JSON の欄は変わらない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-iter2-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0、警告とエラーは 0 件。
+  - `verify-2-iter2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0、警告とエラーは 0 件。
+  - `U9-unit-verify.txt`: Release は、変えた 2 つの cpp のコンパイルだけを確かめた。exit=0。
+  - `iter2-wine-audio.txt`: 作り直さない音声の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した音声からは消えた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。壊れたマニフェストは読み込み元の付いたエラーで exit=1 になり、ファイルは変わらなかった。
+  - `iter2-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころは反復 1 と同じ（Rendering3DTest と、クック済みのテクスチャを使うシーン。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回）。
+- Notes:
+  - 自分の参照の中を指す入力は、コードの順序で確かめた。試験は作らない決まりなので、実際に動かして再現してはいない。
+  - 読み込みの間は前の表と新しい表の両方がメモリにある。
