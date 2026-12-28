@@ -24312,3 +24312,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 照明のパスが cook 済みの環境を先に使う: 着地(直し 0 回)
 - U4 AssetCook に環境の cook を足す: 着地(直し 1 回)
 - U5 `CookAssets.ps1 -IncludeEnvironment` と手順の文書、仕上げの確かめ: 着地(直し 0 回)
+
+## G19-GR117-ENV-COOK 完了(2026-12-28、run 20261228-143629)
+
+- Done: U1〜U5(U4 だけ直し 1 回)。環境マップを焼いておき、起動時の HDR の復号と CPU の畳み込みを省けるようにした。
+  - `AssetCook --kind environment --format nvenv.v0.equirect --entry-type Tex0` が、原画(BC6H)・拡散照度 64×32・鏡面のプリフィルタ 9 ミップ(どちらも RGBA16F)を 1 つのパッケージの 3 つのエントリに書く。マニフェストには `AssetKind::Environment = 13` の 3 行(元の論理パス、`.diffuse`、`.prefilter`)を載せる。拡散照度とプリフィルタは、圧縮する前の浮動小数の原画から `IblGeneration` の関数で作る。
+  - `LightingPass::LoadEnvironmentMap` は、最初にマニフェストを引く。焼いた環境があれば 3 枚を転送し、HDR の復号と畳み込みをしない。登録が無ければ今までどおり。エントリの欠け・輝度倍率か計算の版の違い・転送の失敗では、理由を警告に出して今までの経路で読む。
+  - `Scripts/CookAssets.ps1 -IncludeEnvironment` で起動画面の環境を焼く。付けない実行のマニフェストは変わらない。手順は `Docs/Architecture/AssetCookWorkflow.md`。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game AssetCook -- /m:1` は exit=0(`.harness/relay/G19-GR117-ENV-COOK.verify/verify-1.txt`)。
+  - RelWithDebInfo の AssetCook を wine で動かし、実物の `grasslands_sunset_4k.hdr`(4096×2048)を焼いて exit=0。3 エントリ・3 行。239.76 秒(`.harness/relay/G19-GR117-ENV-COOK-U5-verify.txt`)。
+  - AssetCook は書いた後にパッケージを読み戻し、拡散照度とプリフィルタの half が計算結果と全バイト一致しなければ失敗にする。上の焼きもこの検査を通っている。
+  - 台本は、AssetCook の代わりに決まったマニフェストを書く置き換えで確かめた(PowerShell 7.7.1)。付けない実行のマニフェストは変更前の台本と `cmp` で一致。2 回目は飛ばす。行の欠け・余分・重複では止まる。対象を絞った実行は環境の 3 行を引き継ぐ。
+- 試験(`AssetCookEnvironmentSmoke`・`CookedEnvironmentLoadTest`)と基準画像の比較は、作らない・回さない決まりなので無い。原画の BC6H を戻した値と入力との誤差は測っていない。同じ入力の `--kind texture --usage hdr` の出力と全バイト一致することだけを確かめた。
+- Next: 人が見るときの見どころ。`CookAssets.ps1 -IncludeEnvironment` で焼いた後、Rendering3DTest を `--night` で起動し、ログに「cook 済みの環境を使用しました。」が出ることと、背景の空・球の映り込みが焼く前と変わらないことを見る。
+- Notes: 配布物の組み立て(`BuildDistribution.ps1`)は `-IncludeEnvironment` を渡さないので、今の配布物は起動時に HDR を復号して畳み込む。
+- Notes: 地形の焼き直しを決める印は `SingleAssetCook.cpp`・`AssetCookOutput.cpp` などの内容を含む。この変更で印が変わるので、次に `CookAssets.ps1` を全体で回すと地形も焼き直しになる。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での `CookAssets.ps1 -IncludeEnvironment`、`cl` でのビルド、GPU での転送と表示。
