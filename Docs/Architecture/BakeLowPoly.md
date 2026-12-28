@@ -513,6 +513,6 @@ PNG 3 枚と `record` にはそれぞれ別の保存先を指定する。`high`�
 
 - BC5 の法線は X と Y だけを持つ。静的モデルを読み込むとき、`ModelStaging.cpp` は法線テクスチャの形式が `BC5_UNORM` なら `bNormalTwoChannel` を真にする。この値が真のとき、`PbrMaterialEvaluation.glsl` は `Z = √max(1 − X² − Y², 0)` として Z を復元する。
 - 静的モデルの v0 では、cook 済みの ARM が 1 層で線形の BC7 なら、AO・粗さ・金属度をまとめた ORM 画像 1 枚のまま使う。それ以外は 3 枚に分けようとするが、分けられるのは 1 層で有効な先頭ミップを持つ線形の `RGBA8UNorm` だけである。分けられないとモデルの読み込みは失敗する。ただし、`DebugAllowLooseFallback` のときだけ元画像の読み込みを試みる。
-- `MeshCooker.cpp` は接線を v0 の NVMESH の追加頂点データに格納し、`CookedMeshLoader.cpp` は `VertexExtras` に読み戻す。`ModelAssetLoader.cpp` の `BuildModelStagingFromCookedMesh` は位置・法線・UV0 だけを移し、`VertexExtras` を渡さない。この経路では焼きに使った接線が描画まで届かない。頂点の接線がないとき、`MegaGeometryFragment.glsl` は法線、ワールド位置、UV から接空間の基底を求める。
+- cook 済みの静的モデルを読み込むと、NVMESH に保存した接線・頂点色・第 2 UV が頂点と同じ順で描画に渡る。`MegaGeometryFragment.glsl` は頂点の接線を使って、法線マップから読み取った法線をワールド空間に変換する。頂点の接線がないか無効な箇所でだけ、法線・ワールド位置・UV から求めた接空間の基底を使う。
 - UV の展開には Blender の標準機能を使い、専用の展開ライブラリは使っていない。展開の質は `metrics.max_stretch` と `metrics.uv_coverage` で見る。展開し直す基準の `max_stretch` と、予算の警告を出すプロファイルの同名の欄は別に設定する。
 - Blender 上での焼きと比較描画、AssetCook での cook までを通した動作はまだ確認していない。
