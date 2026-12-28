@@ -21682,3 +21682,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - `SetRainRate(0)` も手動の指定として扱う。環境の雨量に戻すには `ClearRainRateOverride()` を呼ぶ。手動の指定は、無効化・取り外し・`EndPlay` のあとも残る。
   - 環境は `PostPhysics` より後に更新されるので、時間で変わる雨量は 1 フレーム遅れて毛に届く。
+- U2 毛が使う環境の雨量の時期の説明を、実際の更新順に合わせる: 着地(直し 0 回)

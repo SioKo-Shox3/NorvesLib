@@ -141,7 +141,7 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 
 `ClearRainRateOverride()` で手動の指定を解除すると、環境の雨量に戻る。`GetRainRate()` は呼び出した時点で使う雨量を返す。
 
-環境は `PostPhysics` より後の `PostTick` で更新される。そのため、時間とともに雨量が変わる場合、毛の濡れ度の計算には 1 フレーム前の雨量を使う。
+`World::Tick` の後の `PostTick` で環境が更新され、その後の `World::LateTick` で `PostPhysics` が実行される。そのため、毛の濡れ度の計算には同じフレームで更新された雨量を使う。
 
 ### 雨宿りの体積
 
