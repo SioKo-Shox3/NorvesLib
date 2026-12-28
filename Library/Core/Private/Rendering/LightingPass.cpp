@@ -33,9 +33,12 @@
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IPipeline.h"
 #include "RHI/IGPUResourceAllocator.h"
+#include "RHI/RHIErrors.h"
 #include "RHI/TransientResourcePool.h"
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
+#include "Asset/AssetSystem.h"
+#include "Asset/CookedEnvironmentFormat.h"
 #include "Asset/DerivedDataCache.h"
 #include "Container/PointerTypes.h"
 #include "Container/StringBuilder.h"
@@ -5482,6 +5485,82 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
+        bool TryLoadCookedEnvironmentMap(RHI::IDevice* device, const Container::String& path, float scale,
+                                         RHI::TexturePtr& environment, RHI::TexturePtr& diffuse,
+                                         RHI::TexturePtr& prefilter, float averageIrradiance[3])
+        {
+            if (!Engine::GEngine)
+            {
+                return false;
+            }
+            const auto assets = Engine::GEngine->GetRenderResources().MegaGeometry().GetModelAssetSystem();
+            if (!assets)
+            {
+                return false;
+            }
+
+            Container::AnsiString logicalPath;
+            logicalPath.reserve(path.size());
+            for (const auto ch : path)
+            {
+                if (static_cast<uint32_t>(ch) > 0x7Fu)
+                {
+                    return false;
+                }
+                logicalPath.push_back(static_cast<char>(ch));
+            }
+
+            Container::AnsiString reason;
+            try
+            {
+                // 登録がないときは、従来の HDR 読み込みだけを起動時間に記録する。
+                if (assets->FindCookedVariant(logicalPath, Asset::AssetKind::Environment).ShouldUseLooseFallback())
+                {
+                    return false;
+                }
+
+                Asset::CookedEnvironmentLoadResult loaded;
+                {
+                    Debug::ScopedStartupStage decode(Debug::StartupStageNames::IblSourceDecode);
+                    loaded = Asset::LoadCookedEnvironment(*assets, logicalPath, scale, IblDerivedDataVersion);
+                    decode.SetSuccess(loaded.Succeeded());
+                }
+                if (loaded.Status == Asset::CookedEnvironmentLoadStatus::NotCooked)
+                {
+                    return false;
+                }
+                if (loaded.Succeeded())
+                {
+                    Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
+                    const bool bUploaded = UploadCookedIblResources(
+                        device, loaded.Environment, "EnvironmentMap", "DiffuseIrradiance", "PrefilteredSpecular",
+                        environment, diffuse, prefilter, averageIrradiance, reason);
+                    upload.SetSuccess(bUploaded);
+                    if (bUploaded)
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    reason = std::move(loaded.Reason);
+                }
+            }
+            catch (const RHI::DeviceLostError&)
+            {
+                throw;
+            }
+            catch (const std::exception& error)
+            {
+                reason = Container::AnsiStringBuilder().AppendFormat(
+                    "環境マップの読み込み中に例外が発生しました（%s）。", error.what()).ToString();
+            }
+
+            NORVES_LOG_WARNING("LightingPass", "cook 済みの環境を使えません。%s HDR から読み込みます。path=%s",
+                               reason.c_str(), logicalPath.c_str());
+            return false;
+        }
+
         Container::TUniquePtr<Asset::DerivedDataKey> MakeEnvironmentIblKey(
             const Container::String& path, float luminanceScaleNits)
         {
@@ -5518,6 +5597,27 @@ namespace NorvesLib::Core::Rendering
     bool LightingPass::LoadEnvironmentMap(const Container::String &path)
     {
         const float scale = m_Settings.EnvironmentLuminanceScaleNits;
+        RHI::TexturePtr environmentTexture;
+        RHI::TexturePtr diffuseTexture;
+        RHI::TexturePtr prefilterTexture;
+        float averageIrradiance[3] = {};
+        const auto applyEnvironment = [&]()
+        {
+            m_EnvironmentTexture = environmentTexture;
+            m_DiffuseIrradianceTexture = diffuseTexture;
+            std::copy_n(averageIrradiance, 3u, m_AverageIrradiance);
+            m_PrefilteredSpecularTexture = prefilterTexture;
+            m_EnvironmentMipLevels = 1u;
+        };
+
+        if (TryLoadCookedEnvironmentMap(m_Device, path, scale, environmentTexture, diffuseTexture,
+                                        prefilterTexture, averageIrradiance))
+        {
+            applyEnvironment();
+            NORVES_LOG_INFO("LightingPass", "cook 済みの環境を使用しました。path=%s", path.c_str());
+            return true;
+        }
+
         auto* cache = Engine::GEngine ? &Engine::GEngine->GetDerivedDataCache() : nullptr;
         Container::TUniquePtr<Asset::DerivedDataKey> key;
         IblCpuData data;
@@ -5560,10 +5660,6 @@ namespace NorvesLib::Core::Rendering
             derive.SetSuccess(bComputed);
         }
 
-        RHI::TexturePtr environmentTexture;
-        RHI::TexturePtr diffuseTexture;
-        RHI::TexturePtr prefilterTexture;
-        float averageIrradiance[3] = {};
         {
             Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
             const bool bUploaded = UploadIblResources(m_Device, data,
@@ -5595,11 +5691,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        m_EnvironmentTexture = environmentTexture;
-        m_DiffuseIrradianceTexture = diffuseTexture;
-        std::copy_n(averageIrradiance, 3u, m_AverageIrradiance);
-        m_PrefilteredSpecularTexture = prefilterTexture;
-        m_EnvironmentMipLevels = 1u;
+        applyEnvironment();
         if (bCacheHit)
         {
             NORVES_LOG_INFO("LightingPass", "キャッシュから静的な HDR の IBL を復元しました path=%s", path.c_str());

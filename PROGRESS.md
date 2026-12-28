@@ -24309,3 +24309,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
 - U1 環境の資産の種別・メタデータ・読み込み: 着地(直し 0 回)
 - U2 浮動小数の画像の復号と NVTEX の書き出しを、ほかの cook から使える関数にする: 着地(直し 0 回)
+- U3 照明のパスが cook 済みの環境を先に使う: 着地(直し 0 回)
