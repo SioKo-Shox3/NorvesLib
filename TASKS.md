@@ -7557,7 +7557,7 @@
 - notes: GR36 の (A)(B)（要件 3831・3833 行）。段階をまたぐ注意（ロードマップ 4418・4453・4473 行）に従い、トリガーは `shake_begin`・`shake_end` の 2 つの点イベントでなく GR11 の窓イベント 1 つにし、名前は G3 の規約（ドット区切り。1 語なので `Shake`）に合わせる。風は GR46 と GR49 のどちらの値かという問い（4473 行）は、G7-S1 の決定（G5-GR46-WIND-FIELD の notes: 式の正本は GR46、値は GR49 が書く）で `EvaluateWind` を呼ぶ形に決まる。要件の「GR11 が来るまでのクリップ名＋時刻区間の暫定の層」は、窓イベントが G3-GR11 で done なので作らない。`CoatWetness.h`・`FurCoatComponent`・`CoatWetnessStateTest` は G6 の項目（G6-GR35-WETNESS-STATE・G6-GR34-COAT-SCENE）の名前に合わせた（`Assets/Fur` と書いた係数の置き場は仮で、G6 の材質の値の置き場があればそこへ）。係数の既定（無風の時定数 60〜180 秒・τ 0.35 秒・25%）は要件の案で、根拠は要件だけ。水滴の放出は G11-GR36-DROPLETS。試験を足す理由: 反証する契約は「dt の刻み方に依らない」「大きな dt で安定」「窓の Begin・End が 1 回ずつ」。刻みへの依存はフレームの速さで乾き方が変わる形で、撮影でもログでも気づけず黙って起きる。ロードマップ 1985・1996 行、要件 `#### GR36`。
 
 ## G11-GR36-DROPLETS: 濡れた毛の表面の点の速さと濡れ度から、身震いや走りで飛ぶ水滴の放出の要求を決定的に作り、GPU パーティクルへ渡す
-- status: todo
+- status: blocked
 - after: G11-GR36-WETNESS-DYNAMICS, G7-GR57-GPU-DEFINITION, G7-GR57-GPU-SIMULATION, G7-GR57-GPU-DRAW, G7-GR57-GPU-INDIRECT
 - gr: GR36
 - needs-gr: GR34, GR35, GR57, GR60
