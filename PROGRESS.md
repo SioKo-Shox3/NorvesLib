@@ -23126,6 +23126,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が 5128a0409 で終了コード 0（`.harness/relay/G17-GR97-COOK-INPUT-P2.verify/verify-1.txt`）。変えた 3 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
 - Next: ランナーの評価。
 
+- U1 --pack-spec で入力の隣の生成元の記録を読み、マニフェストに書く: 着地(直し 0 回)
+
+## G17-GR97-COOK-INPUT-P3（2026-12-28）
+- Done: `AssetCook --pack-spec` が、資産ごとに主ファイルの隣の `<ソース>.prov.json` を読み、パックのマニフェストの `provenance` に書くようにした。`Docs/Architecture/AssetProvenance.md` に、読み方・警告・まとめたときの決まりを足した。
+- 確かめ（差分とコードを読んだ。実行ファイルは動かしていない）:
+  - (1) `PackSpecCook.cpp` の `CookPack` が、焼く前に `PrepareSingleCookProvenance` を呼ぶ。主ファイルは単体の cook と同じ `PrimaryInputPath()` で決まり、`orm_sources` では AO・粗さ・金属度・遮蔽の順になる。
+  - (2) `CookAssetPayloads` が、要求に付いた記録を本体・自動で作る画像・衝突形状のすべてに写し、`SerializeCookedManifestReferences` が書き出す。
+  - (3) 警告は `WarnCookProvenance` が標準エラーに出す。必須・厳格の指定は付けないので、cook は続く。
+  - (4) 記録が不正なら、資産の位置・論理パス・理由を出して終了コード 1 で終わる。出力の置き換えは全パックを焼いた後なので、前のパックとマニフェストは残る。
+  - (5) 記録のパスを `Destinations.CheckInput` に渡し、出力先と同じなら失敗する。
+  - (6) `AddGenerated` は最初の出力を残し、spec に明示した資産があれば自動で作った側を省く。記録もそれに従う。
+  - (7) パックのバイト列は中身と名前・型だけで決まる。記録が無ければ `provenance` 欄は書かれない。`CookerRevisions.h` は変えていない。
+  - 記録は `.harness/runs/20261228-081457/G17-GR97-COOK-INPUT-P3-build.txt`: Debug の `AssetCook` のビルド。exit=0。`Game` は AssetCook をリンクしないので、ビルドしていない。
+- Notes:
+  - 記録のファイルがまだ無い場所も、出力先にすると失敗する。そこへマニフェストを書くと、次の実行で記録として読んでしまうため。
+  - cook の途中で記録のファイルが変わったかは再確認しない（単体の cook の多くの種類と同じ）。文書にも書いた。
+- Next: ランナーの評価。
+
 - U1 zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置き、Core がリンクする: 着地(直し 0 回)
 - U2 NVPKG v1.1 の形式の定義と、索引の読み取りを足す: 着地(直し 0 回)
 - U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
