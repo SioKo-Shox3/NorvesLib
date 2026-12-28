@@ -23167,3 +23167,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が exit=0（`.harness/runs/20261228-082900/verify-1-G12-GR111-MANIFEST-INDEX-P1-P1.txt`）。`Game` は AssetCook をリンクしないので、ビルドしていない。
 - Notes: 比べてから書き終わるまでの間に、別のプロセスが出力先を差し替えた場合は防げない。
 - Next: ランナーの評価。
+- U2 未作成のファイルを指すリンクと、確かめられないパスを、書き出しの前に止める: 着地(直し 0 回)

@@ -25,6 +25,12 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    namespace Detail
+    {
+        // 定義は SingleAssetCook.cpp にある。
+        bool SameSingleCookOutputFile(const std::filesystem::path& package, const std::filesystem::path& manifest, std::error_code& ec);
+    }
+
     namespace
     {
         namespace AI = Modules::AI;
@@ -719,24 +725,6 @@ namespace NorvesLib::Tools::AssetCook
             BakeTiles(terrain, root.FindMember("bounds_xz"), bake, result);
         }
 
-        bool SameNavOutputFile(const Path& packagePath, const Path& manifestPath, std::error_code& ec)
-        {
-            const auto package = std::filesystem::weakly_canonical(packagePath, ec);
-            if (ec) return false;
-            const auto manifest = std::filesystem::weakly_canonical(manifestPath, ec);
-            if (ec) return false;
-#if defined(_WIN32)
-            if (Detail::CookOutputPaths::SamePath(package, manifest)) return true;
-#else
-            if (package == manifest) return true;
-#endif
-            const bool packageExists = std::filesystem::exists(package, ec);
-            if (ec) return false;
-            const bool manifestExists = std::filesystem::exists(manifest, ec);
-            if (ec) return false;
-            return packageExists && manifestExists && std::filesystem::equivalent(package, manifest, ec);
-        }
-
         void CookCommand(int argc, char** argv)
         {
             // 引数の値は argv に借用し、二重指定と値の欠落を区別する。
@@ -807,7 +795,7 @@ namespace NorvesLib::Tools::AssetCook
             const bool pathsReady = Detail::MakeAbsolutePath(packageArgument, packagePath, detail) &&
                                     Detail::MakeAbsolutePath(manifestArgument, manifestPath, detail);
             std::error_code ec;
-            const bool sameFile = pathsReady && SameNavOutputFile(packagePath, manifestPath, ec);
+            const bool sameFile = pathsReady && Detail::SameSingleCookOutputFile(packagePath, manifestPath, ec);
             if (!pathsReady || ec)
             {
                 throw InputError("--out " + Detail::DescribeCookPath(packageArgument) + " と --manifest " +
