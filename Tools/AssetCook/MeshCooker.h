@@ -101,6 +101,8 @@ namespace NorvesLib::Tools::AssetCook
     struct MeshCookResult
     {
         Core::Container::VariableArray<uint8_t> NvmeshBytes;
+        // メッシュの生成に使った外部ファイルの絶対パス。
+        Core::Container::VariableArray<std::filesystem::path> InputFiles;
         uint32_t VersionMajor = 0;
         uint32_t DuplicateMaterialNameGroups = 0, FirstDuplicateMaterialIndex = UINT32_MAX,
                  SecondDuplicateMaterialIndex = UINT32_MAX;

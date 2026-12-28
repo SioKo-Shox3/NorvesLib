@@ -69,7 +69,7 @@ namespace NorvesLib::Tools::AssetCook
     {
         // 先頭が要求した資産。静的モデルはその後に材質画像を並べ、指定があれば最後に衝突形状を入れる。
         Core::Container::VariableArray<CookedAssetPayload> Payloads;
-        // 出力先との重複を確認できるよう、入力本体、glTF の外部ファイル、読み込んだ取り込み設定の絶対パスを返す。
+        // 出力先との重複を確認できるよう、入力本体、glTF の外部ファイル、取り込み設定、地形の設定が指すファイルの絶対パスを返す。
         Core::Container::VariableArray<std::filesystem::path> InputFiles;
     };
 

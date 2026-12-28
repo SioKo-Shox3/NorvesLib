@@ -1621,6 +1621,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             WarnModelMaterials(model.Reference.LogicalPath, mesh);
+            for (auto& path : mesh.InputFiles)
+            {
+                result.InputFiles.push_back(std::move(path));
+            }
             if ((options.Generate.empty() && !CollectModelInputs(inputPath, source, mesh, result, error)) ||
                 !PrepareModelPayloads(mesh, collisionReference, result.Payloads, error))
             {
@@ -2896,7 +2900,7 @@ namespace NorvesLib::Tools::AssetCook
                 outOptions.EntryName.empty() || outOptions.EntryTypeText.empty() || outOptions.Format.empty() ||
                 (outOptions.Variant.empty() && outOptions.Kind != "world"))
             {
-                error = "missing required arguments";
+                error = "必須の引数が足りません。";
                 return false;
             }
 
@@ -2944,7 +2948,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 if (outOptions.Format != "raw.v0")
                 {
-                    error = "--kind raw requires --format raw.v0";
+                    error = "--kind raw には --format raw.v0 を指定してください。";
                     return false;
                 }
             }
@@ -2953,13 +2957,13 @@ namespace NorvesLib::Tools::AssetCook
                 if (outOptions.Usage.empty() &&
                     !NorvesLib::Tools::AssetCook::IsSupportedTextureCookFormat(outOptions.Format))
                 {
-                    error = "unsupported texture --format";
+                    error = "テクスチャの形式 --format " + outOptions.Format + " には対応していません。";
                     return false;
                 }
 
                 if (outOptions.EntryTypeText != "Tex0")
                 {
-                    error = "--kind texture requires --entry-type Tex0";
+                    error = "--kind texture には --entry-type Tex0 を指定してください。";
                     return false;
                 }
             }
@@ -2969,19 +2973,19 @@ namespace NorvesLib::Tools::AssetCook
                 const bool bSkeletalFormat = NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(outOptions.Format);
                 if (!bStaticMeshFormat && !bSkeletalFormat)
                 {
-                    error = "--kind model requires a supported nvmesh or nvskel --format";
+                    error = "--kind model では、対応する nvmesh または nvskel の形式を --format で指定してください。";
                     return false;
                 }
 
                 if (bStaticMeshFormat && outOptions.EntryTypeText != "Msh0")
                 {
-                    error = "--kind model requires --entry-type Msh0";
+                    error = "--kind model には --entry-type Msh0 を指定してください。";
                     return false;
                 }
 
                 if (bSkeletalFormat && outOptions.EntryTypeText != "Skl0")
                 {
-                    error = "--kind model with skeletal --format requires --entry-type Skl0";
+                    error = "--kind model で --format に骨格モデルの形式を指定する場合は、--entry-type Skl0 を指定してください。";
                     return false;
                 }
             }
@@ -3052,12 +3056,12 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (outOptions.Format != NorvesLib::Core::Asset::CookedTerrainFormatV0::ManifestFormat)
                 {
-                    error = "--kind world requires --format nvtrn.v0.height16";
+                    error = "--kind world には --format nvtrn.v0.height16 を指定してください。";
                     return false;
                 }
                 if (outOptions.EntryTypeText != "Trn0")
                 {
-                    error = "--kind world requires --entry-type Trn0";
+                    error = "--kind world には --entry-type Trn0 を指定してください。";
                     return false;
                 }
             }

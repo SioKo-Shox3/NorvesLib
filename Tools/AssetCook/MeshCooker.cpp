@@ -4019,6 +4019,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             NorvesLib::Core::Container::TSharedPtr<const NorvesLib::Core::Rendering::Terrain::TerrainHeightField> Field;
             NorvesLib::Core::Rendering::Terrain::TerrainGridLayout Layout;
+            std::filesystem::path DescriptorPath;
             // 格子のファイルの SHA-256（記述の sha256 と一致することを確かめた値）
             AnsiString GridSha256;
             // 格子の記述の中身の FNV-1a（造成の値の変更をクックの元のハッシュに入れる）
@@ -4102,6 +4103,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            out.DescriptorPath = std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str());
             out.DescriptorHash = Fnv1a64Update(Format::Fnv1a64OffsetBasis, descriptor.Blob.GetData(),
                                                descriptor.Blob.GetSize());
             out.TilesX = Spec::DemTileCount(out.Layout.Columns);
@@ -4339,7 +4341,8 @@ namespace NorvesLib::Tools::AssetCook
         bool LoadHorizonLevelGrid(NorvesLib::Core::Asset::AssetFileReader& reader,
                                   const VariableArray<NorvesLib::Core::Rendering::Terrain::TerrainHorizonMesh>& meshes,
                                   const char* prefix, VariableArray<float>& outHeights,
-                                  NorvesLib::Core::Rendering::Terrain::TerrainGridLayout& outLayout, AnsiString& error)
+                                  NorvesLib::Core::Rendering::Terrain::TerrainGridLayout& outLayout,
+                                  VariableArray<std::filesystem::path>& inputFiles, AnsiString& error)
         {
             const size_t prefixLength = std::strlen(prefix);
             struct LevelMesh
@@ -4373,6 +4376,7 @@ namespace NorvesLib::Tools::AssetCook
                     error = AnsiString("遠景の段のメッシュを読めないか、大きさ・SHA-256 が記述と違います: ") + entry.FilePath;
                     return false;
                 }
+                inputFiles.push_back(std::filesystem::u8path(file.Path.GetResolvedPath().c_str()));
                 LevelMesh& mesh = levelMeshes.emplace_back();
                 mesh.Positions.resize(static_cast<size_t>(entry.VertexCount) * 3u);
                 for (uint32_t index = 0; index < entry.VertexCount; ++index)
@@ -4492,6 +4496,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            VariableArray<std::filesystem::path> inputFiles;
+            inputFiles.push_back(std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str()));
+            inputFiles.push_back(std::filesystem::u8path(file.Path.GetResolvedPath().c_str()));
+
             // 近景の格子の外周の頂点の法線は、近景の区画（BuildDemTerrainTile）と同じ式で埋める
             NorvesLib::Core::Container::TSharedPtr<const Terrain::TerrainHeightField> nearField;
             float nearNormalSpacing = 0.0f;
@@ -4564,7 +4572,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 TerrainCliffHorizonGrid grid;
                 VariableArray<float> levelHeights;
-                if (!LoadHorizonLevelGrid(reader, meshes, kHorizonCliffLevelPrefix, levelHeights, grid.Layout, error))
+                if (!LoadHorizonLevelGrid(reader, meshes, kHorizonCliffLevelPrefix, levelHeights, grid.Layout,
+                                          inputFiles, error))
                 {
                     return false;
                 }
@@ -4615,6 +4624,7 @@ namespace NorvesLib::Tools::AssetCook
                 hash = Fnv1a64UpdateLe64(hash, static_cast<uint64_t>(kTerrainCliffDetailVersion));
             }
             v1Result.SourceHash = hash;
+            v1Result.InputFiles = std::move(inputFiles);
             std::printf("TERRAIN_HORIZON_MESH index=%u name=%s vertices=%zu triangles=%zu normals_from_grid=%u sha256=%s\n",
                         meshIndex, entry.Name.c_str(), vertices.size(), indices.size() / 3, normalsFromGrid,
                         fileSha256.c_str());
@@ -4713,6 +4723,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             v1Result.SourceHash = hash;
+            v1Result.InputFiles.push_back(std::move(source.DescriptorPath));
             std::printf("TERRAIN_DEM_TILE tile=%u,%u tiles=%ux%u grid=%ux%u spacing=%.9g vertices=%zu triangles=%zu "
                         "grid_sha256=%s\n",
                         tileX, tileZ, source.TilesX, source.TilesZ, source.Layout.Columns, source.Layout.Rows,
@@ -4902,6 +4913,7 @@ namespace NorvesLib::Tools::AssetCook
             hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint32_t>(kTerrainNvtrnTextureTileMeters));
             hash = Fnv1a64UpdateLe64(hash, kTerrainNvtrnTileVersion);
             result.SourceHash = hash;
+            result.InputFiles = std::move(specResult.InputFiles);
             if (bOuter)
             {
                 std::printf("TERRAIN_NVTRN_OUTER_TILE tile=%u,%u tiles=%ux%u vertices=%zu triangles=%zu edge_vertices=%u\n",
