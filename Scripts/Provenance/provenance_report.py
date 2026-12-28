@@ -77,6 +77,15 @@ def diagnose_json(path: Path) -> None:
         return
 
 
+def normalize_license(record: dict, key: str) -> None:
+    """監査と一覧ではライセンス名の前後の空白を除き、空になった欄は省く。"""
+    value = record.get(key, "").strip()
+    if value:
+        record[key] = value
+    else:
+        record.pop(key, None)
+
+
 def read_manifest(path: Path) -> list[tuple[dict, dict]]:
     source = path.as_posix()
     try:
@@ -95,7 +104,11 @@ def read_manifest(path: Path) -> list[tuple[dict, dict]]:
     for index, asset in enumerate(assets):
         if isinstance(asset, dict) and "provenance" in asset:
             location = record_location(source, index, asset)
-            asset["provenance"] = common.validate_block(asset["provenance"], location)
+            block = common.validate_block(asset["provenance"], location)
+            normalize_license(block["license"], "id")
+            for tool in block.get("tools", []):
+                normalize_license(tool, "license")
+            asset["provenance"] = block
 
     result = []
     seen = set()
@@ -168,11 +181,13 @@ def find_flags(block: dict, rules: list[common.ModelRule]) -> dict[str, list[dic
     elif commercial == "unknown":
         add(common.FLAG_UNKNOWN_LICENSE, "license.commercial", commercial)
     if "attribution" in license_info:
-        add(common.FLAG_ATTRIBUTION_REQUIRED, "license.attribution", license_info["attribution"])
+        attribution = license_info["attribution"]
+        add(common.FLAG_ATTRIBUTION_REQUIRED, "license.attribution", attribution if attribution.strip() else None)
 
     training_names = set()
     for index, entry in enumerate(block.get("training_data", [])):
-        training_names.add(entry["name"].casefold())
+        if entry["name"].strip():
+            training_names.add(entry["name"].casefold())
         status = entry["status"]
         if status in TRAINING_FLAGS:
             add(TRAINING_FLAGS[status], f"training_data[{index}].status", status)
@@ -193,7 +208,10 @@ def find_flags(block: dict, rules: list[common.ModelRule]) -> dict[str, list[dic
                     for flag in sorted(flags):
                         add(flag, field, value.replace("\\", "/") if key == "file" else value)
 
-    match("", {"license": license_info["id"]})
+    if "id" in license_info:
+        match("", {"license": license_info["id"]})
+    else:
+        add(common.FLAG_UNKNOWN_LICENSE, "license.id", None)
     ai = block["origin"] in AI_ORIGINS
     tools = block.get("tools", [])
     if ai and not tools:
