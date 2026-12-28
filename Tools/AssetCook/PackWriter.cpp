@@ -1,13 +1,18 @@
 ﻿#include "PackWriter.h"
 
+#include "Container/PointerTypes.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
 #include <utility>
 
+#include <zstd.h>
+
 namespace NorvesLib::Tools::AssetCook
 {
+    using Core::Asset::AssetPackageCompression;
     using Core::Container::AnsiString;
     using Core::Container::Span;
     using Core::Container::VariableArray;
@@ -108,10 +113,78 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
+        // パッケージ内の全チャンクで圧縮設定とフレーム用の作業領域を共有する。
+        struct ZstdEncoder
+        {
+            Core::Container::TUniquePtr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> Context{nullptr, &ZSTD_freeCCtx};
+            VariableArray<uint8_t> Frame;
+
+            bool Encode(Span<const uint8_t> payload, VariableArray<uint8_t>& stored, size_t index, AnsiString& error)
+            {
+                using namespace Core::Asset::AssetPackageZstdFormat;
+                const size_t count = payload.empty() ? 0 : 1 + (payload.size() - 1) / DefaultChunkSize;
+                if (count > UINT32_MAX || count > (stored.max_size() - TableHeaderSize) / ChunkRecordSize)
+                {
+                    return EntryError(error, index, "チャンク表が大きすぎます。");
+                }
+
+                stored.resize(TableHeaderSize + count * ChunkRecordSize, 0);
+                WriteLe(stored.data() + TableHeaderOffset::ChunkSize, DefaultChunkSize);
+                WriteLe(stored.data() + TableHeaderOffset::ChunkCount, static_cast<uint32_t>(count));
+                if (count == 0)
+                {
+                    return true;
+                }
+
+                if (!Context)
+                {
+                    Context.reset(ZSTD_createCCtx());
+                    if (!Context)
+                    {
+                        return EntryError(error, index, "zstd 圧縮用のメモリを確保できません。");
+                    }
+                    if (ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_compressionLevel, 9)) ||
+                        ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_contentSizeFlag, 1)) ||
+                        ZSTD_isError(ZSTD_CCtx_setParameter(Context.get(), ZSTD_c_checksumFlag, 1)))
+                    {
+                        return EntryError(error, index, "zstd 圧縮の設定に失敗しました。");
+                    }
+                    const size_t bound = ZSTD_compressBound(DefaultChunkSize);
+                    if (ZSTD_isError(bound) || bound > UINT32_MAX)
+                    {
+                        return EntryError(error, index, "zstd フレームの最大サイズを取得できません。");
+                    }
+                    Frame.resize(bound);
+                }
+
+                for (size_t i = 0; i < count; ++i)
+                {
+                    const size_t start = i * DefaultChunkSize;
+                    const size_t size = std::min<size_t>(DefaultChunkSize, payload.size() - start);
+                    const size_t written = ZSTD_compress2(Context.get(), Frame.data(), Frame.size(), payload.data() + start, size);
+                    if (ZSTD_isError(written))
+                    {
+                        return EntryError(error, index, "チャンクの zstd 圧縮に失敗しました。");
+                    }
+                    if (written > stored.max_size() - stored.size())
+                    {
+                        return EntryError(error, index, "圧縮後の中身が大きすぎます。");
+                    }
+
+                    uint8_t* record = stored.data() + TableHeaderSize + i * ChunkRecordSize;
+                    WriteLe(record + ChunkRecordOffset::CompressedOffset, static_cast<uint64_t>(stored.size()));
+                    WriteLe(record + ChunkRecordOffset::CompressedSize, static_cast<uint32_t>(written));
+                    stored.insert(stored.end(), Frame.data(), Frame.data() + written);
+                }
+                return true;
+            }
+        };
+
         bool CheckWriteRanges(Span<const PackWriterEntry> entries, const PackLayout& layout, AnsiString& error)
         {
             if (entries.empty() || !entries.data() || entries.size() != layout.DataOffsets.size() ||
-                entries.size() != layout.PayloadHashes.size() || layout.Prefix.size() < HeaderSize)
+                entries.size() != layout.PayloadHashes.size() || entries.size() != layout.Locations.size() ||
+                entries.size() != layout.Storage.size() || layout.Prefix.size() < HeaderSize)
             {
                 error = "エントリの一覧とパッケージの配置が一致しません。";
                 return false;
@@ -120,8 +193,19 @@ namespace NorvesLib::Tools::AssetCook
             uint64_t end = layout.Prefix.size();
             for (size_t i = 0; i < entries.size(); ++i)
             {
+                const auto& entry = entries[i];
+                const auto& storage = layout.Storage[i];
+                const auto& source = storage.Source;
+                const auto& location = layout.Locations[i];
                 const uint64_t offset = layout.DataOffsets[i];
-                const auto payload = entries[i].Payload;
+                const auto payload = storage.StoredBytes();
+                if (!entry.Name.data() || entry.Name != source.Name || entry.Type != source.Type ||
+                    entry.Compression != source.Compression || storage.ResolvedCompression != location.Compression ||
+                    entry.Payload.data() != source.Payload.data() || entry.Payload.size() != location.UncompressedSize ||
+                    offset != location.DataOffset || payload.size() != location.StoredSize)
+                {
+                    return EntryError(error, i, "入力とパッケージの配置が一致しません。");
+                }
                 if (offset < end || offset > layout.PackageSize || payload.size() > layout.PackageSize - offset ||
                     (!payload.empty() && !payload.data()))
                 {
@@ -137,6 +221,30 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
     } // namespace
+
+    bool ResolvePackCompression(PackCompression compression, Core::Asset::AssetPackageFourCC type, AssetPackageCompression& out)
+    {
+        using Core::Asset::MakeAssetPackageFourCC;
+        switch (compression)
+        {
+        case PackCompression::Default:
+            // テクスチャ、音声、AV1 動画は既定でそのまま格納する。
+            out = type == MakeAssetPackageFourCC('T', 'e', 'x', '0') ||
+                  type == MakeAssetPackageFourCC('A', 'u', 'd', '0') ||
+                  type == MakeAssetPackageFourCC('A', 'u', 'd', '1') ||
+                  type == MakeAssetPackageFourCC('V', 'i', 'd', '0')
+                      ? AssetPackageCompression::None : AssetPackageCompression::Zstd;
+            return true;
+        case PackCompression::None:
+            out = AssetPackageCompression::None;
+            return true;
+        case PackCompression::Zstd:
+            out = AssetPackageCompression::Zstd;
+            return true;
+        default:
+            return false;
+        }
+    }
 
     bool BuildPackLayout(Span<const PackWriterEntry> entries, uint32_t alignment, PackLayout& out, AnsiString& error)
     {
@@ -166,17 +274,39 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
 
+        ZstdEncoder encoder;
+        uint16_t versionMinor = VersionMinor;
+        layout.Locations.reserve(entries.size());
+        layout.Storage.resize(entries.size());
         layout.DataOffsets.reserve(entries.size());
         layout.PackageSize = blobOffset;
         for (size_t i = 0; i < entries.size(); ++i)
         {
+            const auto& entry = entries[i];
+            auto& storage = layout.Storage[i];
+            storage.Source = entry;
+            if (!ResolvePackCompression(entry.Compression, entry.Type, storage.ResolvedCompression))
+            {
+                return EntryError(error, i, "圧縮方式に対応していません。");
+            }
+            if (storage.ResolvedCompression == AssetPackageCompression::Zstd)
+            {
+                versionMinor = VersionMinorCompressed;
+                if (!encoder.Encode(entry.Payload, storage.Compressed, i, error))
+                {
+                    return false;
+                }
+            }
+
+            const uint64_t storedSize = storage.StoredBytes().size();
             uint64_t offset = 0;
-            if (!AlignOffset(layout.PackageSize, alignment, offset) || entries[i].Payload.size() > UINT64_MAX - offset)
+            if (!AlignOffset(layout.PackageSize, alignment, offset) || storedSize > UINT64_MAX - offset)
             {
                 return EntryError(error, i, "中身を配置するとパッケージの大きさが上限を超えます。");
             }
             layout.DataOffsets.push_back(offset);
-            layout.PackageSize = offset + entries[i].Payload.size();
+            layout.Locations.push_back({storage.ResolvedCompression, offset, storedSize, entry.Payload.size()});
+            layout.PackageSize = offset + storedSize;
         }
 
         // 予約欄と表の間の埋め草はゼロのまま残す。
@@ -185,7 +315,7 @@ namespace NorvesLib::Tools::AssetCook
         std::memcpy(header + HeaderOffset::Magic, Magic, MagicSize);
         WriteLe(header + HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
         WriteLe(header + HeaderOffset::VersionMajor, VersionMajor);
-        WriteLe(header + HeaderOffset::VersionMinor, VersionMinor);
+        WriteLe(header + HeaderOffset::VersionMinor, versionMinor);
         WriteLe(header + HeaderOffset::EndianMarker, EndianMarker);
         WriteLe(header + HeaderOffset::EntryRecordSize, static_cast<uint32_t>(EntryRecordSize));
         WriteLe(header + HeaderOffset::PackageSize, layout.PackageSize);
@@ -201,18 +331,19 @@ namespace NorvesLib::Tools::AssetCook
         for (size_t i = 0; i < entries.size(); ++i)
         {
             const auto& entry = entries[i];
-            const uint64_t size = entry.Payload.size();
-            const uint64_t hash = Core::Asset::ComputeAssetPackagePayloadHash(entry.Payload.data(), entry.Payload.size());
+            const auto& location = layout.Locations[i];
+            const auto payload = layout.Storage[i].StoredBytes();
+            const uint64_t hash = Core::Asset::ComputeAssetPackagePayloadHash(payload.data(), payload.size());
             layout.PayloadHashes.push_back(hash);
 
             uint8_t* record = header + tableOffset + i * EntryRecordSize;
             WriteLe(record + EntryOffset::NameOffset, nameOffset);
             WriteLe(record + EntryOffset::NameSize, static_cast<uint32_t>(entry.Name.size()));
             WriteLe(record + EntryOffset::Type, entry.Type);
-            WriteLe(record + EntryOffset::Compression, static_cast<uint32_t>(Core::Asset::AssetPackageCompression::None));
-            WriteLe(record + EntryOffset::DataOffset, layout.DataOffsets[i]);
-            WriteLe(record + EntryOffset::StoredSize, size);
-            WriteLe(record + EntryOffset::UncompressedSize, size);
+            WriteLe(record + EntryOffset::Compression, static_cast<uint32_t>(location.Compression));
+            WriteLe(record + EntryOffset::DataOffset, location.DataOffset);
+            WriteLe(record + EntryOffset::StoredSize, location.StoredSize);
+            WriteLe(record + EntryOffset::UncompressedSize, location.UncompressedSize);
             WriteLe(record + EntryOffset::PayloadHash, hash);
 
             std::memcpy(header + nameOffset, entry.Name.data(), entry.Name.size());
@@ -240,7 +371,7 @@ namespace NorvesLib::Tools::AssetCook
         for (size_t i = 0; i < entries.size(); ++i)
         {
             const size_t offset = static_cast<size_t>(layout.DataOffsets[i]);
-            const auto payload = entries[i].Payload;
+            const auto payload = layout.Storage[i].StoredBytes();
             if (offset > end)
             {
                 std::memset(out.data() + end, 0, offset - end);
@@ -304,7 +435,7 @@ namespace NorvesLib::Tools::AssetCook
                 bWritten = std::fwrite(zeros, 1, count, file) == count;
                 padding -= count;
             }
-            const auto payload = entries[i].Payload;
+            const auto payload = layout.Storage[i].StoredBytes();
             if (bWritten && !payload.empty())
             {
                 bWritten = std::fwrite(payload.data(), 1, payload.size(), file) == payload.size();

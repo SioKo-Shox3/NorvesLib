@@ -16,9 +16,17 @@ namespace NorvesLib::Core::Asset
         AssetPackageFourCC Type = 0;
         AssetPackageCompression Compression = AssetPackageCompression::None;
         uint64_t DataOffset = 0;
+        // 保存したバイト数。Zstd では表のヘッダ、全レコード、全フレームを含む。
         uint64_t StoredSize = 0;
+        // 展開後のバイト数。無圧縮では StoredSize と等しい。
         uint64_t UncompressedSize = 0;
+        // 圧縮の有無にかかわらず、DataOffset から StoredSize バイト分の FNV-1a 64 ビット値。
         uint64_t PayloadHash = AssetPackageFormatV1::ZeroSizePayloadHash;
+
+        [[nodiscard]] AssetPackageEntryLocation GetLocation() const noexcept
+        {
+            return {Compression, DataOffset, StoredSize, UncompressedSize};
+        }
     };
 
     enum class PackageIndexBuildStatus : uint8_t

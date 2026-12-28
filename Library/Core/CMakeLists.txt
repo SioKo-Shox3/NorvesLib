@@ -63,6 +63,8 @@ set(PRIVATE_SOURCES
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
     Private/Asset/PackageIndex.cpp
+    Private/Asset/PackageChunks.h
+    Private/Asset/PackageChunks.cpp
     Private/Asset/PackageSource.cpp
     Private/Asset/AssetPackageStore.h
     Private/Asset/AssetPackageStore.cpp
@@ -1370,6 +1372,8 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(NorvesThirdParty_TinyEXR PRIVATE /experimental:c11atomics)
 endif()
 
+add_subdirectory(${CMAKE_SOURCE_DIR}/Library/ThirdParty/zstd ${CMAKE_BINARY_DIR}/ThirdParty/zstd)
+
 # ライブラリの作成
 add_library(${MODULE_NAME} STATIC ${PRIVATE_SOURCES} ${PUBLIC_HEADERS})
 
@@ -1463,6 +1467,7 @@ target_link_libraries(${MODULE_NAME}
         NorvesThirdParty_AngelScript
     PRIVATE
         NorvesThirdParty_TinyEXR
+        NorvesThirdParty_Zstd
         $<$<CONFIG:Debug>:${SHADERC_LIB_DEBUG}>
         $<$<NOT:$<CONFIG:Debug>>:${SHADERC_LIB_RELEASE}>
 )
