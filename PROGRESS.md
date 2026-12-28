@@ -23514,3 +23514,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見ること: 文章だけから作った 3D・テクスチャ・骨格・動きは、記録の `args` に `input=none` が無いと止まる。`provenance.py normalize` にはこれを書く引数が無いので、作者が `.prov.json` に手で書き足す。記録を作り直したら、もう一度書き足す。
 - 限界: 画像・音・その他の生成の工程では、入力の記録が抜けていても止まらない。`normalize` が出す「欠けた欄」で確かめる。
 - Next: ランナーの評価。実装の残りは無い。
+- U8 括弧の中の一重引用符も引用として読み、その中の `]`・`}`・空白で引数を切らない: 着地(直し 0 回)

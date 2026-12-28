@@ -94,7 +94,8 @@ def _enclosed_end(args: str, start: int) -> int | None:
         elif closing[-1] in "\"'":
             if char == "\\":
                 i += 1
-        elif char in '"[{':
+        # it's のように語の途中にある一重引用符は文字として読む。
+        elif char in '"[{' or (char == "'" and (args[i - 1] in "[{,:=" or args[i - 1].isspace())):
             closing.append(pairs[char])
         elif char in "]}":
             return None
