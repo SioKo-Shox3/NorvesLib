@@ -30,6 +30,10 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         {
             return true;
         }
+        if (request.Assets.size() != plans.size())
+        {
+            return Fail(error, "report_asset_count");
+        }
         if (!request.Budgets.empty() && request.Budgets.size() != plans.size())
         {
             return Fail(error, "budget_count");
@@ -40,6 +44,10 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
             CookAssetReportRow row;
             row.LogicalPath = plans[i].Context.Request.LogicalPath;
             row.Kind = plans[i].Context.Request.Kind;
+            const auto& provenance = request.Assets[i].Provenance;
+            row.bProvenancePresent = provenance.bPresent;
+            row.bProvenanceStale = provenance.bStale;
+            row.bProvenanceChecked = !provenance.SourceHashHex.empty();
             if (!request.Budgets.empty())
             {
                 row.Budget = request.Budgets[i];

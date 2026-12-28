@@ -7,6 +7,66 @@ namespace NorvesLib::Tools::AssetCook
 {
     enum class ImportArgumentResult { Unhandled, Accepted, Rejected };
 
+    struct ProvenanceCliOptions
+    {
+        std::filesystem::path FilePath;
+        bool bRequired = false;
+        bool bStrict = false;
+    };
+
+    inline ImportArgumentResult ParseProvenanceArgument(int argc, const char* const* argv, int& index,
+        ProvenanceCliOptions& options, const char*& error)
+    {
+        const char* argument = argv[index];
+        const char* equals = std::strchr(argument, '=');
+        const size_t length = equals ? static_cast<size_t>(equals - argument) : std::strlen(argument);
+        const auto matches = [&](const char* name)
+        {
+            return length == std::strlen(name) && std::strncmp(argument, name, length) == 0;
+        };
+        const auto reject = [&](const char* reason)
+        {
+            error = reason;
+            return ImportArgumentResult::Rejected;
+        };
+        if (matches("--provenance"))
+        {
+            if (!options.FilePath.empty())
+            {
+                return reject("--provenance が重複しています");
+            }
+            const char* value = equals ? equals + 1 : (index + 1 < argc ? argv[index + 1] : nullptr);
+            if (!value || !*value || std::strncmp(value, "--", 2) == 0)
+            {
+                return reject("--provenance には生成元の記録ファイルのパスを指定してください");
+            }
+            options.FilePath = value;
+            if (!equals)
+            {
+                ++index;
+            }
+            return ImportArgumentResult::Accepted;
+        }
+        const bool bRequired = matches("--require-provenance");
+        if (!bRequired && !matches("--strict-provenance"))
+        {
+            return ImportArgumentResult::Unhandled;
+        }
+        if (equals)
+        {
+            return reject(bRequired ? "--require-provenance に値は指定できません"
+                                    : "--strict-provenance に値は指定できません");
+        }
+        bool& flag = bRequired ? options.bRequired : options.bStrict;
+        if (flag)
+        {
+            return reject(bRequired ? "--require-provenance が重複しています"
+                                    : "--strict-provenance が重複しています");
+        }
+        flag = true;
+        return ImportArgumentResult::Accepted;
+    }
+
     // 成功した引数だけ設定へ反映する。ファイル読込はcookの共有loaderへ委ねる。
     inline ImportArgumentResult ParseImportArgument(int argc, const char* const* argv, int& index,
         Core::AssetImport::ImportSettingsFileOptions& options, const char*& error)
