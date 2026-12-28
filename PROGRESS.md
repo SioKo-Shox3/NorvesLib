@@ -22092,3 +22092,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 資産プレビューでモデルを再読み込みしたとき、板の画像が欠けずに出るか。起動画面（Rendering3DTest）の岩と小屋に、近づいたとき黒い四角が残らないか。
 
 - G12-GR105-MODEL-VT-RUNTIME 要起票: VT 対応 GPU で VT を有効にし、タイル配置の画像を `LoadMaterialTextureAsync` に渡す。最初の `IsCancelled` で VT を無効にして `false` を返すと、その後に設定を読むため、呼び出し時の設定を使うという説明に反して全常駐で読み込む（`RenderResources.cpp:558–566`、`RenderResources.h:147–148`）。
+
+- U1 骨格の材質の画像を仮想テクスチャで作り、届いたら同じ材質を更新する: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-VT-RUNTIME-P1（run 20261228-025231 の反復 1、完了）
+骨格モデルの材質の画像も仮想テクスチャで作るようにした。VT は仮想テクスチャ（要るタイルだけを GPU に載せるテクスチャ）、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。
+- Done（作業単位 U1）:
+  - `SkinnedMaterialBuilder::Build` は、基本色・法線・ORM・発光のうち、タイル配置（NVTEX v0.2）でブロック圧縮の画像を `TextureResources::LoadMaterialTextureAsync` に頼む。VT にするか・全常駐へ戻すかの規則と `VT_FALLBACK` の警告はその中にあり、builder には写していない。無圧縮の RGBA8 とタイル配置でない画像の読み方は変えていない。
+  - 材質は既定のテクスチャで先に作り、画像が届いたら同じハンドルのまま `Materials().Update` で差し替える。法線が BC5 なら、そのとき `bNormalTwoChannel` も立てる。`Bind` のやり直しは要らない。
+  - 1 回の `Build` の中では、同じ論理パスの画像を 1 回だけ頼み、使う slot 全部で共有する。
+  - 項目を離すと、材質を全部解放した後に VT を `ReleaseTexture` で返す。待つ間に離したときは、通知が弱参照で気づいて材質に触れず、届いた VT は共通の処理が返す。
+  - `Docs/Architecture/SkeletalAssetRuntime.md` の材質の節を、今の動きに合わせた。
+- 証拠: ad50d1110 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`build` を構成し直した全体のビルド 1137 段。コンパイラのエラーと警告は 0 件。`.harness/runs/20261228-025231/verify-1-G12-GR105-MODEL-VT-RUNTIME-P1.txt`）。分岐元からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致（`.harness/runs/20261228-025231/static-check.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動・撮影・計測（回さない決まり）。差し替え・取り消し・解放の動きは、コードを読んで確かめただけ。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - 発光の画像を待つ間は、発光の色と明るさを 0 にする。画像が無いまま元の明るさで描くと、モデル全体が一様に光るため。
+  - 設定が偽なら、静的モデルと同じく全常駐で作る。
+  - 全常駐でも読めなかった画像は、エラーを 1 回ログに出して既定のテクスチャのまま残す。`Build` は先に返っているので、slot の状態は `Created` から変えない。
+- 既知の限界:
+  - 今のゲームの場面では、骨格の材質が VT になる所を目で確かめられない。`SkinnedMaterialBuilder` を使うのは資産プレビューだけで、そこは板で画像の全体を見せるために設定を切っている。
+  - 別の mesh の `Build` とは VT を共有しない。
+- 人が見るときの見どころ: 資産プレビューの骨格モデルで、法線の向きと、粗さ・金属度が今までと変わらないか（全常駐の経路）。設定を切らない場面で骨格モデルを出すようになったら、読み込みの直後に既定のテクスチャから本来の画像へ替わるか、近づいたとき黒い四角が残らないか。
