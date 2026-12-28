@@ -32,14 +32,21 @@ namespace NorvesLib::Tools::AssetCook::Detail
     bool SerializeLegacyTextureManifest(Core::Container::Span<const Core::Asset::AssetCookedReference> references,
         AnsiString& output, AnsiString& error)
     {
-        if (references.empty()) { error="texture_asset_set: empty aggregate";return false; }
+        if (references.empty())
+        {
+            error = "texture_asset_set: マニフェストに書き出すテクスチャがありません。";
+            return false;
+        }
         AnsiString candidate="{\r\n    \"version\":  1,\r\n    \"assets\":  [\r\n";
         for (size_t i=0;i<references.size();++i)
         {
             const auto& row=references[i];
             if (row.Kind!=Core::Asset::AssetKind::Texture || row.CookedVersion!=0 || row.bHasSkeletalMetadata ||
                 row.EntryType!=Core::Asset::MakeAssetPackageFourCC('T','e','x','0'))
-            { error="texture_asset_set: unsupported aggregate reference";return false; }
+            {
+                error = "texture_asset_set: 旧形式のマニフェストに書き出せない参照が含まれています。";
+                return false;
+            }
             candidate.append("                   {\r\n");
             const auto sourceHash=Core::Asset::FormatAssetHashHex(row.SourceHash);
             const auto cookedHash=Core::Asset::FormatAssetHashHex(row.CookedHash);
@@ -50,7 +57,17 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (const auto& field:fields)
             {
                 candidate.append("                       \"");candidate.append(field.Key);candidate.append("\":  ");
-                if (!Escape(field.Value,candidate)) { error="texture_asset_set: non-ASCII aggregate field";return false; }
+                if (!Escape(field.Value,candidate))
+                {
+                    error = "texture_asset_set: マニフェストの欄に印字可能な ASCII 以外の文字が含まれています。";
+                    return false;
+                }
+                candidate.append(",\r\n");
+            }
+            if (!row.PreservedMetadataJson.empty())
+            {
+                candidate.append("                       \"metadata\":  ");
+                candidate.append(row.PreservedMetadataJson);
                 candidate.append(",\r\n");
             }
             if (row.bHasProvenance)

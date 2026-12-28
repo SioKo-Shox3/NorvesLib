@@ -1229,7 +1229,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
-                error = "manifest reference count overflow";
+                error = "マニフェストの参照数が上限を超えます。";
                 return false;
             }
             references.reserve(manifest.GetReferenceCount() + incoming.size());
