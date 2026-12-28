@@ -443,12 +443,7 @@ namespace NorvesLib::Debug
             return edit.End > edit.Begin;
         }
 
-        // float と int32_t は借用先の精度にそろえてから double に保持する。
-        struct SourceValues
-        {
-            double Components[3]{};
-            bool operator==(const SourceValues&) const = default;
-        };
+        using SourceValues = TuningItem::SourceValues;
 
         bool IsVector(const TuningItem& item)
         {
@@ -693,7 +688,11 @@ namespace NorvesLib::Debug
         }
         m_Items.push_back(std::move(item));
         m_bCanSetKey = true;
-        if (!HasSource())
+        if (HasSource())
+        {
+            m_Items.back().SourceBaseline = CurrentValues(m_Items.back());
+        }
+        else
         {
             RestoreDefault(m_Items.back());
             m_bPendingChange |= Apply(m_Items.back());
@@ -807,6 +806,17 @@ namespace NorvesLib::Debug
         return false;
     }
 
+    void TuningGroup::MarkLoaded()
+    {
+        if (HasSource())
+        {
+            for (auto& item : m_Items)
+            {
+                item.SourceBaseline = CurrentValues(item);
+            }
+        }
+    }
+
     bool TuningGroup::Reload()
     {
         if (HasSource())
@@ -816,6 +826,10 @@ namespace NorvesLib::Debug
                 return Fail("このグループは再読込できません。");
             }
             const bool bLoaded = m_Source.Reload();
+            if (bLoaded)
+            {
+                MarkLoaded();
+            }
             m_LastResult = bLoaded ? "読み込みました。" : "再読込に失敗しました。";
             return bLoaded;
         }
@@ -917,7 +931,17 @@ namespace NorvesLib::Debug
         };
         VariableArray<SourceEdit> edits;
         VariableArray<SourceValues> expected;
-        bool bClamped = false;
+        bool bExternalChanges = false;
+        const auto finish = [&](const char* result)
+        {
+            MarkLoaded();
+            m_LastResult = result;
+            if (bExternalChanges)
+            {
+                m_LastResult += "未編集の項目に画面と異なる値があり、ファイルの値を残しました。画面に取り込むには「再読込」を押してください。";
+            }
+            return true;
+        };
         for (const auto& item : m_Items)
         {
             SourceField field;
@@ -931,17 +955,25 @@ namespace NorvesLib::Debug
                 return failItem(item, error);
             }
 
-            auto values = CurrentValues(item);
+            const auto current = CurrentValues(item);
+            auto values = original;
             for (size_t i = 0; i < (IsVector(item) ? 3 : 1); ++i)
             {
-                double& value = values.Components[i];
+                const double value = current.Components[i];
+                if (!std::isfinite(value))
+                {
+                    return failItem(item, "有限の数値ではないため保存できません。");
+                }
+                if (value == item.SourceBaseline.Components[i])
+                {
+                    bExternalChanges |= value != original.Components[i];
+                    continue;
+                }
                 if (value == original.Components[i])
                 {
                     continue;
                 }
-                const double clamped = Clamp(m_Name, item, value);
-                bClamped |= clamped != value;
-                value = clamped;
+                values.Components[i] = value;
 
                 if (IsVector(item))
                 {
@@ -962,8 +994,7 @@ namespace NorvesLib::Debug
         }
         if (edits.empty())
         {
-            m_LastResult = "変更はありません";
-            return true;
+            return finish("書き込む変更はありません。");
         }
 
         // 元の位置がずれないように末尾から差し替える。
@@ -1009,8 +1040,7 @@ namespace NorvesLib::Debug
         {
             return Fail("ファイルを保存できませんでした。");
         }
-        m_LastResult = bClamped ? "範囲外の値を丸めて保存しました。現在の値は変わりません。" : "保存しました。";
-        return true;
+        return finish("保存しました。");
     }
 
     bool TuningGroup::Save()

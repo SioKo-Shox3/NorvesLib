@@ -5,6 +5,7 @@
 #include "Engine/Engine.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Platform/PlatformFile.h"
+#include "Text/JsonDocument.h"
 
 namespace NorvesLib::Core::Environment
 {
@@ -52,101 +53,132 @@ namespace NorvesLib::Core::Environment
             return true;
         }
 
-        // 読み込みに成功しても不正な欄は既定値に戻るので、書き戻す欄をすべて比較する。
-        bool SameRainValues(const Rendering::RainTuning& a, const Rendering::RainTuning& b)
+        // 登録、画面での変更の検査、保存候補の照合に同じ欄を使う。
+        struct TuningField
         {
-            for (uint32_t i = 0; i < Rendering::RainCurtainLayerCount; ++i)
+            Container::String Name;
+            float& Value;
+            float Min;
+            float Max;
+            Container::String Unit;
+            Container::String Label;
+            const char* Section = nullptr;
+            const char* Key = nullptr;
+            uint32_t Layer = Rendering::RainCurtainLayerCount;
+
+            void Register(Debug::TuningGroup& group) const
             {
-                if (a.CurtainLayerDistanceMeters[i] != b.CurtainLayerDistanceMeters[i] ||
-                    a.CurtainLayerOpacityMax[i] != b.CurtainLayerOpacityMax[i] ||
-                    a.CurtainLayerScrollSpeed[i] != b.CurtainLayerScrollSpeed[i])
+                group.Float(Name, &Value, Min, Max, Unit, Label);
+                if (Section)
                 {
-                    return false;
+                    Container::String path = Container::String(Section) + "." + Key;
+                    if (Layer < Rendering::RainCurtainLayerCount)
+                    {
+                        path += Container::String("[") + static_cast<char>('0' + Layer) + "]";
+                    }
+                    group.Key(path);
                 }
             }
-            return a.NearBoxHalfWidthMeters == b.NearBoxHalfWidthMeters &&
-                a.NearBoxHeightMeters == b.NearBoxHeightMeters &&
-                a.NearFallSpeedMinMetersPerSecond == b.NearFallSpeedMinMetersPerSecond &&
-                a.NearFallSpeedMaxMetersPerSecond == b.NearFallSpeedMaxMetersPerSecond &&
-                a.NearActiveFractionMax == b.NearActiveFractionMax &&
-                a.NearActiveFractionExponent == b.NearActiveFractionExponent &&
-                a.NearOpacityMax == b.NearOpacityMax &&
-                a.NearOpacityExponent == b.NearOpacityExponent &&
-                a.NearThicknessMinMeters == b.NearThicknessMinMeters &&
-                a.NearThicknessMaxMeters == b.NearThicknessMaxMeters &&
-                a.StreakShutterSeconds == b.StreakShutterSeconds &&
-                a.CurtainOpacityExponent == b.CurtainOpacityExponent &&
-                a.CurtainShearFactor == b.CurtainShearFactor &&
-                a.FogBoostMaxDensity == b.FogBoostMaxDensity &&
-                a.FogBoostExponent == b.FogBoostExponent;
-        }
 
-        bool SameSplashValues(const RainSplashBudgetSettings& a, const RainSplashBudgetSettings& b)
-        {
-            return a.MaxSplashesPerSecond == b.MaxSplashesPerSecond &&
-                a.MaxAliveSplashes == b.MaxAliveSplashes &&
-                a.GrassDensityForMinScale == b.GrassDensityForMinScale &&
-                a.GrassMinScale == b.GrassMinScale &&
-                a.CanopyMinClearanceMeters == b.CanopyMinClearanceMeters &&
-                a.CanopyDripsPerSecondAtFullRain == b.CanopyDripsPerSecondAtFullRain;
-        }
+            bool Matches(JsonValue root) const
+            {
+                auto number = Section ? root.FindMember(Section).FindMember(Key) : root.FindMember(Name.c_str());
+                if (Layer < Rendering::RainCurtainLayerCount)
+                {
+                    if (number.GetArraySize() != Rendering::RainCurtainLayerCount)
+                    {
+                        return false;
+                    }
+                    number = number.GetArrayElement(Layer);
+                }
+                return number.IsNumber() && static_cast<float>(number.AsNumber()) == Value;
+            }
+        };
 
-        void BindRainValues(Debug::TuningGroup& group, Rendering::RainTuning& rain)
+        constexpr auto BindRainValues = [](Rendering::RainTuning& rain, const auto& bind)
         {
-            group.SetLabel("雨");
-            group.Float("nearBoxHalfWidthMeters", &rain.NearBoxHalfWidthMeters, 0.5f, 64.0f, "m", "近距離の雨の範囲（幅の半分）")
-                .Key("near.boxHalfWidthMeters");
-            group.Float("nearBoxHeightMeters", &rain.NearBoxHeightMeters, 0.5f, 64.0f, "m", "近距離の雨の範囲（高さ）")
-                .Key("near.boxHeightMeters");
-            group.Float("nearFallSpeedMinMetersPerSecond", &rain.NearFallSpeedMinMetersPerSecond, 0.5f, 30.0f, "m/s", "落下速度の下限")
-                .Key("near.fallSpeedMinMetersPerSecond");
-            group.Float("nearFallSpeedMaxMetersPerSecond", &rain.NearFallSpeedMaxMetersPerSecond, 0.5f, 30.0f, "m/s", "落下速度の上限")
-                .Key("near.fallSpeedMaxMetersPerSecond");
-            group.Float("nearActiveFractionMax", &rain.NearActiveFractionMax, 0.0f, 1.0f, {}, "表示する雨粒の割合の上限")
-                .Key("near.activeFractionMax");
-            group.Float("nearActiveFractionExponent", &rain.NearActiveFractionExponent, 0.25f, 4.0f, {}, "雨粒の割合を決める指数")
-                .Key("near.activeFractionExponent");
-            group.Float("nearOpacityMax", &rain.NearOpacityMax, 0.0f, 1.0f, {}, "雨粒の不透明度の上限")
-                .Key("near.opacityMax");
-            group.Float("nearOpacityExponent", &rain.NearOpacityExponent, 0.25f, 4.0f, {}, "雨粒の不透明度を決める指数")
-                .Key("near.opacityExponent");
-            group.Float("nearThicknessMinMeters", &rain.NearThicknessMinMeters, 0.0001f, 0.05f, "m", "雨粒の太さの下限")
-                .Key("near.thicknessMinMeters");
-            group.Float("nearThicknessMaxMeters", &rain.NearThicknessMaxMeters, 0.0001f, 0.05f, "m", "雨粒の太さの上限")
-                .Key("near.thicknessMaxMeters");
-            group.Float("streakShutterSeconds", &rain.StreakShutterSeconds, 0.0f, 0.25f, "秒", "雨の筋の露光時間")
-                .Key("near.streakShutterSeconds");
+            bind({"nearBoxHalfWidthMeters", rain.NearBoxHalfWidthMeters, 0.5f, 64.0f, "m", "近距離の雨の範囲（幅の半分）",
+                "near", "boxHalfWidthMeters"});
+            bind({"nearBoxHeightMeters", rain.NearBoxHeightMeters, 0.5f, 64.0f, "m", "近距離の雨の範囲（高さ）",
+                "near", "boxHeightMeters"});
+            bind({"nearFallSpeedMinMetersPerSecond", rain.NearFallSpeedMinMetersPerSecond, 0.5f, 30.0f, "m/s", "落下速度の下限",
+                "near", "fallSpeedMinMetersPerSecond"});
+            bind({"nearFallSpeedMaxMetersPerSecond", rain.NearFallSpeedMaxMetersPerSecond, 0.5f, 30.0f, "m/s", "落下速度の上限",
+                "near", "fallSpeedMaxMetersPerSecond"});
+            bind({"nearActiveFractionMax", rain.NearActiveFractionMax, 0.0f, 1.0f, {}, "表示する雨粒の割合の上限",
+                "near", "activeFractionMax"});
+            bind({"nearActiveFractionExponent", rain.NearActiveFractionExponent, 0.25f, 4.0f, {}, "雨粒の割合を決める指数",
+                "near", "activeFractionExponent"});
+            bind({"nearOpacityMax", rain.NearOpacityMax, 0.0f, 1.0f, {}, "雨粒の不透明度の上限",
+                "near", "opacityMax"});
+            bind({"nearOpacityExponent", rain.NearOpacityExponent, 0.25f, 4.0f, {}, "雨粒の不透明度を決める指数",
+                "near", "opacityExponent"});
+            bind({"nearThicknessMinMeters", rain.NearThicknessMinMeters, 0.0001f, 0.05f, "m", "雨粒の太さの下限",
+                "near", "thicknessMinMeters"});
+            bind({"nearThicknessMaxMeters", rain.NearThicknessMaxMeters, 0.0001f, 0.05f, "m", "雨粒の太さの上限",
+                "near", "thicknessMaxMeters"});
+            bind({"streakShutterSeconds", rain.StreakShutterSeconds, 0.0f, 0.25f, "秒", "雨の筋の露光時間",
+                "near", "streakShutterSeconds"});
 
             for (uint32_t i = 0; i < Rendering::RainCurtainLayerCount; ++i)
             {
                 const Container::String index(1, static_cast<char>('0' + i));
                 const Container::String layer = Container::String("遠景の雨 第") + static_cast<char>('1' + i) + "層の";
-                group.Float("layerDistanceMeters" + index, &rain.CurtainLayerDistanceMeters[i], 1.0f, 2000.0f, "m", layer + "距離")
-                    .Key("curtain.layerDistanceMeters[" + index + "]");
-                group.Float("layerOpacityMax" + index, &rain.CurtainLayerOpacityMax[i], 0.0f, 1.0f, {}, layer + "不透明度の上限")
-                    .Key("curtain.layerOpacityMax[" + index + "]");
-                group.Float("layerScrollSpeed" + index, &rain.CurtainLayerScrollSpeed[i], 0.0f, 100.0f, "倍", layer + "移動速度")
-                    .Key("curtain.layerScrollSpeed[" + index + "]");
+                bind({"layerDistanceMeters" + index, rain.CurtainLayerDistanceMeters[i], 1.0f, 2000.0f, "m", layer + "距離",
+                    "curtain", "layerDistanceMeters", i});
+                bind({"layerOpacityMax" + index, rain.CurtainLayerOpacityMax[i], 0.0f, 1.0f, {}, layer + "不透明度の上限",
+                    "curtain", "layerOpacityMax", i});
+                bind({"layerScrollSpeed" + index, rain.CurtainLayerScrollSpeed[i], 0.0f, 100.0f, "倍", layer + "移動速度",
+                    "curtain", "layerScrollSpeed", i});
             }
-            group.Float("curtainOpacityExponent", &rain.CurtainOpacityExponent, 0.25f, 4.0f, {}, "遠景の雨の不透明度を決める指数")
-                .Key("curtain.opacityExponent");
-            group.Float("curtainShearFactor", &rain.CurtainShearFactor, 0.0f, 4.0f, "倍", "風による遠景の雨の傾き")
-                .Key("curtain.shearFactor");
-            group.Float("fogBoostMaxDensity", &rain.FogBoostMaxDensity, 0.0f, 1.0f, "1/m", "雨で増える霧の密度の上限")
-                .Key("fog.boostMaxDensity");
-            group.Float("fogBoostExponent", &rain.FogBoostExponent, 0.25f, 4.0f, {}, "霧の密度の増分を決める指数")
-                .Key("fog.boostExponent");
+            bind({"curtainOpacityExponent", rain.CurtainOpacityExponent, 0.25f, 4.0f, {}, "遠景の雨の不透明度を決める指数",
+                "curtain", "opacityExponent"});
+            bind({"curtainShearFactor", rain.CurtainShearFactor, 0.0f, 4.0f, "倍", "風による遠景の雨の傾き",
+                "curtain", "shearFactor"});
+            bind({"fogBoostMaxDensity", rain.FogBoostMaxDensity, 0.0f, 1.0f, "1/m", "雨で増える霧の密度の上限",
+                "fog", "boostMaxDensity"});
+            bind({"fogBoostExponent", rain.FogBoostExponent, 0.25f, 4.0f, {}, "霧の密度の増分を決める指数",
+                "fog", "boostExponent"});
+        };
+
+        constexpr auto BindSplashValues = [](RainSplashBudgetSettings& splash, const auto& bind)
+        {
+            bind({"maxSplashesPerSecond", splash.MaxSplashesPerSecond, 0.0f, 16000.0f, "組/秒", "しぶきの発生数の上限"});
+            bind({"maxAliveSplashes", splash.MaxAliveSplashes, 0.0f, 8000.0f, "個", "同時に表示するしぶきの上限"});
+            bind({"grassDensityForMinScale", splash.GrassDensityForMinScale, 0.001f, 4.0f, {}, "発生率が最小になる草の密度"});
+            bind({"grassMinScale", splash.GrassMinScale, 0.0f, 1.0f, "倍", "草むらでの発生率の最小倍率"});
+            bind({"canopyMinClearanceMeters", splash.CanopyMinClearanceMeters, 0.0f, 12.0f, "m", "滴りに必要な地面からの高さ"});
+            bind({"canopyDripsPerSecondAtFullRain", splash.CanopyDripsPerSecondAtFullRain, 0.0f, 120.0f, "滴/秒", "樹冠からの滴り（最大雨量時）"});
+        };
+
+        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。候補の全登録欄を読み込み結果と比べる。
+        template<typename Settings>
+        bool ValidateTuning(Container::Span<const uint8_t> bytes, bool (*parse)(const Container::String&, Settings&),
+            const auto& bind)
+        {
+            Settings loaded;
+            JsonDocument candidate;
+            if (!parse(TuningText(bytes), loaded) || !JsonDocument::TryParseUtf8(bytes, candidate))
+            {
+                return false;
+            }
+            bool bMatches = true;
+            bind(loaded, [&](const TuningField& field)
+            {
+                bMatches &= field.Matches(candidate.GetRoot());
+            });
+            return bMatches;
         }
 
-        void BindSplashValues(Debug::TuningGroup& group, RainSplashBudgetSettings& splash)
+        bool MatchesEditedValues(const Debug::TuningGroup& group, auto sanitized, const auto& bind)
         {
-            group.SetLabel("雨のしぶきの予算");
-            group.Float("maxSplashesPerSecond", &splash.MaxSplashesPerSecond, 0.0f, 16000.0f, "組/秒", "しぶきの発生数の上限");
-            group.Float("maxAliveSplashes", &splash.MaxAliveSplashes, 0.0f, 8000.0f, "個", "同時に表示するしぶきの上限");
-            group.Float("grassDensityForMinScale", &splash.GrassDensityForMinScale, 0.001f, 4.0f, {}, "発生率が最小になる草の密度");
-            group.Float("grassMinScale", &splash.GrassMinScale, 0.0f, 1.0f, "倍", "草むらでの発生率の最小倍率");
-            group.Float("canopyMinClearanceMeters", &splash.CanopyMinClearanceMeters, 0.0f, 12.0f, "m", "滴りに必要な地面からの高さ");
-            group.Float("canopyDripsPerSecondAtFullRain", &splash.CanopyDripsPerSecondAtFullRain, 0.0f, 120.0f, "滴/秒", "樹冠からの滴り（最大雨量時）");
+            bool bMatches = true;
+            bind(sanitized, [&](const TuningField& field)
+            {
+                const auto* item = group.FindItem(field.Name);
+                bMatches &= item && item->Float.Value && *item->Float.Value == field.Value;
+            });
+            return bMatches;
         }
     } // 無名名前空間
 
@@ -226,11 +258,9 @@ namespace NorvesLib::Core::Environment
         m_Tuning.Rain = m_RainTuning;
         m_Tuning.pRain = registry.RegisterGroup("rain", Debug::TuningSource{
             Rendering::DefaultRainTuningPath,
-            [this](Container::Span<const uint8_t> bytes)
+            [](Container::Span<const uint8_t> bytes)
             {
-                Rendering::RainTuning loaded;
-                return Rendering::TryLoadRainTuningFromJsonText(TuningText(bytes), loaded) &&
-                    SameRainValues(loaded, m_Tuning.Rain);
+                return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText, BindRainValues);
             },
             [this]
             {
@@ -244,10 +274,11 @@ namespace NorvesLib::Core::Environment
             }});
         if (auto* group = m_Tuning.pRain)
         {
-            BindRainValues(*group, m_Tuning.Rain);
-            group->SetChangedHandler([this]
+            group->SetLabel("雨");
+            BindRainValues(m_Tuning.Rain, [group](const TuningField& field) { field.Register(*group); });
+            group->SetChangedHandler([this, group]
             {
-                if (!SameRainValues(Rendering::SanitizeRainTuning(m_Tuning.Rain), m_Tuning.Rain))
+                if (!MatchesEditedValues(*group, Rendering::SanitizeRainTuning(m_Tuning.Rain), BindRainValues))
                 {
                     m_Tuning.Rain = m_RainTuning;
                     return false;
@@ -261,11 +292,9 @@ namespace NorvesLib::Core::Environment
         m_Tuning.Splash = m_RainSplashBudget;
         m_Tuning.pSplash = registry.RegisterGroup("rain_splash", Debug::TuningSource{
             DefaultRainSplashBudgetPath,
-            [this](Container::Span<const uint8_t> bytes)
+            [](Container::Span<const uint8_t> bytes)
             {
-                RainSplashBudgetSettings loaded;
-                return TryLoadRainSplashBudgetFromJsonText(TuningText(bytes), loaded) &&
-                    SameSplashValues(loaded, m_Tuning.Splash);
+                return ValidateTuning(bytes, TryLoadRainSplashBudgetFromJsonText, BindSplashValues);
             },
             [this]
             {
@@ -274,10 +303,11 @@ namespace NorvesLib::Core::Environment
             }});
         if (auto* group = m_Tuning.pSplash)
         {
-            BindSplashValues(*group, m_Tuning.Splash);
-            group->SetChangedHandler([this]
+            group->SetLabel("雨のしぶきの予算");
+            BindSplashValues(m_Tuning.Splash, [group](const TuningField& field) { field.Register(*group); });
+            group->SetChangedHandler([this, group]
             {
-                if (!SameSplashValues(SanitizeRainSplashBudgetSettings(m_Tuning.Splash), m_Tuning.Splash))
+                if (!MatchesEditedValues(*group, SanitizeRainSplashBudgetSettings(m_Tuning.Splash), BindSplashValues))
                 {
                     m_Tuning.Splash = m_RainSplashBudget;
                     return false;

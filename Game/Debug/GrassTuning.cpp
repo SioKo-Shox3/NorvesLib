@@ -269,7 +269,8 @@ namespace Game::Debug
 
     bool GrassTuning::ApplySpecies(bool bDryness, const GrassSpeciesTable* reloaded)
     {
-        if (!Engine::GEngine || Engine::GEngine->GetVegetation().GetGrassField() != m_Field)
+        auto* engine = Engine::GEngine;
+        if (!engine || engine->GetVegetation().GetGrassField() != m_Field)
         {
             return false;
         }
@@ -309,10 +310,19 @@ namespace Game::Debug
         }
 
         m_Field->SetSpeciesTable(next);
+        engine->GetVegetation().PublishRenderData(engine->GetRenderWorld());
         m_AppliedSpecies = std::move(next);
         if (reloaded || bDryness)
         {
             RestoreSpecies();
+        }
+        if (reloaded)
+        {
+            // 枯れ方と全種別は同じ表から一度に読み直す。
+            for (auto* group : m_Groups)
+            {
+                group->MarkLoaded();
+            }
         }
         return true;
     }

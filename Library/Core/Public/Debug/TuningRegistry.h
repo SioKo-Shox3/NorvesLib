@@ -1,5 +1,5 @@
 ﻿// GameThread 専用。Assets/Tuning の JSON は登録簿が読み込み、変更を監視する。
-// 機能が読む JSON を正本にする場合は、機能が読み込みを受け持ち、登録簿は保存時だけファイルを開く。
+// 機能が読む JSON には、前回の読み込みか保存から編集した成分だけを丸めずに書き戻す。
 #pragma once
 
 #include "Container/PointerTypes.h"
@@ -44,7 +44,7 @@ namespace NorvesLib::Debug
     struct TuningBinding
     {
         T* Value = nullptr;
-        T DefaultValue{};
+        T DefaultValue{}; // 登録時に決めた値。再読込や保存では変えない。
     };
 
     // Type に対応する借用先だけが有効。Vector3 と Color（線形 RGB）は Vector を使う。
@@ -62,6 +62,14 @@ namespace NorvesLib::Debug
         TuningBinding<Math::Vector3> Vector;
         Core::Container::String SourceKey;
         bool bHasKey = false;
+
+        // 専用の JSON では、借用先の精度にそろえた値を成分ごとに比較する。
+        struct SourceValues
+        {
+            double Components[3]{};
+            bool operator==(const SourceValues&) const = default;
+        };
+        SourceValues SourceBaseline;
     };
 
     class TuningRegistry;
@@ -87,6 +95,8 @@ namespace NorvesLib::Debug
         // 登録の最後に設定する。反映できないときは処理側で借用先を戻して false を返す。
         void SetChangedHandler(Core::Delegate<bool> handler);
         void NotifyChanged();
+        // 機能側で専用の JSON を読み直したら、今の値を次の保存の基準にする。
+        void MarkLoaded();
 
         const String& GetPath() const { return HasSource() ? m_Source.Path : m_Path; }
         bool HasSource() const { return !m_Source.Path.empty(); }
@@ -101,7 +111,7 @@ namespace NorvesLib::Debug
         const TuningItem* FindItem(const String& name) const;
         const String& GetLastResult() const { return m_LastResult; }
 
-        // 画面などからの入力を登録簿と同じ規則で丸め、範囲外の値をログに残す。
+        // 画面の入力を操作範囲に丸め、範囲外の値をログに残す。
         double ClampInput(const TuningItem& item, double value) const;
         void ResetToDefaults();
         bool Save();

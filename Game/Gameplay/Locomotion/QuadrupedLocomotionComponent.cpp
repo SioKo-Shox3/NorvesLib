@@ -109,6 +109,10 @@ namespace Game::Gameplay
 #if NORVES_BUILD_DEVELOPMENT
             m_LoadedProfilePath = blob.GetSourcePath();
             m_TuningParams = m_Params;
+            if (m_pTuningGroup)
+            {
+                m_pTuningGroup->MarkLoaded();
+            }
 #endif
             return true;
         }
