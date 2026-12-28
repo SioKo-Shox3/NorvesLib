@@ -23646,3 +23646,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - U5 動画の転送用の領域を GameThread でパケットのスロットごとに確定する: 着地(直し 0 回)
 - U6 動画の復号器を Video のモジュールが選ぶ: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-VIDEO-OVERLAY（run 20261228-101217 の反復 4・5、差し戻しの直しを終えて完了）
+- Done:
+  - 転送用の領域: 動画の画素は、GameThread がパケットを割り当てるとき（`VideoOverlayPass::OnAssignedToPacket`）に CPU から書けるバッファへ写し、パケットのスロットにはバッファと番号を置く。RenderThread はそのバッファから `R16_UNORM` の 3 枚へ写して描く。バッファは、GPU が使い終えたことをフレームの持ち主の回収の通知で知ってから使い回す（`VideoStagingPool`）。描かれずに捨てられたパケットの分は、動画を隠した後の空のパケットで手放す。
+  - 上の「反復 1〜3」の「RenderThread がフレームの持ち主から借りた領域を通して」という説明は、この動きに置き換わった。
+  - 復号器: どの復号器を使うかを `VideoModule.cpp` の `SelectDecoderFactory` の 1 か所で決める。Game は既定の設定で登録するだけで、復号器を指定しない。
+  - 無名の名前空間の終わりのコメントを 2 か所そろえた（`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp`）。
+- 証拠:
+  - `.harness/runs/20261228-101217/verify-5-G14-GR127-VIDEO-OVERLAY.txt`: Debug の Game のビルドが終了コード 0。変えた 6 つの .cpp のコンパイルと `Game.exe` のリンクまで通っている。
+  - `.harness/runs/20261228-101217/G14-GR127-VIDEO-OVERLAY-syntax.txt`: 同じ 6 つの .cpp の Release と RelWithDebInfo の構文検査が、12 件とも終了コード 0。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。人が見るときの見どころは上の「反復 1〜3」と同じ。
+- 採った判断:
+  - 転送用のバッファは動画のモジュールが専用に持つ。フレームの持ち主の領域は RenderThread の記録中にしか借りられず、GameThread で確定する条件を満たせないため。`Library/Core` は変えていない。
+  - このタスクが受け持つのは、動画の論理 ID を受け取って開き、表示・スキップ・終了まで流す結線。AV1 の映像の復号は G14-GR127-DAV1D の完了条件 (2) が受け持つ。
+- 既知の限界: G14-GR127-DAV1D が入るまで、開発ビルドでは指定した動画の映像の代わりに確認用の模様が出て、起動時に `VIDEO_MODULE decoder=fake` の警告が 1 回出る。Release では動画を開けず、すぐ続きへ進む。
+- Next: G14-GR127-DAV1D。復号器は `SelectDecoderFactory` に足せば、Game を変えずに実際の映像へ切り替わる。
