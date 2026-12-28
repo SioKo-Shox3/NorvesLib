@@ -21799,3 +21799,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界:
   - 固定ステップや `LateTick` の中で休眠や常駐を変えた分は、次のフレームで効く（完了条件で決めた時期）。
 - U1 画像が manifest に無いとき、準備の結果が持つ元画像の場所で読む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR105-MODEL-TEXTURE-COOK-P3（run 20261228-013256 の反復 1、完了）
+- Done:
+  - nvmesh v0 のモデルが参照する画像が manifest に無いとき、元画像があればそれを読んでモデルの読み込みを続けるようにした。基本色・法線・ORM（AO・粗さ・金属度を 1 枚に詰めた画像）のどれでも同じに働く。
+  - 参照が元画像のパスを持たないときに、準備の結果が持つパスで補う処理を `ModelStaging.cpp` の `MakeFallbackReference` にまとめた。ORM の分割に失敗したときの代用もこれを使う。
+  - 補うのは `ManifestMissingLooseFallback`・`VariantMissingLooseFallback`・`DebugLooseFallback` と、cook 済みの画像があり `DebugAllowLooseFallback` が有効なときだけ。不正なパスと絶対パスの参照は補わず、今までどおり失敗する。
+  - glTF を直接読む経路は、参照が持つパスをそのまま使う。元画像も無いときは、探したパスを `Failed to read image file: …` のログに出してモデルの読み込みに失敗する。
+  - v1 の材質（`FinalizeImportedMaterial`）と `AssetFallbackPolicy.md` は変えていない。
+- 証拠: 8dca8b060 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`ModelStaging.cpp` のコンパイルと `Game.exe` のリンクを含む（`.harness/runs/20261228-013256/G12-GR105-MODEL-TEXTURE-COOK-P3-verify-1.txt`）。
+- 回していないもの: アプリの起動と試験（回さない決まり）。画像が無いときの動きは、コードを読んで確かめただけ。
+- 人が見るときの見どころ: `--model-external-images=reference` で焼いた nvmesh v0 のモデルを、画像を manifest に載せず元画像だけ置いて読むと、画像付きで表示される。ランチャーの各シーンの見た目を変える変更は入れていない。
+- Next: ランナーの評価。
+- Notes: 残りの作業は無い。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY。
