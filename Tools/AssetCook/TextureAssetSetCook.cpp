@@ -750,7 +750,13 @@ namespace NorvesLib::Tools::AssetCook
             Fail(reportError, "adapter_exception");
         }
         error += "; report: " + reportError;
-        return result == Result::BudgetExceeded ? Result::BudgetExceeded : Result::Error;
+        // CLIで復旧手順や保存済みの状態、予算超過を伝えるため、該当する結果だけを保つ。
+        if (result == Result::NeedsRecovery || result == Result::StorePublishedButError ||
+            result == Result::CommittedButError || result == Result::BudgetExceeded)
+        {
+            return result;
+        }
+        return Result::Error;
     }
     bool CookTextureAssetSet(const TextureAssetSetCookRequest& request, Text& error)
     {
