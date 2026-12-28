@@ -1,0 +1,347 @@
+{
+  "name": "zstd",
+  "version": "1.6.0",
+  "upstream": {
+    "repository": "https://github.com/facebook/zstd",
+    "tag": "v1.6.0",
+    "commit": "916e8e70b33317d469a41ee837e47317807815c8",
+    "commitDate": "2026-11-23T17:40:52-05:00",
+    "archive": "https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+    "archiveSha256": "2BA599AE2A257976278E7E71E998433A387BFD18AA7B78678229FD5D84F5E9B8",
+    "retrievedBy": "公式配布物を展開し、lib/ にある zstd.h、zstd_errors.h と common/、compress/、decompress/ の .c と .h を upstream/ にコピー。LICENSE は配布物のルートからコピー。"
+  },
+  "license": {
+    "spdx": "BSD-3-Clause",
+    "source": "LICENSE (Copyright (c) Meta Platforms, Inc. and affiliates.)",
+    "choice": "原本は BSD-3-Clause と GPL-2.0-only のどちらかを選べるため、BSD-3-Clause を採用した。",
+    "excluded": "decompress/huf_decompress_amd64.S、dictBuilder/、legacy/、deprecated/、dll/、zdict.h、ビルド用のファイル、README.md、COPYING は取り込まない。"
+  },
+  "usage": "Core はパッケージのエントリを展開するために、Tools/AssetCook は圧縮するためにこのライブラリをリンクする。TinyEXR は自身に同梱した別の zstd を使う。",
+  "files": [
+    {
+      "path": "upstream/common/allocations.h",
+      "size": 1623,
+      "sha256": "9DB82E1DF59C57301C3671B27CEA881190822827064CD82AC81EF04BCBDD3149"
+    },
+    {
+      "path": "upstream/common/bits.h",
+      "size": 5953,
+      "sha256": "A7C538410D152DF8A7EC6ECCA194804F6D9FB998A92765513B38AA6F00226448"
+    },
+    {
+      "path": "upstream/common/bitstream.h",
+      "size": 18759,
+      "sha256": "4CEA5346C901CBCD6107B54AF281D3B347A9ABAC1BA8BF4944EB7CC7B172CFD7"
+    },
+    {
+      "path": "upstream/common/bmi2.h",
+      "size": 1382,
+      "sha256": "FF6BA7C8CE34EDF8BABBD258FCCB8BF1924030B06E958FA75A5AA94CEC0B886C"
+    },
+    {
+      "path": "upstream/common/compiler.h",
+      "size": 17829,
+      "sha256": "6B20C4078F999648CB3B7361EBF9606884934F23472AAE75CA3C61E8D829C971"
+    },
+    {
+      "path": "upstream/common/cpu.h",
+      "size": 5438,
+      "sha256": "23D520B536A6F23114E66549D03A967B1F24B15560C5B1EBD47EE392CCEE4A1C"
+    },
+    {
+      "path": "upstream/common/debug.c",
+      "size": 1091,
+      "sha256": "7AB1EA104ACF3243FC1CD4E6D2514046F1DFC1101C7C676145C8DA080E8C24CA"
+    },
+    {
+      "path": "upstream/common/debug.h",
+      "size": 3925,
+      "sha256": "8260CD5087B8309679C61B772B535688993C61A675A30481B8AE55B45740BA15"
+    },
+    {
+      "path": "upstream/common/entropy_common.c",
+      "size": 13440,
+      "sha256": "602AE4BCFC9C7504CD65C33AE97856A9B47A59C60360A2E60FCF68CC67D9E69C"
+    },
+    {
+      "path": "upstream/common/error_private.c",
+      "size": 3905,
+      "sha256": "3F5873B2626CA1CDF554B7EC7B04EA0EF296FD0F6882D7FAD42448B7E2DBB41C"
+    },
+    {
+      "path": "upstream/common/error_private.h",
+      "size": 6438,
+      "sha256": "AE077BB433EB150EE247410A0357F910B9C07BE839C6A9ABE0B2E6B18CEB716D"
+    },
+    {
+      "path": "upstream/common/fse.h",
+      "size": 30033,
+      "sha256": "5235CE1E512BF80204D013B1F4CECD776FDAA9EFFDDB48308BCE08F6D0B84499"
+    },
+    {
+      "path": "upstream/common/fse_decompress.c",
+      "size": 12564,
+      "sha256": "3ADF254E218A70440E154CC175E27916BAA360E3F034F47CBC59F04A905ED2D6"
+    },
+    {
+      "path": "upstream/common/huf.h",
+      "size": 14119,
+      "sha256": "9A83D899C8C9BF03389D482562090EC2443BC0F87F27864A2B891B180333F2D4"
+    },
+    {
+      "path": "upstream/common/mem.h",
+      "size": 12939,
+      "sha256": "4DD5FE76FA30A020CD4B3AF3134AE143920300A1FE54BAAC1A5DA73297E66783"
+    },
+    {
+      "path": "upstream/common/pool.c",
+      "size": 11611,
+      "sha256": "2DAE8EA945604CB641CB5E8215C9590D184E59C273A5D8CCF373F2B6ED368BD1"
+    },
+    {
+      "path": "upstream/common/pool.h",
+      "size": 2569,
+      "sha256": "BCA19A2408E85F31BAD3A13F205DE92AC26ECDA0C5AF96FDD7F213CE03D9FC78"
+    },
+    {
+      "path": "upstream/common/portability_macros.h",
+      "size": 6016,
+      "sha256": "6B6D7BB5B0B37339245511EA6E5B4D7BD0C7011902B766913B522D7B12CE1911"
+    },
+    {
+      "path": "upstream/common/threading.c",
+      "size": 5158,
+      "sha256": "43AA0866672A557B6EDC457398D4611D9DD1773D71B88ECA6A04495C72D9AC31"
+    },
+    {
+      "path": "upstream/common/threading.h",
+      "size": 5112,
+      "sha256": "9CA63027EA64046ACACCCBE056A414D37EA7EA428CE299FE08ABE53C204C5C65"
+    },
+    {
+      "path": "upstream/common/xxhash.c",
+      "size": 607,
+      "sha256": "8444D064922F434B67B708A987981AA21DFEECE735B48C82D31F7027D0CCEF03"
+    },
+    {
+      "path": "upstream/common/xxhash.h",
+      "size": 262488,
+      "sha256": "8CB837B21A8FE9A6B9DBCD0961AB16E733BFCBFA9E003F3A496CE07AE80AA8EE"
+    },
+    {
+      "path": "upstream/common/zstd_common.c",
+      "size": 1797,
+      "sha256": "E85829D25434D841C96491BC9D8BB2D73C0EE80319E3D59E9CA6E2951D9592CF"
+    },
+    {
+      "path": "upstream/common/zstd_deps.h",
+      "size": 3010,
+      "sha256": "9C77EA7D0AFA8D5C868A7839E178A446A82D88EB75FD56F2FD7D9D96C5AB7C11"
+    },
+    {
+      "path": "upstream/common/zstd_internal.h",
+      "size": 11058,
+      "sha256": "DDF2DFE9067EBF16E155A976AFDB41D7ED2C2C6E2F2D52993792DB9E71BD8F06"
+    },
+    {
+      "path": "upstream/common/zstd_trace.h",
+      "size": 4562,
+      "sha256": "17F6DAA4C7E97055CD1ED7BCF4D9241A4E79B465F083C5D732FDA1DF2F0BE11E"
+    },
+    {
+      "path": "upstream/compress/clevels.h",
+      "size": 6860,
+      "sha256": "D764DAA89B7A636D26FE96FF3536C5075E9867FB5DDDBF8C9D57023A8FF4A155"
+    },
+    {
+      "path": "upstream/compress/fse_compress.c",
+      "size": 24103,
+      "sha256": "5070807A489757B87C1E1F50332B099E8FFE22971228218111EEF64D3321AE82"
+    },
+    {
+      "path": "upstream/compress/hist.c",
+      "size": 21534,
+      "sha256": "19EEA5E5C6A472CCF18631C7C71515E6A5F826A0C1A3BF3E491BD2E9F6FCB25B"
+    },
+    {
+      "path": "upstream/compress/hist.h",
+      "size": 3828,
+      "sha256": "1C1A7A020DF310D4AC8EE0729ACB21BFA6D6A107E07D4036BB193A70570E5D48"
+    },
+    {
+      "path": "upstream/compress/huf_compress.c",
+      "size": 58669,
+      "sha256": "EF6F50AF115F85BE81921A83C27694F572CFCF2DB83DC0AC4C698990F02A67B9"
+    },
+    {
+      "path": "upstream/compress/zstd_compress.c",
+      "size": 370532,
+      "sha256": "2631112B3D7AE2112AF9342F649A25B8ECE326967AC26C1290BB74FB6474A413"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_internal.h",
+      "size": 69815,
+      "sha256": "4295346C3651A1E3C0CF31E027E644406C67EABB8A58AA9BBB82A6003149732C"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_literals.c",
+      "size": 9155,
+      "sha256": "A8F25F1BD4C0D2D9DDA3355D2103C9DFBD0B7056BFD373E29E923662BFEA5596"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_literals.h",
+      "size": 1613,
+      "sha256": "02270CD6BC060279217861776A53ADB67F8D7E54F47F59D2A4DDCEF2E705FE2D"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_sequences.c",
+      "size": 20168,
+      "sha256": "B8B998B03358AD0D9EAFE62F5E738D7726CCEF463C539E201F77F6A8AC2264BD"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_sequences.h",
+      "size": 2224,
+      "sha256": "361D108D7D452ED26F0AE4B39964F8E62166ED91D03347A5229E5D228734EFC8"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_superblock.c",
+      "size": 34550,
+      "sha256": "03E652B60AB660FD01E1DDDD6EFED6A735ABD71CA51D5538FA54FAE3A8CC3FD8"
+    },
+    {
+      "path": "upstream/compress/zstd_compress_superblock.h",
+      "size": 1168,
+      "sha256": "6B097999EA1D91776CA5A12E5EE02C1ED15EDFCD31BA07B9ADA94B0955195677"
+    },
+    {
+      "path": "upstream/compress/zstd_cwksp.h",
+      "size": 28892,
+      "sha256": "ED77C2739B18B9800B97785262526A1DD4F385311CA5C2CAA20B6F2A35F3735D"
+    },
+    {
+      "path": "upstream/compress/zstd_double_fast.c",
+      "size": 35355,
+      "sha256": "3B9388D751904BACBE20E542C3141E6C527EC832DBB94C866FF7F42711A526F4"
+    },
+    {
+      "path": "upstream/compress/zstd_double_fast.h",
+      "size": 1767,
+      "sha256": "D9C29C9C004F572532265E12AF78D5949C0908F4EF0BB0158977BCF80E1CF92B"
+    },
+    {
+      "path": "upstream/compress/zstd_fast.c",
+      "size": 38156,
+      "sha256": "82A03AAF5C97346493CAFC19BABABA0E20005D48CB61A4E19AE21B796F3C2C7D"
+    },
+    {
+      "path": "upstream/compress/zstd_fast.h",
+      "size": 1178,
+      "sha256": "DFFDF43FAE7EE10A2ACC04E6A5EAAF03F7D3572898117A06C330D647EED5591D"
+    },
+    {
+      "path": "upstream/compress/zstd_lazy.c",
+      "size": 104438,
+      "sha256": "4BA1D6E84EEEE14324E48C25517E4FF442176E0E95FE553CC3AA0012472F2E9A"
+    },
+    {
+      "path": "upstream/compress/zstd_lazy.h",
+      "size": 9684,
+      "sha256": "6F13007FBD6824058A73B097960446DEFE265E33B22C7C6DC2304DCF53998BBF"
+    },
+    {
+      "path": "upstream/compress/zstd_ldm.c",
+      "size": 29359,
+      "sha256": "F82D6377AD6199B54B3BAAE39938023A5A9D979F0C60EF1D9FF491C4A17A69C6"
+    },
+    {
+      "path": "upstream/compress/zstd_ldm.h",
+      "size": 4740,
+      "sha256": "40730143CD6DBA14481E291F959CC7BA70F833A04FFB9541C7BF8A3416DE0D5D"
+    },
+    {
+      "path": "upstream/compress/zstd_ldm_geartab.h",
+      "size": 6077,
+      "sha256": "7285AC8BA1F0FA57A8CD8158BD427DED4E70E32A58E73B57C420B83A76E5E6E3"
+    },
+    {
+      "path": "upstream/compress/zstd_opt.c",
+      "size": 71827,
+      "sha256": "9EC48A7A04D478DB10FAD2F7ABD2CE9C5AF299E92F82F5D9E27DB2810BA0309A"
+    },
+    {
+      "path": "upstream/compress/zstd_opt.h",
+      "size": 3046,
+      "sha256": "9B677EFBAE28909034D3C24F37DC5C4295D267CF477BF04E14653579F90D8B6E"
+    },
+    {
+      "path": "upstream/compress/zstd_preSplit.c",
+      "size": 8744,
+      "sha256": "56DE9D2D2D58621438ECFBE4463288EA5167235996BAF38992E61844E77DE235"
+    },
+    {
+      "path": "upstream/compress/zstd_preSplit.h",
+      "size": 1175,
+      "sha256": "910FACB2E3442E42A6952C514223C4502D95ED957BF7DC73982B3B03785B361B"
+    },
+    {
+      "path": "upstream/compress/zstdmt_compress.c",
+      "size": 85657,
+      "sha256": "BD391E96A7F58085D52441A60C1E6F6E45DDF870013DDAF8CB05148D8E09054F"
+    },
+    {
+      "path": "upstream/compress/zstdmt_compress.h",
+      "size": 5783,
+      "sha256": "B843DD14248F91E51F13C2E433F9B6F5C1EA0C0ACC628B1BE7F1A36E529AB064"
+    },
+    {
+      "path": "upstream/decompress/huf_decompress.c",
+      "size": 77831,
+      "sha256": "ECA96E0D94AF5E74A9DF09B97B5ED8E3D7120D746FF90D0D5C46693073754D04"
+    },
+    {
+      "path": "upstream/decompress/zstd_ddict.c",
+      "size": 10740,
+      "sha256": "C83FFD9FBFCD6F3D130F5E009893CB56F41526343CF3A4F6CAC01002BA3F9276"
+    },
+    {
+      "path": "upstream/decompress/zstd_ddict.h",
+      "size": 1997,
+      "sha256": "1B11207B61EC75F51B4FED5D527ECB0A465C60FF0E54920E20E212D37CD9992A"
+    },
+    {
+      "path": "upstream/decompress/zstd_decompress.c",
+      "size": 108862,
+      "sha256": "8D3072CF468D418526DEC2C4F7628100F6B92CF1AD01D3CB0971DE588DC28889"
+    },
+    {
+      "path": "upstream/decompress/zstd_decompress_block.c",
+      "size": 109172,
+      "sha256": "C6E34030F071F774A9A5A319603E1AD5B6090BC42C2BDEC21DC376CB8D99C647"
+    },
+    {
+      "path": "upstream/decompress/zstd_decompress_block.h",
+      "size": 2682,
+      "sha256": "62EE0C6AE3F7353020538397F436B59743DA8ACB922068841B346F480F7078AC"
+    },
+    {
+      "path": "upstream/decompress/zstd_decompress_internal.h",
+      "size": 10669,
+      "sha256": "2F04069139F96D8F0B0684B4EFC346AC1156C618B628920C1D7134B1EBAE2F39"
+    },
+    {
+      "path": "upstream/zstd.h",
+      "size": 188212,
+      "sha256": "CAD5FADFEEA9087DAA99D72E9533810DC2DD7B96C6CF5EFC4B4BE0B49A307AF2"
+    },
+    {
+      "path": "upstream/zstd_errors.h",
+      "size": 4278,
+      "sha256": "66A8C3F71D12EA6E797E4F622F31F3F8F81C41B36F48CAD4F5DE7D8BFB6AAC0A"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1549,
+      "sha256": "7055266497633C9025B777C78EB7235AF13922117480ED5C674677ADC381C9D8"
+    }
+  ]
+}

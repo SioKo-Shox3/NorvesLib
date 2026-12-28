@@ -22765,3 +22765,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - AssetCook は環境変数 `NORVES_ASSET_ROOT` を見ず、ビルドのときに決まった `Assets` を読む。写しでの確かめは、その場所に写しを読み取り専用で割り当てて行った。
 
 - G12-GR111-PACK-WRITER 要起票: 単発CLIで `terrain.json` の `height_source.path` を `height.png` にして `--generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png` を指定すると、高さ画像がパックで上書きされます。変更前からの挙動です。
+- U1 zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置き、Core がリンクする: 着地(直し 0 回)
