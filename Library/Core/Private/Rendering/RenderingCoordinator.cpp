@@ -80,6 +80,24 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        template <typename T>
+        Container::Span<const T> FindGameThreadExtensionArray(
+            const RenderExtensionDataStore& store, const RenderExtensionDataKey<T>& key)
+        {
+            const RenderExtensionBlob* blob = store.Find(key.Name);
+            if (!blob || blob->LayoutHash != ComputeRenderExtensionLayoutHash<T>() ||
+                blob->ElementSize != sizeof(T) || blob->Count == 0)
+            {
+                return {};
+            }
+            const void* data = blob->GetData();
+            if (!data || reinterpret_cast<uintptr_t>(data) % alignof(T) != 0)
+            {
+                return {};
+            }
+            return Container::Span<const T>(static_cast<const T*>(data), blob->Count);
+        }
+
         enum class RayTracingFallbackFeature
         {
             Ddgi,
@@ -8996,6 +9014,52 @@ namespace NorvesLib::Core::Rendering
                 m_SkyOccluders.erase(it);
                 m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
                 return;
+            }
+        }
+    }
+
+    void RenderingCoordinator::CollectRainOccluders(
+        float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const
+    {
+        out.clear();
+        if (!std::isfinite(x) || !std::isfinite(z))
+        {
+            return;
+        }
+
+        const auto coversPosition = [x, z](const SkyOccluderProxy& proxy)
+        {
+            double minX, minZ, maxX, maxZ;
+            GetSkyOccluderHorizontalBounds(proxy, minX, minZ, maxX, maxZ);
+            return minX <= x && x <= maxX && minZ <= z && z <= maxZ;
+        };
+        for (const SkyOccluderEntry& entry : m_SkyOccluders)
+        {
+            if (DoesSkyOccluderBlockRain(entry.Proxy) && coversPosition(entry.Proxy))
+            {
+                out.push_back(entry.Proxy);
+            }
+        }
+
+        const auto ranges = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkRangesKey);
+        const auto occluders = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkOccludersKey);
+        if (ranges.empty() || occluders.empty())
+        {
+            return;
+        }
+        for (const SkyOccluderChunkRange& range : ranges)
+        {
+            if (!(range.MinX <= x && x <= range.MaxX && range.MinZ <= z && z <= range.MaxZ) ||
+                static_cast<uint64_t>(range.Offset) + range.Count > occluders.size())
+            {
+                continue;
+            }
+            for (const SkyOccluderProxy& proxy : occluders.subspan(range.Offset, range.Count))
+            {
+                if (DoesSkyOccluderBlockRain(proxy) && coversPosition(proxy))
+                {
+                    out.push_back(proxy);
+                }
             }
         }
     }

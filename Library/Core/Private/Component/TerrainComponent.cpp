@@ -306,7 +306,6 @@ namespace NorvesLib::Core::Component
             return;
         }
         m_World = world;
-        m_OwnerEntityId = owner->GetObjectId();
         m_TerrainSystem = &Engine::GEngine->GetTerrainSystem();
         m_RenderResources = &Engine::GEngine->GetRenderResources();
 
@@ -903,7 +902,12 @@ namespace NorvesLib::Core::Component
             return false;
         }
 
-        Entity* child = m_World->SpawnEntity<Entity>(GetOwner());
+        Entity* child = nullptr;
+        if (Entity* owner = GetOwner())
+        {
+            m_OwnerEntityId = owner->GetObjectId();
+            child = m_World->SpawnEntity<Entity>(owner);
+        }
         auto* component = child ? m_World->CreateComponent<MegaGeometryComponent>(child) : nullptr;
         if (!component)
         {

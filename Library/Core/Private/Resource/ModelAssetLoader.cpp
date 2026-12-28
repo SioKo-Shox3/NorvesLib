@@ -43,6 +43,14 @@ namespace NorvesLib::Core::ResourceIO
         ModelStaging::ModelStagingData& outStaging)
     {
         outStaging = {};
+        if (!cooked.VertexExtras.empty() && cooked.VertexExtras.size() != cooked.Vertices.size())
+        {
+            NORVES_LOG_ERROR("ModelAsset",
+                             "NVMESH の拡張頂点数と頂点数が一致しません。asset=%s extra_vertices=%zu vertices=%zu",
+                             debugName.c_str(), cooked.VertexExtras.size(), cooked.Vertices.size());
+            return false;
+        }
+
         // 手組みv0の空表互換を保ち、v1は対応する1材質subsetだけを受理する。
         if (cooked.VersionMajor > 1 || cooked.Layout == Asset::CookedMeshLayout::LodGraphV1 ||
             cooked.Submeshes.size() > 1 || cooked.Materials.size() > 1)
@@ -97,6 +105,7 @@ namespace NorvesLib::Core::ResourceIO
             outStaging.Vertices.push_back(vertex);
         }
 
+        outStaging.VertexExtras = cooked.VertexExtras;
         outStaging.ClusterizedIndices = cooked.Indices;
         outStaging.Clusters.reserve(cooked.Clusters.size());
         for (const Asset::CookedMeshCluster& cookedCluster : cooked.Clusters)

@@ -578,6 +578,24 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             return true;
         }
 
+        // nvmesh v0 は論理パスしか持たないため、元画像のパスが空なら準備時に解決したパスで補う。
+        TextureReference MakeFallbackReference(const TextureReference &reference,
+                                               const Rendering::PreparedTextureAsset &prepared)
+        {
+            using Status = Rendering::PreparedTextureAssetStatus;
+            TextureReference fallback = reference;
+            if (fallback.ResolvedFallbackPath.empty() &&
+                (prepared.Status == Status::ManifestMissingLooseFallback ||
+                 prepared.Status == Status::VariantMissingLooseFallback ||
+                 prepared.Status == Status::DebugLooseFallback ||
+                 (prepared.Status == Status::CookedReady &&
+                  prepared.FallbackMode == Rendering::TextureAssetFallbackMode::DebugAllowLooseFallback)))
+            {
+                fallback.ResolvedFallbackPath = prepared.ResolvedFallbackPath;
+            }
+            return fallback;
+        }
+
         bool CreateStandardTextureFromReference(Rendering::TextureResources &textures,
                                                 const TextureReference &textureReference, const String &debugName,
                                                 Rendering::TextureHandle &outTexture, const char *role,
@@ -590,7 +608,12 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 return true;
             }
 
-            if (!textureReference.RequestPath.empty())
+            TextureReference fallbackReference;
+            if (textureReference.RequestPath.empty())
+            {
+                fallbackReference = textureReference;
+            }
+            else
             {
                 Rendering::PreparedTextureAsset prepared = textures.PrepareTextureAssetForWorker(
                     textureReference.RequestPath,
@@ -608,10 +631,11 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 {
                     return false;
                 }
+                fallbackReference = MakeFallbackReference(textureReference, prepared);
             }
 
             StagedTextureData looseFallback;
-            if (!DecodeStandardTextureFallback(textureReference, debugName, looseFallback, role, requestId))
+            if (!DecodeStandardTextureFallback(fallbackReference, debugName, looseFallback, role, requestId))
             {
                 return false;
             }
@@ -638,7 +662,12 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             StagedTextureData roughnessStaging;
             StagedTextureData metallicStaging;
 
-            if (!textureReference.RequestPath.empty())
+            TextureReference fallbackReference;
+            if (textureReference.RequestPath.empty())
+            {
+                fallbackReference = textureReference;
+            }
+            else
             {
                 Rendering::PreparedTextureAsset prepared = textures.PrepareTextureAssetForWorker(
                     textureReference.RequestPath,
@@ -674,23 +703,7 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                     {
                         if (prepared.FallbackMode == Rendering::TextureAssetFallbackMode::DebugAllowLooseFallback)
                         {
-                            TextureReference fallbackReference = textureReference;
-                            // nvmesh v0 は論理パスしか持たないため、準備時に解決した元画像のパスを使う。
-                            if (fallbackReference.ResolvedFallbackPath.empty())
-                            {
-                                fallbackReference.ResolvedFallbackPath = prepared.ResolvedFallbackPath;
-                            }
-                            if (!DecodeArmTextureFallback(
-                                    fallbackReference,
-                                    debugNamePrefix,
-                                    aoStaging,
-                                    roughnessStaging,
-                                    metallicStaging,
-                                    role,
-                                    requestId))
-                            {
-                                return false;
-                            }
+                            fallbackReference = MakeFallbackReference(textureReference, prepared);
                         }
                         else
                         {
@@ -730,11 +743,15 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 {
                     return false;
                 }
+                else
+                {
+                    fallbackReference = MakeFallbackReference(textureReference, prepared);
+                }
             }
 
             if (!aoStaging.HasData() &&
                 !DecodeArmTextureFallback(
-                    textureReference,
+                    fallbackReference,
                     debugNamePrefix,
                     aoStaging,
                     roughnessStaging,

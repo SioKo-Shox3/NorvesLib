@@ -572,6 +572,11 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.UnregisterSkyOccluder(handle);
     }
 
+    void RenderWorld::CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const
+    {
+        m_RenderingCoordinator.CollectRainOccluders(x, z, out);
+    }
+
     LocalFogVolumeHandle RenderWorld::RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy)
     {
         return m_RenderingCoordinator.RegisterLocalFogVolume(proxy);
