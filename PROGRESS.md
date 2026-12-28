@@ -22798,3 +22798,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 骨格・メッシュ・クリップを別々に持つ形式（`nvskel.v1.*`）は、索引のハッシュを展開後の中身のハッシュとして使う（`RigSplitAssetLoader.cpp:108`）。今は圧縮して書く道具が無いので問題は出ない。この形式を圧縮できるようにするときは、先にここを直す。
   - 圧縮の指定を変えて焼き直すと `cooked_hash` も変わる。地形の `cooked_hash` を記録している配置の地面のデータは、同じマニフェストから作り直す必要がある。
 - U8 ワーカーの外からの展開を JobSystem のワーカーへ渡す: 着地(直し 0 回)
+- U9 圧縮の既定を `PackWriter` に置き、モデルから出るエントリも名前ごとに選べる: 着地(直し 0 回)

@@ -1,6 +1,8 @@
 ﻿#pragma once
 
+#include "PackWriter.h"
 #include "SingleAssetCook.h"
+#include "Container/Map.h"
 #include "Container/Set.h"
 
 namespace NorvesLib::Tools::AssetCook
@@ -11,7 +13,8 @@ namespace NorvesLib::Tools::AssetCook
     {
         Core::Container::AnsiString Location;
         SingleAssetCookRequest Request;
-        Core::Asset::AssetPackageCompression Compression = Core::Asset::AssetPackageCompression::None;
+        PackCompression Compression = PackCompression::Default;
+        Core::Container::Map<Core::Container::AnsiString, PackCompression> GeneratedCompression;
     };
 
     struct PackDefinition

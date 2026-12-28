@@ -359,7 +359,7 @@ namespace NorvesLib::Tools::AssetCook
         struct PackPayload
         {
             CookedAssetPayload Asset;
-            AssetPackageCompression Compression;
+            PackCompression Compression;
         };
 
         struct GeneratedAsset
@@ -376,7 +376,7 @@ namespace NorvesLib::Tools::AssetCook
             VariableArray<uint64_t> UncompressedHashes; // References と同じ順で自己検査に使う。
             Core::Container::Map<Text, GeneratedAsset> Generated;
 
-            bool AddGenerated(size_t packIndex, const PackAsset& asset, size_t imageIndex, CookedAssetPayload& item,
+            bool AddGenerated(size_t packIndex, PackAsset& asset, size_t imageIndex, CookedAssetPayload& item,
                               VariableArray<PackPayload>& payloads, Text& error)
             {
                 auto& ref = item.Reference;
@@ -418,17 +418,23 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 Generated.emplace(key, GeneratedAsset{packIndex, payloads.size(), item.Bytes.size(), ref.Format});
-                const auto compression = ref.Kind == Core::Asset::AssetKind::Collision
-                                             ? AssetPackageCompression::Zstd : AssetPackageCompression::None;
+                // この行から実際に書き出す名前だけを取り除く。
+                auto compression = PackCompression::Default;
+                const auto found = asset.GeneratedCompression.find(ref.EntryName);
+                if (found != asset.GeneratedCompression.end())
+                {
+                    compression = found->second;
+                    asset.GeneratedCompression.erase(found);
+                }
                 payloads.push_back({std::move(item), compression});
                 return true;
             }
 
             bool CookPack(size_t index, Text& error)
             {
-                const auto& pack = Spec.Packs[index];
+                auto& pack = Spec.Packs[index];
                 VariableArray<PackPayload> payloads;
-                for (const auto& asset : pack.Assets)
+                for (auto& asset : pack.Assets)
                 {
                     AssetPayloadCookResult result;
                     if (!CookAssetPayloads(asset.Request, result, error) || result.Payloads.empty())
@@ -451,6 +457,12 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return false;
                         }
+                    }
+                    if (!asset.GeneratedCompression.empty())
+                    {
+                        error = asset.Location + ".generated_compression." + asset.GeneratedCompression.begin()->first +
+                                " このモデルから書き出すエントリ名を指定してください。";
+                        return false;
                     }
                 }
                 VariableArray<PackWriterEntry> entries;
@@ -475,7 +487,7 @@ namespace NorvesLib::Tools::AssetCook
                     ref.CookedHash = layout.PayloadHashes[i];
                     ref.CookedHashHex = Core::Asset::FormatAssetHashHex(ref.CookedHash);
                     const auto& entry = entries[i];
-                    UncompressedHashes.push_back(entry.Compression == AssetPackageCompression::None
+                    UncompressedHashes.push_back(output.Locations[i].Compression == AssetPackageCompression::None
                         ? ref.CookedHash : Core::Asset::ComputeAssetPackagePayloadHash(entry.Payload.data(), entry.Payload.size()));
                     References.push_back(std::move(ref));
                 }

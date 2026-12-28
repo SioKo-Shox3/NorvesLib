@@ -249,14 +249,45 @@ namespace NorvesLib::Tools::AssetCook
                     fields.Fail("model_external_images", "reference を指定してください。"));
         }
 
+        bool ReadCompression(const Fields& fields, const Text& key, JsonValue value, PackCompression& out)
+        {
+            Text name;
+            if (!value.IsString() || !Utf8(value.AsString(), name) || (name != "none" && name != "zstd"))
+            {
+                return fields.Fail(key, "none か zstd を指定してください。");
+            }
+            out = name == "none" ? PackCompression::None : PackCompression::Zstd;
+            return true;
+        }
+
+        bool ReadGeneratedCompression(Fields& fields, PackAsset& asset)
+        {
+            const auto value = fields.Take("generated_compression");
+            if (!value.IsValid())
+            {
+                return true;
+            }
+            Fields generated{fields.Prefix + ".generated_compression", fields.Error};
+            if (!generated.Load(value))
+            {
+                return false;
+            }
+            for (const auto& [name, method] : generated.Values)
+            {
+                if (!ReadCompression(generated, name, method, asset.GeneratedCompression[name]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         bool ReadAsset(Fields& fields, const fs::path& root, PackAsset& asset)
         {
             auto& request = asset.Request;
-            Text compression;
             if (!fields.String("kind", request.Kind, true) || !fields.String("logical_path", request.LogicalPath, true) ||
                 !fields.String("entry_name", request.EntryName, true) || !fields.String("variant", request.Variant) ||
-                !fields.String("entry_type", request.EntryTypeText) || !fields.String("format", request.Format) ||
-                !fields.String("compression", compression))
+                !fields.String("entry_type", request.EntryTypeText) || !fields.String("format", request.Format))
             {
                 return false;
             }
@@ -264,14 +295,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fields.Fail("kind", "raw、texture、model、audio のいずれかを指定してください。");
             }
-            if (!compression.empty() && compression != "none" && compression != "zstd")
+            const auto compression = fields.Take("compression");
+            if ((compression.IsValid() && !ReadCompression(fields, "compression", compression, asset.Compression)) ||
+                (request.Kind == "model" && !ReadGeneratedCompression(fields, asset)))
             {
-                return fields.Fail("compression", "none か zstd を指定してください。");
-            }
-            const bool bDefaultZstd = request.Kind == "model" || request.Kind == "raw";
-            if (compression == "zstd" || (compression.empty() && bDefaultZstd))
-            {
-                asset.Compression = Core::Asset::AssetPackageCompression::Zstd;
+                return false;
             }
             const bool bSeparate = request.Kind == "texture" && fields.Values.contains("orm_sources");
             if (!fields.Path("source_path", root, request.InputPath, !bSeparate) ||

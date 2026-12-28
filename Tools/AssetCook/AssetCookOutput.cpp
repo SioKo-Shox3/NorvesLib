@@ -285,7 +285,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                  uint64_t &outPayloadHash,
                                  std::string &error)
     {
-        return WriteSingleEntry({entryName, entryType, payload}, outBytes, outPayloadHash, error);
+        return WriteSingleEntry({entryName, entryType, payload, PackCompression::None}, outBytes, outPayloadHash, error);
     }
 
     bool BuildSingleSkeletalEntryPackage(
@@ -296,7 +296,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint64_t& outPayloadHash,
         std::string& error)
     {
-        return WriteSingleEntry({entryName, entryType, payload}, outBytes, outPayloadHash, error);
+        return WriteSingleEntry({entryName, entryType, payload, PackCompression::None}, outBytes, outPayloadHash, error);
     }
 
     bool ReadBinaryFile(const std::filesystem::path &path, std::vector<uint8_t> &outBytes, std::string &error)

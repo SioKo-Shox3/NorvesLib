@@ -75,11 +75,6 @@ namespace NorvesLib::Tools::AssetCook
                     return EntryError(error, i, "中身を参照できません。");
                 }
 
-                if (entry.Compression != AssetPackageCompression::None && entry.Compression != AssetPackageCompression::Zstd)
-                {
-                    return EntryError(error, i, "圧縮方式に対応していません。");
-                }
-
                 // 件数と各名前の長さはともに32ビット以内なので、合計は64ビットに収まる。
                 nameSize += entry.Name.size();
             }
@@ -199,12 +194,13 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t i = 0; i < entries.size(); ++i)
             {
                 const auto& entry = entries[i];
-                const auto& source = layout.Storage[i].Source;
+                const auto& storage = layout.Storage[i];
+                const auto& source = storage.Source;
                 const auto& location = layout.Locations[i];
                 const uint64_t offset = layout.DataOffsets[i];
-                const auto payload = layout.Storage[i].StoredBytes();
+                const auto payload = storage.StoredBytes();
                 if (!entry.Name.data() || entry.Name != source.Name || entry.Type != source.Type ||
-                    entry.Compression != source.Compression || entry.Compression != location.Compression ||
+                    entry.Compression != source.Compression || storage.ResolvedCompression != location.Compression ||
                     entry.Payload.data() != source.Payload.data() || entry.Payload.size() != location.UncompressedSize ||
                     offset != location.DataOffset || payload.size() != location.StoredSize)
                 {
@@ -225,6 +221,30 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
     } // namespace
+
+    bool ResolvePackCompression(PackCompression compression, Core::Asset::AssetPackageFourCC type, AssetPackageCompression& out)
+    {
+        using Core::Asset::MakeAssetPackageFourCC;
+        switch (compression)
+        {
+        case PackCompression::Default:
+            // テクスチャ、音声、AV1 動画は既定でそのまま格納する。
+            out = type == MakeAssetPackageFourCC('T', 'e', 'x', '0') ||
+                  type == MakeAssetPackageFourCC('A', 'u', 'd', '0') ||
+                  type == MakeAssetPackageFourCC('A', 'u', 'd', '1') ||
+                  type == MakeAssetPackageFourCC('V', 'i', 'd', '0')
+                      ? AssetPackageCompression::None : AssetPackageCompression::Zstd;
+            return true;
+        case PackCompression::None:
+            out = AssetPackageCompression::None;
+            return true;
+        case PackCompression::Zstd:
+            out = AssetPackageCompression::Zstd;
+            return true;
+        default:
+            return false;
+        }
+    }
 
     bool BuildPackLayout(Span<const PackWriterEntry> entries, uint32_t alignment, PackLayout& out, AnsiString& error)
     {
@@ -265,7 +285,11 @@ namespace NorvesLib::Tools::AssetCook
             const auto& entry = entries[i];
             auto& storage = layout.Storage[i];
             storage.Source = entry;
-            if (entry.Compression == AssetPackageCompression::Zstd)
+            if (!ResolvePackCompression(entry.Compression, entry.Type, storage.ResolvedCompression))
+            {
+                return EntryError(error, i, "圧縮方式に対応していません。");
+            }
+            if (storage.ResolvedCompression == AssetPackageCompression::Zstd)
             {
                 versionMinor = VersionMinorCompressed;
                 if (!encoder.Encode(entry.Payload, storage.Compressed, i, error))
@@ -281,7 +305,7 @@ namespace NorvesLib::Tools::AssetCook
                 return EntryError(error, i, "中身を配置するとパッケージの大きさが上限を超えます。");
             }
             layout.DataOffsets.push_back(offset);
-            layout.Locations.push_back({entry.Compression, offset, storedSize, entry.Payload.size()});
+            layout.Locations.push_back({storage.ResolvedCompression, offset, storedSize, entry.Payload.size()});
             layout.PackageSize = offset + storedSize;
         }
 

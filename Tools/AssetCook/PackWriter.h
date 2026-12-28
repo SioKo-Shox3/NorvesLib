@@ -12,13 +12,24 @@ namespace NorvesLib::Tools::AssetCook
     // ストリーミングする資産のパックで、各エントリの先頭をそろえる大きさ（バイト）。
     inline constexpr uint32_t PackAlignment = 4096;
 
+    // 書き手への指定。パックの索引には解決後の圧縮方式だけを記録する。
+    enum class PackCompression
+    {
+        Default,
+        None,
+        Zstd
+    };
+
+    [[nodiscard]] bool ResolvePackCompression(PackCompression compression, Core::Asset::AssetPackageFourCC type,
+                                              Core::Asset::AssetPackageCompression& out);
+
     // 名前と中身は呼び出し側が所有し、配置の計算から書き込みが終わるまで変更しない。
     struct PackWriterEntry
     {
         Core::Container::AnsiStringView Name;
         Core::Asset::AssetPackageFourCC Type = 0;
         Core::Container::Span<const uint8_t> Payload; // 圧縮前の中身
-        Core::Asset::AssetPackageCompression Compression = Core::Asset::AssetPackageCompression::None;
+        PackCompression Compression = PackCompression::Default;
     };
 
     struct PackLayout
@@ -26,11 +37,12 @@ namespace NorvesLib::Tools::AssetCook
         struct EntryStorage
         {
             PackWriterEntry Source; // 書き込み時に入力順と参照先を照合する。
+            Core::Asset::AssetPackageCompression ResolvedCompression = Core::Asset::AssetPackageCompression::None;
             Core::Container::VariableArray<uint8_t> Compressed; // Zstd の表とフレーム
 
             [[nodiscard]] Core::Container::Span<const uint8_t> StoredBytes() const
             {
-                if (Source.Compression == Core::Asset::AssetPackageCompression::Zstd)
+                if (ResolvedCompression == Core::Asset::AssetPackageCompression::Zstd)
                 {
                     return Compressed;
                 }
