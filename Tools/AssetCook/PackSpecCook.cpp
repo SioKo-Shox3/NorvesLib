@@ -1,11 +1,14 @@
 ﻿#include "PackSpecCook.h"
 #include "PackSpec.h"
 #include "PackWriter.h"
+#include "AssetCookLegacyOptions.h"
 #include "AssetCookOutput.h"
 #include "CookManagedStoreIndex.h"
 #include "CookManagedStoreNative.h"
+#include "ImportCliOptions.h"
 #include "NativeCookArguments.h"
 #include "NativeCookPath.h"
+#include "ProvenanceSidecar.h"
 #include "TextureAssetSetCook.h"
 #include "Container/Map.h"
 #include <cstdio>
@@ -417,10 +420,24 @@ namespace NorvesLib::Tools::AssetCook
                 VariableArray<CookedAssetPayload> payloads;
                 for (const auto& asset : pack.Assets)
                 {
-                    AssetPayloadCookResult result;
-                    if (!CookAssetPayloads(asset.Request, result, error) || result.Payloads.empty())
+                    auto request = asset.Request;
+                    const auto options = Detail::MakeLegacyCookOptions(request);
+                    if (!PrepareSingleCookProvenance(options.PrimaryInputPath(), request.LogicalPath,
+                                                     ProvenanceCliOptions{}, request.Provenance, error))
                     {
-                        error = asset.Location + " 資産を焼けません。 " + asset.Request.LogicalPath + " " + error;
+                        error = asset.Location + " 生成元の記録を読み込めません。 " + request.LogicalPath + " " + error;
+                        return false;
+                    }
+                    // 記録がなくても、次の cook で出力を記録として読まないようにする。
+                    if (!Destinations.CheckInput(request.Provenance.FilePath, error))
+                    {
+                        error = asset.Location + " " + request.LogicalPath + " " + error;
+                        return false;
+                    }
+                    AssetPayloadCookResult result;
+                    if (!CookAssetPayloads(request, result, error) || result.Payloads.empty())
+                    {
+                        error = asset.Location + " 資産を焼けません。 " + request.LogicalPath + " " + error;
                         return false;
                     }
                     for (const auto& input : result.InputFiles)
