@@ -6,6 +6,7 @@ import sys
 
 from provenance_common import ProvenanceError
 import provenance_normalize
+import provenance_registry
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -26,6 +27,7 @@ def main(argv=None) -> int:
     parser = CommandParser(description="資産の生成元の記録を扱います。")
     commands = parser.add_subparsers(required=True, title="副コマンド")
     provenance_normalize.add_parser(commands)
+    provenance_registry.add_parsers(commands)
     args = parser.parse_args(argv)
     try:
         return args.run(args)

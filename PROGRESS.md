@@ -22859,3 +22859,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 生成元の記録を検査・整形する共通部品と、注意が要るモデルの表を作る: 着地(直し 2 回)
 - U2 マニフェストから申告の一覧と監査の一覧を出す: 着地(直し 0 回)
 - U3 生成の記録 3 種類から provenance を作る normalize: 着地(直し 1 回)
+- U4 登録簿の register・chain・verify: 着地(直し 1 回)

@@ -47,6 +47,13 @@ def _training(value: str) -> dict:
     return dict(zip(("name", "status", "ref"), parts))
 
 
+def add_license_arguments(parser) -> None:
+    parser.add_argument("--license-id", help="資産のライセンスの識別子")
+    parser.add_argument("--commercial", choices=("yes", "no", "unknown"), help="資産の商用利用の可否")
+    parser.add_argument("--attribution", help="著作者名などの表示内容")
+    parser.add_argument("--notes-ref", help="資産のライセンスに関するメモの参照先")
+
+
 def add_parser(commands) -> None:
     parser = commands.add_parser("normalize", help="生成記録を資産の provenance に変換します。")
     parser.add_argument("--format", choices=_ROLES, required=True, help="生成記録の形式")
@@ -56,10 +63,8 @@ def add_parser(commands) -> None:
     parser.add_argument("--dry-run", action="store_true",
                         help="--out の指定にかかわらず、ファイルに保存せずに JSON を標準出力に表示します。")
     parser.add_argument("--base", type=Path, default=Path.cwd(), help="記録する相対パスの基準フォルダ")
-    parser.add_argument("--license-id", help="資産のライセンスの識別子")
-    parser.add_argument("--commercial", choices=("yes", "no", "unknown"), help="資産の商用利用の可否")
-    parser.add_argument("--attribution", help="著作者名などの表示内容")
-    parser.add_argument("--notes-ref", help="資産のライセンスに関するメモの参照先")
+    parser.add_argument("--registry", type=Path, help="生成物を登録する JSON ファイル（--artifact が必要。相対パスの基準は登録簿のフォルダ）")
+    add_license_arguments(parser)
     parser.add_argument("--created", help="資産の生成日時")
     parser.add_argument("--tool-name", help="使用したツールの名前")
     parser.add_argument("--tool-version", help="ツールのバージョン")
@@ -266,13 +271,24 @@ def _tools(args, data: dict, primary: str, stage: dict, report: Report) -> list[
     return tools
 
 
-def _licenses(args, block: dict, report: Report) -> None:
+UNKNOWN_LICENSE = {"id": "unknown", "commercial": "unknown"}
+
+
+def asset_license(args, report: Report) -> dict | None:
+    """資産のライセンスを検査し、指定がなければ呼び出し元に判定を任せる。"""
+    if all(value is None for value in (args.license_id, args.commercial, args.attribution, args.notes_ref)):
+        return None
     asset = {"id": "unknown", "commercial": args.commercial or "unknown"}
     for key, value in (("id", args.license_id), ("attribution", args.attribution), ("notes_ref", args.notes_ref)):
         if value is not None:
             text = report.text(f"license.{key}", value)
             if text:
                 asset[key] = text.replace("\\", "/") if key == "notes_ref" else text
+    return asset
+
+
+def _licenses(args, block: dict, report: Report) -> None:
+    asset = asset_license(args, report) or UNKNOWN_LICENSE.copy()
     block["license"] = asset
     if asset["id"].lower() == "unknown" or asset["commercial"] == "unknown":
         report.review.append("資産のライセンスと商用利用の可否を確認してください。")
@@ -472,8 +488,19 @@ def normalize(args, report: Report) -> dict:
 
 
 def run(args) -> int:
+    if args.registry:
+        if not args.artifact:
+            print("--registry を指定するときは --artifact が必要です。", file=sys.stderr)
+            return 2
+        args.base = args.registry.parent
     report = Report()
     block = normalize(args, report)
+    if args.registry:
+        from provenance_registry import store_block
+
+        if args.out and not args.dry_run and args.out.resolve() == args.registry.resolve():
+            raise ProvenanceError("--out", "登録簿と異なる保存先を指定してください。")
+        store_block(args.registry, args.artifact, block, dry_run=args.dry_run)
     if args.out and not args.dry_run:
         write_json(args.out, block)
     else:
