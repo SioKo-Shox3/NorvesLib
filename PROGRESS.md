@@ -21670,3 +21670,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `verify` の `git grep` は終了コード 0。突き合わせの結果と合わせて `.harness/runs/20261228-003450/verify.txt` に保存した。
 - ビルド: 変更は帳簿だけで、ビルドは回していない。
 - Next: ランナーの評価。
+
+- U1 毛の濡れ度の雨量を、手動の指定が無ければ環境の状態から取る: 着地(直し 0 回)
+
+### G6-GR35-WETNESS-STATE-P2（毛の濡れ度の雨量を環境の状態から取る）
+
+- Done: `FurCoatComponent` は毎 Tick、濡れ度を進める前に使う雨量を決める。順は、`SetRainRate` で指定した値、有効な環境の `RainIntensity`、0。`GEngine` が無いときも、手動の値か 0 を使う。
+- Done: `ClearRainRateOverride()` で手動の指定をやめ、環境の雨量に戻せる。`GetRainRate()` は呼んだ時点で使う雨量を返す。`Docs/Architecture/FurRendering.md` の説明も直した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/runs/20261228-003739/G6-GR35-WETNESS-STATE-P2-verify-1.txt`）。動きはコードを読んで確かめ、実行はしていない。
+- 人が見るときの見どころ: 毛のある物を置いた場面で環境を有効にして雨にすると、毛が少しずつ濡れるか。`Game.exe --fur-debug --scene-view=fur-near --imgui` の「円筒の毛」では、雨量のスライダーを動かすと、環境より優先してその値が効くか。
+- 判断: 完了条件 (6) の文を、実際の更新順（同じフレームで更新された雨量を使う）に直した。実装と文書は変えていない。この版でも `Game` の Debug ビルドが終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P2.verify/verify-1.txt`）。
+- Next: ランナーの評価。
+- Notes:
+  - `SetRainRate(0)` も手動の指定として扱う。環境の雨量に戻すには `ClearRainRateOverride()` を呼ぶ。手動の指定は、無効化・取り外し・`EndPlay` のあとも残る。
+  - 環境は `World::Tick` の後の `PostTick` で更新され、`PostPhysics` はその後の `World::LateTick` で走る。毛は同じフレームで更新された雨量を使い、1 フレームの遅れは無い。
+- U2 毛が使う環境の雨量の時期の説明を、実際の更新順に合わせる: 着地(直し 0 回)
