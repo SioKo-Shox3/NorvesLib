@@ -110,6 +110,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 - 実行ファイル、ビルド情報、マニフェスト、シェーダー、ライセンス表記、必要な原文の有無を調べます。表記に対象の製品名が 1 行ずつあるかも確認します。
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
 - マニフェストの各行の `logical_path` には空でない文字列が必要です。欄がない行や書き方に誤りがある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
+  - 欄の名前は大文字と小文字まで `logical_path` と一致する必要があります。値に使えるのは印字できる ASCII 文字（半角の空白から `~` までの 0x20〜0x7E）だけです。
   - 区切りには `/` を使います。`\` は使えません。`/` で区切った部分が空、`.`、`..` のいずれかになる書き方も認めません。先頭や末尾の `/`、途中の `//` も該当します。
   - 最初の部分に `Assets` は使えません。大文字と小文字は区別せず、`Assets` だけの指定も認めません。`C:` などのドライブ名で始まるパスも使えません。
 - マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
@@ -157,7 +158,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 リポジトリ内の元ファイルや元画像は、絶対パスや `.` を含むパスでもリポジトリの先頭からの相対パスにそろえて照合します。
 
-論理パス（`logical_path`、`audio_path`）や音声バンクのクリップのパスを区切ったときに、空の部分や `.`、`..` があると段 1 で止まります。
+論理パス（`logical_path`、`audio_path`）や音声バンクのクリップのパスを区切ったときに、空の部分や `.`、`..` があると段 1 で止まります。パスの先頭か末尾に空白文字がある場合も段 1 で止まります。
 
 `test_only` と照合するときは大文字と小文字を区別せず、これらのパスの先頭に続く `Assets/` をすべて取り除いてから `Assets/` を 1 回付けます。マニフェストと照合するキーや音声の論理パスを作るときは、大文字と小文字まで一致する `Assets/` を先頭から繰り返し取り除きます。
 
@@ -253,6 +254,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 - Slang SDK を使えない環境では、シェーダーの変換時に警告が出て `neural_material_decode.slang` が `Shaders/shaders.nvspv` に入りません。
 
 ## 確認できた範囲
+
+先頭か末尾に空白文字を付けたパスは 10 件とも段 1 で止まりました。`-ContentOnly` は `logical_path` の欄名に大文字が混じった 2 件と、値に漢字や制御文字などを含む 4 件を行番号付きで報告しました。
 
 段 1 では先頭に `Assets/` を 2 回付けた試験用の論理パスも検出しました。`-ContentOnly` ではマニフェストの `logical_path` に問題がある 14 行すべてを報告し、同じ行の `cooked_package` にも誤りがあれば両方を報告しました。
 

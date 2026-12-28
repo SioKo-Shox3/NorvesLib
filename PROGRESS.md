@@ -23823,3 +23823,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断。`test_only` と照合するときは `Assets/` の大文字と小文字を区別せずに除き、マニフェストと照合するキーを作るときは区別して除く。AssetCook が `Assets/` だけを除いて書くので、キーをその出力とそろえるため。
 - Notes: エンジンなら読める `Assets/` 付きの論理パスも、中身の検査では失敗になる。AssetCook はこの形を書かないので、影響するのは手で書き換えたマニフェストだけ。
 - Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
+- U11 前後に空白の付いた論理パスを組み立てで止め、中身の検査で欄の名前の大文字小文字と ASCII 以外の文字を報告する: 着地(直し 0 回)

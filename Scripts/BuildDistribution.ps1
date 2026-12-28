@@ -58,6 +58,9 @@ function Assert-FileName($Name) {
 
 function Get-RelativePath($Path) {
     Assert-Text $Path 'パス'
+    if ($Path.Length -ne $Path.Trim().Length) {
+        throw "パスの先頭または末尾に空白文字があります。「$Path」"
+    }
     $relative = $Path.Replace('\', '/')
     foreach ($part in $relative.Split('/')) {
         if ([string]::IsNullOrWhiteSpace($part) -or $part -match '[. ]$|[<>:"|?*\x00-\x1f]') {

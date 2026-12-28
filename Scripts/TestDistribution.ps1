@@ -135,13 +135,15 @@ function Read-Packages {
         $index = 0
         foreach ($asset in $manifest.assets) {
             $field = "$manifestPath の assets[$index].logical_path"
-            if ($null -eq $asset -or -not $asset.PSObject.Properties['logical_path']) {
+            $property = if ($null -ne $asset) { $asset.PSObject.Properties['logical_path'] }
+            if ($null -eq $property -or -not ($property.Name -ceq 'logical_path')) {
                 $problems.Add("$field がありません。")
             }
             else {
-                $logical = $asset.logical_path
+                $logical = $property.Value
                 # AssetCook は Assets/ を省き、区切りに / を使って論理パスを書き出す。
                 if ($logical -isnot [string] -or [string]::IsNullOrWhiteSpace($logical) -or
+                    $logical -cmatch '[^\x20-\x7E]' -or
                     $logical.Contains('\') -or $logical -match '^Assets(/|\z)|^[a-z]:' -or
                     $logical -match '(^|/)\.{0,2}(/|\z)') {
                     $value = if ($null -eq $logical) { 'null' }
