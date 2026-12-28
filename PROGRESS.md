@@ -22092,3 +22092,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 資産プレビューでモデルを再読み込みしたとき、板の画像が欠けずに出るか。起動画面（Rendering3DTest）の岩と小屋に、近づいたとき黒い四角が残らないか。
 
 - G12-GR105-MODEL-VT-RUNTIME 要起票: VT 対応 GPU で VT を有効にし、タイル配置の画像を `LoadMaterialTextureAsync` に渡す。最初の `IsCancelled` で VT を無効にして `false` を返すと、その後に設定を読むため、呼び出し時の設定を使うという説明に反して全常駐で読み込む（`RenderResources.cpp:558–566`、`RenderResources.h:147–148`）。
+
+## 2026-12-28 G11-GR36-WETNESS-DYNAMICS（run 20261228-024947 の反復 2、統合ブランチの取り込み。完了）
+- Done: 評価に通った後の統合で起きた衝突を解いた（f75677384）。このタスクの反復ごとの記録は、取り込み前の `bfe9e7504` の `PROGRESS.md` にある。
+  - 統合ブランチで入った「雨量を環境から取る」「真上の屋根と樹冠で雨を遮る」と、このタスクの「風・環境の乾きやすさ・身震い」を、濡れ度の 1 回の更新で両方使うようにした。
+  - 雨の当たり方には、`SetRainExposure` の値と真上の判定結果の小さい方を使う。真上の判定は、濡れ度の固定中も毎 Tick 行う。
+  - `EndPlay` では濡れ度を 0 に戻さず保つ。濡れ度をシーンに保存する値にしたため、このタスクの決まりを残した。雨の当たり方は 2 つとも 1 に戻す。
+  - `FurRendering.md` と `TickStages.md` の説明も両方の動きに合わせた。
+- このタスクで入った機能:
+  - 濡れ度の乾く速さが、持ち主の位置の風と環境の乾きやすさで変わる。身震いの間だけ、時定数 0.35 秒の速さが加わる。係数と濡れ度は `FurCoatComponent` の PROPERTY でシーンに保存する。
+  - 身震いは、`FurCoatComponent::Shake(秒, 開始までの秒)` と、アニメーションの窓イベント `Shake` で始まる。待ち時間なしの `Shake(秒)` は、呼んだ後に最初に濡れ度を更新する区間の終わりから数える。
+  - 開発ビルドの `--fur-debug` の場面で、`--coat-shake-at=<秒>` と `COAT_WETNESS` のログが使える。
+- 確かめ: f75677384 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`FurCoatComponent.cpp` のコンパイルと `Game.exe` のリンクが出力に出ていて、コンパイルとリンクの警告は無い（`.harness/runs/20261228-024947/verify-G11-GR36-WETNESS-DYNAMICS-2.txt`）。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: Debug か RelWithDebInfo で `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1 --coat-shake-at=2`。ログの `time` が 2 秒になる時点で身震いが始まり、毛が急に明るくなって束がほどけるか。1.5 秒の身震いの後に、ログの `wetness` が始めの 25% 以下になっているか。
+- Next: `G11-GR36-DROPLETS`（身震いや走りで飛ぶ水滴）。
+- Notes:
+  - 待ち時間なしの `Shake()` は、始まりが最大 1 フレーム遅れる。指定した秒数がすべて使われることを優先した。
+  - 限界: 購読する前にすでに始まっていた窓は受け取れない。窓の途中で部品か Animator を止めると、その窓の残りでは身震いしない。
+  - 限界: 決定的な撮影と `--coat-shake-at` を一緒に使うと、読み込みの間にも毛が乾き、基準フレームでの濡れ度が読み込みの長さで変わる。
