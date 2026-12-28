@@ -1,6 +1,7 @@
 ﻿#include "AssetPackageStore.h"
 
 #include "Asset/AssetFileReader.h"
+#include "PackageChunks.h"
 #include "Platform/PlatformFile.h"
 #include <algorithm>
 #include <chrono>
@@ -277,6 +278,11 @@ namespace NorvesLib::Core::Asset
 
             const bool bHashMismatch = result.Entry.PayloadHash != expectedCookedHash;
             const bool bReturnPayload = bReadPayload && !bHashMismatch;
+            if (bReturnPayload && result.Entry.UncompressedSize > maxPackageBytes)
+            {
+                SetReadFailure(result, AssetReadStatus::SizeTooLarge);
+                return result;
+            }
             if (!bReturnPayload && !bNeedsVerification)
             {
                 if (bHashMismatch)
@@ -341,6 +347,14 @@ namespace NorvesLib::Core::Asset
             if (!bReturnPayload)
             {
                 result.Blob = AssetBlob::Invalid();
+            }
+            else if (result.Entry.Compression != AssetPackageCompression::None)
+            {
+                result.Blob = DecompressPackageEntry(result.Blob.GetSpan(), result.Entry.GetLocation());
+                if (!result.Blob.IsValid())
+                {
+                    result.Failure = AssetPackageOpenFailure::ParseFailed;
+                }
             }
             if (bHashMismatch)
             {

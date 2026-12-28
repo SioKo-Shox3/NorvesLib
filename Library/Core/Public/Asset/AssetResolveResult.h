@@ -103,17 +103,17 @@ namespace NorvesLib::Core::Asset
     };
 
     /**
-     * @brief クック済みのエントリのパッケージファイル内の位置。ファイルの範囲読みで一部だけ読むときに使う。
+     * @brief クック済みのエントリを範囲読みするための情報。
      *
-     * 圧縮していないエントリだけが対象（圧縮したエントリは範囲で切り出せない）。
+     * ReadRange に Request をそのまま渡し、BaseOffset にエントリ内の位置を加えて読む。
      */
     struct AssetCookedRange
     {
         /** @brief パッケージのファイルを指す読み込みの要求（アセット root からの相対パス） */
         AssetReadRequest Request;
-        /** @brief エントリの先頭のファイル内の位置（バイト） */
+        /** @brief 無圧縮ならパッケージ内の先頭位置、圧縮時は 0 */
         uint64_t BaseOffset = 0;
-        /** @brief エントリのバイト数 */
+        /** @brief 展開後のエントリのバイト数 */
         uint64_t Size = 0;
         AssetCookedReference Reference;
     };

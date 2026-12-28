@@ -1,4 +1,5 @@
 ﻿#include "Asset/AssetFileReader.h"
+#include "Asset/PackageSource.h"
 #include "Engine/NorvesEngine.h"
 #include "FileStream/FileStream.h"
 #include "Platform/PlatformFile.h"
@@ -297,9 +298,51 @@ namespace NorvesLib::Core::Asset
         {
             return resolved;
         }
-        return ReadResolvedPath(resolved.Path, request.MaxReadBytes,
-                                range != nullptr ? &range->Offset : nullptr,
-                                range != nullptr ? &range->Size : nullptr);
+        if (request.CompressedEntry.Compression == AssetPackageCompression::None)
+        {
+            return ReadResolvedPath(resolved.Path, request.MaxReadBytes,
+                                    range != nullptr ? &range->Offset : nullptr,
+                                    range != nullptr ? &range->Size : nullptr);
+        }
+
+        const auto& path = resolved.Path;
+        const auto& resolvedPath = path.GetResolvedPath();
+        const auto package = FilePackageSource::Open(resolvedPath);
+        if (!package)
+        {
+            return MakeFailure(DiagnoseOpenFailure(resolvedPath), path, "パッケージを開けない");
+        }
+        const auto entry = PackageEntrySource::Open(package, request.CompressedEntry);
+        if (!entry)
+        {
+            return MakeFailure(AssetReadStatus::ReadFailed, path, "圧縮エントリの位置またはチャンク表を読み取れない");
+        }
+
+        const uint64_t entrySize = entry->GetSize();
+        const int64_t fileSize = static_cast<int64_t>(entrySize);
+        const uint64_t offset = range ? range->Offset : 0;
+        const size_t size = range ? range->Size : static_cast<size_t>(entrySize);
+        if (offset > entrySize || size > entrySize - offset)
+        {
+            return MakeFailure(AssetReadStatus::ReadFailed, path, "範囲がエントリの外にある", fileSize);
+        }
+        if (size > request.MaxReadBytes)
+        {
+            return MakeFailure(AssetReadStatus::SizeTooLarge, path, "asset_read_byte_limit", fileSize);
+        }
+
+        AssetReadResult result;
+        uint8_t* data = nullptr;
+        result.Blob = AssetBlob::AllocateUninitialized(size, data, resolvedPath);
+        if (!result.Blob.IsValid() || !entry->ReadRange(offset, size, data))
+        {
+            return MakeFailure(AssetReadStatus::ReadFailed, path, "圧縮エントリを読み込めない", fileSize);
+        }
+        result.Status = AssetReadStatus::Success;
+        result.Path = path;
+        result.BytesRead = size;
+        result.FileSize = fileSize;
+        return result;
     }
 
     AssetReadResult AssetFileReader::ResolvePath(const AssetReadRequest &request) const

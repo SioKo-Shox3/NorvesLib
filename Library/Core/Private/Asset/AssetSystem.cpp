@@ -163,6 +163,25 @@ namespace NorvesLib::Core::Asset
                                     AssetResolveSource::DebugLooseFallback);
         }
 
+        AssetCookedRange MakeCookedRange(const AssetCookedReference& reference,
+                                         const NorvesLib::FileStream::PackageEntry& entry)
+        {
+            AssetCookedRange range;
+            range.Request.InputPath = reference.CookedPackage;
+            range.Request.bAllowAbsolutePath = false;
+            if (entry.Compression == AssetPackageCompression::None)
+            {
+                range.BaseOffset = entry.DataOffset;
+            }
+            else
+            {
+                range.Request.CompressedEntry = {entry.Compression, entry.DataOffset, entry.StoredSize, entry.UncompressedSize};
+            }
+            range.Size = entry.UncompressedSize;
+            range.Reference = reference;
+            return range;
+        }
+
         AssetCookedFailureKind GetPackageReadFailureKind(AssetReadStatus status)
         {
             return status == AssetReadStatus::FileNotFound
@@ -328,7 +347,7 @@ namespace NorvesLib::Core::Asset
     {
         if (m_PackageReadMode == AssetPackageReadMode::WholeFile)
         {
-            return OpenCookedEntryWholeFile(reference, maxPackageBytes);
+            return OpenCookedEntryWholeFile(reference, maxPackageBytes, bReadPayload);
         }
         AssetReadRequest request;
         request.InputPath = reference.CookedPackage;
@@ -351,7 +370,7 @@ namespace NorvesLib::Core::Asset
                                         reference.CookedHash, m_VerifyMode, maxPackageBytes);
         if (opened.Failure == AssetPackageOpenFailure::NotIndexed)
         {
-            result = OpenCookedEntryWholeFile(reference, maxPackageBytes);
+            result = OpenCookedEntryWholeFile(reference, maxPackageBytes, bReadPayload);
             result.PackageBytesRead += opened.BytesRead;
             result.PackageParseMs += opened.IndexMs;
             return result;
@@ -410,7 +429,8 @@ namespace NorvesLib::Core::Asset
     }
 
     AssetCookedOpenResult AssetSystem::OpenCookedEntryWholeFile(const AssetCookedReference &reference,
-                                                               uint64_t maxPackageBytes) const
+                                                               uint64_t maxPackageBytes,
+                                                               bool bReadPayload) const
     {
         AssetCookedOpenResult result;
         AssetReadRequest packageReadRequest;
@@ -462,20 +482,6 @@ namespace NorvesLib::Core::Asset
             return result;
         }
 
-        AssetBlob cookedBlob = package.OpenEntry(entry);
-        if (!cookedBlob.IsValid())
-        {
-            Container::AnsiString reason("cooked package entry open failed package=\"");
-            reason += reference.CookedPackage;
-            reason += "\" entry=\"";
-            reason += reference.EntryName;
-            reason += "\"";
-            result.FailureKind = AssetCookedFailureKind::EntryMissing;
-            result.Status = AssetResolveStatus::CookedEntryMissing;
-            result.Reason = reason;
-            return result;
-        }
-
         if (entry.PayloadHash != reference.CookedHash)
         {
             Container::AnsiString reason("cooked entry hash mismatch package=\"");
@@ -489,10 +495,37 @@ namespace NorvesLib::Core::Asset
             return result;
         }
 
+        if (bReadPayload)
+        {
+            if (entry.UncompressedSize > maxPackageBytes)
+            {
+                result.PackageReadStatus = AssetReadStatus::SizeTooLarge;
+                result.FailureKind = AssetCookedFailureKind::PackageReadFailed;
+                result.Status = AssetResolveStatus::CookedPackageReadFailed;
+                result.Reason = MakeReadFailureReason("展開後のエントリが上限を超えている", reference.CookedPackage,
+                                                      result.PackageReadStatus);
+                return result;
+            }
+
+            result.Blob = package.OpenEntry(entry);
+            if (!result.Blob.IsValid())
+            {
+                const bool bCompressed = entry.Compression != AssetPackageCompression::None;
+                result.FailureKind = bCompressed ? AssetCookedFailureKind::PackageParseFailed
+                                                 : AssetCookedFailureKind::EntryMissing;
+                result.Status = bCompressed ? AssetResolveStatus::CookedPackageParseFailed
+                                            : AssetResolveStatus::CookedEntryMissing;
+                result.Reason = "クック済みのエントリを開けない package=\"";
+                result.Reason += reference.CookedPackage;
+                result.Reason += "\" entry=\"";
+                result.Reason += reference.EntryName;
+                result.Reason += "\"";
+                return result;
+            }
+            result.Blob.MarkPackageVerified();
+        }
         result.Status = AssetResolveStatus::SuccessCooked;
         result.Entry = entry;
-        result.Blob = cookedBlob;
-        result.Blob.MarkPackageVerified();
         result.Reason = {};
         return result;
     }
@@ -525,7 +558,7 @@ namespace NorvesLib::Core::Asset
             }
             return false;
         }
-        if (m_PackageReadMode == AssetPackageReadMode::WholeFile || !manifest.ShouldUseCooked())
+        if (!manifest.ShouldUseCooked())
         {
             // 範囲読みでは、元のファイルでの代用が許されていてもパッケージの失敗理由をそのまま返す。
             const AssetResolveResult resolved =
@@ -541,20 +574,7 @@ namespace NorvesLib::Core::Asset
             }
             return false;
         }
-        if (opened.Entry.Compression != AssetPackageCompression::None)
-        {
-            if (pOutReason != nullptr)
-            {
-                *pOutReason = "クック済みのエントリが圧縮されていて範囲読みできない";
-            }
-            return false;
-        }
-        outRange = AssetCookedRange();
-        outRange.Request.InputPath = manifest.Reference.CookedPackage;
-        outRange.Request.bAllowAbsolutePath = false;
-        outRange.BaseOffset = static_cast<uint64_t>(opened.Entry.DataOffset);
-        outRange.Size = static_cast<uint64_t>(opened.Entry.StoredSize);
-        outRange.Reference = manifest.Reference;
+        outRange = MakeCookedRange(manifest.Reference, opened.Entry);
         return true;
     }
 
@@ -571,22 +591,7 @@ namespace NorvesLib::Core::Asset
             }
             return false;
         }
-        if (resolved.Entry.Compression != AssetPackageCompression::None)
-        {
-            if (pOutReason != nullptr)
-            {
-                *pOutReason = "クック済みのエントリが圧縮されていて範囲読みできない";
-            }
-            return false;
-        }
-
-        outRange = AssetCookedRange();
-        outRange.Request.InputPath = resolved.CookedReference.CookedPackage;
-        outRange.Request.AssetRoot = {};
-        outRange.Request.bAllowAbsolutePath = false;
-        outRange.BaseOffset = static_cast<uint64_t>(resolved.Entry.DataOffset);
-        outRange.Size = static_cast<uint64_t>(resolved.Entry.StoredSize);
-        outRange.Reference = resolved.CookedReference;
+        outRange = MakeCookedRange(resolved.CookedReference, resolved.Entry);
         return true;
     }
 

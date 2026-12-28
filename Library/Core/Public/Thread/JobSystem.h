@@ -47,6 +47,9 @@ namespace NorvesLib::Thread
          */
         static JobSystem &Get();
 
+        /** @brief 呼び出したスレッドがジョブシステムのワーカーかを返す。 */
+        static bool IsWorkerThread() noexcept;
+
         /**
          * @brief ジョブシステムを初期化する
          * @param threadCount スレッド数（0の場合はハードウェアスレッド数を使用）

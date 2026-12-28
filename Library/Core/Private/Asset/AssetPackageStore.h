@@ -42,15 +42,17 @@ namespace NorvesLib::Core::Asset
     class AssetPackageStore
     {
     public:
+        // 保存したバイト列を検証方針に従って照合し、圧縮エントリは展開して返す。
+        // maxPackageBytes はパッケージ全体と展開後のエントリの両方に適用する。
         [[nodiscard]] AssetPackageOpenResult OpenEntry(const Container::AnsiString& resolvedPath,
                                                        Container::AnsiStringView entryName,
                                                        AssetPackageFourCC entryType,
                                                        uint64_t expectedCookedHash,
                                                        AssetVerifyMode verifyMode,
                                                        uint64_t maxPackageBytes);
-        // 索引とマニフェストのハッシュを照合し、エントリの位置だけを返す。
+        // 索引とマニフェストのハッシュを照合し、エントリを展開せずに位置だけを返す。
         // None は中身を読まない。IndexOnly は未検証のときだけ、
-        // Full は毎回、エントリの中身を読んで検証する。
+        // Full は毎回、エントリの保存バイト列を読んで検証する。
         // IndexOnly で中身と索引の不一致が分かったエントリは、同じパッケージの索引が
         // キャッシュにある間、読み直さずに ParseFailed を返す。
         [[nodiscard]] AssetPackageOpenResult FindEntry(const Container::AnsiString& resolvedPath,

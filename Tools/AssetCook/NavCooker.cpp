@@ -25,6 +25,14 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    namespace Detail
+    {
+        // 定義は SingleAssetCook.cpp にある。
+        bool ValidateSingleCookOutputs(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                       std::filesystem::path& packagePath, std::filesystem::path& manifestPath,
+                                       std::string& error);
+    }
+
     namespace
     {
         namespace AI = Modules::AI;
@@ -780,10 +788,16 @@ namespace NorvesLib::Tools::AssetCook
             std::string detail;
             Asset::AssetCookedReference ref;
             ref.Variant = find("--variant").Value;
-            if (!Detail::MakeAbsolutePath(find("--input").Value, inputPath, detail) ||
-                !Detail::MakeAbsolutePath(find("--out").Value, packagePath, detail) ||
-                !Detail::MakeAbsolutePath(find("--manifest").Value, manifestPath, detail) ||
-                !Detail::NormalizeSkeletalManifestPath(find("--logical").Value, ref.LogicalPath, detail) ||
+            if (!Detail::MakeAbsolutePath(find("--input").Value, inputPath, detail))
+            {
+                throw InputError("パスまたは variant が不正です: " + detail);
+            }
+            if (!Detail::ValidateSingleCookOutputs(find("--out").Value, find("--manifest").Value,
+                                                   packagePath, manifestPath, detail))
+            {
+                throw InputError(detail);
+            }
+            if (!Detail::NormalizeSkeletalManifestPath(find("--logical").Value, ref.LogicalPath, detail) ||
                 !Detail::NormalizeSkeletalManifestPath(find("--entry").Value, ref.EntryName, detail) ||
                 !Detail::ValidateSkeletalAsciiField(ref.Variant, detail) ||
                 !Detail::MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), ref.CookedPackage, detail))

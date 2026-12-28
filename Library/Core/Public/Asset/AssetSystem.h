@@ -77,17 +77,18 @@ namespace NorvesLib::Core::Asset
         // IndexOnly では、中身が索引と一致しなかったエントリは、同じパッケージの索引が
         // キャッシュにある間、読み直さずに false を返す。
         // 先頭が NVPK でない旧形式と WholeFile ではパッケージ全体を読んで検証する。
-        // 破損を検出した場合やエントリが圧縮されている場合も false を返す。
-        // その後のタイルごとの範囲読みでは検証しない。
+        // 保存バイト列の検証で破損を検出すると false を返す。
+        // 圧縮エントリは展開後の先頭を基準にする。範囲読み時に必要なチャンクだけを展開し、
+        // エントリ全体のハッシュは再計算しない。
         [[nodiscard]] bool TryResolveCookedRange(Container::AnsiStringView logicalPath,
                                                  AssetKind kind,
                                                  AssetCookedRange &outRange,
                                                  Container::AnsiString *pOutReason = nullptr,
                                                  Container::AnsiStringView variant = AssetManifest::DefaultVariant) const;
 
-        // 解決済みの結果（ResolveAsset の戻り値）から、クック済みのエントリのパッケージファイル内の位置を求める。
-        // 読み直さないので、解決した結果を持っている呼び出し側が、後で範囲読みするための位置だけを取れる。
-        // クック済みを使えない・圧縮したエントリのときは false。
+        // ResolveAsset の結果から、再読込せずに範囲読みの要求と位置を求める。
+        // 圧縮エントリは Request に保存位置を含め、BaseOffset を 0 にする。
+        // クック済みのエントリを使えないときは false を返す。
         [[nodiscard]] static bool TryMakeCookedRange(const AssetResolveResult &resolved,
                                                      AssetCookedRange &outRange,
                                                      Container::AnsiString *pOutReason = nullptr);
@@ -109,7 +110,8 @@ namespace NorvesLib::Core::Asset
 
     private:
         [[nodiscard]] AssetCookedOpenResult OpenCookedEntryWholeFile(const AssetCookedReference &reference,
-                                                                     uint64_t maxPackageBytes) const;
+                                                                     uint64_t maxPackageBytes,
+                                                                     bool bReadPayload) const;
         [[nodiscard]] AssetCookedOpenResult OpenCookedEntryInternal(const AssetCookedReference &reference,
                                                                     uint64_t maxPackageBytes,
                                                                     bool bReadPayload) const;

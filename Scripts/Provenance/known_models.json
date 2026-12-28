@@ -1,0 +1,57 @@
+﻿[
+  {
+    "fields": ["name", "file", "page"],
+    "pattern": "(?<![a-z0-9])hunyuan[-_ ]*3d(?![a-z])",
+    "flags": ["territory"],
+    "description": "お使いの Hunyuan3D のバージョンに対応するライセンスで、地域に関する条項を確認してください。"
+  },
+  {
+    "fields": ["name", "file", "page"],
+    "pattern": "(?<![a-z0-9])minimax[-_ ]*h3(?![a-z0-9])",
+    "flags": ["territory"],
+    "description": "MiniMax H3 の利用を許諾している地域を確認してください。"
+  },
+  {
+    "fields": ["name", "file", "page"],
+    "pattern": "(?<![a-z0-9])rmbg[-_ ]*1\\.4(?![a-z0-9])",
+    "flags": ["noncommercial"],
+    "description": "RMBG-1.4 を商用で使う場合は、非商用の条件と別途取得した許諾の有無を確認してください。"
+  },
+  {
+    "fields": ["name", "file", "page"],
+    "pattern": "(?<![a-z0-9])(?:mocapanything|unimate)(?![a-z])",
+    "flags": ["training-terms-apply"],
+    "training_data": [{"name": "Truebones", "status": "terms-apply"}],
+    "description": "MoCapAnything または UniMate を使った場合は、学習データの Truebones に適用される利用条件を確認してください。"
+  },
+  {
+    "fields": ["name", "file", "page"],
+    "pattern": "(?<![a-z0-9])unirig(?![a-z])",
+    "flags": [],
+    "description": "UniRig の互換実装では、公式の実装と出力の数値が異なる場合があります。"
+  },
+  {
+    "fields": ["license"],
+    "pattern": "(?<![a-z0-9])(?:nc|non[-_ ]*commercial|(?:research|academic)[-_ ]+(?:(?:use|purposes?)[-_ ]+)?only)(?![a-z0-9])",
+    "flags": ["noncommercial"],
+    "description": "ライセンス名に非商用または研究・学術目的に限ることを示す表記があります。"
+  },
+  {
+    "fields": ["license"],
+    "pattern": "(?<![a-z0-9])cc[-_ ]+by(?![a-z0-9])|^\\s*(?:creative[-_ ]+commons[-_ ]+)?attribution(?![a-z0-9]|[-_ ]+(?:free|(?:is[-_ ]+)?not[-_ ]+required)\\b)",
+    "flags": ["attribution-required"],
+    "description": "著作者名などの表示を求める表記があります。表示方法を確認してください。"
+  },
+  {
+    "fields": ["license"],
+    "pattern": "^\\s*other\\s*$|(?<![a-z0-9])(?:unknown|no[-_ ]*assertion|unspecified|none|n/a)(?![a-z0-9])",
+    "flags": ["unknown-license"],
+    "description": "ライセンス名からは利用条件が分かりません。配布元の記載を確認してください。"
+  },
+  {
+    "fields": ["license"],
+    "pattern": "(?<![a-z0-9])(?:tencent[-_ ]*)?hunyuan(?:[-_ ]*3d)?(?:[-_ ]+v?[0-9.]+)?(?:[-_ ]+model)?[-_ ]+community(?:\\s*$|[-_ ]+licen[cs]e(?![a-z0-9]))",
+    "flags": ["territory"],
+    "description": "Hunyuan のコミュニティライセンスで対象地域を確認してください。"
+  }
+]
