@@ -12,6 +12,7 @@ namespace NorvesLib::Core::Asset
 
         struct HeaderFields
         {
+            uint16_t MinorVersion = 0;
             uint64_t PackageSize = 0;
             uint32_t EntryCount = 0;
             uint64_t EntryTableOffset = 0;
@@ -52,6 +53,29 @@ namespace NorvesLib::Core::Asset
             return alignment != 0 && value % alignment == 0;
         }
 
+        bool IsValidEntrySize(uint16_t minorVersion, AssetPackageCompression compression,
+                              uint64_t storedSize, uint64_t uncompressedSize) noexcept
+        {
+            if (uncompressedSize > SIZE_MAX)
+            {
+                return false;
+            }
+            if (compression == AssetPackageCompression::None)
+            {
+                return storedSize == uncompressedSize;
+            }
+            if (minorVersion != VersionMinorCompressed || compression != AssetPackageCompression::Zstd)
+            {
+                return false;
+            }
+
+            // 表を読まず、最大のチャンクで分けても必要な件数が表に収まるかを調べる。
+            using namespace AssetPackageZstdFormat;
+            const uint64_t minimumChunkCount = uncompressedSize == 0 ? 0 : 1 + (uncompressedSize - 1) / MaximumChunkSize;
+            return minimumChunkCount <= UINT32_MAX &&
+                   storedSize >= TableHeaderSize + minimumChunkCount * ChunkRecordSize;
+        }
+
         PackageIndexBuildStatus ParseHeader(Container::Span<const uint8_t> bytes, HeaderFields& out) noexcept
         {
             if (bytes.size() < MagicSize)
@@ -69,6 +93,7 @@ namespace NorvesLib::Core::Asset
 
             const uint8_t* data = bytes.data();
             HeaderFields header;
+            header.MinorVersion = ReadLe16(data, HeaderOffset::VersionMinor);
             header.PackageSize = ReadLe64(data, HeaderOffset::PackageSize);
             header.EntryCount = ReadLe32(data, HeaderOffset::EntryCount);
             header.EntryTableOffset = ReadLe64(data, HeaderOffset::EntryTableOffset);
@@ -80,7 +105,7 @@ namespace NorvesLib::Core::Asset
 
             if (ReadLe32(data, HeaderOffset::HeaderSize) != HeaderSize ||
                 ReadLe16(data, HeaderOffset::VersionMajor) != VersionMajor ||
-                ReadLe16(data, HeaderOffset::VersionMinor) != VersionMinor ||
+                (header.MinorVersion != VersionMinor && header.MinorVersion != VersionMinorCompressed) ||
                 ReadLe32(data, HeaderOffset::EndianMarker) != EndianMarker ||
                 ReadLe32(data, HeaderOffset::EntryRecordSize) != EntryRecordSize ||
                 ReadLe32(data, HeaderOffset::Flags) != 0 ||
@@ -176,16 +201,15 @@ namespace NorvesLib::Core::Asset
             const uint64_t nameOffset = ReadLe64(data, recordOffset + EntryOffset::NameOffset);
             const uint32_t nameSize = ReadLe32(data, recordOffset + EntryOffset::NameSize);
             const AssetPackageFourCC type = ReadLe32(data, recordOffset + EntryOffset::Type);
-            const uint32_t compression = ReadLe32(data, recordOffset + EntryOffset::Compression);
+            const auto compression = static_cast<AssetPackageCompression>(ReadLe32(data, recordOffset + EntryOffset::Compression));
             const uint64_t dataOffset = ReadLe64(data, recordOffset + EntryOffset::DataOffset);
             const uint64_t storedSize = ReadLe64(data, recordOffset + EntryOffset::StoredSize);
             const uint64_t uncompressedSize = ReadLe64(data, recordOffset + EntryOffset::UncompressedSize);
 
             if (nameSize == 0 ||
-                compression != static_cast<uint32_t>(AssetPackageCompression::None) ||
+                !IsValidEntrySize(header.MinorVersion, compression, storedSize, uncompressedSize) ||
                 ReadLe32(data, recordOffset + EntryOffset::Flags) != 0 ||
                 ReadLe64(data, recordOffset + EntryOffset::Reserved0) != 0 ||
-                storedSize != uncompressedSize ||
                 !IsAligned(dataOffset, header.Alignment) ||
                 !IsWithin(dataOffset, storedSize, packageFileSize) ||
                 dataOffset < header.BlobDataOffset ||
@@ -219,7 +243,7 @@ namespace NorvesLib::Core::Asset
             PackageIndexEntry entry;
             entry.Name = Container::AnsiString(name);
             entry.Type = type;
-            entry.Compression = AssetPackageCompression::None;
+            entry.Compression = compression;
             entry.DataOffset = dataOffset;
             entry.StoredSize = storedSize;
             entry.UncompressedSize = uncompressedSize;
