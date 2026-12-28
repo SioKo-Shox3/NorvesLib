@@ -81,18 +81,21 @@ class Report:
     missing: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     review: list[str] = field(default_factory=list)
+    defaulted: set[str] = field(default_factory=set)
 
     def text(self, key: str, value: object) -> str:
-        if is_block_string(value):
-            return value
         if not isinstance(value, str):
             reason = "文字列ではありません"
         elif len(value) > MAX_STRING_LENGTH:
             reason = f"{len(value)} 文字で上限を超えています"
         elif not value:
             reason = "0 文字です"
-        else:
+        elif value.isspace():
+            reason = "空白だけです"
+        elif not is_block_string(value):
             reason = f"{len(value)} 文字の中に印字できる ASCII 以外の文字があります"
+        else:
+            return value
         self.skipped.append(f"{key}（{reason}）")
         return ""
 
@@ -106,6 +109,7 @@ class Report:
                 copied.extend(f"{key}.{k}" for k in value)
             else:
                 copied.append(key)
+        copied = [key for key in copied if key not in self.defaulted]
         copied.extend(self.arguments)
         for heading, messages in (("転記した欄", copied), ("欠けた欄", self.missing),
                                   ("写せなかった欄", self.skipped), ("ライセンスの判定が要る所", self.review)):
@@ -140,6 +144,8 @@ def _unirig(data: dict, report: Report) -> dict:
                     elif not isinstance(value, (dict, list)):
                         report.skipped.append(f"{key}（モデル名、オブジェクト、配列のいずれかが必要です）")
                         continue
+                    if value:
+                        value = _models(value, report)
                 else:
                     value = _number(key, value, report)
                 if value:
@@ -185,11 +191,13 @@ def _model(key, item, report: Report) -> dict:
             page = urlsplit(model.get("page", "")).path.rstrip("/")
         except ValueError:
             page = ""
-        name = ntpath.basename(page).removesuffix(".git") or ntpath.basename(model.get("file", ""))
-        if not name:
+        for name in (ntpath.basename(page).removesuffix(".git"), ntpath.basename(model.get("file", ""))):
+            if name and report.text(f"{key}.name", name):
+                model["name"] = name
+                break
+        else:
             report.missing.append(f"{key}.name")
             return {}
-        model["name"] = name
     return model
 
 
@@ -237,13 +245,16 @@ def _matches_model(name: str, models: list[dict]) -> bool:
                              for model in models for field in ("name", "file", "page"))
 
 
-def _tools(args, data: dict, primary: str, stage: dict, report: Report) -> list[dict]:
+def _models(value, report: Report) -> list[dict]:
     models = []
-    if "models" in data:
-        for key, item in _model_items(data["models"]):
-            model = _model(key, item, report)
-            if model:
-                models.append(model)
+    for key, item in _model_items(value):
+        model = _model(key, item, report)
+        if model:
+            models.append(model)
+    return models
+
+
+def _tools(args, models: list[dict], primary: str, stage: dict, report: Report) -> list[dict]:
     tool_name = report.text("--tool-name", args.tool_name) if args.tool_name is not None else ""
     model_name = models[0]["name"] if models else tool_name
     if primary and args.format == "model3d":
@@ -255,7 +266,11 @@ def _tools(args, data: dict, primary: str, stage: dict, report: Report) -> list[
         primary = ""
     if not model_name:
         report.missing.append("models")
-    stage["tool"] = model_name or args.format
+        model_name = primary
+    if model_name:
+        stage["tool"] = model_name
+    else:
+        report.missing.append("postprocess[].tool")
     version = report.text("--tool-version", args.tool_version) if args.tool_version is not None else ""
     for name in (primary, tool_name):
         if name and not any(m["name"] == name for m in models):
@@ -279,15 +294,18 @@ UNKNOWN_LICENSE = {"id": "unknown", "commercial": "unknown"}
 
 def asset_license(args, report: Report) -> dict | None:
     """資産のライセンスを検査し、指定がなければ呼び出し元に判定を任せる。"""
-    if all(value is None for value in (args.license_id, args.commercial, args.attribution, args.notes_ref)):
-        return None
-    asset = {"id": "unknown", "commercial": args.commercial or "unknown"}
-    for key, value in (("id", args.license_id), ("attribution", args.attribution), ("notes_ref", args.notes_ref)):
+    values = {"id": args.license_id, "commercial": args.commercial,
+              "attribution": args.attribution, "notes_ref": args.notes_ref}
+    asset = {}
+    for key, value in values.items():
         if value is not None:
             text = report.text(f"license.{key}", value)
             if text:
                 asset[key] = text.replace("\\", "/") if key == "notes_ref" else text
-    return asset
+    report.defaulted.update(f"license.{key}" for key in UNKNOWN_LICENSE if key not in asset)
+    if all(value is None for value in values.values()):
+        return None
+    return {**UNKNOWN_LICENSE, **asset}
 
 
 def _licenses(args, block: dict, report: Report) -> None:
@@ -393,9 +411,13 @@ def _arguments(data: dict, report: Report) -> str:
 
 def _file_name(key: str, value, report: Report) -> str:
     if isinstance(value, dict):
-        for name in ("path", "file", "filename"):
-            if name in value:
-                return report.text(f"{key}.{name}", value[name])
+        names = [name for name in ("path", "file", "filename") if name in value]
+        for name in names:
+            path = report.text(f"{key}.{name}", value[name])
+            if path:
+                return path
+        if names:
+            return ""
     return report.text(key, value)
 
 
@@ -476,6 +498,9 @@ def normalize(args, report: Report) -> dict:
         raise ProvenanceError("input", "生成記録の最上位には JSON オブジェクトが必要です。")
     if args.format == "unirig-report":
         data = _unirig(data, report)
+        models = data.get("models", [])
+    else:
+        models = _models(data.get("models", []), report)
     source = _reference(args.input, args.base, "records[0].path", report)
     block = {"schema": 1, "origin": "ai_generated", "records": [source] if source else []}
     if args.created is not None or "created" in data:
@@ -487,8 +512,12 @@ def normalize(args, report: Report) -> dict:
     stage = {"args": _arguments(data, report)}
     primary, output = _generation(data, args.format, report)
     _files(args, data, output, block, stage, report)
-    block["tools"] = _tools(args, data, primary, stage, report)
-    block["postprocess"] = [stage]
+    block["tools"] = _tools(args, models, primary, stage, report)
+    if any(stage.values()):
+        if "tool" not in stage:
+            stage["tool"] = "unknown"
+            report.defaulted.add("postprocess[].tool")
+        block["postprocess"] = [stage]
     _licenses(args, block, report)
     return validate_block(block)
 
