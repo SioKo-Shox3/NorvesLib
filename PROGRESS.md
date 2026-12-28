@@ -22768,3 +22768,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 zstd v1.6.0 の原本を `Library/ThirdParty/zstd` に置き、Core がリンクする: 着地(直し 0 回)
 - U2 NVPKG v1.1 の形式の定義と、索引の読み取りを足す: 着地(直し 0 回)
 - U3 重なるチャンクだけを読んで展開する `PackageEntrySource` を足す: 着地(直し 0 回)
+- U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)

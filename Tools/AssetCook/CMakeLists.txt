@@ -235,6 +235,7 @@ add_library(AssetCookLib STATIC
 )
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
+target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_Zstd)
 target_link_libraries(AssetCookLib PRIVATE NorvesModule_AI)
 target_link_libraries(AssetCookLib PRIVATE NorvesAudioDecode)
 if(WIN32)
