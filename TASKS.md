@@ -12304,3 +12304,29 @@ TASK にした理由（判断の根拠）:
 - weight: light
 - from: G14-GR127-VIDEO-OVERLAY
 - notes: コードで確かめた不具合（起動はしていない）。元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）の `VideoOverlayPass.cpp:118–119` は `video_yuv.vert` と `video_yuv.frag` を読み込むが、同じブランチの `shaders.manifest.json` には `shaders` にも `exclude` にもこの 2 本が無い。`--shader-bundle-required` では一括ファイルに無いシェーダーの読み込みを失敗にするので、`VideoOverlayPass::Initialize` が false を返し、動画が描かれない。同じパスが使う `line_overlay.frag` は一覧にある。シェーダーのファイルは元のタスクが統合されるまで統合ブランチに無いので、`after` に元のタスクを置いた。着手の時点で 2 行が既に入っていれば、(3) の確かめだけを行う。同じ形の前例は G15-GR120-HIGHLIGHT-P2。
+
+## G14-GR127-VIDEO-OVERLAY-P2: ウィンドウがフォーカスを失うか最小化されている間は、カットシーンの時刻も止め、戻った後に音と動画が遅れないようにする
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `CutsceneGameMode` は、`SimulationPauseState` の有効な理由に `FocusLost` か `Minimized` がある間、再生中のプレイヤーを一時停止する。両方が外れ、ほかに止める理由（`bUserPaused`・`bSuspendPaused`・`bContextPaused`）が無ければ再開する。利用者が一時停止していた場合や、上に別のモードが積まれている場合は、フォーカスが戻っても再開しない。
+  (2) 準備中（`Preparing`）にフォーカスを失っても資産の準備は進み、再生に入った時点で止まる。
+  (3) `DrivePlayer` が設定されているモードには (1) を適用しない。連番の書き出し（`CutsceneSequenceDriver`）と、動画だけを流す `CutsceneVideo` の動きは今と変わらない。
+  (4) `CutsceneSubRoutine` も、同じ 2 つの理由がある間は演出の時刻を進めない。準備は進める。`GetPlayer()` を通して呼び出し側が一時停止したプレイヤーを、勝手に再開しない。
+  (5) `Menu`・`Loading`・`Dialog` だけが有効なときの動きは今と変わらない。`bPauseOnFocusLoss` が false なら、フォーカスを失っても `FocusLost` が積まれないので、今と同じく再生が続く。
+  (6) `CutsceneGameMode.h` と `CutsceneSubRoutine.h` のコメントが、変えた後の動きと合っている。
+  (7) Debug の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target NorvesCinematicDomain Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/CutsceneGameMode.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneGameMode.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneSubRoutine.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneSubRoutine.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: 不具合は統合ブランチの 5b9890d7d と、元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）のコードを読んで確かめた（起動はしていない）。
+  - 原因: フォーカスを失うと `ApplicationProcessor::DispatchInputFocusEvents` が `FocusLost` を積む。`AudioServiceModule::OnPauseStateChanged`（`AudioServiceModule.cpp:220`）は音の全体を止め、`VideoModule::OnPauseStateChanged` は動画を止める。一方、GameMode の更新はポーズ中も回る（`ApplicationProcessor.cpp:5163`）。`UpdatePlaybackPause`（`CutsceneGameMode.cpp:95`）は 3 つの旗しか見ないので、`CutscenePlayer::Tick` が時刻を進め続ける。
+  - 再現手順: `bPauseOnFocusLoss` が既定の true の状態で、音声のトラックか `videoClip` を持つカットシーンを流し、数秒だけ別のウィンドウへ切り替えて戻る。戻った後、音と動画が離れていた時間だけ遅れる。音の側は統合ブランチに既にある不具合。
+  - 直し方の案: `CutsceneData` に旗を 1 つ足し、`Tick` と `Resume` で `ctx.EngineRef.GetSimulationPauseState().GetActiveReasons()` から求めて、`UpdatePlaybackPause` の条件に加える。`CutsceneSubRoutine` は、理由がある間だけ `m_Player.Tick(0.0f)` を呼べば、準備と中断の処理を進めたまま時刻だけを止められる。
+  - (3) の理由: 連番の書き出しは、プレイヤーが `Playing` でないと `playback_stopped` で失敗する。`GameApplicationHandler.cpp:7010` のコメントも、書き出し中は一時停止できないと書いている。`CutsceneVideo` は動画の再生位置に合わせて進むので、もともとずれない。`DrivePlayer` を設定しているのはこの 2 つだけ。
+  - 止める理由を `FocusLost` と `Minimized` に限るのは、音の全体と動画が止まる条件に合わせるため。
+  - 動画の側の変更は要らない。`VideoPlayer` は、モジュールによる停止と `Pause`・`Resume` を別々に持ち、両方が外れたときに再開する。
+  - `CutsceneSubRoutine` を作っている所は今は無いが、同じ不具合を持つ公開の部品なので一緒に直す。カットシーンの編集画面は `Seek` で動かし、音を出さないので対象外。
+  - 元のタスクも `CutsceneGameMode.cpp` を変えるので、`after` に置いた。4 つのファイルは UTF-8 の BOM と CRLF。
+  - やらないこと: 利用者の一時停止の間に音を止める変更、`Menu` などのポーズの扱いの変更、止まる・戻るときの 1 フレーム分のずれの補正、試験の追加、Game の起動。
+  - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
