@@ -9669,17 +9669,17 @@
   `output_hash` はロードマップでは「単一ファイル入力なら manifest の source_hash と一致する」とするが、今の source_hash は取り込み設定・方針の hash を連結した値（`MeshCooker.cpp:2352-2365`）なので、入力の主ファイルのバイトの FNV-1a64 と比べる。UNCERTAIN: provenance だけの変更でマニフェストを書き直す経路が管理 store の増分の判定（`CookCacheDecision`）に無ければ、その資産の再 cook で代え、cooked のバイトが同じことを試験で確かめる形にしてよい（どちらにしたかを PROGRESS.md に書く）。危険地帯（アセットの形式）なので評価者を通す。試験を足す理由: 記録を更新したのにマニフェストが古いまま、再生成したのに記録が古いまま、のどちらも黙って起き、申告の誤りとして配布の後に出る。
 
 ## G17-GR97-REPORT: マニフェストから生成 AI の使用の申告とライセンスの監査の一覧を出し、生成の記録から provenance を作って登録簿で工程の鎖をつなぐ道具を作る
-- status: blocked
+- status: todo
 - after: G17-GR97-COOK-INPUT
 - gr: GR97
-- done-when: (1) `Scripts/Provenance/provenance_report.py`（標準ライブラリだけ）: 1 つ以上のマニフェストを読み、(a) 申告の一覧（資産ごとの origin・使ったモデルの名前・版・ライセンス・用途の区分〔tools の role から 美術・3D・モーション・音〕・生成日）、(b) 監査の一覧（ライセンスごとの件数と資産、旗: 非商用・不明・地域の条項・帰属の表示が要る・training_data の unverified と terms-apply・provenance 無し）を Markdown と JSON で出す。旗があれば終了コード 1、`--allow <json>`（logical_path と旗の組の許可リスト）で個別に外す。
-  (2) `Scripts/Provenance/provenance.py`: `normalize`（生成の記録から provenance のブロックを作る。入力の形は 3 つ: 画像の記録〔image・created・models・seed など〕、3D の `record.json`〔created・input_image・model・models[{file, page, license}]・seeds〕、UniRig の report〔`Y:/AI/UniRig/outputs/*_report.json` の形〕。models[].license と seed を転記し、ハッシュは FNV-1a64 で付け直す）、`register`（登録簿の JSON に「入力のハッシュ → 出力のハッシュ・段の名前・道具・スクリプトのハッシュ・引数」の行を足す。段は Blender の間引き・張り直し・UniRig・リターゲット・ベイク）、`chain`（cook の入力のファイルから登録簿をさかのぼって inputs・postprocess を組み、`<ソース名>.prov.json` を書く）、`verify`（登録簿の末端の出力のハッシュと今のファイルが違えば stale を出して終了コード 1）。記録の中の巨大な graph や文字化けした欄は複製せず、パスとハッシュだけを持つ。
-  (3) 試験 `Test/Tools/Provenance/ProvenanceToolsTest.py`（unittest。fixture は試験の中で作る）: AI 生成・人手・第三者・ライセンス不明・非商用・学習データの注意を含む固定のマニフェストから、一覧の Markdown・JSON が期待どおりで、旗で 1、許可リストで 0。3 つの形の記録の normalize。画像 → 3D → 間引き → リグ → cook の入力の鎖が inputs・postprocess でつながり、cook の入力を差し替える（再生成を模す）と `verify` が stale を出す。`chain` が書いた `.prov.json` を付けて実際に `AssetCook` で cook すると、マニフェストに転記され `PROVENANCE_STALE` が出ない。
-  (4) `Y:/AI/UniRig/outputs` の report と `Y:/AI/UniRig`・`Y:/AI/MoCapAnything` の LICENSE を使った normalize の dry-run の結果（転記できた欄・欠けた欄・ライセンスの判定が要る所）を PROGRESS.md に書く。`Docs/Architecture/AssetProvenance.md` に道具の使い方と登録簿の形を書く。
+- done-when: (1) `Scripts/Provenance/provenance_report.py`（標準ライブラリだけ）: 1 つ以上のマニフェストを読み、(a) 申告の一覧（資産ごとの origin・使ったモデルの名前・版・ライセンス・用途の区分〔tools の role から 美術・3D・モーション・音〕・生成日）、(b) 監査の一覧（ライセンスごとの件数と資産、旗: 非商用・不明・地域の条項・帰属の表示が要る・training_data の unverified と terms-apply・provenance 無し）を Markdown と JSON で出す。許可していない旗があれば終了コード 1、`--allow <json>`（logical_path と旗の組の許可リスト）で個別に外す。
+  (2) `Scripts/Provenance/provenance.py`: `normalize`（生成の記録から provenance のブロックを作る。入力の形は、画像の記録〔image・created・models・seed など〕、3D の `record.json`〔created・input_image・model・models[{file, page, license}]・seeds〕、UniRig の report の 3 つ。UniRig の report は候補のキー名で探し、見つからない欄は推測で埋めずに「欠けた欄」に出す。models[].license と seed を転記し、ハッシュは FNV-1a64 で付け直す）、`register`（登録簿の JSON に「入力のハッシュ → 出力のハッシュ・段の名前・道具・スクリプトのハッシュ・引数」の行を足す。段は Blender の間引き・張り直し・UniRig・リターゲット・ベイク）、`chain`（cook の入力のファイルから登録簿をさかのぼって inputs・postprocess を組み、`<ソース名>.prov.json` を書く）、`verify`（登録簿の末端の出力のハッシュと今のファイルが違えば stale を出して終了コード 1）。記録の中の巨大な graph や文字化けした欄は複製せず、パスとハッシュだけを持つ。
+  (3) `Docs/Architecture/AssetProvenance.md` に、道具の使い方と登録簿の形を書く。UniRig の report の候補のキー名は実物の記録とまだ照合していないことと、実物にある値が「欠けた欄」に出たときに候補の名前を足す場所も書く。
+  (4) `PROGRESS.md` に、実物の UniRig の記録とライセンスのファイルを Windows で人が確かめる手順（コマンドと見る点）を書く。この項目では実物の確かめを求めない。試験は作らない（絶対規則 11）。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- verify: `python -B Test/Tools/Provenance/ProvenanceToolsTest.py --assetcook build/Tools/AssetCook/Debug/AssetCook.exe`
-- verify: `python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input Y:/AI/UniRig/outputs/dog_rigged_s12345_report.json`
-- paths: Scripts/Provenance, Test/Tools/Provenance, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- verify: `python -B Scripts/Provenance/provenance.py normalize --help`
+- verify: `python -B Scripts/Provenance/provenance_report.py --help`
+- paths: Scripts/Provenance, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
 - notes: GR97 の設計【4】【5】【6】（ロードマップ 3118〜3122 行）。選定課題 G17-S9（生成の側の道具の置き場）: ロードマップは記録の正規化と登録簿を DogGame の `art/generator/provenance.py`・`art/provenance/registry.json` に置くが、`C:/Users/KINGkawamura/Documents/DogGame` は git の管理外で中身が `.claude` だけ（`art/generated` の記録も無い）なので、G6-S1（`Scripts/Blender/`）と同じ理由で NorvesLib の `Scripts/Provenance/` に置き、登録簿のパスは呼び手が引数で指定する。`generate.py`・`make3d.py`・`make_video.py` に出力のハッシュを足す変更（3118 行の最小の変更）は DogGame の側の道具でリポジトリに無いので、この項目ではやらず `要起票:` で残す。申告の書式は頒布先ごとに違い、Steam の要件の文言は確かめていない（3120 行）ので、項目を揃えた一覧までを作る。配布の構成へ入れるのは GR110（G19）。ロードマップの起票の目安（PROV-DOGGAME-P1 と PROV-REPORT-P1）は、どちらも同じ場所の Python なので 1 項目にした。試験を足す理由: 監査の旗の取りこぼし（非商用・学習データの未確認）は配布の後まで誰も気づかず黙って起きる。verify の 3 行目は Y: の実物の記録を読むだけで書き換えない。
 
 ## G17-GR129-BAKE-CORE: ベイクの後処理（膨張・ARM のパック・法線の検査・glTF の契約への書き直し・予算・デライト）を Blender に依らない Python にし、cook の契約を試験で縛る
