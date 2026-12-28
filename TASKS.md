@@ -6710,7 +6710,7 @@
 - notes: 要件 `#### GR108` の受け入れ確認の「計測の記録」（ロードマップ 2666 行）。ロードマップは Release と GR109 の `perf_report.json` で測ると書くが、計測は RelWithDebInfo（AGENTS.md の絶対規則 8）で、GR109（G19）はまだ無いので、今ある撮影の metrics（SCN-MEGA-METRICS・SCN-ECS-SCOPE-METRICS の区間の名前ごとの値）で測る。`--parallel-pose`・`--parallel-cull` の引数の名前は G12-GR108-POSE-PARALLEL・G12-GR108-CULL-PARALLEL で決めた形に合わせて直してよい。メガストレスの直列の側も同じ形で `stress-serial` へ撮ってから比べる。ハイブリッドのコアで E-core に載ると遅い（ロードマップ 2790 行）。まず Windows のスレッドディレクタに任せ、親和性は設定しない。
 
 ## G12-GR111-PACKAGE-READ: パッケージの先頭だけから索引を作り、エントリを範囲読みで直接読み、資産 1 つの解決でファイルの全体の読み込み・全体のコピー・繰り返しのハッシュをしないようにする
-- status: todo
+- status: done
 - after: TEST-REMOVE-1114
 - gr: GR111
 - done-when: (1) `AssetPackageStore::OpenInternal` で、`AssetVerifyMode::Full` の検証に成功しても、同じ索引に記録済みの不一致（`EntryVerificationState::Mismatched`）が `Matched` に変わらない。不一致の記録は、その索引がキャッシュから外れるまで残り、その間の `IndexOnly` は中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`Full` の成否は、記録に関わらず、その回に計算したハッシュだけで決まる。(2) Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通る。この項目に含めないもの: 確認済みの、パッケージを開けない理由の判定（`AssetFileReader::DiagnoseOpenFailure`）、一致と記録した後に大きさと更新の時刻を変えずに中身だけを書き換えたファイルを `IndexOnly` で見つけること、分割リグの解析のハッシュの重複（G12-GR111-PACKAGE-READ-P1 で直す）、MegaGeometry のページを読むたびのハッシュ、英語の `Reason` の書き換え、ファイルを開けないことと大きさの上限の超過が重なったときの状態の優先順、試験。
