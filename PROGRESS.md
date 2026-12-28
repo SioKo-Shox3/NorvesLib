@@ -22856,3 +22856,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` で入力ファイルの隣に正しい `.prov.json` を置いても、マニフェストに生成元の記録が入りません。`G17-GR97-COOK-INPUT-merge-run.txt:443–447` で確認しました。
 - G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:654–681,955–969` でモデルを cook した後、`.prov.json` だけを変更して再実行すると、以前の記録が残ります。
 - G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略されて記録が更新されません。
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-070708 の反復 1）
+
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `Docs/Architecture/AssetProvenance.md` と `PROGRESS.md` の 2 つ。文書は、統合ブランチの「入力の記録」の説明に、このタスクの `metadata` の規則を合わせた。`PROGRESS.md` は統合ブランチの版を採ったので、このタスクの以前の記録はコミット 83a21e580 の版にある。コードは自動で合わさり、手で直した所は無い。
+- このタスクで入れたもの: ハッシュの索引による重複の検出と `Resolve`、`TextureAssetResolver` での解析結果の共有、種別の名前の表とメタデータの読み手の表、読み手の無い種別の `metadata` の保持と書き戻し、`Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1`。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、取り込んだ後のコードを追って確かめた。`Tools/AssetCook/CookManagedUpdate.cpp` の行番号）
+  - 依頼のうち cook を省略した資産は 316 行、依頼に無いが残す資産は 343 行で状態ファイルから取り出す。
+  - 入力に生成元の記録があるときは、先に 325 行で `provenance` を入れ替える。`SameReference` は `provenance` を比べないので、`metadata` の照合には影響しない。
+  - 355〜366 行で既存のマニフェストの同じキーのエントリと照合し、一致したら 360 行で `metadata` を補う。
+  - 作り直した資産は 536 行で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが 376 行、それ以外が 576 行。書き手は v2 が `AssetCookOutput.cpp:1151-1156`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）は `metadata` を扱わない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0。
+  - `merge-wine-audio.txt`: 音声 2 件のうち 1 件を作り直した。作り直さない資産の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した資産には今回の `provenance` だけが付いた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。
+  - `merge-wine-model.txt`: 画像を埋め込んだモデルで、生成元の記録ファイルだけを足して `--skip-if-unchanged` で回した。画像のエントリの `metadata` は残り、`provenance` だけが加わり、パッケージの SHA-256 は変わらなかった。省略せずに作り直すと `metadata` は消えた。
+  - `merge-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回動かし、表が出ること。
+- Notes:
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。
+  - 種別 `model` の `metadata` は、静的モデルでも骨格の数の欄として検査する（統合ブランチと同じ）。ほかの欄を入れるとマニフェストが不正になり、`--skip-if-unchanged` でも作り直す。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。`provenance` は入力側の記録ファイルに置けば残る。
