@@ -23228,3 +23228,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 パッケージの索引から NVVID のフレームを範囲読みする読み手を足す: 着地(直し 0 回)
 - U4 復号したフレームの置き場と待ち行列を足す: 着地(直し 0 回)
 - U5 基準の時計（AudioClock・FrameClock）と動画の音声のボイスの持ち主を足す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 範囲読み・待ち行列・時計（run 20261228-084115 の反復 2、途中）
+- Done:
+  - `VideoStreamReader`: パッケージの索引から動画のエントリを引き、NVVID のヘッダと索引だけを読む。以後は指定の 1 フレームのバイト列だけを読む。
+  - `VideoFrame`・`VideoFrameQueue`: 4〜6 枚の置き場を使い回す。目標の時刻以下の最新の 1 枚を返し、追い越されたフレームを捨てて数える。最後の参照が外れると置き場へ戻る。
+  - `IMasterClock`（`AudioClock`・`FrameClock`）と `VideoAudioTrack`: 音声の再生の標本数を動画の時刻に直す。音声の終わりや装置の喪失では失敗を返すので、呼び手が `FrameClock` に替える。
+- 証拠: `.harness/relay/G14-GR127-VIDEO-RUNTIME-U3-verify.txt`・`-U4-verify.txt`・`-U5-verify.txt`。単位ごとに Debug の `NorvesVideoDomain` のビルドが exit=0。3 つを合わせたビルドは U6 の確かめで通す。
+- Next: 復号のスレッド（U6）、続けて再生の状態とモジュールの登録（U7）。指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 待ち行列に満杯かどうかを問う口が無いので U6 で足す。時計の種類の型は公開の状態で返すため、U7 で `VideoTypes.h` へ移す。
+  - 実際の再生での音と映像のずれ、停止と返却が重なったときの動きは、動かして確かめていない。
