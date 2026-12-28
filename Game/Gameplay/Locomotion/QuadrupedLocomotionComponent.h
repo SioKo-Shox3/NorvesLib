@@ -2,6 +2,7 @@
 #include "Animation/RootMotionTimeQueue.h"
 #include "Asset/TextAssetReloadTracker.h"
 #include "Component/Component.h"
+#include "Debug/DebugConfig.h"
 #include "Delegate/Delegate.h"
 #include "Input/InputMapper.h"
 #include "Locomotion/QuadrupedLocomotionModel.h"
@@ -10,6 +11,12 @@ namespace NorvesLib::Core
 {
     class World;
 }
+#if NORVES_BUILD_DEVELOPMENT
+namespace NorvesLib::Debug
+{
+    class TuningGroup;
+}
+#endif
 namespace Game::Gameplay
 {
     enum class LocomotionMotionSource
@@ -78,6 +85,12 @@ namespace Game::Gameplay
         bool EnsureBinding();
         void Detach();
         void CollectInput(float dt);
+        void OnProfileSourceChanged();
+        bool PollProfile(float dt);
+#if NORVES_BUILD_DEVELOPMENT
+        void TryRegisterTuning();
+        void UnregisterTuning();
+#endif
         void CaptureRootMotion();
         void FinishRootMotionFrame();
         void ResetRootMotion();
@@ -91,6 +104,11 @@ namespace Game::Gameplay
         NorvesLib::Core::Asset::TextAssetReloadTracker m_Profile;
         NorvesLib::Core::Container::String m_ProfileError;
         NorvesLib::Core::Locomotion::QuadrupedLocomotionParams m_Params;
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::Core::Container::String m_LoadedProfilePath;
+        NorvesLib::Core::Locomotion::QuadrupedLocomotionParams m_TuningParams;
+        NorvesLib::Debug::TuningGroup* m_pTuningGroup = nullptr;
+#endif
         NorvesLib::Core::Locomotion::LocomotionState m_State;
         NorvesLib::Core::Locomotion::LocomotionIntent m_Intent;
         NorvesLib::Core::Locomotion::LocomotionOutput m_Output;

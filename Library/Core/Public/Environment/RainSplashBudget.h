@@ -48,7 +48,9 @@ namespace NorvesLib::Core::Environment
     RainSplashBudgetResult ComputeRainSplashBudget(const RainSplashBudgetInput& input, const RainSplashBudgetSettings& settings);
 
     /// JSON を既定値に重ねて読む。解析失敗時は警告し、既定値を設定して false を返す。
-    bool TryLoadRainSplashBudgetFromJsonText(const Container::String& text, RainSplashBudgetSettings& outSettings);
+    /// @param[out] pOutUsedFallback 指定時は最初に false を設定し、不正な入力で既知の欄を一つでも既定値に戻すと true にする。
+    bool TryLoadRainSplashBudgetFromJsonText(const Container::String& text, RainSplashBudgetSettings& outSettings,
+        bool* pOutUsedFallback = nullptr);
 
     /// UTF-8 の BOM を除いてファイルを読む。失敗時は警告し、既定値を返す。
     RainSplashBudgetSettings LoadRainSplashBudgetFile(const Container::String& utf8Path);

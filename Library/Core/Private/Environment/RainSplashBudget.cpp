@@ -143,8 +143,12 @@ namespace NorvesLib::Core::Environment
         return result;
     }
 
-    bool TryLoadRainSplashBudgetFromJsonText(const Container::String& text, RainSplashBudgetSettings& outSettings)
+    bool TryLoadRainSplashBudgetFromJsonText(const Container::String& text, RainSplashBudgetSettings& outSettings,
+        bool* pOutUsedFallback)
     {
+        bool bIgnored = false;
+        bool& bUsedFallback = pOutUsedFallback ? *pOutUsedFallback : bIgnored;
+        bUsedFallback = false;
         outSettings = MakeDefaultRainSplashBudgetSettings();
         JsonDocument document;
         if (!JsonDocument::TryParse(text, document))
@@ -178,12 +182,14 @@ namespace NorvesLib::Core::Environment
             const JsonValue value = root.GetMemberValue(index);
             if (!value.IsNumber())
             {
+                bUsedFallback = true;
                 NORVES_LOG_WARNING("RainSplashBudget", "%s が数でないため無視します", key.c_str());
                 continue;
             }
             const double number = value.AsNumber();
             if (!IsValidFieldValue(number, *pField))
             {
+                bUsedFallback = true;
                 WarnInvalidField(*pField);
                 continue;
             }
@@ -191,6 +197,7 @@ namespace NorvesLib::Core::Environment
             // 密度の基準が単精度への変換で 0 になった場合も無効とする。
             if (!IsValidFieldValue(converted, *pField))
             {
+                bUsedFallback = true;
                 WarnInvalidField(*pField);
                 continue;
             }

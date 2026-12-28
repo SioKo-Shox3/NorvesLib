@@ -38,6 +38,18 @@ namespace Game::Debug
             return format;
         }
 
+        void ApplyFloatEdits(const TuningGroup& group, const TuningItem& item, float* values, const auto* edited, int count)
+        {
+            // 複数成分の欄は変更の有無だけを返す。触れていない成分は範囲外でも元の値を保つ。
+            for (int i = 0; i < count; ++i)
+            {
+                if (count == 1 || edited[i] != values[i])
+                {
+                    values[i] = static_cast<float>(group.ClampInput(item, edited[i]));
+                }
+            }
+        }
+
         bool DrawFloatSlider(const TuningGroup& group, const TuningItem& item, float* values, int count)
         {
             constexpr auto flags = ImGuiSliderFlags_NoRoundToFormat;
@@ -55,24 +67,23 @@ namespace Game::Debug
                 {
                     return false;
                 }
-                for (int i = 0; i < count; ++i)
-                {
-                    values[i] = static_cast<float>(group.ClampInput(item, wide[i]));
-                }
+                ApplyFloatEdits(group, item, values, wide, count);
                 return true;
             }
 
             const float min = static_cast<float>(item.Min);
             const float max = static_cast<float>(item.Max);
+            float edited[3]{};
+            for (int i = 0; i < count; ++i)
+            {
+                edited[i] = values[i];
+            }
             const bool bChanged = count == 1
-                ? ImGui::SliderFloat("##value", values, min, max, format.c_str(), flags)
-                : ImGui::SliderFloat3("##value", values, min, max, format.c_str(), flags);
+                ? ImGui::SliderFloat("##value", edited, min, max, format.c_str(), flags)
+                : ImGui::SliderFloat3("##value", edited, min, max, format.c_str(), flags);
             if (bChanged)
             {
-                for (int i = 0; i < count; ++i)
-                {
-                    values[i] = static_cast<float>(group.ClampInput(item, values[i]));
-                }
+                ApplyFloatEdits(group, item, values, edited, count);
             }
             return bChanged;
         }
@@ -100,32 +111,34 @@ namespace Game::Debug
             }
         }
 
-        void DrawItem(const TuningGroup& group, const TuningItem& item)
+        bool DrawItem(const TuningGroup& group, const TuningItem& item)
         {
+            bool bChanged = false;
             bool bModified = false;
             switch (item.Type)
             {
             case TuningType::Float:
             {
                 float value = *item.Float.Value;
-                if (DrawFloatSlider(group, item, &value, 1))
+                if (DrawFloatSlider(group, item, &value, 1) && value != *item.Float.Value)
                 {
                     *item.Float.Value = value;
+                    bChanged = true;
                 }
                 bModified = *item.Float.Value != item.Float.DefaultValue;
                 break;
             }
             case TuningType::Int:
+            {
+                const int32_t previous = *item.Int.Value;
                 DrawIntSlider(group, item);
+                bChanged = *item.Int.Value != previous;
                 bModified = *item.Int.Value != item.Int.DefaultValue;
                 break;
+            }
             case TuningType::Bool:
             {
-                bool bValue = *item.Bool.Value;
-                if (ImGui::Checkbox("##value", &bValue))
-                {
-                    *item.Bool.Value = bValue;
-                }
+                bChanged = ImGui::Checkbox("##value", item.Bool.Value);
                 bModified = *item.Bool.Value != item.Bool.DefaultValue;
                 break;
             }
@@ -134,7 +147,6 @@ namespace Game::Debug
             {
                 auto& value = *item.Vector.Value;
                 float components[] = {value.x, value.y, value.z};
-                bool bChanged;
                 if (item.Type == TuningType::Color)
                 {
                     // HDR を有効にして ImGui では成分を 0〜1 に丸めず、登録簿の ClampInput で範囲外の値を丸めて警告する。
@@ -143,13 +155,11 @@ namespace Game::Debug
                                            ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_NoOptions |
                                            ImGuiColorEditFlags_NoPicker | ImGuiColorEditFlags_NoDragDrop |
                                            ImGuiColorEditFlags_HDR;
-                    bChanged = ImGui::ColorEdit3("##value", components, flags);
+                    float edited[] = {value.x, value.y, value.z};
+                    bChanged = ImGui::ColorEdit3("##value", edited, flags);
                     if (bChanged)
                     {
-                        for (float& component : components)
-                        {
-                            component = static_cast<float>(group.ClampInput(item, component));
-                        }
+                        ApplyFloatEdits(group, item, components, edited, 3);
                     }
                 }
                 else
@@ -158,7 +168,9 @@ namespace Game::Debug
                 }
                 if (bChanged)
                 {
-                    value = {components[0], components[1], components[2]};
+                    const NorvesLib::Math::Vector3 edited{components[0], components[1], components[2]};
+                    bChanged = value != edited;
+                    value = edited;
                 }
                 bModified = value != item.Vector.DefaultValue;
                 break;
@@ -169,11 +181,14 @@ namespace Game::Debug
             ImGui::SameLine();
             const String& label = item.Label.empty() ? item.Name : item.Label;
             ImGui::Text("%s%s", bModified ? "* " : "", label.c_str());
+            return bChanged;
         }
 
         void DrawGroup(TuningGroup& group)
         {
-            if (ImGui::Button("既定へ戻す"))
+            ImGui::Text("保存先  %s", group.GetPath().c_str());
+            ImGui::SetItemTooltip("%s", group.GetPath().c_str());
+            if (ImGui::Button(group.HasSource() ? "読み込んだときの値へ戻す" : "既定へ戻す"))
             {
                 group.ResetToDefaults();
             }
@@ -183,28 +198,38 @@ namespace Game::Debug
                 group.Save();
             }
             ImGui::SameLine();
+            ImGui::BeginDisabled(!group.CanReload());
             if (ImGui::Button("再読込"))
             {
                 group.Reload();
             }
+            ImGui::EndDisabled();
             if (!group.GetLastResult().empty())
             {
-                ImGui::TextUnformatted(group.GetLastResult().c_str());
+                ImGui::TextWrapped("%s", group.GetLastResult().c_str());
             }
 
+            bool bChanged = false;
             for (size_t i = 0; i < group.GetItemCount(); ++i)
             {
                 const auto& item = group.GetItem(i);
                 ImGui::PushID(item.Name.c_str());
-                DrawItem(group, item);
+                if (DrawItem(group, item))
+                {
+                    bChanged = true;
+                }
                 ImGui::PopID();
+            }
+            if (bChanged)
+            {
+                group.NotifyChanged();
             }
         }
     } // 無名名前空間
 
     void TuningImGuiView::OnImGui()
     {
-        ImGui::SetNextWindowSize(ImVec2(520.0f, 360.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, 560.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("調整値") && m_pRegistry != nullptr)
         {
             if (m_pRegistry->GetGroupCount() == 0)
