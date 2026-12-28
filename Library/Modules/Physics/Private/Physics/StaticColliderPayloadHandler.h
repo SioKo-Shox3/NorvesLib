@@ -35,6 +35,7 @@ namespace NorvesLib::Modules::Physics
         static bool MakeChunkKey(Core::Scatter::ScatterHandle scatter, uint32_t chunk, StaticColliderChunkKey& outKey);
         void OnScatterColliderChunk(const Core::Scatter::ScatterColliderChunkEvent& event) override;
         void OnScatterUnloaded(Core::Scatter::ScatterHandle scatter) override;
+        void OnColliderListenerDetached() override;
         void Reset();
 
     private:

@@ -523,6 +523,21 @@ namespace NorvesLib::Modules::Physics
         }
     }
 
+    void ScatterColliderBinding::OnColliderListenerDetached()
+    {
+        for (auto it = m_SpeciesAssets.begin(); it != m_SpeciesAssets.end();)
+        {
+            if (!it->second.bFailed)
+            {
+                it = m_SpeciesAssets.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+
     void ScatterColliderBinding::Reset()
     {
         // Initialize で受け手を付け直しても同じ警告を繰り返さないよう、種ごとの控えは残す。
