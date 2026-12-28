@@ -23347,3 +23347,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-REPORT 要起票: `p.glb` の旧版を `register`、新版を `normalize --registry` で登録し、新版をコピーした `q.glb` も登録すると、`p.glb` の新版の行が消えます。変更していない `p.glb` を `verify` が旧版と比べて `STALE` と判定します（`G17-GR97-REPORT-order.txt:51–56`）。
 - G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
+- U1 単発の cook の出力先を、書き出す前に調べて止める: 着地(直し 0 回)
