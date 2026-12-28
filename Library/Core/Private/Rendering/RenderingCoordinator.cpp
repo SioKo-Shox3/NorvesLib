@@ -9047,12 +9047,9 @@ namespace NorvesLib::Core::Rendering
             }
             for (const SkyOccluderProxy& proxy : occluders.subspan(range.Offset, range.Count))
             {
-                if (coversPosition(proxy))
+                if (DoesSkyOccluderBlockRain(proxy) && coversPosition(proxy))
                 {
-                    // 雨の遮蔽マップに合わせ、散布の遮蔽物は写しにだけ雨の印を付ける。
-                    SkyOccluderProxy copy = proxy;
-                    SetSkyOccluderBlocksRain(copy, true);
-                    out.push_back(copy);
+                    out.push_back(proxy);
                 }
             }
         }

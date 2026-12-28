@@ -21620,3 +21620,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 散布の遮蔽物は種ごとに指定した楕円体か箱で、マップが使う境界球とは形が違う。樹冠の縁では、地面と毛の判定が少しずれる。
   - `--fur-debug` の画面の「雨の当たり方」は体積の値だけを表示する（`Game/` は対象のパスの外）。
   - `Docs/Architecture/FurRendering.md` の「雨量と雨の当たり方の渡し方」と、`OverheadHeightMapMath.h` の `ComputeOverheadRainExposure` の説明は、対象のパスの外なので前のまま。
+- U2 雨の遮蔽マップが描く散布の種にだけ雨を遮る印を付け、毛の判定の集合をその印で絞る: 着地(直し 0 回)

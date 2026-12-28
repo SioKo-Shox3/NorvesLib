@@ -291,8 +291,9 @@ namespace NorvesLib::Core::Rendering
 
         /**
          * @brief ワールド座標 (x, z) で雨を遮り得る物を集める（GameThread 専用）。
-         * 手置きの遮蔽物は雨を遮る印があるものに限る。散布の遮蔽物にはこの印がないが、
-         * 雨の遮蔽マップは印に関係なく散布の物体を描くため、この位置に掛かるものをすべて含める。
+         * 手置きと散布のどちらも、雨を遮る印がある遮蔽物だけを集める。
+         * 散布では ScatterSystem が影を落とす MegaGeometry の種に印を付ける。
+         * Foliage の種、影を落とさない種、休眠中のチャンクは雨の遮蔽マップに載らないため除く。
          */
         void CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const;
 

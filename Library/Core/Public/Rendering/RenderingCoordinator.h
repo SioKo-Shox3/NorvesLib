@@ -609,6 +609,9 @@ namespace NorvesLib::Core::Rendering
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
         uint32_t GetSkyOccluderCount() const { return static_cast<uint32_t>(m_SkyOccluders.size()); }
         /// GameThread 専用。出力を空にし、ワールド座標 (x, z) で雨を遮り得る物を集める。
+        /// 手置きと散布のどちらも、雨を遮る印がある遮蔽物だけを集める。
+        /// 散布では ScatterSystem が影を落とす MegaGeometry の種に印を付ける。
+        /// Foliage の種、影を落とさない種、休眠中のチャンクは雨の遮蔽マップに載らないため除く。
         void CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const;
 
         LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
