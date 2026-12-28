@@ -477,7 +477,6 @@ namespace NorvesLib::Tools::AssetCook
         struct ModelPackage
         {
             std::filesystem::path Path;
-            std::filesystem::path CanonicalPath;
             Core::Asset::AssetCookedReference Reference;
             Core::Container::VariableArray<uint8_t> Payload;
             Core::Container::VariableArray<uint8_t> PackageBytes;
@@ -581,12 +580,78 @@ namespace NorvesLib::Tools::AssetCook
                    (std::filesystem::equivalent(canonicalLeft, canonicalRight, ec) && !ec);
         }
 
+        struct ModelOutputPaths
+        {
+            std::filesystem::path Manifest;
+            Core::Container::VariableArray<std::filesystem::path> Packages;
+        };
+
+        // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
+        bool NormalizeAndGuardModelOutputs(const std::filesystem::path& inputPath, Core::Container::Span<const uint8_t> source,
+                                           ModelOutputPaths& outputs, std::string& error, bool bGenerated = false)
+        {
+            std::error_code ec;
+            auto input = std::filesystem::weakly_canonical(inputPath, ec);
+            if (ec)
+            {
+                error = "モデルの入力パスを正規化できません。";
+                return false;
+            }
+            Core::Container::VariableArray<std::filesystem::path> inputs;
+            Core::Container::AnsiString reason;
+            if (!bGenerated && !CollectGltfExternalFilePaths(source, inputPath, inputs, reason))
+            {
+                error.assign(reason.data(), reason.size());
+                return false;
+            }
+            inputs.push_back(std::move(input));
+
+            const auto guard = [&](std::filesystem::path& output, bool bManifest)
+            {
+                output = std::filesystem::weakly_canonical(output, ec);
+                if (ec)
+                {
+                    error = "モデルに関連する出力パスを正規化できません。";
+                    return false;
+                }
+                if (bGenerated && bManifest)
+                {
+                    return true;
+                }
+                for (const auto& path : inputs)
+                {
+                    if (SameModelFile(output, path))
+                    {
+                        error = Utf8Text(u8"出力先がモデルの入力ファイル「");
+                        error += DescribeCookPath(path);
+                        error += bManifest ? Utf8Text(u8"」と重なっています。--manifest に別のパスを指定してください。")
+                                           : Utf8Text(u8"」と重なっています。--out に別のパスを指定してください。");
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!guard(outputs.Manifest, true))
+            {
+                return false;
+            }
+            for (auto& package : outputs.Packages)
+            {
+                if (!guard(package, false))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
         bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
                                 const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
                                 Core::Container::VariableArray<ModelPackage>& pending,
                                 const Core::Asset::AssetCookedReference& collisionReference,
-                                const CollisionCookResult& collision, std::string& error)
+                                const CollisionCookResult& collision, Core::Container::Span<const uint8_t> source,
+                                bool bGenerated, std::string& error)
         {
             using Core::Container::AnsiString;
             using Core::Container::VariableArray;
@@ -600,58 +665,35 @@ namespace NorvesLib::Tools::AssetCook
                 pending.push_back(std::move(item));
             }
 
-            // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
-            std::error_code pathError;
-            const auto canonicalInput = std::filesystem::weakly_canonical(inputPath, pathError);
-            if (pathError)
+            ModelOutputPaths outputs{manifestPath, {}};
+            outputs.Packages.reserve(pending.size());
+            for (const auto& item : pending)
             {
-                error = "モデルの入力パスを正規化できません。";
-                return false;
+                outputs.Packages.push_back(item.Path);
             }
-            const auto canonicalManifest = std::filesystem::weakly_canonical(manifestPath, pathError);
-            if (pathError)
+            if (!NormalizeAndGuardModelOutputs(inputPath, source, outputs, error, bGenerated))
             {
-                error = "モデルのマニフェストのパスを正規化できません。";
                 return false;
             }
             for (size_t index = 0; index < pending.size(); ++index)
             {
-                auto& item = pending[index];
-                if (sidecar && !GuardImportSettingsOutput(item.Path, *sidecar, error))
+                if (sidecar && !GuardImportSettingsOutput(pending[index].Path, *sidecar, error))
                 {
                     return false;
                 }
-                item.CanonicalPath = std::filesystem::weakly_canonical(item.Path, pathError);
-                if (pathError)
+                const auto& path = outputs.Packages[index];
+                if (SameModelFile(path, outputs.Manifest))
                 {
-                    error = "モデルに関連する出力パスを正規化できません。";
-                    return false;
-                }
-                if (SameModelFile(item.CanonicalPath, canonicalInput) || SameModelFile(item.CanonicalPath, canonicalManifest))
-                {
-                    error = "パッケージの出力先が入力またはマニフェストと重なっています。";
+                    error = "パッケージの出力先がマニフェストと重なっています。";
                     return false;
                 }
                 for (size_t previous = 0; previous < index; ++previous)
                 {
-                    if (SameModelFile(pending[previous].CanonicalPath, item.CanonicalPath))
+                    if (SameModelFile(outputs.Packages[previous], path))
                     {
                         error = "複数のパッケージの出力先が重なっています。";
                         return false;
                     }
-                }
-            }
-            for (const auto& external : collision.ExternalInputPaths)
-            {
-                if (SameModelFile(canonicalManifest, external) ||
-                    std::any_of(pending.begin(), pending.end(), [&](const ModelPackage& item)
-                    {
-                        return SameModelFile(item.CanonicalPath, external);
-                    }))
-                {
-                    error = Utf8Text(u8"出力先がモデルの参照する外部ファイルと重なっています。 ");
-                    error += DescribeCookPath(external);
-                    return false;
                 }
             }
             VariableArray<AssetCookedReference> references;
@@ -712,15 +754,16 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const auto retainedPath = manifestPath.parent_path() /
                     std::filesystem::path(retained.CookedPackage.begin(), retained.CookedPackage.end());
+                std::error_code pathError;
                 const auto canonicalRetained = std::filesystem::weakly_canonical(retainedPath, pathError);
                 if (pathError)
                 {
                     error = "既存の資産のパッケージのパスを正規化できません。";
                     return false;
                 }
-                for (const auto& item : pending)
+                for (const auto& path : outputs.Packages)
                 {
-                    if (SameModelFile(canonicalRetained, item.CanonicalPath))
+                    if (SameModelFile(canonicalRetained, path))
                     {
                         error = "パッケージの出力先を別の資産が参照しています。";
                         return false;
@@ -1007,7 +1050,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 Core::Container::VariableArray<ModelPackage> pending;
                 const auto* sidecar = fingerprint.bHasImportSettings ? &fingerprint.ImportSettingsPath : nullptr;
-                if (!WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, reference, collision, error))
+                if (!WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, reference, collision,
+                                        inputBytes, false, error))
                 {
                     return false;
                 }
@@ -1088,7 +1132,8 @@ namespace NorvesLib::Tools::AssetCook
                 Core::Container::VariableArray<ModelPackage> pending;
                 const auto* sidecar = meshResult.bHasImportSettings ? &meshResult.ImportSettingsPath : nullptr;
                 if (!PrepareModelPackages(options, packagePath, logicalPath, entryName, meshResult, pending, error) ||
-                    !WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, collisionReference, collision, error))
+                    !WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, collisionReference, collision,
+                                        inputBytes, !options.Generate.empty(), error))
                 {
                     return false;
                 }
@@ -1098,6 +1143,15 @@ namespace NorvesLib::Tools::AssetCook
                     ReportRemovedCollision(collisionReference);
                 }
                 return true;
+            }
+
+            if (options.Generate.empty())
+            {
+                ModelOutputPaths outputs{manifestPath, {packagePath}};
+                if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error))
+                {
+                    return false;
+                }
             }
 
             // パッケージの書き出しに合わせてメッシュのバイト列を変換する。
@@ -1252,6 +1306,12 @@ namespace NorvesLib::Tools::AssetCook
             if (bSkipped)
             {
                 return true;
+            }
+
+            ModelOutputPaths outputs{manifestPath, {packagePath}};
+            if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error))
+            {
+                return false;
             }
 
             NorvesLib::Tools::AssetCook::SkeletalCookResult skeletalResult;
