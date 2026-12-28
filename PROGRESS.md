@@ -23679,3 +23679,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U5（cook で全フレームを復号して検査し、ハッシュを package に残す。AOM のストリームでの照合と、タスクの verify）。指示書は書いてある。残りの単位はこれだけ。
 - Notes: 採った判断: 受け付けるのは、10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。8bit・12bit・白黒・途中で寸法が変わる映像と、AV1 の中の表示寸法が符号化の寸法と違う映像は、復号の失敗にする。一度失敗したデコーダは、作り直すまで失敗を返し続ける。
 - U5 cook のときに全フレームを復号し、golden を package に残す: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 3。完了）
+- Done:
+  - 動画の cook（`--kind video` と `--asset-set` の `video`）が、書き出す前に全フレームを dav1d で復号し、表示時刻の順と枚数を検査する。復号できない IVF は、0 から数えたコマ番号と対応する形式を日本語で表示し、終了コード 1 で止まる。package と manifest は書かない。
+  - 各フレームの Y・U・V の FNV-1a64 を、動画と同じ package の 2 件目のエントリ `Vfh0` に残す。動画本体の `Vid0` と manifest の形式は変えていない。
+  - 動画の cook の版を 5 に上げた。前の版で作った動画の package は、次の `--asset-set` の更新で cook し直しになる（`CookCacheDecision.cpp:527-532` で版の違いを見つけ、589 行で cook に回す）。
+  - `Docs/ThirdParty/Dav1d.md` に、エンジンでの使い方、cook の検査、`Vfh0` の形式と計算の順、AOM の公開のストリーム 6 本の名前・URL・sha256 を書いた。
+- 確かめ:
+  - verify（`.harness/runs/20261228-101411/G14-GR127-DAV1D-verify.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0、エラー 0 件。numstat は 2 通りで一致。
+  - RelWithDebInfo の `AssetCook` を wine で回した（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U5-verify.txt`）:
+    - AOM の 10bit のストリーム 3 本（14 フレーム）で、`Vfh0` の 42 個のハッシュが、付属の md5 と一致した画素から Python で別に計算した値と全部一致。
+    - 同じ入力の 2 回目と、論理コアを 1 つに絞った cook は、3 本とも package がバイト単位で一致。
+    - 8bit、白黒、ヘッダの幅の書き換え、2 コマ目の途中切れ、先頭のコマの 0 埋めは、どれも終了コード 1 で出力なし。
+    - 中身をランダムに書き換えた 60 本は、20 本が成功、40 本が終了コード 1 の失敗。異常終了と 60 秒の打ち切りは 0 件。成功した 20 本は 2 回目も同じ package。
+  - cook した package 2 件は `--verify-pack` でも失敗 0 件。
+- Notes: 既知の限界:
+  - 未確認: Visual Studio（本物の MSVC）でのビルド、`--asset-set` の実行（この PC の wine では動かないので、経路と差分更新はコードで確かめた）、復号の速さ（G14-GR127-VIDEO-CHECK で見る）。
+  - 書き換えた中身でも、AV1 として復号できれば cook は成功する。壊れたかどうかは、復号できるかと、時刻・枚数だけで決める。
+  - 全フレームを復号する分だけ、動画の cook は長くなる。既定は C だけのビルドなので、長い動画で遅ければ `NORVES_DAV1D_ENABLE_ASM=ON` を使う。
+  - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。実装の残りは無い。
