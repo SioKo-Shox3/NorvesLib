@@ -12084,7 +12084,7 @@ TASK にした理由（判断の根拠）:
   - `Docs/Architecture/AssetProvenance.md` はほかの未完のタスクが書き換えるので触らない。3 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験・確かめの台本は作らず、試しの cook も回さない。
 
 ## G17-GR97-COOK-INPUT-P3: `AssetCook --pack-spec` が、入力の隣の生成元の記録（`<ソース>.prov.json`）を読み、パックのマニフェストに書く
-- status: todo
+- status: done
 - done-when: (1) `AssetCook --pack-spec` が、spec の各資産を焼く前に、主ファイルの隣の `<ソース>.prov.json` を単体の cook と同じ関数（`PrepareSingleCookProvenance`）で読む。主ファイルは `source_path`。`orm_sources` で元画像を分けたときは、単体の cook と同じ順（AO・粗さ・金属度・遮蔽）で最初に指定のある画像とする。
   (2) 記録があれば、その資産のエントリと、同じ入力から自動で作る材質の画像・衝突形状のエントリに、マニフェストの `provenance` として書く。
   (3) 記録が無い資産には `PROVENANCE_MISSING logical=…`、`output_hash` が主ファイルと違う資産には `PROVENANCE_STALE logical=… expected=… actual=…` を標準エラーに出し、cook は続ける。
