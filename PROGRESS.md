@@ -22852,3 +22852,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook はコードとの照合だけ。
 - 採った判断と限界: 元画像が複数枚のとき、主ファイル以外の画像の記録は読まず、警告も出さない（glTF の外部の画像と同じ扱い）。残りの画像の出どころは主ファイルの記録の `inputs` に書く。
 - Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` で入力ファイルの隣に正しい `.prov.json` を置いても、マニフェストに生成元の記録が入りません。`G17-GR97-COOK-INPUT-merge-run.txt:443–447` で確認しました。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:654–681,955–969` でモデルを cook した後、`.prov.json` だけを変更して再実行すると、以前の記録が残ります。
+- G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略されて記録が更新されません。
