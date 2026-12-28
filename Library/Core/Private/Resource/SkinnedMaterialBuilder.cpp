@@ -2,12 +2,15 @@
 
 #include "Animation/SkeletalAssetResource.h"
 #include "Component/SkinnedMeshComponent.h"
+#include "Container/UnorderedMap.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/TextureAssetLoader.h"
 #include "Rendering/TextureUploadProfile.h"
 #include "Resource/ImportedOpaqueRuntime.h"
 #include "RHI/ITexture.h"
+#include "RHI/RHIErrors.h"
+#include "Text/IdentityPool.h"
 
 #include <utility>
 
@@ -32,10 +35,168 @@ namespace NorvesLib::Core::ResourceIO
             }
         }
 
-        // CPU 側の検査を終えてから texture を作り、匿名 ARM の所有だけを返す。
+        struct TexturePath
+        {
+            size_t Role;
+            Container::AnsiString LogicalPath;
+            Container::String RequestPath;
+        };
+
+        struct PendingMaterial
+        {
+            Rendering::MaterialHandle Handle;
+            Rendering::MaterialCreateData Data;
+            float EmissiveColor[3]{};
+            float EmissiveLuminanceNits = 0.0f;
+        };
+
+        struct TextureUse
+        {
+            size_t MaterialIndex;
+            bool bRoles[4]{}; // 基本色・法線・ORM・発光の順。
+        };
+
+        struct PendingTexture
+        {
+            Container::AnsiString LogicalPath;
+            Container::String RequestPath;
+            Container::VariableArray<TextureUse> Uses;
+            Rendering::TextureHandle OwnedVirtualTexture;
+        };
+
+        using TextureIndices = Container::UnorderedMap<Identity, size_t, Identity::Hasher>;
+
+        struct MaterialTextureState
+        {
+            explicit MaterialTextureState(Rendering::RenderResources& resources) : Resources(resources) {}
+
+            Rendering::RenderResources& Resources;
+            Container::VariableArray<PendingMaterial> Materials;
+            Container::VariableArray<PendingTexture> Textures;
+
+            void AddMaterial(const SkinnedMaterialSlotResult& slot, const ModelStaging::ImportedMaterialStaging& staging,
+                             Container::VariableArray<TexturePath>& pending, TextureIndices& textureIndices)
+            {
+                const size_t materialIndex = Materials.size();
+                auto& update = Materials.emplace_back();
+                update.Handle = slot.Material;
+                update.Data = slot.CreateData;
+                for (size_t component = 0; component < 3; ++component)
+                {
+                    update.EmissiveColor[component] = staging.EmissiveColor[component];
+                }
+                update.EmissiveLuminanceNits = staging.EmissiveLuminanceNits;
+
+                // 同じ画像を複数の枠で使う材質も、通知ごとに一度だけ更新する。
+                for (auto& path : pending)
+                {
+                    const auto [it, bInserted] = textureIndices.try_emplace(
+                        Identity(path.LogicalPath.c_str()), Textures.size());
+                    if (bInserted)
+                    {
+                        auto& texture = Textures.emplace_back();
+                        texture.LogicalPath = std::move(path.LogicalPath);
+                        texture.RequestPath = std::move(path.RequestPath);
+                    }
+                    auto& uses = Textures[it->second].Uses;
+                    if (uses.empty() || uses.back().MaterialIndex != materialIndex)
+                    {
+                        uses.push_back({materialIndex});
+                    }
+                    uses.back().bRoles[path.Role] = true;
+                }
+            }
+
+            void Apply(size_t index, const Rendering::TextureResources::MaterialTextureResult& result)
+            {
+                auto& texture = Textures[index];
+                if (!result.Handle.IsValid())
+                {
+                    NORVES_LOG_ERROR("SkinnedMaterial", "材質の画像を読み込めません path=%s",
+                                     texture.LogicalPath.c_str());
+                    return;
+                }
+                // 更新の成否にかかわらず、受け取った VT は項目の破棄時に返す。
+                if (result.bOwnedVirtualTexture)
+                {
+                    texture.OwnedVirtualTexture = result.Handle;
+                }
+                for (const auto& use : texture.Uses)
+                {
+                    auto& material = Materials[use.MaterialIndex];
+                    auto& data = material.Data;
+                    if (use.bRoles[0])
+                    {
+                        data.AlbedoTexture = result.Handle;
+                    }
+                    if (use.bRoles[1])
+                    {
+                        data.NormalTexture = result.Handle;
+                        const auto normal = Resources.Textures().GetRHITexturePtr(result.Handle);
+                        data.bNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
+                    }
+                    if (use.bRoles[2])
+                    {
+                        data.ORMTexture = result.Handle;
+                    }
+                    if (use.bRoles[3])
+                    {
+                        data.EmissiveTexture = result.Handle;
+                        for (size_t i = 0; i < 3; ++i)
+                        {
+                            data.EmissiveColor[i] = material.EmissiveColor[i];
+                        }
+                        data.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
+                    }
+                    if (!Resources.Materials().Update(material.Handle, data))
+                    {
+                        NORVES_LOG_ERROR("SkinnedMaterial", "材質の画像を更新できません path=%s",
+                                         texture.LogicalPath.c_str());
+                    }
+                }
+            }
+        };
+
+        void RequestTextures(const Container::TSharedPtr<MaterialTextureState>& state)
+        {
+            const Container::TWeakPtr<MaterialTextureState> weak = state;
+            for (size_t i = 0; i < state->Textures.size(); ++i)
+            {
+                try
+                {
+                    Rendering::TextureResources::MaterialTextureRequest request;
+                    request.Path = std::move(state->Textures[i].RequestPath);
+                    request.ColorEncoding = Rendering::TextureColorEncoding::Default;
+                    request.IsCancelled = [weak]()
+                    {
+                        return weak.expired();
+                    };
+                    auto onLoaded = [weak, i](const Rendering::TextureResources::MaterialTextureResult& result)
+                    {
+                        if (const auto current = weak.lock())
+                        {
+                            current->Apply(i, result);
+                        }
+                    };
+                    state->Resources.Textures().LoadMaterialTextureAsync(std::move(request), std::move(onLoaded));
+                }
+                catch (const RHI::DeviceLostError&)
+                {
+                    throw;
+                }
+                catch (...)
+                {
+                    state->Apply(i, {});
+                }
+            }
+        }
+
+        // 検査と世代の再確認を終えてから全常駐の画像を作り、VT の候補はパスだけを残す。
         bool FinalizeTextures(const ModelStaging::ImportedMaterialStaging& source,
                               Rendering::TextureResources& textures,
+                              bool bUseVirtualTexture,
                               Rendering::MaterialCreateData& data,
+                              Container::VariableArray<TexturePath>& pending,
                               Container::VariableArray<Container::TSharedPtr<const void>>& owners,
                               Container::AnsiString& reason)
         {
@@ -105,6 +266,21 @@ namespace NorvesLib::Core::ResourceIO
             {
                 if (!prepared[i].Payload || (i == 2 && !bCompressedArm))
                 {
+                    continue;
+                }
+                const auto& texture = prepared[i].Payload->Texture;
+                if (bUseVirtualTexture && texture.bTiled && Asset::IsCookedTextureBlockCompressed(texture.PixelFormat))
+                {
+                    pending.push_back({i, std::move(prepared[i].LogicalPath), std::move(prepared[i].RequestPath)});
+                    if (i == 3)
+                    {
+                        // 画像が届く前に材質全体が一様に光るのを防ぐ。
+                        for (float& component : data.EmissiveColor)
+                        {
+                            component = 0.0f;
+                        }
+                        data.EmissiveLuminanceNits = 0.0f;
+                    }
                     continue;
                 }
                 *standard[i] = textures.FinalizePreparedTextureAsset(prepared[i], TextureRole, TextureRequestId);
@@ -183,12 +359,23 @@ namespace NorvesLib::Core::ResourceIO
 
         ~Entry()
         {
-            // 材質が texture を参照しなくなってから匿名 texture の所有を離す。
+            // 材質を全て解放してから、所有する VT と R8 を順に返す。
             for (const auto handle : Materials)
             {
                 Resources.Materials().Release(handle);
             }
+            if (State)
+            {
+                for (const auto& texture : State->Textures)
+                {
+                    if (texture.OwnedVirtualTexture.IsValid())
+                    {
+                        Resources.Textures().ReleaseTexture(texture.OwnedVirtualTexture);
+                    }
+                }
+            }
             TextureOwners.clear();
+            State.reset();
         }
 
         Rendering::RenderResources& Resources;
@@ -196,6 +383,7 @@ namespace NorvesLib::Core::ResourceIO
         uint64_t Generation = 0;
         Container::TSharedPtr<const SkinnedMaterialBuildResult> Result;
         Container::VariableArray<Rendering::MaterialHandle> Materials;
+        Container::TSharedPtr<MaterialTextureState> State;
         Container::VariableArray<Container::TSharedPtr<const void>> TextureOwners;
     };
 
@@ -261,6 +449,8 @@ namespace NorvesLib::Core::ResourceIO
         entry->Mesh = mesh;
         entry->Generation = generation;
         entry->Materials.reserve(sources.size());
+        const bool bUseVirtualTexture = m_Resources.Textures().IsMaterialVirtualTextureEnabled();
+        TextureIndices textureIndices;
 
         for (size_t i = 0; i < sources.size(); ++i)
         {
@@ -325,10 +515,12 @@ namespace NorvesLib::Core::ResourceIO
                 data.DebugName += slot.Name;
 
                 Container::VariableArray<Container::TSharedPtr<const void>> owners;
+                Container::VariableArray<TexturePath> pending;
                 const size_t firstOwner = entry->TextureOwners.size();
                 try
                 {
-                    if (!FinalizeTextures(staging, m_Resources.Textures(), data, owners, slot.Reason))
+                    if (!FinalizeTextures(staging, m_Resources.Textures(), bUseVirtualTexture, data, pending,
+                                          owners, slot.Reason))
                     {
                         slot.Status = SkinnedMaterialSlotStatus::TextureFailed;
                         return;
@@ -379,6 +571,15 @@ namespace NorvesLib::Core::ResourceIO
                 slot.Material = material;
                 slot.Status = SkinnedMaterialSlotStatus::Created;
                 slot.Reason.clear();
+
+                if (!pending.empty())
+                {
+                    if (!entry->State)
+                    {
+                        entry->State = Container::MakeShared<MaterialTextureState>(m_Resources);
+                    }
+                    entry->State->AddMaterial(slot, staging, pending, textureIndices);
+                }
             };
             buildSlot();
             if (slot.Status != SkinnedMaterialSlotStatus::Created)
@@ -389,6 +590,11 @@ namespace NorvesLib::Core::ResourceIO
             }
         }
 
+        // キャッシュからは要求中に通知されるので、先に全ての使い先を確定する。
+        if (entry->State)
+        {
+            RequestTextures(entry->State);
+        }
         entry->Result = result;
         m_Entries.push_back(std::move(entry));
         return result;
