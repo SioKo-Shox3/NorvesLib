@@ -104,7 +104,7 @@ namespace NorvesLib::Core::Rendering
             sign = OrientationSign(Vector3::Dot(face, normal));
             return IsFinite(normal);
         }
-    } // namespace
+    } // 無名名前空間
 
     void SelectCoatDropletPoints(Container::Span<const Skeletal::SurfaceSampleRecord> samples,
                                  Container::Span<const SkinnedMeshVertex> vertices,
@@ -259,14 +259,13 @@ namespace NorvesLib::Core::Rendering
 
         uint32_t SamplePoisson(double mean, uint32_t remaining, uint32_t& random)
         {
-            // 発生間隔を指数分布から引く。期待値が大きくても残りの枠を超えて数えない。
-            const double limit = std::min(mean, static_cast<double>(remaining));
+            // 指数分布から引いた発生間隔の合計が期待値に達するか、残りの枠が埋まるまで数える。
             double elapsed = 0.0;
             uint32_t count = 0;
             while (count < remaining)
             {
                 elapsed -= std::log1p(-double(NextUnitFloat(random)));
-                if (elapsed >= limit)
+                if (elapsed >= mean)
                 {
                     break;
                 }
@@ -288,7 +287,7 @@ namespace NorvesLib::Core::Rendering
             return velocity + normal * speed + tangent * float(radius * std::cos(angle)) +
                    bitangent * float(radius * std::sin(angle));
         }
-    } // namespace
+    } // 無名名前空間
 
     uint32_t CoatDropletPlanner::Plan(const CoatDropletTuning& tuning, const CoatDropletPlanInput& input,
                                       Container::VariableArray<DropletEmitRequest>& outRequests)
@@ -332,20 +331,18 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            const uint32_t emitted = SamplePoisson(mean, budget - total, random);
-            if (emitted == 0)
+            const uint32_t sampled = SamplePoisson(mean, budget - total, random);
+            for (uint32_t j = 0; j < sampled; ++j)
             {
-                continue;
+                const Vector3 velocity = LaunchVelocity(tuning, state.Velocity, normal, coneSlope, random);
+                const float size = std::lerp(tuning.SizeMin, tuning.SizeMax, NextUnitFloat(random));
+                if (!IsFinite(velocity))
+                {
+                    continue;
+                }
+                outRequests.push_back({state.Position, velocity, normal, 1, size});
+                ++total;
             }
-
-            const Vector3 velocity = LaunchVelocity(tuning, state.Velocity, normal, coneSlope, random);
-            if (!IsFinite(velocity))
-            {
-                continue;
-            }
-            const float size = std::lerp(tuning.SizeMin, tuning.SizeMax, NextUnitFloat(random));
-            outRequests.push_back({state.Position, velocity, normal, emitted, size});
-            total += emitted;
         }
         return total;
     }
@@ -384,4 +381,4 @@ namespace NorvesLib::Core::Rendering
         m_Entries.clear();
         m_LiveCount = 0;
     }
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering

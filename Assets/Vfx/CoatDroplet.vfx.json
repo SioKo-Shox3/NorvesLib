@@ -7,17 +7,17 @@
     {
       "name": "Fine",
       "properties": {
-        "MaxParticles": 1024,
+        "MaxParticles": 256,
         "Space": "World",
         "Executor": "Gpu",
         "RandomStream": "Counter",
-        "Capacity": 1024
+        "Capacity": 256
       },
       "modules": [
         {
           "type": "InitVelocityBox",
-          "Min": [-0.15, -0.15, -0.15],
-          "Max": [0.15, 0.15, 0.15]
+          "Min": [0.0, 0.0, 0.0],
+          "Max": [0.0, 0.0, 0.0]
         },
         {
           "type": "InitLifetime",
@@ -63,17 +63,17 @@
     {
       "name": "Medium",
       "properties": {
-        "MaxParticles": 1024,
+        "MaxParticles": 512,
         "Space": "World",
         "Executor": "Gpu",
         "RandomStream": "Counter",
-        "Capacity": 1024
+        "Capacity": 512
       },
       "modules": [
         {
           "type": "InitVelocityBox",
-          "Min": [-0.15, -0.15, -0.15],
-          "Max": [0.15, 0.15, 0.15]
+          "Min": [0.0, 0.0, 0.0],
+          "Max": [0.0, 0.0, 0.0]
         },
         {
           "type": "InitLifetime",
@@ -119,17 +119,17 @@
     {
       "name": "Coarse",
       "properties": {
-        "MaxParticles": 1024,
+        "MaxParticles": 256,
         "Space": "World",
         "Executor": "Gpu",
         "RandomStream": "Counter",
-        "Capacity": 1024
+        "Capacity": 256
       },
       "modules": [
         {
           "type": "InitVelocityBox",
-          "Min": [-0.15, -0.15, -0.15],
-          "Max": [0.15, 0.15, 0.15]
+          "Min": [0.0, 0.0, 0.0],
+          "Max": [0.0, 0.0, 0.0]
         },
         {
           "type": "InitLifetime",

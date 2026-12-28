@@ -64,7 +64,7 @@ namespace NorvesLib::Core::Rendering
                                                  bool bHasPreviousPositions,
                                                  Container::VariableArray<CoatDropletPointState>& inOutStates);
 
-    /// 1 点から同時に放出する水滴。位置（m）、初速（m/s）、法線はワールド空間。大きさは m。
+    /// 水滴の放出要求。位置（m）、初速（m/s）、法線はワールド空間。大きさは m。
     struct DropletEmitRequest
     {
         Math::Vector3 Position;
@@ -90,6 +90,7 @@ namespace NorvesLib::Core::Rendering
     {
     public:
         /// 出力を置き換え、フレームの上限と生存数の空きの両方に収まる放出個数を返す。
+        /// 1 粒ごとに初速と大きさを抽選し、初速が有限の粒だけを Count = 1 の要求として追加する。
         /// States と Points は同じ順で渡す。要素数が異なる場合は 0 個。
         /// 濡れ度や経過秒数が正の有限値でない場合と係数が不正な場合は 0 個。
         /// 法線が無効な点と、身震いがなく速さがしきい値以下の点からは放出しない。
@@ -115,4 +116,4 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Entry> m_Entries;
         uint64_t m_LiveCount = 0;
     };
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering
