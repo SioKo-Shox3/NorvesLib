@@ -23239,3 +23239,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 待ち行列に満杯かどうかを問う口が無いので U6 で足す。時計の種類の型は公開の状態で返すため、U7 で `VideoTypes.h` へ移す。
   - 実際の再生での音と映像のずれ、停止と返却が重なったときの動きは、動かして確かめていない。
+- U6 読み込みと復号を行う専用のスレッドを足す: 着地(直し 0 回)

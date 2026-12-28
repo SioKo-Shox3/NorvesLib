@@ -38,6 +38,8 @@ namespace NorvesLib::Modules::Video
         /// 再生ごとに 1 回だけ初期化する。枚数は 4～6 に収める。停止後は初期化できない。
         [[nodiscard]] bool Initialize(const VideoFrameLayout& layout, size_t frameCount);
 
+        /// 初期化済みで、書き込み用に借りられる空きが 1 枚もなければ true を返す。
+        [[nodiscard]] bool IsFull() const;
         /// 復号スレッドで空きを待つ。停止または終端で空を返す。
         [[nodiscard]] WriteFrame AcquireWriteFrame();
         /// 成否にかかわらず書き込みを終える。表示時刻は厳密な昇順で渡す。

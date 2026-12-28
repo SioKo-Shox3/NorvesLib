@@ -148,6 +148,16 @@ namespace NorvesLib::Modules::Video
         return true;
     }
 
+    bool VideoFrameQueue::IsFull() const
+    {
+        if (!m_Pool)
+        {
+            return false;
+        }
+        Thread::ScopedLock lock(m_Pool->Mutex);
+        return m_Pool->Layout.TotalSamples != 0 && m_Pool->FreeCount == 0;
+    }
+
     VideoFrameQueue::WriteFrame VideoFrameQueue::AcquireWriteFrame()
     {
         auto pool = m_Pool;
