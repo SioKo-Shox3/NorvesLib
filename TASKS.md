@@ -12149,3 +12149,25 @@ TASK にした理由（判断の根拠）:
   直し方の案: `CookSingleAsset`（3697 行付近）とナビ（`NavCooker.cpp:798` 付近）が既に `SameSingleCookOutputFile` を呼んでいるので、その場所に足す。リンクをたどる処理は `ResolveSingleCookOutput`（524 行）にある。親が通常のファイルのとき、Windows は「パスが見つからない」（エラー番号 3）を返すので、今は未作成と扱われる。`CookCacheDecision.cpp` の `SafeTarget` と `Prefix` が同じ考え方の検査だが、ASCII のパスとローカルドライブに限るので、そのまま使うと今通る出力先が通らなくなる。
   (3) は、`WriteModelPackages`（879 行）が全パッケージの出力先を渡す `NormalizeAndGuardOutputs`（720 行）に足せば、書き出しの前に調べられる。
   範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスが出力先を変えた場合。2 つのファイルをまとめて置き換える仕組みへの変更。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
+
+## G17-GR97-REPORT-P1: 登録簿で、同じ中身のファイルを別のパスで登録しても前のパスの行を消さず、`normalize --out` が生成物や元の記録を上書きしないようにする
+- status: todo
+- done-when: (1) `normalize --registry` が置き換える `blocks` の行を、出力のパスと `output_hash` の両方が同じ行だけにする。同じ中身のファイルを別のパスで登録しても、前のパスの行は残る。パスは、今の `verify` と同じく登録簿のフォルダを基準に絶対パスへ直して比べる。
+  (2) 登録簿の読み込みは、`output_hash` が同じでもパスが違うブロックを受け付ける。パスと `output_hash` の両方が同じブロックが 2 行あれば、今と同じく欄の位置を出して終了コード 1 で断る。直す前の道具で作った登録簿も、そのまま読める。
+  (3) 次の手順の後、どちらのファイルも変えずに回した `verify` が終了コード 0 になる。手順は、`p.glb` の旧版を `register` で登録し、`p.glb` を新版に替えて `normalize --registry` で登録し、新版を写した `q.glb` も `normalize --registry` で登録する。その後に `p.glb` を旧版へ戻すと、`p.glb` が `PROVENANCE_REGISTRY_STALE` になり終了コード 1 になる。
+  (4) `chain` は、同じ `output_hash` のブロックが複数あるとき、最後に登録したブロックを使う。同じ内容を再登録したときに登録簿を書き換えずに済ませるのは、その行より後に同じ `output_hash` のブロックが無い場合だけにする。ある場合は番号を振り直して末尾へ移す。同じ順で登録したときの `chain` の出力は、直す前と変わらない。
+  (5) `normalize` は、`--out` が自分の読むファイルと同じパスなら、登録簿も含めて何も書かず、`--out` に別の保存先を指定するよう日本語で示して終了コード 1 で終わる。読むファイルとは、`--input`、`--artifact`、`--tool-license-file` と、記録の中の名前から見つけた入力画像・入力モデル・生成物を指す。相対パスと絶対パスの違いや、シンボリックリンク越しの指定も同じファイルと判定する。登録簿と同じ `--out` を断る今の動きは残す。`--dry-run` は何も書かないので、今と同じく JSON を標準出力に出す。
+  (6) `Docs/Architecture/AssetProvenance.md` の「登録簿の形と追記の決まり」と `normalize` の引数の説明を、(1)〜(5) に合わせる。ファイルを移動したり改名したりして新しいパスで登録し直すと、前のパスの行も残り、`verify` が `PROVENANCE_REGISTRY_MISSING` を出すこと（`steps` の行と同じ扱い）も書く。
+  (7) (3) の手順と、(5) の `--out` が `--artifact` と同じ場合・`--input` と同じ場合を、一時フォルダの小さなファイルで手で回し、終了コードと、元のファイルが変わっていないことを `PROGRESS.md` に書く。verify の 2 行が通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `python -B Scripts/Provenance/provenance.py normalize --help`
+- paths: Scripts/Provenance/provenance_registry.py, Scripts/Provenance/provenance_normalize.py, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-REPORT
+- notes: 統合ブランチの fa5deb16f のコードで、ファイルの読み書きだけを差し替えて動かし、2 件とも再現した。P1 の元の記録は `/home/kawamon/.slots/NorvesLib-2/.harness/runs/20261228-085215/G17-GR97-REPORT-order.txt` の 51〜56 行。
+  - 原因 1: `provenance_registry.py` の `store_block`（163〜181 行）が、`output_hash` だけで前の行を探して消す。`q.glb` を登録すると `p.glb` の新版の行が消え、`_latest_by_path` は残った旧版の段の行を `p.glb` の最後の行として返す。`_load`（134 行）も、同じ `output_hash` のブロックが 2 行ある登録簿を断る。
+  - 元のタスクの done-when は、末端の出力を「出力のパスごとに `order` が最大の行」と決めている。今の文書にある「前のパスの行が置き換わる」という決まりは、これと食い違う。`p.glb` を登録し直しても、今度は `q.glb` の行が消える。
+  - 原因 2: `provenance_normalize.py` の `run`（525〜544 行）が `--out` と比べるのは登録簿だけ。`--artifact` と同じパスなら生成物が、`--input` と同じパスなら元の記録が、終了コード 0 のまま JSON に置き換わる。
+  - 直し方の候補: `_history` の `blocks` の辞書は登録順に作るので、同じハッシュでは最後の行が残り、そのまま使える。(4) の再登録の条件は、`_register` が段に対して行う判定（211〜214 行）と同じ考え方でそろえる。(5) の判定は `store_block` を呼ぶ前に済ませる。パスの比べ方は `chain` と `provenance_report.py` の `write_report` が使う `resolve()` に合わせる。
+  - 範囲の外: `chain`・`register`・`provenance_report.py` の保存先の判定、登録簿から行を消す副コマンドの追加、`order` の決まりの変更。
+  - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
