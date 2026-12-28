@@ -342,6 +342,11 @@ namespace NorvesLib::Core::Rendering
         return m_Cache.ReleaseLease(handle);
     }
 
+    void ModelAssetRuntime::DetachUnusedModelIf(ModelHandle handle, const Delegate<bool>& tryQueueRelease)
+    {
+        m_Cache.DetachUnusedCurrentIf(handle, tryQueueRelease);
+    }
+
     void ModelAssetRuntime::CloseAndDrain()
     {
         Delegate<void> closeHook;

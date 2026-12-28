@@ -21652,3 +21652,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `LoadMaterialTextureAsync` の準備済みの画像を受け取る口は、呼び手が無く、指摘 4 と同じ不具合を持つので外した。
   - paths の外の `RenderingCoordinator.cpp`・`TextureAssetRuntime.cpp`・`TextureAssetRuntime.h`・`VirtualTextureFeedbackRing.h`・`TileUploader.h` も変えた（指摘の場所がそこにあるため）。
 - 証拠: U11・U12 とも `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラの警告 0 件（`.harness/relay/G12-GR105-MODEL-VT-RUNTIME-U11-verify.txt`、同 `-U12-verify.txt`）。2 つを合わせた版のビルドは U13 の後の verify で確かめる。
+- U13 VT を使うモデルは、最後の利用者が手放したらキャッシュから外して解放する: 着地(直し 0 回)

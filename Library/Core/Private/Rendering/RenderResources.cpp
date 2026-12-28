@@ -162,14 +162,22 @@ namespace NorvesLib::Core::Rendering
         // GpuResources より先に宣言する（各ストアが破棄された後に最後まで残る）。
         GpuRetireQueue RetireQueue;
 
-        struct PendingTextureRelease
+        struct PendingRelease
         {
-            TextureHandle Handle;
-            uint64_t RequestedAtFrame;
+            TextureHandle Texture{};
+            ModelHandle Model{};
+            uint64_t RequestedAtFrame = 0;
         };
-        Thread::Mutex TextureReleaseMutex;
+        Thread::Mutex PendingReleaseMutex;
         uint64_t RetireFrameCount = 0;
-        Container::Deque<PendingTextureRelease> PendingTextureReleases;
+        Container::Deque<PendingRelease> PendingReleases;
+
+        void QueueRelease(PendingRelease release)
+        {
+            Thread::ScopedLock lock(PendingReleaseMutex);
+            release.RequestedAtFrame = RetireFrameCount;
+            PendingReleases.push_back(release);
+        }
 
         // sparse テクスチャへ結ぶ物理メモリのページ。sparse に対応しないデバイスでは作らない。
         // 期限の来た返却は RetireQueue を通ってここへ戻るので、Shutdown では RetireQueue を片付けてから手放す。
@@ -720,8 +728,7 @@ namespace NorvesLib::Core::Rendering
             const auto detached = impl->TextureAssets->DetachCachedTexture(path, colorEncoding, handle);
             if (detached.IsValid())
             {
-                Thread::ScopedLock lock(impl->TextureReleaseMutex);
-                impl->PendingTextureReleases.push_back({detached, impl->RetireFrameCount});
+                impl->QueueRelease({.Texture = detached});
             }
         }
     }
@@ -1945,6 +1952,33 @@ namespace NorvesLib::Core::Rendering
         {
             ReleaseModelUnmanaged(released.HandleToRelease);
         }
+        else if (released.bLastCurrentLeaseReleased)
+        {
+            // 材質を読み終えるまで、世代の切り替えや一括消去でモデルが消えないようにする。
+            impl->ModelAssets->DetachUnusedModelIf(handle, [this, impl, handle]()
+            {
+                const auto *data = GetMegaMeshGPUData(GetModelMegaMeshHandle(handle));
+                if (!data)
+                {
+                    return false;
+                }
+
+                const auto &material = data->Material;
+                const TextureHandle textures[] = {
+                    material.AlbedoTexture, material.NormalTexture, material.MetallicTexture, material.RoughnessTexture,
+                    material.AOTexture, material.ORMTexture, material.HeightTexture, material.EmissiveTexture};
+                for (const auto texture : textures)
+                {
+                    uint32_t index = 0;
+                    if (texture.IsValid() && m_pOwner->Textures().TryGetVirtualTextureIndex(texture, index))
+                    {
+                        impl->QueueRelease({.Model = handle});
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
     }
 
     void MegaGeometryResources::ReleaseModelUnmanaged(ModelHandle handle)
@@ -2199,21 +2233,28 @@ namespace NorvesLib::Core::Rendering
 
         // 解放要求時に残る最大 FRAME_PACKET_BUFFER_COUNT 枚に加え、古いハンドルを含むパケットがもう 1 枚届き得る。
         // その最後の 1 枚を描き終えた次のフレームで登録を外す。
-        constexpr uint64_t TextureReleaseDelayFrames = FRAME_PACKET_BUFFER_COUNT + 2;
-        Container::VariableArray<TextureHandle> readyToRelease;
+        constexpr uint64_t ReleaseDelayFrames = FRAME_PACKET_BUFFER_COUNT + 2;
+        Container::VariableArray<Impl::PendingRelease> readyToRelease;
         {
-            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
+            Thread::ScopedLock lock(m_Impl->PendingReleaseMutex);
             const uint64_t frame = ++m_Impl->RetireFrameCount;
-            auto &pending = m_Impl->PendingTextureReleases;
-            while (!pending.empty() && frame - pending.front().RequestedAtFrame >= TextureReleaseDelayFrames)
+            auto &pending = m_Impl->PendingReleases;
+            while (!pending.empty() && frame - pending.front().RequestedAtFrame >= ReleaseDelayFrames)
             {
-                readyToRelease.push_back(pending.front().Handle);
+                readyToRelease.push_back(pending.front());
                 pending.pop_front();
             }
         }
-        for (const auto handle : readyToRelease)
+        for (const auto &release : readyToRelease)
         {
-            m_Impl->GpuResources->ReleaseTexture(handle);
+            if (release.Model.IsValid())
+            {
+                m_Impl->MegaGeometryResources->ReleaseModel(release.Model);
+            }
+            else
+            {
+                m_Impl->GpuResources->ReleaseTexture(release.Texture);
+            }
         }
 
         if (m_Impl->TileUpload)
@@ -2782,8 +2823,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         {
-            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
-            m_Impl->PendingTextureReleases.clear();
+            Thread::ScopedLock lock(m_Impl->PendingReleaseMutex);
+            m_Impl->PendingReleases.clear();
         }
         if (m_Impl->GpuResources)
         {

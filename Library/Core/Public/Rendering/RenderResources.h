@@ -468,6 +468,9 @@ namespace NorvesLib::Core::Rendering
         ModelHandle LoadModel(const Asset::AssetSystem& assetSystem,
                               const Container::String& logicalPath);
         bool SetModelAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        /// コールバックで受け取った有効なモデルの参照は ReleaseModel で返す。コールバックの省略時は事前読み込みだけを行う。
+        /// 現行世代の最後の参照を返すと、仮想テクスチャ（VT）を使うモデルは描画後に解放し、次の要求で読み直す。
+        /// VT を使わないモデルはキャッシュに残す。
         uint32_t LoadModelAsync(const Container::String& logicalPath,
                                 Delegate<void, ModelHandle> callback = {});
         uint32_t FlushCompletedModelLoads(uint32_t maxLoadsPerFrame = 1);
@@ -478,6 +481,8 @@ namespace NorvesLib::Core::Rendering
         MegaGeometry::MegaMeshHandle GetModelMegaMeshHandle(ModelHandle handle) const;
         /** @brief RegisterModel に渡した元のパス（資産から読んだモデルは論理パス）。無ければ空文字列。 */
         Container::String GetModelSourcePath(ModelHandle handle) const;
+        /// LoadModelAsync で取得した現行世代の最後の参照を返すと、VT を使うモデルはキャッシュから外し、
+        /// 次の要求で読み直す。実体の解放は描画が終わるまで待つ。VT を使わないモデルはキャッシュに残す。
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;

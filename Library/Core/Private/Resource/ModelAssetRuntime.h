@@ -36,6 +36,7 @@ namespace NorvesLib::Core::Rendering
         [[nodiscard]] bool CancelPendingModelLoadsAndWait();
         [[nodiscard]] uint32_t GetPendingAsyncModelLoadCount() const;
         [[nodiscard]] ResourceIO::ModelCacheReleaseResult ReleaseManagedModel(ModelHandle handle);
+        void DetachUnusedModelIf(ModelHandle handle, const Delegate<bool>& tryQueueRelease);
 
         void CloseAndDrain();
         void ReopenAfterClear();
