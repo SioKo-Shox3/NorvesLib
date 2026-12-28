@@ -6,6 +6,7 @@
 #include "Component/GroundContactComponent.h"
 #include "Component/SkinnedMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Engine/TimeChannels.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
@@ -375,12 +376,13 @@ namespace NorvesLib::Core::Component
             LOG_WARNING("FOOT_SPLASH_COMPONENT_SKIPPED status=EmptyPath 効果のパスがありません");
             return;
         }
+        const Container::String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(GetEffectPath());
         Particle::VfxEffectAsset asset;
         Container::String error;
-        if (!Particle::LoadVfxEffectFile(GetEffectPath(), asset, error))
+        if (!Particle::LoadVfxEffectFile(resolvedPath, asset, error))
         {
             LOG_WARNING("FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed path=%s reason=%s 効果を読み込めません",
-                        GetEffectPath().c_str(), error.c_str());
+                        resolvedPath.c_str(), error.c_str());
             return;
         }
         Particle::VfxInstanceDesc desc;
