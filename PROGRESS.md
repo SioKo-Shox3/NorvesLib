@@ -21872,3 +21872,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1` が終了コード 0（`.harness/runs/20261228-013924/verify-1.txt`）。`MeshCooker.cpp` のコンパイルと両方の exe のリンクは `.harness/runs/20261228-013924/G17-GR81-RUNTIME-BUILDER-P1-U3-verify.txt` の 902・916・917 行にある。
 - Next: ランナーの 3 回目の評価。
 - Notes: `../Textures/a.png` のようにモデルのフォルダより上を指す画像は、上書きから守る対象に入らない。読み込み側が受け付けない `uri` なので、守るなら読み込み側の対応と合わせて決める。
+- U1 cook した静的モデルの拡張の頂点を読み込みの受け渡しデータに写す: 着地(直し 0 回)
