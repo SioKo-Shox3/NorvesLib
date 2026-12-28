@@ -11972,3 +11972,18 @@ TASK にした理由（判断の根拠）:
 - weight: light
 - from: G17-GR129-BAKE-BLENDER-P2
 - notes: 統合ブランチの 9bc110599 を読んで確かめた。`Main.cpp:700-704` の使い方は無圧縮の 4 形式だけを並べているが、`IsSupportedTextureCookFormat`（`TextureCooker.cpp:1736`）は v0.2 の 5 形式も受ける。`AssetCookWorkflow.md:345` は `--usage hdr` を RGBA16F・無圧縮と書いているが、`GetTextureUsageManifestFormat`（`TextureCooker.cpp:1900`）の既定は `nvtex.v0.2.bc6h.linear` で、`CookHdrUsage` は形式の上書きが無いとき BC6H で圧縮し、負の値を拒否する。`Main.cpp:738-739` の「用途の形式」の行は「hdr の既定は BC6H」と正しく書いてあるので変えない。BC3・BC6H は G5-GR88-BC6H-QUALITY で cook と読み込みに入ったが、この文書の表と説明には足されていない。やらないこと: 新しい形式の受け付け、`unsupported texture --format` などのエラー文の変更、AssetCook の実行、試験。
+
+## G6-GR35-WETNESS-STATE-P7: `SocketAttachmentComponent` を取り付け中に外した後、World が先に破棄されても、解放済みの World に触らない
+- status: todo
+- done-when: (1) `SocketAttachmentComponent` が持ち主か World から外れるとき、持ち主とのつながりが残っている間に取り付けを解除する。具体的には、付け先の `AnimatorComponent` の `OnEvent` から購読を外し、`HoldSlotComponent` の保持を返し、覚えた World を消す。(2) 取り付け中の部品を `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。`ObjectHeap` が持つ部品でも同じ。(3) 取り付け中の部品を持つ Entity を World から切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity でも同じ。(4) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。付け先の `AnimatorComponent` に購読が残っても、破棄済みの部品は呼ばれない。(5) World が残っている間の `RemoveComponent`、Entity の破棄、`Detach` の直接の呼び出し、追従の失敗による解除では、今と同じく保持が 1 回だけ返り、`OnDetached` が解除前の付け先・ソケット・スロットの情報で 1 回だけ届き、`GetReleaseVelocity` が解除の直前の速度を返す。(6) World の中で親を付け替えただけでは解除しない。(7) 付け先の Entity や `AnimatorComponent` が先に外れた場合に、破棄済みの部品に触らない。(8) `SocketAttachmentComponent.h` の `m_BoundWorld` の説明（World 本体は Finalize 中も生存する、という前提）を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component/SocketAttachmentComponent.h, Library/Core/Private/Component/SocketAttachmentComponent.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P5
+- notes: 統合ブランチの de0eec6c1 のコードを読んで確かめた不具合。実行では確かめていない。G10-GR64-GHOST-POSE から出た同じ内容の提案もこのタスクにまとめた。
+  - 起き方: `Attach` が `m_BoundWorld` に World のポインタを覚える（`SocketAttachmentComponent.cpp` 179 行）。`RemoveComponent` は `Entity.cpp` 105〜138 行の `DestroyContextOwnedInner` を通り、`ObjectHeap` が持つ部品には破棄の印を付けるだけで `Finalize` を呼ばない。その後 World が破棄され、`ObjectHeap` の回収が `Finalize` → `Detach` を呼ぶと、97〜98 行と 205〜206 行が解放済みの World の `FindEntityByObjectId` を呼ぶ。
+  - 提案に無い同じ原因の経路: 取り付け中の部品を持つ Entity を `World::RemoveInner` で切り離したときと、`ObjectHeap` が持つ Entity が World の破棄で外されたときも、`m_BoundWorld` が残る。
+  - 直し方の候補: `OnEcsRowDetaching` と `OnRemovingFromOwnerOutsideWorld` を上書きして `Detach` を呼ぶ。`EndPlay`・`Finalize` からの解除では、覚えたポインタではなく `GetOwner()->GetWorld()` だけを使う。購読は、共有の構造体を通して呼び出し先を無効にできる形にする。手本は `FootSplashComponent.cpp` 141〜175 行。(4) で残った保持は、持ち物が World に居ないことを見て `HoldSlotComponent::Prune` が外す。
+  - 注意: 今の `OnDetached`・`OnReleased` は、`Finalize` からの解除では持ち主とのつながりが切れた後に届く。直した後は、行を外す処理の途中に届く。今の受け手は `ScriptBindingsEntity.cpp` の `SocketEventSource`（キューに積むだけ）だけで、`HoldSlotComponent` の通知を購読しているコードは無い。
+  - 直すのはこの部品だけ。`Entity`・`World`・`HoldSlotComponent`・`ObjectHeap` の動きと、World のポインタを覚えるほかの部品は変えない。
+  - 危険地帯（Object の寿命）なので評価者を通す。試験は足さない（決まり）。
