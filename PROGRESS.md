@@ -23752,6 +23752,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
 - Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
+
 - U1 生成元の記録の道具のフォルダの中への保存を断る: 着地(直し 0 回)
 
 ## G17-GR97-REPORT-P1-P1: 生成元の記録の道具のフォルダの中への保存を断る（2026-12-28）
