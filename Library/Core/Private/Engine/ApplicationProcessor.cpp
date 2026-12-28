@@ -4837,6 +4837,7 @@ namespace NorvesLib::Core::Engine
             Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "World");
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
+            GEngine->GetScatterSystem().PublishSkyOccluders();
         }
         Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Fixed");
 #if NORVES_BUILD_DEVELOPMENT
@@ -5090,7 +5091,12 @@ namespace NorvesLib::Core::Engine
         add(EFrameStage::PostTick, "PostTick.Environment",
             [](void*, const Context&) { GEngine->GetEnvironment().Tick(GEngine->GetTimeSystem().GetFrameTimes().World); });
         add(EFrameStage::PostTick, "PostTick.Streaming",
-            [](void*, const Context&) { GEngine->GetStreamingSystem().Update(); });
+            [](void*, const Context&)
+            {
+                GEngine->GetStreamingSystem().Update();
+                // 同じフレームの PostPhysics で毛の雨よけを判定する前に、休眠と常駐の変更を公開する。
+                GEngine->GetScatterSystem().PublishSkyOccluders();
+            });
 
         add(EFrameStage::FixedModulePre, "FixedModulePre.PreFixedTick",
             [](void*, const Context& context) { Module::GetModuleRegistry().DispatchPreFixedTick(context.DeltaTime); });

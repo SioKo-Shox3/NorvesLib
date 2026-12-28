@@ -745,26 +745,10 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool ResolveCookBuffers(const JsonValue& root, const Gltf::ContainerView& container,
-                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error,
-                                VariableArray<std::filesystem::path>* paths = nullptr)
+                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error)
         {
-            struct Reader
-            {
-                Gltf::BufferFileContext File;
-                VariableArray<std::filesystem::path>* Paths;
-            } context{{sourcePath}, paths};
-            const auto read = [](Core::Container::Span<const uint8_t> uri, VariableArray<uint8_t>& bytes, void* data)
-            {
-                auto& reader = *static_cast<Reader*>(data);
-                std::filesystem::path path;
-                const auto result = Gltf::ReadBufferFileWithPath(uri, bytes, &reader.File, reader.Paths ? &path : nullptr);
-                if (reader.Paths && result == Gltf::ExternalBufferReadResult::Success)
-                {
-                    reader.Paths->push_back(std::move(path));
-                }
-                return result;
-            };
-            const auto outcome = Gltf::ResolveJsonBuffers(root, container, read, &context, buffers);
+            Gltf::BufferFileContext context{sourcePath};
+            const auto outcome = Gltf::ResolveJsonBuffers(root, container, Gltf::ReadBufferFile, &context, buffers);
             if (outcome.Result == Gltf::BufferResolveResult::Success)
             {
                 return true;
@@ -2761,57 +2745,6 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        void RecordCollisionInputs(const JsonValue& root, const Gltf::BufferSet& buffers,
-                                   const std::filesystem::path& sourcePath,
-                                   VariableArray<std::filesystem::path>& bufferPaths, CollisionCookResult& collision)
-        {
-            if (!collision.bRequested)
-            {
-                return;
-            }
-            collision.ExternalInputPaths = std::move(bufferPaths);
-
-            // 画像の中身は読まず、実在する外部ファイルのパスだけを記録する。
-            const auto images = root.FindMember("images");
-            if (sourcePath.empty() || images.GetArraySize() == 0)
-            {
-                return;
-            }
-            std::error_code ec;
-            const auto absolute = std::filesystem::absolute(sourcePath, ec);
-            if (ec)
-            {
-                return;
-            }
-            const auto directory = std::filesystem::weakly_canonical(absolute.parent_path(), ec);
-            if (ec)
-            {
-                return;
-            }
-            for (size_t i = 0; i < images.GetArraySize(); ++i)
-            {
-                Gltf::ImageSource image;
-                if (Gltf::ImageSource::Resolve(root, i, buffers, image) != Gltf::ImageSourceResult::Success ||
-                    image.GetKind() != Gltf::ImageSourceKind::ExternalFile)
-                {
-                    continue;
-                }
-                const auto uri = image.GetExternalUri();
-                String utf8Uri;
-                utf8Uri.append(reinterpret_cast<const char*>(uri.data()), uri.size());
-                const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
-                if (relative.empty())
-                {
-                    continue;
-                }
-                auto path = std::filesystem::weakly_canonical(directory / relative, ec);
-                if (!ec && std::filesystem::is_regular_file(path, ec))
-                {
-                    collision.ExternalInputPaths.push_back(std::move(path));
-                }
-            }
-        }
-
         bool CookMeshCollision(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                                uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
                                AnsiStringView logicalPath, bool bCollisionOnly, CollisionCookResult& out, AnsiString& error)
@@ -3549,8 +3482,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             Gltf::BufferSet buffers;
-            VariableArray<std::filesystem::path> bufferPaths;
-            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error, &bufferPaths))
+            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error))
             {
                 return false;
             }
@@ -3558,13 +3490,8 @@ namespace NorvesLib::Tools::AssetCook
             const uint64_t gltfSourceHash = ComputeGltfSourceHash(sourceBytes, sourceSize, buffers);
             if (bMultiple)
             {
-                if (!CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
-                                          accessors, bufferViews, outResult, error, bCollisionOnly))
-                {
-                    return false;
-                }
-                RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, outResult.Collision);
-                return true;
+                return CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
+                                            accessors, bufferViews, outResult, error, bCollisionOnly);
             }
 
             const bool bV1 = format == SupportedMeshFormatV1;
@@ -3647,7 +3574,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, result.Collision);
             if (bCollisionOnly)
             {
                 outResult = std::move(result);
@@ -5756,6 +5682,79 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         return InspectGltfModelInternal(sourceBytes, sourceSize, sourcePath, outInspection, error);
+    }
+
+    bool CollectGltfExternalFilePaths(Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
+                                      VariableArray<std::filesystem::path>& outPaths, AnsiString& error)
+    {
+        Gltf::ContainerView container;
+        const auto parsed = Gltf::ParseContainer(source, container);
+        JsonDocument document;
+        if ((parsed != Gltf::ContainerParseResult::Success && parsed != Gltf::ContainerParseResult::NotGlb) ||
+            !JsonDocument::TryParseUtf8(container.Json, document) || !document.GetRoot().IsObject())
+        {
+            // 解析エラーは変換側で報告するため、ここでは入力本体だけを照合できるようにする。
+            outPaths.clear();
+            return true;
+        }
+
+        std::error_code ec;
+        const auto absolute = std::filesystem::absolute(sourcePath, ec);
+        if (ec || !sourcePath.has_filename() || sourcePath.filename() == "." || sourcePath.filename() == "..")
+        {
+            error = "元のモデルのパスを絶対パスにできません。";
+            return false;
+        }
+        const auto directory = std::filesystem::weakly_canonical(absolute.parent_path(), ec);
+        if (ec)
+        {
+            error = "元のモデルのフォルダを正規化できません。";
+            return false;
+        }
+
+        outPaths.clear();
+        const auto root = document.GetRoot();
+        for (const char* name : {"buffers", "images"})
+        {
+            const auto entries = root.FindMember(name);
+            for (size_t i = 0; i < entries.GetArraySize(); ++i)
+            {
+                const auto uri = entries.GetArrayElement(i).FindMember("uri");
+                if (!uri.IsString() || StartsWithDataUri(uri.AsString()))
+                {
+                    continue;
+                }
+                const auto& text = uri.AsString();
+                // %23 や %3F と区別するため、# と ? は復号前に調べる。
+                if (text.find('#') != String::npos || text.find('?') != String::npos)
+                {
+                    continue;
+                }
+                const Core::Container::Span<const uint8_t> encoded{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+                VariableArray<uint8_t> decoded(encoded.size());
+                const auto result = Gltf::DecodePercentBytes(encoded, {decoded.data(), decoded.size()});
+                // 読み込み側が受け付けない URI は出力先と照合しない。
+                if (result.Result != Gltf::BufferSourceResult::Success ||
+                    !Gltf::IsValidRelativeBufferUri({decoded.data(), result.Size}))
+                {
+                    continue;
+                }
+                String utf8Uri;
+                utf8Uri.append(reinterpret_cast<const char*>(decoded.data()), result.Size);
+                const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
+                if (relative.empty())
+                {
+                    continue;
+                }
+
+                auto path = std::filesystem::weakly_canonical(directory / relative, ec);
+                if (!ec && std::filesystem::is_regular_file(path, ec))
+                {
+                    outPaths.push_back(std::move(path));
+                }
+            }
+        }
+        return true;
     }
 
     bool CollectModelV0TextureReferences(Core::Container::Span<const uint8_t> source, AnsiStringView logicalPath,

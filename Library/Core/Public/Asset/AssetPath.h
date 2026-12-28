@@ -7,11 +7,13 @@
 namespace NorvesLib::Core::Asset
 {
     /**
-     * @brief Lexically normalized asset path.
+     * @brief 文字列の操作だけで正規化したアセットパス。
      *
-     * Relative and Assets/-prefixed inputs produce a logical path for manifest lookup.
-     * Absolute inputs produce only a resolved path; they are not logicalized in Phase 3.
-     * This type performs no filesystem access or existence checks.
+     * 相対パスと Assets/ で始まる入力は、マニフェストの検索に使う論理パスになる。
+     * 先頭に並ぶ Assets 要素はすべて除く。結果が空になる場合やドライブ名で始まる場合は無効とする。
+     * 返された論理パスをもう一度正規化しても、同じ論理パスになる。
+     * 絶対パスは解決済みのパスだけを持ち、論理パスにはしない。
+     * ファイルの有無は調べない。
      */
     class AssetPath
     {
