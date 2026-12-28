@@ -24200,14 +24200,110 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存した状態で `Enable` を呼び、`OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`environment` の登録の途中で登録が外された後も `RegisterTuning` が続き、無効なのに `rain` と `rain_splash` が登録されたまま残る。同じ通知の中で `Enable` を呼ぶと、外側が `pRain`・`pSplash` を null で上書きし、`Disable` で外せなくなる（`EnvironmentTuning.h` の `RegisterTuning`、`TuningRegistry.cpp:780–796`。コードで追っただけで、起動はしていない）。
 
 - G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存し、時計が動く設定で `Enable` を呼ぶ。登録中の最初の `OverridePushed` 通知で `Disable` を呼ぶと、無効化後も `rain` と `rain_splash` が登録される。同じ通知で `Enable` を一度だけ呼び直すと、その後の `Disable` で両方を解除できない（`EnvironmentTuning.h:230–268`、変更前からの不具合）。
-- U1 保存済みの固定の反映を登録の最後に回し、途中で無効化・再有効化されたら残りを止める: 着地(直し 0 回)
 
-## 2026-12-28 G18-GR99-TUNING-GROUPS-P1-P1（run 20261228-143019 の反復 1）
-- Done（U1）: `RegisterTuning` は `environment`・`rain`・`rain_splash` の登録と項目の設定をすべて済ませ、最後に `environment` の変更時の処理を設定する。保存済みの固定の反映と通知はこの時点で起きる。通し番号（`m_TuningRegistrationSerial` に改名）を `Disable` でも進め、`ApplyEnvironmentTuning` は固定の操作から戻るたびに番号を比べ、変わっていれば残りを行わず true を返す。
-- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-P1-P1.verify/verify-1.txt`・`verify-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
-- 完了条件をコードの流れで追った結果（起動はしていない）:
-  - (1) 通知が届く時点で 3 つとも登録済みで、ポインタも `m_Tuning` にある。通知の中の `Disable` は `UnregisterTuning` で 3 つとも外す。`RegisterTuning` は変更時の処理の設定が最後の文なので、戻った後に登録されるものは無い。
-  - (2) 通知の中の `Enable` は、先に外側の 3 つを外し、番号を進めて 3 つを登録し直す。外側に登録の処理は残っていないので、内側のグループとポインタがそのまま残る。その後の `Disable` で 3 つとも外れ、名前が空くので次の `Enable` で登録できる。
-  - (3) 時刻の固定の通知で番号が変われば、`m_Tuning` に触らず、天候の固定へ進まずに true を返す。時計が動かない設定では `HoldClock` が通知を出さずに false を返して天候の固定へ進むが、その通知で `Disable` が呼ばれれば番号が変わるので true を返す。`NotifyChanged` が `m_LastResult` に書くのは false のときだけなので、解除済みのグループには書かない。`ReleaseClock` と `PopOverride` の後も同じ。
-  - (4) グループを登録する順番・見出し・項目・保存先は変えていない。`rain` と `rain_splash` は専用の保存先を持つので、登録中に変更の通知を出さない。登録は今までどおり `Enabled` の通知の後。その通知の中で `Enable` を呼ぶと番号の違いで外側は登録しない。`Disable` だけを呼んだときも、今までどおり登録しない。変更はすべて `NORVES_BUILD_DEVELOPMENT` の中なので、Release の動きは同じ。
-- Next: このタスクに残りは無い。
+- U1 ライセンスの台帳と原文をそろえ、表記を作る台本を書く: 着地(直し 0 回)
+- U2 配布の一覧(入れるシーン・資産のセット・音・元のまま置くファイル)を書く: 着地(直し 0 回)
+- U3 配布の構成だけに install・CPack・ソースのパスを残さない指定を足す: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 途中(2026-12-28、run 20261228-110830、1 回目)
+
+- Done: 調査と、最初の 3 単位(U1〜U3。直しは 0 回)。
+  - ライセンスの台帳 `Docs/ThirdParty/licenses.json`(31 件。配布物に表記が要るもの 27 件)と、足りなかった原文(stb、TinyEXR の中の zstd、shaderc・glslang・SPIRV-Tools など)を足した。`Scripts/CollectThirdPartyLicenses.ps1` が原文をつないで `THIRD_PARTY_NOTICES.txt` を作る。`Library/ThirdParty` に台帳の無いフォルダがある、原文が無いか空、SDK のライブラリやフォントが台帳に無い、のどれかなら失敗で終わる。
+  - 配布の一覧 `Assets/Config/distribution.json` を足した。入れるのはランチャーと `rendering3dtest` だけ。クックするセット 3 つ、音のバンク 1 つ、元のまま置くファイル 55 件。
+  - 配布の構成(`-DNORVES_DISTRIBUTION_BUILD=ON`)だけに、install の規則・ZIP の設定・MSVC のランタイムの同梱・ソースツリーのパスを短くする指定を足した。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U1-verify.txt`〜`-U3-verify.txt`。配布の構成の Release の Game と AssetCook のビルドは exit=0。できた `Game.exe` をソースツリーのパスで探して 0 件。普段の構成の Ninja のファイル 9 件は変更の前後で一致。
+- Next: U4(組み立ての台本)と U5(中身の検査の台本)を同時に渡す。指示書は `.harness/relay/G19-GR110-DIST-PACKAGE-U4.brief.md`・`-U5.brief.md` に書いてある。その後に U6(文書と仕上げのビルド。指示書あり)。
+- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作らない。同じ検査を収集の台本自身が行う。
+- Notes: この PC に PowerShell は無い。公式の PowerShell 7.7.1 を `/tmp/dist-pwsh/ps/pwsh` に置いて(SHA-256 を配布元の値と照合)、台本の確かめに使っている。無くなっていたら同じ版を取り直す。Windows PowerShell 5.1・cl・Visual Studio の再頒布の DLL の収集は、この PC では動かしていない。
+- Notes: shaderc・glslang・SPIRV-Tools の原文は、この PC の SDK の写しに無かったので、SDK 1.4.309.0 に対応する upstream の版から取った。版と取得元は台帳に書いた。
+- Notes: `Assets/Data/disney.ns.bin` は `--raster-direct-brdf=neural` を付けたときだけ読み、無ければ通常の計算で描くので、配布の一覧に入れていない。
+- Notes: 要起票: 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、画面の後処理の設定(`Assets/PostProcess` の場所別・天候別の JSON)が読まれない。`PostProcessLayers` は資産の根を `AssetFileReader::GetCompiledDefaultAssetRoot()` から取り(`Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp:35`)、配布の構成ではこれが空の文字列を返す(`Library/Core/Private/Platform/RuntimePaths.cpp` の `GetDevelopmentAssetDirectory`)。根を設定し直す `PostProcessLayers::SetAssetRoot` を呼ぶ所は Library と Game のどこにも無い。
+- U4 配布物を組み立てる台本を書く: 着地(直し 1 回)
+- U5 配布物の中身を許可の一覧で検査する台本を書く: 着地(直し 1 回)
+- U6 配布の文書を書き、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、2 回目)
+
+- Done: U4(直し 1 回)・U5(直し 1 回)・U6(直し 0 回)。これで 6 単位すべてが着地した。
+  - `Scripts/BuildDistribution.ps1` を足した。配布用のビルド、資産のクック、音声のパック、マニフェストの統合、シェーダーの変換、ライセンスの収集、`build_info.json`、配置、パックの検査、ZIP の作成を順に行う。元の画像やモデルが無い、`raw` で名指ししたファイルが無い、再頒布の DLL が無い、出力先に別のフォルダがある、のどれでも失敗で止まる。
+  - `Scripts/TestDistribution.ps1 -DistDir <dir> -ContentOnly` を足した。許可した以外のファイル、足りないファイル、開発機のソースツリーの絶対パスを調べる。起動の確かめは入っていない(G19-GR110-DIST-CHECK で足す)。
+  - `Docs/Architecture/Distribution.md` を足した。準備、組み立て方、止まったときの見方、シーンの足し方、依存する DLL 25 件、ライセンスの台帳の足し方、既知の制限、別の PC での確かめ方を書いた。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U4-verify.txt`〜`-U6-verify.txt` と、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)。画像 1 件と既定の音声・`raw` だけの一覧で、組み立てから ZIP まで exit=0(段 8 の DLL の確かめだけ省いた写し)。できたフォルダの検査で出た問題は、この PC に無い再頒布の DLL 4 件だけ。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。Windows PowerShell 5.1 での実行、`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での通し、できた配布物の起動。
+- Notes: 採った判断。`param` の既定値で `$PSScriptRoot` を使わない(Windows PowerShell 5.1 で空になるおそれがあるため、本文で組み立てる)。`raw` でワイルドカードを使わずに書いた名前は、1 つずつ全部あることを求める。
+- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作っていない。同じ検査は `Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly` でできる(31 件、exit=0)。
+- Notes: 人が見るときの見どころ。Windows で文書のとおりに組み立て、別の場所へ写した `Game.exe` でランチャーが開き、`rendering3dtest`(天球・地面・球・岩)に入って戻れること。
+- U8 TinyEXR の NOTICE に足した zstd の説明文を日本語にする: 着地(直し 0 回)
+- U7 試験用の資産を配布物に入れず、骨格付きモデルのセットを組み立てられるようにする: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、3 回目。評価の差し戻し 2 件の直し)
+
+- Done: U7・U8(どちらも直し 0 回)。これで 8 単位すべてが着地した。
+  - 試験用の資産を配布物から外した。`Assets/Config/distribution.json` に、配布してはいけない試験用の資産のパスを並べる欄 `test_only` を足した。組み立ては段 1 で、中身の検査は `raw` で許可されていても、当たったものを並べて失敗にする。
+  - 外したのは `Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、`Assets/Textures/LookLuts/Identity.lut3d`(焼く台本に検査用と書いてあり、Game と Library のどこからも読まれない)の 3 つ。`Assets/Scenes`・`Assets/Scripts` は空のフォルダだけを置く。
+  - 資産セットの `skeletal` を、AssetCook がマニフェストに書く `model` として照合するようにした。同じ入力で、直す前は段 4 で止まり、直した後は段 10 まで通った。ほかの 7 種類は同じ名前で書かれることをコードで確かめた。
+  - `Library/ThirdParty/tinyexr/NOTICE` に足した説明 2 行を日本語にした。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U7-verify.txt`・`-U8-verify.txt`、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)と `.harness/relay/G19-GR110-DIST-PACKAGE.landed-check.txt`(ライセンスの台帳・中身の検査・台本の構文が exit=0)。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。試験用の資産が `raw` のワイルドカードに当たったときは、黙って除かず失敗にする。そのフォルダでは、要るファイルを 1 つずつ名前で書く。
+- Notes: `Docs/Architecture/Distribution.md` の「ランチャーの資産が足りないの判定」は、統合ブランチに入っている実装(`Game/Scenes/SceneAssetAvailability.cpp`)に合わせて書いてある。このタスクのブランチだけを見ると、まだ元のファイルの有無で判定している。統合すると文書とコードがそろうので、直していない。
+- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。`skeletal` のセットは、この PC の wine で `AssetCook --asset-set` が動かないため、本物の AssetCook の 1 件ずつのクックで作ったパックとマニフェストで確かめた。残りは 2 回目の Notes のとおり。
+- U9 資産セットの元ファイルの照合漏れと、`raw` で PDB とシェーダーのソースが通る穴をふさぐ: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-134229、1 回目。3 回目の評価の差し戻し 2 件の直し)
+
+- Done: U9(直し 0 回)。これで 9 単位すべてが着地した。
+  - 組み立ての段 1 が `test_only`(配布してはいけない試験用の資産の一覧)と照合する欄に、資産セットの項目の `orm_occlusion`・`extra_sources`・`skeleton_path`・`role_profile`・`audio_path` を足した。
+  - `.pdb` とシェーダーのソース 14 種類(`.vert .frag .comp .geom .tesc .tese .glsl .slang .rgen .rmiss .rchit .rahit .rint .rcall`。大文字と小文字は区別しない)を、組み立ての段 1 では `raw` に当たっても拒み、中身の検査では許可や必須の条件に関係なく全ファイルから報告する。
+  - `Docs/Architecture/Distribution.md` の照合先・コピーできないもの・検査範囲・既知の制限・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセット: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。ほかの 4 欄、絶対パス、`.` を挟んだパスも段 1 で止まる。
+  - `Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合: 直す前は、段 1 が `debug.pdb` だけを報告し、中身の検査は終了コード 0。直した後は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。14 種類の全部と大文字の拡張子も両方が報告する。
+  - 既定の一覧: 直す前も後も段 1 を通り、段 2 の表示まで進む。仮の `Game.exe` とパックで作った配布フォルダの中身の検査は、既定の一覧で 91 ファイル、終了コード 0。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U9-verify.txt`、`.harness/runs/20261228-134229/landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。ライセンスの台帳の確かめ(`-CheckOnly`)は PowerShell 7.7.1 で 31 件、exit=0。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。`audio_path` は完了条件の元ファイルの列挙には無いが、項目に直接書かれた論理パスなので照合に含めた。
+- Notes: 既知の制限。元ファイルの中からさらに参照されるファイル(glTF が読む画像や `.bin`、材質や地形の定義が指す画像など)は `test_only` と照合しない。セットを足す人が元ファイルを見て確かめる。
+- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
+- U10 マニフェストの論理パスは決まった書き方だけを認め、重なった `Assets/` でも試験用の資産を見つける: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-135659、1 回目。4 回目の評価の差し戻し 1 件の直し)
+
+- Done: U10(直し 0 回)。これで 10 単位すべてが着地した。
+  - `Scripts/TestDistribution.ps1` は、マニフェストの `logical_path` を AssetCook が書く形だけ認める。欄が無い・文字列でない・空、`\` を含む、`/` で区切った部分に空か `.` か `..` がある、最初の部分が `Assets`(大文字と小文字は区別しない)、ドライブ名で始まる、のどれかに当たる行は、行の番号と値を添えて報告する。同じ行の `cooked_package` の検査は続ける。
+  - `Scripts/BuildDistribution.ps1` の段 1 は、論理パスの先頭に続く `Assets/` を全部除いてから 1 回だけ付けて、`test_only`(配布してはいけない試験用の資産の一覧)と照合する。`audio_path` も `logical_path` と同じく、空・`.`・`..` の部分を含むと段 1 で止まる。
+  - `Docs/Architecture/Distribution.md` の検査範囲・`test_only` の説明・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - マニフェストの論理パスが `Scripts/M6Mover.as`・`Assets/Scripts/M6Mover.as`・`Scripts/./M6Mover.as`・`Scripts\M6Mover.as` のとき、直した後の中身の検査は 4 つとも終了コード 1。直す前は 2 つめと 3 つめが終了コード 0 で通っていた。
+  - ほかの誤った書き方を 14 行並べると 14 行すべてを報告する。`Textures/sample.png`・`Models/Assets/a.b.glb`・`AssetsExtra/a.png` のような正しい値は終了コード 0。
+  - 資産セットの論理パス `Assets/Assets/Scripts/M6Mover.as`: 直す前は段 2 の表示まで進み、直した後は段 1 で終了コード 1。
+  - `orm_occlusion` に `Assets/Textures/Test/mask.png` を書いたセットは段 1 で終了コード 1。`Assets/Fonts` の `include` を `["*"]` にして `debug.pdb` と `sample.frag` を置いた場合は、段 1 と中身の検査の両方が 2 つとも報告して終了コード 1。
+  - 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は、91 ファイル、終了コード 0。
+  - 今ある資産セット 21 件の論理パス 678 件に、新しく止まるものは 0 件。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U10-verify.txt`、`.harness/runs/20261228-135659/u10-recheck.txt`・`landed-check.txt`、着地後の版の Debug の AssetCook と Game のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(exit=0)。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。`test_only` と照合するときは `Assets/` の大文字と小文字を区別せずに除き、マニフェストと照合するキーを作るときは区別して除く。AssetCook が `Assets/` だけを除いて書くので、キーをその出力とそろえるため。
+- Notes: エンジンなら読める `Assets/` 付きの論理パスも、中身の検査では失敗になる。AssetCook はこの形を書かないので、影響するのは手で書き換えたマニフェストだけ。
+- Notes: 未確認(Windows で人が確かめる): verify の 2〜4 行目を Windows PowerShell 5.1 で回すこと。`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での組み立てから検査までの通し、できた配布物の起動。
+- U11 前後に空白の付いた論理パスを組み立てで止め、中身の検査で欄の名前の大文字小文字と ASCII 以外の文字を報告する: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-142500、1 回目。5 回目の評価の差し戻し 3 件の直し)
+
+- Done: U11(直し 0 回)。これで 11 単位すべてが着地した。
+  - `Scripts/BuildDistribution.ps1` の段 1 は、先頭か末尾に空白文字(`String.Trim()` が除く文字)の付いたパスを、理由と値を出して止める。`logical_path`・`audio_path`・音声バンクのクリップのどれにも効く。
+  - `Scripts/TestDistribution.ps1 -ContentOnly` は、欄の名前が大文字と小文字まで `logical_path` と一致しない行を「欄がない行」として報告する。値に印字できる ASCII(0x20〜0x7E)以外の文字を含む行も報告する。
+  - `Docs/Architecture/Distribution.md` の段 1 の説明・検査範囲・確認できた範囲を合わせた。
+- 手で確かめたこと(一時フォルダの写し、PowerShell 7.7.1。段 2 のビルドは一時の `cmake` で止めた):
+  - (1) 資産セットの `logical_path` が ` Assets/Scripts/M6Mover.as`(先頭に半角の空白)、先頭に U+3000 を付けた `Assets/Scripts/M6Mover.as`、末尾に U+00A0 を付けた `Assets/Scripts/M6Mover.as`: 直す前は 3 つとも段 1 を通り、直した後は 3 つとも「パスの先頭または末尾に空白文字があります」と出て終了コード 1。先頭の U+00A0・U+0085、末尾の U+0020・U+3000・U+0085、`audio_path` の先頭の U+3000、音声バンクのクリップの末尾の U+00A0 も、同じ理由で段 1 で止まる。
+  - (2) 欄の名前が `LOGICAL_PATH` の行と `Logical_Path` の行: 直す前は終了コード 0、直した後は「assets[1].logical_path がありません」と出て終了コード 1。
+  - (3) 値が `Textures/例.png` の行と、JSON で `"Textures/x\u0001.png"` と書いた行: 直す前は終了コード 0、直した後は行の番号と値を出して終了コード 1。U+212A と U+007F を含む値も同じ。
+  - 正しいものは止めない: 既定の一覧は段 1 を通って段 2 の表示まで進む。既定の一覧で作った仮の配布フォルダの中身の検査は 91 ファイル、終了コード 0。途中に空白や `~!` を含む値も終了コード 0。
+  - 今ある資産セットと音声バンクの論理パス 717 件に、新しく止まるものは 0 件。
+  - (4) Debug の AssetCook と Game のビルドは exit=0。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U11-verify.txt`、`.harness/runs/20261228-142500/u11-recheck.txt`、着地後の版のビルド `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 既知の限界。マニフェストの `cooked_package` の欄名と、組み立ての段 4 のマニフェストの読み取りは、大文字と小文字を区別しない。AssetCook は小文字で書くので、影響するのは手で書き換えたマニフェストだけ。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
+
+- G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
