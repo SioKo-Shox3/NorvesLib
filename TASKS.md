@@ -10015,7 +10015,7 @@
 - notes: ロードマップ 3300 行（1 TuningRegistry）と完了条件 3419 行。選定課題 G18-S4（調整値の置き場）は、Entity の状態でなくゲーム全体の設定として `Assets/Tuning/<group>.tuning.json` に置き、シーンの保存に載せない案を採る（推奨）。出荷では既存の `AssetKind::Raw`（`Library/Core/Public/Asset/AssetManifest.h:21`。AssetCook の raw）で包めるので、新しい AssetKind は使わない（盤面で割り振られた G18 の番号 11 は使わない）。G4 の移動と追従のカメラの JSON（`QuadrupedLocomotionComponent`・`FollowCameraComponent` が `TextAssetReloadTracker` で再読込する）は今の仕組みのまま残し、二重の正本にしない（登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める）。Component の読み取りのインスペクタ（`RuntimeSchemaProjector::BuildObjectSnapshot`）は任意の第 2 段としてここでは作らない。GR137 の資産の編集（`Game/Bridge/BridgeAssetPropertyEditor`）は資産のプロパティで、この調整値とは別。Release には ImGui が無いので、出荷では JSON のデータとして値を出す。起動画面の見た目を変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。試験を足す理由: 保存・読み直しの欠けと知らないキーの消失は、次に起動したときに値が戻っていて初めて気づく。
 
 ## G18-GR99-TUNING-GROUPS: 歩様・足 IK・草・天候と時刻・ファーと濡れ・雨・霧の調整値を登録簿へつなぎ、移動の設定・ソケット・姿勢の補正のサイドカーへ書き戻せるようにする
-- status: doing
+- status: done
 - after: G18-GR99-TUNING, G4-GR05-COMPONENT-CASES, G9-GR15-SPRING-FOLLOW, G9-GR15-LEAN-SPINE-LOOK, G6-GR34-SHELL-PASS, G6-GR34-FUR-LIGHTING, G6-GR34-COAT-SCENE, G6-GR35-WETNESS-STATE, G6-GR35-WET-LOOK, G5-GR43-GRASS-GENERATE, G5-GR43-GRASS-DRAW, G5-GR44-WORLD-FIELD, G5-GR44-TRAMPLE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G11-GR52-FOG-STEPS, G11-GR52-CLOUD-SHAFTS, G11-GR52-LOCAL-FOG, G7-GR58-RAIN-MODEL, G7-GR58-RAIN-CURTAIN, G7-GR58-RAIN-NEAR
 - gr: GR99
 - needs-gr: GR05, GR15, GR34, GR35, GR43, GR44, GR49, GR52, GR58

@@ -24030,3 +24030,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断: 括弧の中の引用が閉じていなければ、囲み全体が閉じていないものとして扱う（二重引用符と同じ）。seed の値なら末尾まで不正な値になり、ほかの引数なら次の空白で区切る。
 - 人が見ること: 前回の記録と同じ。文章だけから作った 3D・テクスチャ・骨格・動きは、作者が `.prov.json` の `args` に `input=none` を手で書き足す。
 - Next: ランナーの評価。実装の残りは無い。
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS（run 20261228-130456 の反復 2、統合ブランチの取り込み）
+- Done: `feature/scene-launcher` を取り込み、衝突した 2 ファイルを両側の変更を残す形で解いた。機能の追加や変更はしていない。
+  - `FurDebugScene.cpp`: 衝突は include の並びだけ。毛の力とファー材質の調整値の登録と、統合ブランチの身震いの予約・濡れ度の記録を両方残した。
+  - `EnvironmentSystem.cpp`: `Enable` の先頭で調整値の登録を外す処理を残した。雨と雨のしぶきの設定を環境データの置き場から読む 2 行は、両側で同じ文だった。
+  - 衝突せずに混ざった `FurMaterialAsset`・`HoldSlotComponent`・`RenderingCoordinator` も両側の差分を読み、変更の箇所と役割が重ならないことを確かめた。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/runs/20261228-130456/verify-G18-GR99-TUNING-GROUPS-merge-1.txt`・`-merge-2.txt`）。試験は作らず回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- Next: 無し。
+- Notes: 人が見るときの見どころは反復 1 の記録と同じ。
