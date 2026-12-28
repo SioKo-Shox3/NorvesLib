@@ -23087,6 +23087,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 濡れた地面を歩いたとき、足元に水しぶきが出るか。ログに `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` が出ないか。
 - Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
 - Next: ランナーの評価。
+
 - U1 生成するモデルと地形本体の単発の cook で、入力と同じ出力先を拒む: 着地(直し 0 回)
 
 ## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1（run 20261228-073723 の反復 1。完了）
@@ -23109,3 +23110,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 単発の cook は、`dem` の格子をビルド時に決まる資産フォルダから読む。`NORVES_ASSET_ROOT` では切り替わらない。`--input` に写しを渡しても、比べる格子は実際に読んだ側のファイルになる。
   - 照合してから書き終わるまでの間に、外からファイルやリンク先が変わる場合は防げない（既存のモデルの cook と同じ前提）。
 - Next: ランナーの評価。
+
+- G12-GR111-MANIFEST-INDEX-P1 要起票: 生成モデルの通常の単発 cook で、入力と異なる未作成の同一パスを `--out result.nvpkg --manifest result.nvpkg` に指定すると、パッケージをマニフェストで上書きしてから検証に失敗する。`SingleAssetCook.cpp:1434–1444` で確認した変更前からの不具合。
