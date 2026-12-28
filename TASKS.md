@@ -12019,3 +12019,19 @@ TASK にした理由（判断の根拠）:
   - 直すのはこの部品だけ。`Entity`・`World`・`ObjectHeap`・区画の流し込み（`WorldPayloadHandlers.cpp`）と、World のポインタを覚えるほかの部品は変えない。元のタスクとは触るファイルが違うので、その完了を待たなくてよい。
   - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - 危険地帯（Object の寿命）なので評価者を通す。試験は足さず、起動・撮影・計測もしない。
+
+## G11-GR36-SHAKE-CHECK-P1: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートから読む
+- status: todo
+- done-when: (1) `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。既定の `Assets/Vfx/FootSplash.vfx.json` は、実行ファイルの隣に `Assets` が無い開発の配置でも、`--asset-root`・`NORVES_ASSET_ROOT` を指定した起動でも、選んだ資産のルートの下のファイルを開く。(2) 解決したパスは読むときだけに使い、`EffectPath` の値・`GetEffectPath()`・シーンへ保存される値は元の文字列のまま変えない。(3) `EnvironmentSystem::Enable` が読む `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` の 3 つを、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。(4) 絶対パスはそのまま開く。資産のルートが決まらないとき、または `m_PresetLocation` が設定されていないときは、今と同じく作業ディレクトリからの相対パスで開く。(5) 読めないときの動きは変えない（足の水しぶきは効果を作らず接地の追跡を続け、雨は調整値を既定値にして雨筋を出さない）。読み込み失敗の警告には、実際に開こうとしたパスを出す。(6) Debug の Game のビルドが通り、変えた 2 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/FootSplashComponent.cpp, Library/Core/Private/Environment/EnvironmentSystem.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G11-GR36-SHAKE-CHECK
+- notes: 統合ブランチの 75aacf9d1 のコードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `AppLauncher.cpp` 274 行が作業ディレクトリを実行ファイルのフォルダへ変える。`FootSplashComponent.cpp` 380 行は `GetEffectPath()` をそのまま `LoadVfxEffectFile` へ渡し、この関数は相対パスを作業ディレクトリから開く。ビルドの設定に `Assets` を実行ファイルの隣へ写す処理は無いので、開発の配置では `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` になる。
+  - 提案に無い同じ原因の箇所: `EnvironmentSystem.cpp` 194・195・721 行。雨の引数（`--environment-preset` など）を付けて起動しても近距離の雨筋が出ず、2 つの調整値のファイルを書き換えても効かない。同じ `Enable` の中の `LoadClockData` は `m_PresetLocation` で解決済みなので、それにそろえる。
+  - 直し方の候補: 足の水しぶきは `NorvesLib::Core::GEngine.GetRuntimePaths()`（`Engine/NorvesEngine.h`）を使う。`Engine::GEngine` とは別の変数なので取り違えない。雨は `m_PresetLocation.Resolve(...)` を使えば `GEngine` に頼らずに済む。`m_PresetLocation` は Game の `OnInitialize`（`GameApplicationHandler.cpp` 4777 行）が `Enable` より前に設定する。
+  - 見た目: 2 つの調整値のファイルは今のコードの既定値と同じ値なので、読めるようになっても値は変わらない。変わるのは、環境の引数を付けた起動で近距離の雨筋が出ることだけ。引数の無い起動では `Enable` が呼ばれない。
+  - 直すのはこの 4 か所の読み込みだけ。`LoadVfxEffectFile`・`LoadRainTuningFile`・`LoadRainSplashBudgetFile` は、渡されたパスを開く今の約束のまま変えない。`ParticleEmitterComponent`・`LoadVanishEffectFile`・`AnimatorComponent::ApplyPoseModifiersFile` も作業ディレクトリから読むが、既定のパスを持たないので、ここでは変えない。
+  - `G18-GR99-TUNING-GROUPS` も `EnvironmentSystem.cpp` を変え、同じ 2 つの調整値のファイルを保存と再読込に使う。先にそちらが統合されていたら、読む場所と保存する場所が同じファイルになることを確かめる。
+  - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は足さず、起動・撮影・計測もしない。人が見るときの見どころ（雨の引数を付けた草原の近くの雨筋）は `PROGRESS.md` に書く。
