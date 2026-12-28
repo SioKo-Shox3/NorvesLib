@@ -22273,3 +22273,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価（危険地帯: Public API・Object の寿命）。続きは `G11-GR36-SHAKE-CHECK`。
 - U5 確認用の円筒に足した表面の標本と、そのための公開の口を取り除く: 着地(直し 0 回)
 - U6 放出数の分布と 1 粒ごとの初速を直し、効果のデータの余分な速度と容量を直す: 着地(直し 0 回)
+- U7 部品の効果のパス・材質の引き方・速度・生きている数の上限を直し、文書を合わせる: 着地(直し 0 回)

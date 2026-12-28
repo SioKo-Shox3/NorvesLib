@@ -5,6 +5,7 @@
 #include "Component/SkinnedMeshComponent.h"
 #include "Container/VariableArray.h"
 #include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
@@ -20,7 +21,6 @@
 #include "Resource/SkeletalLimits.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -170,34 +170,48 @@ namespace NorvesLib::Core::Component
             bool operator==(const SelectionKey&) const = default;
         };
 
+        struct SampleKey
+        {
+            uint64_t Triangle;
+            size_t Index;
+            bool bMatched = false;
+        };
+
         struct Emitter
         {
             uint32_t Index;
             double LogSize;
             double Lifetime;
+            uint32_t Capacity;
+            Rendering::CoatDropletLiveLedger Ledger;
             uint32_t Pending = 0;
+
+            uint32_t LiveCount() const
+            {
+                return Ledger.GetLiveCount() + Pending;
+            }
         };
 
         SelectionKey Selection;
 #if NORVES_ENABLE_LOGGING
         Rendering::SkinnedMeshHandle LastReportedMesh;
 #endif
-        Container::VariableArray<uint8_t> SlotMasks;
+        Container::VariableArray<SampleKey> SampleKeys;
         Container::VariableArray<float> Susceptibility;
         Container::VariableArray<Rendering::CoatDropletSurfacePoint> Points;
         Container::VariableArray<Rendering::CoatDropletPointState> States;
         Container::VariableArray<Rendering::DropletEmitRequest> Requests;
         Math::Vector3 PreviousPosition;
-        Math::Vector3 FixedVelocity;
         uint64_t PreviousTick = 0;
 
         Container::String Path;
+        uint32_t RequestedMaxLive = 0;
+        uint32_t MaxLive = 0;
         bool bEffectFailed = false;
         Engine::Engine* RegisteredEngine = nullptr;
         Particle::VfxEffectSystem* RegisteredSystem = nullptr;
         Particle::VfxEffectHandle Handle;
         Container::VariableArray<Emitter> Emitters;
-        Rendering::CoatDropletLiveLedger Ledger;
 
         ~DropletState()
         {
@@ -207,8 +221,88 @@ namespace NorvesLib::Core::Component
         void ForgetPositions()
         {
             PreviousTick = 0;
-            FixedVelocity = Math::Vector3::Zero;
             States.clear();
+        }
+
+        static uint64_t TriangleKey(const Skeletal::SurfaceSampleRecord& record)
+        {
+            return record.Words[0] | (uint64_t(record.Words[1] & 0x7fffffffu) << 32);
+        }
+
+        static float SampleSusceptibility(const Rendering::MaterialResourceData* material,
+                                          const Skeletal::SurfaceSampleRecord& sample,
+                                          const Rendering::SkinnedMeshVertex& a,
+                                          const Rendering::SkinnedMeshVertex& b,
+                                          const Rendering::SkinnedMeshVertex& c)
+        {
+            if (!material || material->Shading != Rendering::ShadingModel::Fur)
+            {
+                return 0.0f;
+            }
+            float wa, wb, wc;
+            Skeletal::UnpackSurfaceSampleBarycentrics(sample, wa, wb, wc);
+            const auto uv = [&](size_t axis)
+            {
+                return wa * a.TexCoord[axis] + wb * b.TexCoord[axis] + wc * c.TexCoord[axis];
+            };
+            return Rendering::EvaluateFurWetSusceptibility(material->Fur, material->FurRegionTexels.get(), uv(0), uv(1));
+        }
+
+        void MatchMaterials(const Rendering::SkinnedMeshAssetLease& mesh,
+                            Container::Span<const Rendering::MaterialResourceData* const> materials)
+        {
+            const auto& samples = mesh.GetSurfaceSamples();
+            SampleKeys.clear();
+            SampleKeys.reserve(samples.size());
+            for (size_t i = 0; i < samples.size(); ++i)
+            {
+                SampleKeys.push_back({TriangleKey(samples[i]), i});
+            }
+            std::ranges::sort(SampleKeys, {}, &SampleKey::Triangle);
+            Susceptibility.assign(samples.size(), 0.0f);
+
+            const auto& vertices = mesh.GetVertices();
+            const auto& indices = mesh.GetIndices();
+            const auto scan = [&](size_t start, size_t count, uint32_t slot)
+            {
+                const auto* data = slot < materials.size() ? materials[slot] : nullptr;
+                const size_t end = start + count;
+                if (end > indices.size())
+                {
+                    return;
+                }
+                for (size_t i = start; i + 2 < end; i += 3)
+                {
+                    const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                    // 上位ビットが落ちて別の三角形と一致するのを防ぐ。
+                    if (a > Skeletal::SurfaceSampleMaxVertexIndex || b > Skeletal::SurfaceSampleMaxVertexIndex ||
+                        c > Skeletal::SurfaceSampleMaxVertexIndex || a >= vertices.size() ||
+                        b >= vertices.size() || c >= vertices.size())
+                    {
+                        continue;
+                    }
+                    const auto key = TriangleKey(Skeletal::PackSurfaceSampleRecord(a, b, c, 0, 0, 0));
+                    auto it = std::ranges::lower_bound(SampleKeys, key, {}, &SampleKey::Triangle);
+                    for (; it != SampleKeys.end() && it->Triangle == key; ++it)
+                    {
+                        const float value = SampleSusceptibility(data, samples[it->Index], vertices[a], vertices[b], vertices[c]);
+                        // 同じ並びの三角形が複数の材質にあれば、最も濡れにくい方を使う。
+                        auto& result = Susceptibility[it->Index];
+                        result = it->bMatched ? std::min(result, value) : value;
+                        it->bMatched = true;
+                    }
+                }
+            };
+
+            const auto& parts = mesh.GetSubMeshes();
+            if (parts.empty())
+            {
+                scan(0, indices.size(), 0);
+            }
+            for (const auto& part : parts)
+            {
+                scan(part.IndexStart, part.IndexCount, part.MaterialSlot);
+            }
         }
 
         bool SelectPoints(const SkinnedMeshComponent& skin, uint32_t pointCount)
@@ -269,55 +363,8 @@ namespace NorvesLib::Core::Component
                 Points.clear();
                 return false;
             }
-            const auto& vertices = lease->GetVertices();
-            const auto& indices = lease->GetIndices();
-            const auto& parts = lease->GetSubMeshes();
-            // サブメッシュの索引範囲は LOD0 だけを覆う。共有頂点には各スロットのビットを立てる。
-            SlotMasks.assign(vertices.size(), parts.empty() ? 1u : 0u);
-            for (const auto& part : parts)
-            {
-                const size_t end = size_t(part.IndexStart) + part.IndexCount;
-                if (end > indices.size() || part.MaterialSlot >= count)
-                {
-                    continue;
-                }
-                for (size_t i = part.IndexStart; i < end; ++i)
-                {
-                    if (indices[i] < SlotMasks.size())
-                    {
-                        SlotMasks[indices[i]] |= static_cast<uint8_t>(1u << part.MaterialSlot);
-                    }
-                }
-            }
-
-            Susceptibility.assign(samples.size(), 0.0f);
-            for (size_t i = 0; i < samples.size(); ++i)
-            {
-                uint32_t a, b, c;
-                Skeletal::UnpackSurfaceSampleVertexIndices(samples[i], a, b, c);
-                if (a >= SlotMasks.size() || b >= SlotMasks.size() || c >= SlotMasks.size())
-                {
-                    continue;
-                }
-                const unsigned common = SlotMasks[a] & SlotMasks[b] & SlotMasks[c];
-                if (!common)
-                {
-                    continue;
-                }
-                const auto* data = materials[std::countr_zero(common)];
-                if (!data || data->Shading != Rendering::ShadingModel::Fur)
-                {
-                    continue;
-                }
-                float wa, wb, wc;
-                Skeletal::UnpackSurfaceSampleBarycentrics(samples[i], wa, wb, wc);
-                const auto uv = [&](size_t axis)
-                {
-                    return wa * vertices[a].TexCoord[axis] + wb * vertices[b].TexCoord[axis] + wc * vertices[c].TexCoord[axis];
-                };
-                Susceptibility[i] = Rendering::EvaluateFurWetSusceptibility(data->Fur, data->FurRegionTexels.get(), uv(0), uv(1));
-            }
-            Rendering::SelectCoatDropletPoints(samples, vertices, Susceptibility, pointCount, Points);
+            MatchMaterials(*lease, {materials, count});
+            Rendering::SelectCoatDropletPoints(samples, lease->GetVertices(), Susceptibility, pointCount, Points);
             return !Points.empty();
         }
 
@@ -341,17 +388,25 @@ namespace NorvesLib::Core::Component
             RegisteredSystem = nullptr;
             Handle = {};
             Emitters.clear();
-            Ledger.Clear();
+            MaxLive = 0;
         }
 
-        void ReadEmitters(const Particle::VfxEffectAsset& asset)
+        void ReadEmitters(Particle::VfxEffectAsset& asset)
         {
-            const auto executor = Particle::FindVfxParameterIndex(Particle::GetVfxEmitterSchema(), "Executor");
+            const auto& schema = Particle::GetVfxEmitterSchema();
+            const auto executor = Particle::FindVfxParameterIndex(schema, "Executor");
+            const auto capacity = Particle::FindVfxParameterIndex(schema, "Capacity");
+            const auto maxParticles = Particle::FindVfxParameterIndex(schema, "MaxParticles");
+            if (executor < 0 || capacity < 0 || maxParticles < 0)
+            {
+                return;
+            }
+
+            uint64_t total = 0;
             for (uint32_t i = 0; i < asset.Emitters.size(); ++i)
             {
                 const auto& emitter = asset.Emitters[i];
-                if (executor < 0 || static_cast<size_t>(executor) >= emitter.Properties.size() ||
-                    emitter.Properties[executor].UInt != static_cast<uint32_t>(Particle::VfxExecutor::Gpu))
+                if (emitter.Properties[executor].UInt != static_cast<uint32_t>(Particle::VfxExecutor::Gpu))
                 {
                     continue;
                 }
@@ -372,24 +427,50 @@ namespace NorvesLib::Core::Component
                 }
                 if (size > 0.0f && lifetime > 0.0f)
                 {
-                    Emitters.push_back({i, std::log(double(size)), lifetime});
+                    const uint32_t slots = emitter.Properties[capacity].UInt;
+                    const uint32_t limit = slots != 0 ? slots : emitter.Properties[maxParticles].UInt;
+                    Emitters.push_back({i, std::log(double(size)), lifetime, limit, {}});
+                    total += limit;
                 }
             }
+            if (total == 0)
+            {
+                return;
+            }
+
+            MaxLive = static_cast<uint32_t>(std::min<uint64_t>(RequestedMaxLive, total));
+            // 割り算の余りを次に足すと、累積容量を比例配分して切り捨てた値の差になる。
+            uint64_t remainder = 0;
+            for (auto& emitter : Emitters)
+            {
+                const uint64_t scaled = uint64_t(emitter.Capacity) * MaxLive + remainder;
+                emitter.Capacity = static_cast<uint32_t>(scaled / total);
+                remainder = scaled % total;
+                // 0 は MaxParticles を意味する。割り当てがないものには 1 を書き、放出先から外す。
+                asset.Emitters[emitter.Index].Properties[capacity].UInt = std::max(1u, emitter.Capacity);
+            }
+            Emitters.erase(std::remove_if(Emitters.begin(), Emitters.end(), [](const Emitter& emitter)
+            {
+                return emitter.Capacity == 0;
+            }), Emitters.end());
         }
 
         bool CreateInstance(const Math::Vector3& position)
         {
             Particle::VfxEffectAsset asset;
             Container::String error;
-            if (Path.empty() || !Particle::LoadVfxEffectFile(Path, asset, error))
+            const auto resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(Path);
+            if (resolvedPath.empty() || !Particle::LoadVfxEffectFile(resolvedPath, asset, error))
             {
-                LOG_WARNING("COAT_DROPLETS_LOAD_FAILED path=%s reason=%s 水滴の効果を読み込めません", Path.c_str(), error.c_str());
+                LOG_WARNING("COAT_DROPLETS_LOAD_FAILED path=%s reason=%s 水滴の効果を読み込めません",
+                            resolvedPath.c_str(), error.c_str());
                 return false;
             }
             ReadEmitters(asset);
             if (Emitters.empty())
             {
-                LOG_WARNING("COAT_DROPLETS_NO_EMITTER path=%s 大きさと寿命を指定した GPU エミッタがありません", Path.c_str());
+                LOG_WARNING("COAT_DROPLETS_NO_EMITTER path=%s 大きさと寿命を指定した GPU エミッタがありません",
+                            resolvedPath.c_str());
                 return false;
             }
             Particle::VfxInstanceDesc desc;
@@ -398,8 +479,9 @@ namespace NorvesLib::Core::Component
             Handle = system.CreateInstance(asset, desc, &error);
             if (!system.IsLiveInstance(Handle))
             {
-                Emitters.clear();
-                LOG_WARNING("COAT_DROPLETS_CREATE_FAILED path=%s reason=%s 水滴の効果を作れません", Path.c_str(), error.c_str());
+                ReleaseInstance();
+                LOG_WARNING("COAT_DROPLETS_CREATE_FAILED path=%s reason=%s 水滴の効果を作れません",
+                            resolvedPath.c_str(), error.c_str());
                 return false;
             }
             RegisteredEngine = Engine::GEngine;
@@ -407,13 +489,18 @@ namespace NorvesLib::Core::Component
             return true;
         }
 
-        void UpdateInstance(const Container::String& path, const Entity* owner)
+        void UpdateInstance(const Container::String& path, uint32_t maxLive, const Entity* owner)
         {
-            if (Path != path)
+            const bool bPathChanged = Path != path;
+            if (bPathChanged || RequestedMaxLive != maxLive)
             {
                 ReleaseInstance();
-                Path = path;
-                bEffectFailed = false;
+                RequestedMaxLive = maxLive;
+                if (bPathChanged)
+                {
+                    Path = path;
+                    bEffectFailed = false;
+                }
             }
             if (auto* system = GetLiveSystem())
             {
@@ -423,10 +510,10 @@ namespace NorvesLib::Core::Component
                 }
                 // 積んだ時点ではまだ生まれていない。次の更新で初めて寿命を数え始める。
                 const double now = system->GetInstanceTime(Handle);
-                Ledger.Expire(now);
                 for (auto& emitter : Emitters)
                 {
-                    Ledger.Add(now + emitter.Lifetime, emitter.Pending);
+                    emitter.Ledger.Expire(now);
+                    emitter.Ledger.Add(now + emitter.Lifetime, emitter.Pending);
                     emitter.Pending = 0;
                 }
             }
@@ -439,10 +526,10 @@ namespace NorvesLib::Core::Component
 
         uint32_t LiveCount() const
         {
-            uint32_t live = Ledger.GetLiveCount();
+            uint32_t live = 0;
             for (const auto& emitter : Emitters)
             {
-                live += emitter.Pending;
+                live += emitter.LiveCount();
             }
             return live;
         }
@@ -453,13 +540,31 @@ namespace NorvesLib::Core::Component
             {
                 // 大きさ 0 の要求も最小のエミッタに対応させる。
                 const double logSize = std::log(std::max(double(request.Size), std::numeric_limits<double>::min()));
-                auto closest = std::min_element(Emitters.begin(), Emitters.end(), [logSize](const Emitter& a, const Emitter& b)
+                uint32_t remaining = request.Count;
+                while (remaining > 0)
                 {
-                    return std::abs(a.LogSize - logSize) < std::abs(b.LogSize - logSize);
-                });
-                if (system.RaiseGpuBurst(Handle, closest->Index, request.Position, request.Normal, request.Velocity, request.Count))
-                {
-                    closest->Pending += request.Count;
+                    Emitter* closest = nullptr;
+                    double bestDistance = std::numeric_limits<double>::infinity();
+                    for (auto& emitter : Emitters)
+                    {
+                        const double distance = std::abs(emitter.LogSize - logSize);
+                        if (emitter.LiveCount() < emitter.Capacity && distance < bestDistance)
+                        {
+                            closest = &emitter;
+                            bestDistance = distance;
+                        }
+                    }
+                    if (!closest)
+                    {
+                        break;
+                    }
+                    const uint32_t count = std::min(remaining, closest->Capacity - closest->LiveCount());
+                    if (!system.RaiseGpuBurst(Handle, closest->Index, request.Position, request.Normal, request.Velocity, count))
+                    {
+                        break;
+                    }
+                    closest->Pending += count;
+                    remaining -= count;
                 }
             }
         }
@@ -969,9 +1074,10 @@ namespace NorvesLib::Core::Component
     {
         const float wetness = GetWetness();
         const auto* world = owner && !owner->IsPendingDestroy() ? owner->GetWorld() : nullptr;
-        const bool bCanSample = wetness > 0.0f && bDropletsEnabled.Get() && IsActive() && !IsPendingDestroy() &&
-                                world && owner->IsActiveInHierarchy() && skin && skin->IsActive() && Engine::GEngine &&
-                                std::isfinite(dt) && dt >= 0.0f;
+        const uint32_t maxLive = DropletMaxLive.Get();
+        const bool bCanSample = maxLive > 0 && wetness > 0.0f && bDropletsEnabled.Get() && IsActive() &&
+                                !IsPendingDestroy() && world && owner->IsActiveInHierarchy() && skin && skin->IsActive() &&
+                                Engine::GEngine && std::isfinite(dt) && dt >= 0.0f;
         if (!m_Droplets)
         {
             if (!bCanSample || dt == 0.0f)
@@ -981,7 +1087,7 @@ namespace NorvesLib::Core::Component
             m_Droplets = Container::MakeUnique<DropletState>();
         }
         auto& state = *m_Droplets;
-        state.UpdateInstance(DropletEffectPath.Get(), owner);
+        state.UpdateInstance(DropletEffectPath.Get(), maxLive, owner);
         if (!bCanSample)
         {
             state.ForgetPositions();
@@ -1024,34 +1130,11 @@ namespace NorvesLib::Core::Component
         state.PreviousTick = tick;
         state.PreviousPosition = transform.position;
 
-        // 毛の力を更新できないときも、固定ステップで進んだ分だけを同じ測り方で補正する。
-        const auto& timing = Engine::GEngine->GetFixedStepFrameTiming();
-        if (!bContinuous || bMovesPerFrameInPostPhysics.Get() || m_PreStepTickSerial != tick)
-        {
-            state.FixedVelocity = Math::Vector3::Zero;
-        }
-        else if (timing.bScheduled && timing.Advance.Status == Engine::EFixedStepAdvanceStatus::Advanced &&
-                 timing.InputNanoseconds > 0 && timing.Rate != 0)
-        {
-            const float fixedSeconds = FixedStepSeconds(timing);
-            Math::Vector3 correction = state.FixedVelocity;
-            if (fixedSeconds > 0.0f)
-            {
-                const auto displacement = transform.position - m_PreStepPosition;
-                state.FixedVelocity = displacement / fixedSeconds;
-                correction = state.FixedVelocity - displacement / dt;
-            }
-            for (auto& point : state.States)
-            {
-                point.Velocity += correction;
-            }
-        }
-
         const Rendering::CoatDropletTuning tuning
         {
             .PointCount = DropletPointCount.Get(),
             .MaxPerFrame = DropletMaxPerFrame.Get(),
-            .MaxLive = DropletMaxLive.Get(),
+            .MaxLive = state.MaxLive,
             .Gain = DropletGain.Get(),
             .SpeedThreshold = DropletSpeedThreshold.Get(),
             .SpeedExponent = DropletSpeedExponent.Get(),

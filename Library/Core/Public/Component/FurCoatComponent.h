@@ -83,13 +83,15 @@ namespace NorvesLib::Core::Component
 
         /// 濡れた毛から水滴を出す。
         PROPERTY(bool, bDropletsEnabled)
-        /// 水滴の効果ファイルのパス。
+        /// 水滴の効果ファイルのパス。相対パスは資産のルートから解決する。
+        /// 変更すると飛んでいる水滴が消え、次に放出できるときに効果を作り直す。
         PROPERTY(Container::String, DropletEffectPath)
         /// 表面から選ぶ点の上限[点]。
         PROPERTY(uint32_t, DropletPointCount)
         /// 1 フレームの放出数の上限[個]。
         PROPERTY(uint32_t, DropletMaxPerFrame)
-        /// 同時に生きている水滴の上限[個]。
+        /// 同時に生きている水滴の上限[個]。効果の容量の合計を超えず、0 なら効果を作らない。
+        /// 変更すると飛んでいる水滴が消え、次に放出できるときに効果を作り直す。
         PROPERTY(uint32_t, DropletMaxLive)
         /// しきい値を 1 m/s 超えたときの基準放出率[個/秒/点]。
         PROPERTY(float, DropletGain)
