@@ -21734,3 +21734,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ（「調整値」の窓。開発ビルドで雨の場面）:
   - 上の例 3 つを `Assets/Data/Environment/RainTuning.json` で試す。1 つ目は「機能側の検査で値を受け付けられなかった」と出てファイルが変わらず、残りの 2 つは保存できる。
 - U23 雨と雨のしぶきの設定を、読んだファイルと同じ場所へ保存する: 着地(直し 0 回)
+- U24 名前で要素を選ぶ保存先で、名前の中の記号を場所の区切りとして読まない: 着地(直し 0 回)

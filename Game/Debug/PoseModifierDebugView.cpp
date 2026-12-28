@@ -491,7 +491,7 @@ namespace Game::Debug
                 continue;
 
             // 保存先は名前で指定する。画面内で JSON を複写するときは現在の添字を使う。
-            const auto baseKey = "modifiers[type=" + type + "].settings";
+            const auto baseKey = "modifiers" + NorvesLib::Debug::TuningGroup::MakeSelector("type", type) + ".settings";
             const auto basePath = ElementPath("modifiers", i) + ".settings";
             for (const auto& setting : settings)
             {
@@ -521,7 +521,7 @@ namespace Game::Debug
                         const auto& name = item.FindMember(setting.Selector).AsString();
                         if (name.empty())
                             continue;
-                        itemKey += C::String("[") + setting.Selector + "=" + name + "]";
+                        itemKey += NorvesLib::Debug::TuningGroup::MakeSelector(setting.Selector, name);
                         label += "（" + name + "）";
                     }
                     const float value = float(number.AsNumber());

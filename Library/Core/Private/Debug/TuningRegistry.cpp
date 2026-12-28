@@ -245,7 +245,7 @@ namespace NorvesLib::Debug
                 return nullptr;
             }
 
-            if (equal == 0 || equal + 1 == selector.size() || selector.find('=', equal + 1) != String::npos)
+            if (equal == 0 || equal + 1 == selector.size())
             {
                 return "配列の検索条件が不正です。";
             }
@@ -334,13 +334,38 @@ namespace NorvesLib::Debug
                 }
                 while (pos < path.size() && path[pos] == '[')
                 {
-                    const size_t end = path.find(']', ++pos);
-                    if (end == String::npos || path.find('[', pos) < end)
+                    ++pos;
+                    String selector;
+                    bool bInValue = false;
+                    while (pos < path.size() && path[pos] != ']')
+                    {
+                        char ch = path[pos++];
+                        if (!bInValue)
+                        {
+                            if (ch == '[')
+                            {
+                                return InvalidPath;
+                            }
+                            bInValue = ch == '=';
+                        }
+                        else if (ch == '\\')
+                        {
+                            // 値の中では \\ と \] だけを認め、ほかの文字が続く場合や末尾の \ は不正とする。
+                            if (pos == path.size() || (path[pos] != '\\' && path[pos] != ']'))
+                            {
+                                return InvalidPath;
+                            }
+                            ch = path[pos++];
+                        }
+                        selector.push_back(ch);
+                    }
+                    if (pos == path.size())
                     {
                         return InvalidPath;
                     }
+                    ++pos;
                     size_t index;
-                    if (const char* error = SelectElement(field, path.substr(pos, end - pos), index))
+                    if (const char* error = SelectElement(field, selector, index))
                     {
                         return error;
                     }
@@ -349,7 +374,6 @@ namespace NorvesLib::Debug
                         field.Indices.push_back(index);
                         field.Value = field.Value.GetArrayElement(index);
                     }
-                    pos = end + 1;
                 }
                 if (pos == path.size())
                 {
@@ -725,6 +749,21 @@ namespace NorvesLib::Debug
             m_bPendingChange |= Apply(m_Items.back());
         }
         return *this;
+    }
+
+    String TuningGroup::MakeSelector(const String& key, const String& name)
+    {
+        String selector = "[" + key + "=";
+        for (char ch : name)
+        {
+            if (ch == '\\' || ch == ']')
+            {
+                selector.push_back('\\');
+            }
+            selector.push_back(ch);
+        }
+        selector.push_back(']');
+        return selector;
     }
 
     TuningGroup& TuningGroup::Key(const String& path)

@@ -126,7 +126,7 @@ namespace Game::Debug
         for (auto& edit : m_Edits)
         {
             const auto name = edit.Name.ToString();
-            const auto prefix = C::String("attachProfiles[name=") + name + "].";
+            const auto prefix = "attachProfiles" + NorvesLib::Debug::TuningGroup::MakeSelector("name", name) + ".";
             const auto position = prefix + "position";
             m_Group->Vector3(position, &edit.Value.position, -2, 2, "m", name + " の位置").Key(position);
             auto& q = edit.Value.rotation;

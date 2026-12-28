@@ -93,7 +93,11 @@ namespace NorvesLib::Debug
                              const String& unit = {}, const String& label = {});
         TuningGroup& Color(const String& name, Math::Vector3* value, const String& label = {});
 
+        // 配列から名前で要素を選ぶ [キー=名前] を作る。
+        static String MakeSelector(const String& key, const String& name);
+
         // 直前の項目の場所をメンバー名、[添字]、[キー=値] で指定する。省略時は項目名をルートのキーにする。
+        // 値の中の \ と ] の前には \ を付ける。名前を埋め込むときは MakeSelector を使う。
         TuningGroup& Key(const String& path);
         // 登録の最後に設定する。反映できないときは処理側で借用先を戻して false を返す。
         void SetChangedHandler(Core::Delegate<bool> handler);

@@ -250,7 +250,7 @@ namespace Game::Debug
             }
             registerGroup("grass_" + species.Name, "草 " + species.Name, false, [&species](auto& group)
             {
-                const String prefix = "species[name=" + species.Name + "].";
+                const String prefix = "species" + NorvesLib::Debug::TuningGroup::MakeSelector("name", species.Name) + ".";
                 for (const auto& item : SpeciesFields)
                 {
                     group.Float(item.Name, &(species.*item.Member), item.Min, item.Max, item.Unit, item.Label)
