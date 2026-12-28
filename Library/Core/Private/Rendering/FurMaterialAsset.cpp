@@ -7,6 +7,7 @@
 #include "RHI/FormatInfo.h"
 #include "RHI/ITexture.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/TextureAssetLoader.h"
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Asset/FurMaterialJson.h"
@@ -14,6 +15,7 @@
 #include "Platform/PlatformFile.h"
 #endif
 
+#include <exception>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -26,6 +28,77 @@ namespace NorvesLib::Core::Rendering
         constexpr const char* SrgbMapError = "このマップは sRGB なので使えません。線形の形式で焼き直してください。";
         constexpr const char* SlotNames[] = {"albedo", "normal", "length", "flow", "densityClump", "region"};
         static_assert(sizeof(SlotNames) / sizeof(SlotNames[0]) == Asset::FurMaterialTextureSlotCount);
+
+        Container::TSharedPtr<const FurRegionMap> ReadRegionMap(TextureResources& textures,
+                                                               const Container::AnsiString& logicalPath,
+                                                               const RHI::ITexture& gpu)
+        {
+            const auto format = gpu.GetFormat();
+            const uint32_t width = gpu.GetWidth();
+            const uint32_t height = gpu.GetHeight();
+            if (width == 0 || height == 0 || gpu.GetArraySize() != 1 ||
+                (format != RHI::Format::R8_UNORM && format != RHI::Format::R8G8_UNORM &&
+                 format != RHI::Format::R8G8B8A8_UNORM))
+            {
+                return {};
+            }
+
+            // テクスチャの要求と同じ目録と、元画像に戻す条件を使う。
+            const auto prepared = textures.PrepareTextureAssetForWorker("Assets/" + logicalPath, {}, "main_render");
+            Container::Span<const uint8_t> pixels;
+            bool bUseLoose = prepared.ShouldUseLooseFallback();
+            if (prepared.HasCookedPayload())
+            {
+                const auto& cooked = prepared.Payload->Texture;
+                using Pixel = Asset::CookedTexturePixelFormat;
+                const bool bMatchesFormat =
+                    (format == RHI::Format::R8_UNORM && cooked.PixelFormat == Pixel::R8UNorm) ||
+                    (format == RHI::Format::R8G8_UNORM && cooked.PixelFormat == Pixel::RG8UNorm) ||
+                    (format == RHI::Format::R8G8B8A8_UNORM && cooked.PixelFormat == Pixel::RGBA8UNorm);
+                // 焼いた画像の転送に失敗して元画像からミップを作ると、GPU の画像に転送元の指定が付く。
+                const bool bGeneratedMips = (gpu.GetUsage() & RHI::ResourceUsage::TransferSrc) != RHI::ResourceUsage::None;
+                if (bMatchesFormat && !bGeneratedMips && cooked.LayerCount == 1 &&
+                    cooked.Width == width && cooked.Height == height)
+                {
+                    pixels = cooked.GetMipBytes(0);
+                }
+                else
+                {
+                    bUseLoose = prepared.FallbackMode == TextureAssetFallbackMode::DebugAllowLooseFallback &&
+                                (bGeneratedMips || (width == 1 && height == 1));
+                }
+            }
+
+            TextureAssetLooseDecodeResult decoded;
+            if (bUseLoose && format == RHI::Format::R8G8B8A8_UNORM)
+            {
+                decoded = TextureAssetLoader::DecodeLooseFallbackForMainRender(
+                    prepared.RequestPath, prepared.LogicalPath, prepared.ResolvedFallbackPath);
+                if (!decoded.bSuccess || decoded.CreateInfo.Width != width || decoded.CreateInfo.Height != height)
+                {
+                    return {};
+                }
+                pixels = decoded.PixelData;
+            }
+
+            const size_t stride = RHI::GetFormatInfo(format).BlockBytes;
+            const uint64_t count = static_cast<uint64_t>(width) * height;
+            if (pixels.size() % stride != 0 || pixels.size() / stride != count ||
+                !textures.IsPreparedTextureAssetCurrent(prepared))
+            {
+                return {};
+            }
+
+            auto map = Container::MakeShared<FurRegionMap>();
+            map->Width = width;
+            map->Height = height;
+            map->RegionIds.resize(static_cast<size_t>(count));
+            for (size_t i = 0; i < map->RegionIds.size(); ++i)
+            {
+                map->RegionIds[i] = pixels[i * stride];
+            }
+            return map;
+        }
     }
 
     struct FurMaterialAsset::SharedState
@@ -39,6 +112,7 @@ namespace NorvesLib::Core::Rendering
         MaterialHandle Material;
         // キャッシュが所有し、共有する利用者の数を管理していないので、ここでは解放しない。
         TextureHandle Textures[Asset::FurMaterialTextureSlotCount];
+        Container::TSharedPtr<const FurRegionMap> FurRegionTexels;
         bool bNormalTwoChannel = false;
         uint32_t Pending = 0;
         uint64_t CancelSerial = 0;
@@ -121,6 +195,7 @@ namespace NorvesLib::Core::Rendering
             data.Fur.Maps.Flow = texture(Slot::Flow);
             data.Fur.Maps.DensityClump = texture(Slot::DensityClump);
             data.Fur.Maps.Region = texture(Slot::Region);
+            data.FurRegionTexels = FurRegionTexels;
             data.AlbedoTexture = texture(Slot::Albedo);
             data.NormalTexture = texture(Slot::Normal);
             data.bNormalTwoChannel = bNormalTwoChannel;
@@ -189,6 +264,23 @@ namespace NorvesLib::Core::Rendering
             if (slot == Slot::Normal)
             {
                 bNormalTwoChannel = format == RHI::Format::BC5_UNORM;
+            }
+            else if (slot == Slot::Region)
+            {
+                const auto& path = Desc.Textures[index].LogicalPath;
+                try
+                {
+                    FurRegionTexels = ReadRegionMap(Resources->Textures(), path, *texture);
+                }
+                catch (const std::exception&)
+                {
+                    FurRegionTexels.reset();
+                }
+                if (!FurRegionTexels)
+                {
+                    NORVES_LOG_WARNING("FurMaterialAsset", "領域マップを CPU に写せないため、濡れやすさには領域 0 を使います。path=%s",
+                                       path.c_str());
+                }
             }
             Textures[index] = handle;
             if (--Pending == 0)
