@@ -1528,7 +1528,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
         const auto feedbackTarget = GetPathFeedbackTarget(context);
-        if (!descriptorSet || (UsesVirtualTextureFeedbackBinding(context.Device) && !feedbackTarget.Buffer))
+        if (!descriptorSet)
         {
             restoreTextureStates();
             return;
@@ -1778,10 +1778,18 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindStorageBuffer(
             PathLightBinding, frameResources.LightBuffer, 0u,
             static_cast<uint32_t>(frameResources.LightBuffer->GetSize()));
-        descriptorSet->BindStorageBuffer(
-            PathEmissiveBinding, frameResources.EmissiveBuffer, 0u,
-            static_cast<uint32_t>(frameResources.EmissiveBuffer->GetSize()));
-        BindVirtualTextureFeedback(*descriptorSet, PathVirtualTextureFeedbackBinding, feedbackTarget);
+        const uint32_t emissiveBytes = static_cast<uint32_t>(frameResources.EmissiveBuffer->GetSize());
+        descriptorSet->BindStorageBuffer(PathEmissiveBinding, frameResources.EmissiveBuffer, 0u, emissiveBytes);
+        if (feedbackTarget.Buffer)
+        {
+            BindVirtualTextureFeedback(*descriptorSet, PathVirtualTextureFeedbackBinding, feedbackTarget);
+        }
+        else if (UsesVirtualTextureFeedbackBinding(context.Device))
+        {
+            // 要求値が 0 でシェーダーは書き込まないため、発光用バッファを兼用する。
+            descriptorSet->BindStorageBuffer(PathVirtualTextureFeedbackBinding, frameResources.EmissiveBuffer,
+                                             0u, emissiveBytes);
+        }
         descriptorSet->Update();
 
         context.CommandList->SetPipeline(m_Pipeline);
