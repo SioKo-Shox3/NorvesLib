@@ -87,6 +87,83 @@ namespace NorvesLib::Tools::AssetCook
             size_t begin = 0, end = 0;
             return TrimBounds(out, begin, end) ? Error::None : Error::InvalidValue;
         }
+        TextureAssetSetResult ParseProvenanceRef(const JsonValue& value, size_t index, AnsiString& out)
+        {
+            if (!value.IsString())
+            {
+                return {Error::InvalidType, index, "provenance_ref", {}, "パスを文字列で指定してください"};
+            }
+
+            // 前後の空白を除く前に、タブや改行を含む制御文字を検査する。
+            const auto& text = value.AsString();
+            bool hasControl = false;
+            const bool valid = Core::TextDetail::ForEachUnicodeScalar<Core::Container::String::value_type>(
+                {text.data(), text.size()}, [&](uint32_t scalar)
+                {
+                    if (scalar < 0x20 || (scalar >= 0x7f && scalar <= 0x9f))
+                    {
+                        hasControl = true;
+                    }
+                });
+            if (hasControl)
+            {
+                return {Error::UnsafePath, index, "provenance_ref", {}, "パスに制御文字は使えません"};
+            }
+            AnsiString path;
+            if (!valid || !CopyText(text, path))
+            {
+                return {Error::InvalidValue, index, "provenance_ref", {}, "パスを UTF-8 に変換できません"};
+            }
+            size_t begin = 0, end = 0;
+            if (!TrimBounds(path, begin, end))
+            {
+                return {Error::InvalidValue, index, "provenance_ref", {}, "パスが空か、空白だけです"};
+            }
+            if (path[begin] == '/' || path[begin] == '\\')
+            {
+                return {Error::UnsafePath, index, "provenance_ref", {}, "spec のフォルダからの相対パスを指定してください"};
+            }
+            if (path.find(':') != AnsiString::npos)
+            {
+                return {Error::UnsafePath, index, "provenance_ref", {}, "パスにコロンは使えません"};
+            }
+            out = path.substr(begin, end - begin);
+            std::replace(out.begin(), out.end(), '\\', '/');
+            return {};
+        }
+        TextureAssetSetResult ParseAssetProvenance(const JsonValue& item, size_t index, TextureAssetSetEntry& entry)
+        {
+            JsonValue provenance, ref;
+            const auto error = Field(item, "provenance", provenance);
+            if (error != Error::None && error != Error::MissingField)
+            {
+                return {error, index, "provenance"};
+            }
+            const auto refError = Field(item, "provenance_ref", ref);
+            if (refError != Error::None && refError != Error::MissingField)
+            {
+                return {refError, index, "provenance_ref"};
+            }
+            if (provenance.IsValid() && ref.IsValid())
+            {
+                return {Error::InvalidValue, index, "provenance_ref", {},
+                        "provenance と provenance_ref は同時に指定できません"};
+            }
+            if (ref.IsValid())
+            {
+                return ParseProvenanceRef(ref, index, entry.ProvenanceRef);
+            }
+            if (provenance.IsValid())
+            {
+                AnsiString detail;
+                if (!Core::Asset::TryParseAssetProvenance(provenance, entry.Provenance, detail))
+                {
+                    return {Error::InvalidValue, index, "provenance", {}, std::move(detail)};
+                }
+                entry.bHasProvenance = true;
+            }
+            return {};
+        }
         const Core::Container::String* FirstUnknownKey(const JsonValue& object, const char* const* keys, size_t count)
         {
             for (size_t i = 0; i < object.GetObjectSize(); ++i)
@@ -743,11 +820,16 @@ namespace NorvesLib::Tools::AssetCook
                     "kind",          "logical_path", "source_path", "format",    "package_name",
                     "entry_name",    "variant",      "entry_type",  "budget",    "joint_nodes",
                     "skeleton_path", "role_profile", "source_clip", "clip_name", "audio_path", "audio_offset_us",
-                    "settings"
+                    "settings",      "provenance",   "provenance_ref"
                 };
                 if (!OnlyKeys(item, keys, sizeof(keys) / sizeof(keys[0])))
                 {
                     return {Error::InvalidValue, index, "unsupported_asset_field"};
+                }
+                const auto parsed = ParseAssetProvenance(item, index, entry);
+                if (!parsed.Succeeded())
+                {
+                    return parsed;
                 }
             }
             if (candidate.Version == 2)
