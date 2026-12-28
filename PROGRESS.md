@@ -21900,30 +21900,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころ: 開発ビルドの `Game.exe --scene=asset-preview --asset-preview-model=<論理パス>` で、接線と法線マップを持つ cook 済みの静的モデルを出す。法線マップの凹凸の向きが元の glTF と同じか、UV の継ぎ目で陰影が切れないかを見る。陰影は前とわずかに変わるのが正しい。
   - NVMESH v1 の ClusteredV1 は、今の読み込み側（`CookedMeshLoader.cpp`）が拡張の頂点を作らないので、この直しの後も接線は届かず、基底は法線・ワールド位置・UV から求める。v0 には影響しない。
 
-- U1 持ち主から外れる直前の通知で Animator の購読を外す: 着地(直し 0 回)
+- U1 5 つの圧縮形式の名前を入口の検査で受け、警告と文書を合わせる: 着地(直し 0 回)
 
-## G6-GR35-WETNESS-STATE-P5（2026-12-28）
-
-- Done: `HitboxComponent` と `FootSplashComponent` を Entity から外すとき、持ち主とのつながりが切れる直前の通知で `AnimatorComponent` の `OnEvent` から購読を外すようにした。通知は、ECS の行がある部品では `OnEcsRowDetaching`、World の外と、行ができる前に直接外す部品では `OnRemovingFromOwnerOutsideWorld`。
-- Done: `World::ReleaseComponentRow` は、行の作成予約を取り消して部品を直接外すとき（`bUnlink` が真）に `OnRemovingFromOwnerOutsideWorld` を呼ぶ。部分木ごと外すときと、予約も行も無いときは呼ばない。`Component.h` の説明も合わせた。
-- Done: `FootSplashComponent` は World のポインタと持ち主の `EntityHandle` を覚えない。行の有無を見ずにすぐ購読し、外すときは `GetOwner()` だけから Animator を探す。購読の呼び出し先は複製の間で共有し、外すときに無効にする。開始済みの部品が World に戻ったときも、`BeginPlay` で購読し直す。
-- コードを追って確かめた結果（実行はしていない）:
-  1. World の外での付け外し: `AddComponent` → `Initialize` で購読が 1 件増える。`RemoveComponent` → `Entity::RemoveInner` は Outer を切る前に `OnRemovingFromOwnerOutsideWorld` を呼び、`DetachAnimator` が `GetOwner()` から Animator を見つけて外す。件数は付ける前に戻り、繰り返しても増えない。
-  2. World の中と、Tick の途中に作った Entity: 行ができた後は `World::ReleaseComponentRow` が `OnEcsRowDetaching` を、行ができる前は作成予約を取り消した後に `OnRemovingFromOwnerOutsideWorld` を呼ぶ。どちらも Outer を切る前なので、`HitboxComponent::DetachAnimator` は `GetOwner()` から Animator を見つけて外し、覚えた World も消す。購読したときの `EntityHandle` が無効でも変わらない。World の外で付けてから Tick の途中に World へ加えた場合も同じ。
-  3. `FootSplashComponent` だけを外す: 同じ通知の中で `UnbindEvents` が購読を外す。Tick の途中に足して同じ Tick に外した場合も、通知は `ObjectHeap` が持つ部品に破棄の印を付ける処理より先に来るので、`EndPlay` を待たずに購読が外れる。`AnimatorComponent::ForwardEvent` は `OnEvent` を複製してから配るが、複製も同じ共有の構造体を見ており、解除のときに呼び出し先を空にするため、破棄済みの部品には触らない。動いている Entity に Tick の途中で足した部品は `BeginPlay` ですぐ購読するので、同じ Tick の接地のイベントを受け取る。
-  4. World の外で付けた `HitboxComponent`: World に加わると `BeginPlay` が `BindAnimator` を呼び、前の購読を外してから 1 件足す。イベントを受け取る処理は変えていない。World の中で親を付け替えても行は切れないので、開いている攻撃の区間は閉じない。
-  5. Animator が先に外れた場合: 今ある部品の一覧から探して見つからないので、覚えたポインタの先には触らない（`FootSplashComponent` は id だけを覚える）。Entity ごと、または World ごと破棄する場合: 部品の Outer は Entity の解放より先に空になる。外れた後の `FootSplashComponent` は World を指すものを何も持たないので、部品の回収より先に World が破棄されても触らない。
-  6. 通知の回数: `Entity::RemoveInner` は World の中なら `ReleaseComponentRow` を 1 回だけ、World の外なら通知を直接 1 回だけ呼ぶ。`ReleaseComponentRow` は予約を取り消す分岐で通知した後すぐ戻るので、`OnEcsRowDetaching` とは重ならない。
-  7. この通知を上書きしている既存の 6 部品が World の中で受けた場合: どれも行の値を直接は触らず、2 回目の後始末は何もしないで戻る。通知の後は `UnknownImpl::RemoveInner` が Inner の並びを探し直すので、通知の中で子が減っても壊れない。
-     - `QuadrupedFootstepComponent` は購読を外して空にする。`RainShelterVolume` は `EndPlay` で衝突の購読と重なりの記録を消す。`FurCoatComponent` は毛の力と濡れ具合を戻す。`HighlightComponent` は持ち主のメッシュに描画の更新の印を付ける。
-     - `AnimalBrainComponent` は登録中のときだけ切り離す。持ち主を消しうる後始末は後の段へ回る。
-     - `GhostPoseComponent` は記録を空にしてから残像の子の削除を頼む。Tick の後始末の途中なら子に破棄の印が付き、回収のときに子とその部品の作成予約が取り消される。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 。`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+## 2026-12-28 G17-GR129-BAKE-BLENDER-P2（run 20261228-020629 の反復 1、完了）
+- Done:
+  - `AssetCook` の形式の検査 `IsSupportedTextureCookFormat` が、非圧縮の 4 形式に加えて `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` を受けるようにした。判定は既にある `TryGetTextureUsageFromManifestFormat` を使う。`--asset-set` の spec の `format` と、単体の `--kind texture --format` の両方がこの検査を通る。
+  - BC3・BC6H・RGBA16F・RG16 の形式名は今までどおり拒否する。cook の本体は変えておらず、`CookerRevisions::Texture` は 3 のまま。
+  - `bake_lowpoly.py` の、`bc` を選んだときの警告を外した。
+  - `BakeLowPoly.md` から「一括では `rgba8` を使う」と「`--asset-set` は BC を受け付けない」を外し、`AssetCookWorkflow.md` に形式名と NVTEX の版（v0.0 / v0.2）の対応表を足した。
+- 証拠: ea48daf73 で `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0。`TextureCooker.cpp` のコンパイル（930 行）と `AssetCook.exe` のリンク（933 行）を含む（`.harness/runs/20261228-020629/G17-GR129-BAKE-BLENDER-P2-verify-1.txt`）。同じ部品を使う `ImpostorBaker` の Debug ビルドも終了コード 0（同じフォルダの `G17-GR129-BAKE-BLENDER-P2-impostorbaker.txt`）。
+- 回していないもの: AssetCook での実際の cook、Blender の起動、試験。`bc` の spec に入る 3 形式が受ける 5 形式に含まれることは、`bake_core.asset_set_spec` の出力とコードの照合で確かめた。
 - Next: ランナーの評価。
-- Notes: ECS の行の作成に失敗してエラーのログが出た部品は対象外。購読が 1 件残りうるが、呼び出し先は無効にしてあるので何も起きない。
-- Notes: G10-GR64-GHOST-POSE の節で起票を求めていた「行の作成予約のまま `GhostPoseComponent` を直接外すと残像の子と履歴が残る」件は、今回の通知で回収されるようになった（コードを追った結果）。
-- 要起票: `SocketAttachmentComponent` は取り付け中に World のポインタを覚え、`Finalize` の `Detach` で使う。`ObjectHeap` が持つ部品を取り付け中に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（`SocketAttachmentComponent.cpp` 95〜105・197〜212 行。コードを読んだだけで、実行はしていない）。
-- U2 足のしぶきの購読を配送中の解除でも無効にし、行を待たずに購読する: 着地(直し 0 回)
-- U3 行の作成予約を取り消して部品を外すときも通知を呼び、足のしぶきから World のポインタを消す: 着地(直し 0 回)
+- Notes:
+  - `BakeLowPoly.md` の BC5 の法線と BC7 の ARM の記述は、すでに今の `ModelStaging.cpp` と合っていたので変えていない。
+  - `paths` の外で変えたファイル: `Scripts/Blender/bake_core.py`。`asset_set_spec` の説明文にあった「`--asset-set` は BC を受け付けない」の 1 文が事実と違うものになるため消した。動きは変わらない。
+  - `Tools/AssetCook/Main.cpp` の使い方の表示は、`--format` の例に非圧縮の 4 形式だけを並べたまま（`paths` の外）。
+  - `AssetCookWorkflow.md` の `--usage hdr` の説明は RGBA16F で焼くと書いているが、今の既定は `nvtex.v0.2.bc6h.linear`（`TextureCooker.cpp` の `GetTextureUsageManifestFormat`）。この項目の範囲外なので直していない。
 
-- G6-GR35-WETNESS-STATE-P5 要起票: `ObjectHeap` が管理する `SocketAttachmentComponent` を装着中に `RemoveComponent` で外し、回収前に World を破棄すると、回収時に `SocketAttachmentComponent.cpp:97–98,204–206` で解放済みの World を参照します。
+- G17-GR129-BAKE-BLENDER-P2 要起票: `AssetCook --help` の `--kind texture` 欄には、指定できる9形式のうち従来の4形式しか表示されません（`Tools/AssetCook/Main.cpp:703`）。
+- G17-GR129-BAKE-BLENDER-P2 要起票: `--usage hdr` で形式の上書きを省くと、`Docs/Architecture/AssetCookWorkflow.md:345` の説明は RGBA16F ですが、実際の既定は BC6H です（`Tools/AssetCook/TextureCooker.cpp:874`）。

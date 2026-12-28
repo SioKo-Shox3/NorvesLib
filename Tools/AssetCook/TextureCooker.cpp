@@ -1736,7 +1736,9 @@ namespace NorvesLib::Tools::AssetCook
     bool IsSupportedTextureCookFormat(std::string_view format) noexcept
     {
         TextureFormatInfo ignored;
-        return ParseTextureFormat(format, ignored);
+        TextureUsage usage;
+        return ParseTextureFormat(format, ignored) ||
+               TryGetTextureUsageFromManifestFormat({format.data(), format.size()}, usage);
     }
 
     bool CookTextureToNvtex(const uint8_t *sourceBytes,
