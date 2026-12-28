@@ -22370,3 +22370,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
   - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
 - U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
+- U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
