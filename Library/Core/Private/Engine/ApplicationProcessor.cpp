@@ -8,6 +8,7 @@
 #include "Engine/NorvesEngine.h"
 #include "Engine/ApplicationExitFramePolicy.h"
 #include "Engine/FixedStepPolicy.h"
+#include "Asset/AssetManifest.h"
 #include "Asset/AssetFileReader.h"
 #include "Boot/BootConfig.h"
 #include "Application/IApplicationHandler.h"
@@ -53,6 +54,7 @@
 #include <chrono>
 #include <cstring>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <numeric>
@@ -737,6 +739,37 @@ namespace
         }
         outWorkers = parsed;
         return true;
+    }
+
+    bool TryParseAssetFallbackOption(
+        const String& argument,
+        NorvesLib::Core::Asset::AssetFallbackMode& outMode,
+        bool& bMatched)
+    {
+        using NorvesLib::Core::Asset::AssetFallbackMode;
+        const String prefix = TEXT("--asset-fallback=");
+        bMatched = argument == TEXT("--asset-fallback") || argument.find(prefix) == 0;
+        if (!bMatched || argument.size() <= prefix.size())
+        {
+            return false;
+        }
+        const String value = argument.substr(prefix.size());
+        if (value == TEXT("cooked-only"))
+        {
+            outMode = AssetFallbackMode::CookedOnly;
+            return true;
+        }
+        if (value == TEXT("fail-on-cooked-failure"))
+        {
+            outMode = AssetFallbackMode::FailOnCookedFailure;
+            return true;
+        }
+        if (value == TEXT("debug-allow-loose"))
+        {
+            outMode = AssetFallbackMode::DebugAllowLooseFallback;
+            return true;
+        }
+        return false;
     }
 
     // --vsm-pool-pages=<n>: VSM の物理ページのプールのページの数（1 以上の整数。装置の上限へは VirtualShadowMapPass が締める）
@@ -1562,6 +1595,51 @@ namespace NorvesLib::Core::Engine
                 return FailStartup("invalid_job_workers_argument");
             }
         }
+        Asset::AssetFallbackPolicy assetPolicy = Asset::GetDefaultAssetFallbackPolicy();
+        Asset::AssetFallbackMode requestedMode = assetPolicy.Mode;
+        bool bUseAssetArgument = false;
+        for (const auto& argument : config.Arguments)
+        {
+            bool bMatched = false;
+            if (TryParseAssetFallbackOption(argument, requestedMode, bMatched))
+            {
+                bUseAssetArgument = true;
+            }
+            else if (bMatched)
+            {
+                constexpr const char* message = "--asset-fallback には cooked-only、fail-on-cooked-failure、"
+                                                "debug-allow-loose のいずれかを指定してください。";
+#if NORVES_ENABLE_LOGGING
+                LOG_ERROR("%s", message);
+#else
+                std::fputs(message, stderr);
+                std::fputc('\n', stderr);
+#endif
+                return FailStartup("invalid_asset_fallback_argument");
+            }
+        }
+        if (bUseAssetArgument)
+        {
+#if defined(NORVES_BUILD_DISTRIBUTION) && NORVES_BUILD_DISTRIBUTION
+            constexpr const char* message = "配布版では --asset-fallback を無視し、クック済みの資産だけを読み込みます。";
+#if NORVES_ENABLE_LOGGING
+            LOG_WARNING("%s", message);
+#else
+            std::fputs(message, stderr);
+            std::fputc('\n', stderr);
+#endif
+            bUseAssetArgument = false;
+#else
+            assetPolicy = {requestedMode, true};
+#endif
+        }
+        NorvesLib::Core::GEngine.SetAssetFallbackPolicy(assetPolicy);
+#if NORVES_ENABLE_LOGGING
+        const char* assetModeName = assetPolicy.Mode == Asset::AssetFallbackMode::CookedOnly ? "cooked-only" :
+                                    assetPolicy.Mode == Asset::AssetFallbackMode::DebugAllowLooseFallback ? "debug-allow-loose" :
+                                    "fail-on-cooked-failure";
+        LOG_INFO("ASSET_FALLBACK mode=%s source=%s", assetModeName, bUseAssetArgument ? "argument" : "default");
+#endif
         if (!m_FixedStepScheduler->SetRate(fixedRate))
         { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return FailStartup("fixed_update_rate_set_failed"); }
         GApplicationLifecycleState = {};

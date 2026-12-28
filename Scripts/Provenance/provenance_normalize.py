@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from provenance_common import (
     MAX_ARRAY_SIZE, MAX_STRING_LENGTH, ProvenanceError, fnv1a64_file, is_block_string,
-    load_known_models, match_known_models, read_json, record_path, validate_block, write_json,
+    load_known_models, match_known_models, read_json, record_path, validate_block,
+    validate_output_path, write_json,
 )
 
 
@@ -60,7 +61,8 @@ def add_parser(commands) -> None:
     parser.add_argument("--format", choices=_ROLES, required=True, help="生成記録の形式")
     parser.add_argument("--input", type=Path, required=True, help="生成記録の JSON ファイル")
     parser.add_argument("--artifact", type=Path, help="ハッシュを計算する生成物")
-    parser.add_argument("--out", type=Path, help="JSON の保存先（省略時は標準出力）")
+    parser.add_argument("--out", type=Path,
+                        help="JSON の保存先（省略時は標準出力）。読み込むファイルや登録簿とは別のファイルを指定してください。")
     parser.add_argument("--dry-run", action="store_true",
                         help="--out の指定にかかわらず、ファイルに保存せずに JSON を標準出力に表示します。")
     parser.add_argument("--base", type=Path, default=Path.cwd(), help="記録する相対パスの基準フォルダ")
@@ -82,6 +84,7 @@ class Report:
     skipped: list[str] = field(default_factory=list)
     review: list[str] = field(default_factory=list)
     defaulted: set[str] = field(default_factory=set)
+    read_paths: list[Path] = field(default_factory=list)
 
     def text(self, key: str, value: object) -> str:
         if not isinstance(value, str):
@@ -315,6 +318,7 @@ def _licenses(args, block: dict, report: Report) -> None:
         report.review.append("資産のライセンスと商用利用の可否を確認してください。")
 
     if args.tool_license_file:
+        report.read_paths.append(args.tool_license_file)
         source = _reference(args.tool_license_file, args.base, "records[].path", report)
         if source:
             block["records"].append(source)
@@ -478,6 +482,7 @@ def _files(args, data: dict, output: str, block: dict, stage: dict, report: Repo
         name = _file_name(input_key, data[input_key], report) if input_key in data else ""
         path = _locate(name, args.input.parent) if name else None
         if path:
+            report.read_paths.append(path)
             source = _reference(path, args.base, "inputs[].path", report)
             if source:
                 block["inputs"] = [{"kind": kind, **source}]
@@ -487,6 +492,7 @@ def _files(args, data: dict, output: str, block: dict, stage: dict, report: Repo
 
     artifact = args.artifact or (_locate(output, args.input.parent) if output else None)
     if artifact:
+        report.read_paths.append(artifact)
         stage["output_hash"] = block["output_hash"] = fnv1a64_file(artifact)
     else:
         report.missing.append("output_hash（生成物を --artifact で指定してください）")
@@ -528,16 +534,20 @@ def run(args) -> int:
             print("--registry を指定するときは --artifact が必要です。", file=sys.stderr)
             return 2
         args.base = args.registry.parent
-    report = Report()
+    report = Report(read_paths=[args.input])
     block = normalize(args, report)
+    out = None if args.dry_run else args.out
+    if out:
+        target = validate_output_path(out)
+        protected = (*report.read_paths, args.registry)
+        if any(target == path.resolve() for path in protected if path is not None):
+            raise ProvenanceError("--out", "読み込むファイルや登録簿とは別のファイルを指定してください。")
     if args.registry:
         from provenance_registry import store_block
 
-        if args.out and not args.dry_run and args.out.resolve() == args.registry.resolve():
-            raise ProvenanceError("--out", "登録簿と異なる保存先を指定してください。")
         store_block(args.registry, args.artifact, block, dry_run=args.dry_run)
-    if args.out and not args.dry_run:
-        write_json(args.out, block)
+    if out:
+        write_json(out, block)
     else:
         print(json.dumps(block, indent=2))
     report.show(block)

@@ -211,4 +211,14 @@ namespace NorvesLib::Core
         m_RuntimePaths = paths;
     }
 
+    const Asset::AssetFallbackPolicy& NorvesEngine::GetAssetFallbackPolicy() const
+    {
+        return m_AssetFallbackPolicy;
+    }
+
+    void NorvesEngine::SetAssetFallbackPolicy(const Asset::AssetFallbackPolicy& policy)
+    {
+        m_AssetFallbackPolicy = policy;
+    }
+
 } // namespace NorvesLib::Core

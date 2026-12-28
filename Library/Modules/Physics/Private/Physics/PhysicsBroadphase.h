@@ -3,6 +3,7 @@
 #include "Container/VariableArray.h"
 #include "Container/Span.h"
 #include "Container/PointerTypes.h"
+#include "Math/ConvexGeometry.h"
 #include "Math/GeometryTypes.h"
 #include "Scene/PhysicsQueryTypes.h"
 #include "Physics/StaticAabbTree.h"
@@ -23,6 +24,7 @@ namespace NorvesLib::Modules::Physics
         Box,
         Capsule,
         HeightField,
+        Convex,
     };
 
     // 組の生成方針。Unspecified は従来どおりすべての組を対象にする。
@@ -45,6 +47,8 @@ namespace NorvesLib::Modules::Physics
         Math::Sphere Sphere;
         Math::OBB Box;
         Math::Capsule Capsule;
+        // 世界座標に変換した読み取り専用の凸包。
+        Core::Container::TSharedPtr<const Math::ConvexHull> Convex;
         // 読み取り専用の格子高さ場。
         Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> HeightField;
         // 地形のタイルの常駐の印の写し。空なら全常駐。
@@ -56,7 +60,7 @@ namespace NorvesLib::Modules::Physics
         Core::Scene::PhysicsCollisionMask Mask = Core::Scene::AllPhysicsLayers;
         uint64_t UserData = 0;
         bool bTrigger = false;
-        // 球・箱・カプセルの表面番号。高さ場は当たり位置で層を照会する。
+        // 球・箱・カプセル・凸包の表面番号。高さ場は当たり位置で層を照会する。
         uint8_t SurfaceId = Core::Scene::kInvalidPhysicsSurfaceId;
         // 登録簿の表面。明示が無ければ Default。
         Core::Scene::SurfaceId Surface{};

@@ -1,4 +1,5 @@
 ﻿#include "Resource/GLTFAnalyzer.h"
+#include "Resource/ModelAssetLoader.h"
 #include "Resource/ModelStaging.h"
 #include "Resource/GltfAccessorRange.h"
 #include "Resource/GltfDocumentProfile.h"
@@ -11,7 +12,9 @@
 #include "Resource/ImportSettingsHash.h"
 #include "Resource/ImportTransform.h"
 #include "Resource/VertexTangentGeneration.h"
+#include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
+#include "Asset/AssetPath.h"
 #include <limits>
 #include "Resource/SkeletalGltfDecode.h"
 
@@ -34,6 +37,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <utility>
 
 namespace NorvesLib::Core::ResourceIO
@@ -104,19 +108,18 @@ namespace NorvesLib::Core::ResourceIO
             String MeshName;
         };
 
-        struct AsyncModelLoadResult
-        {
-            ModelStagingData Staging;
-            bool bSuccess = false;
-        };
-
         struct AsyncModelLoadKey
         {
             String m_ResolvedPath;
             bool m_bUseMaterialVirtualTexture;
+            const Asset::AssetSystem* m_pAssetSystem;
 
             bool operator<(const AsyncModelLoadKey& other) const
             {
+                if (m_pAssetSystem != other.m_pAssetSystem)
+                {
+                    return std::less<const Asset::AssetSystem*>{}(m_pAssetSystem, other.m_pAssetSystem);
+                }
                 if (m_bUseMaterialVirtualTexture != other.m_bUseMaterialVirtualTexture)
                 {
                     return m_bUseMaterialVirtualTexture < other.m_bUseMaterialVirtualTexture;
@@ -133,10 +136,11 @@ namespace NorvesLib::Core::ResourceIO
             }
 
             uint32_t RequestId = 0;
-            String Path;
+            // glTF を直接読むときは AssetSystem が空。クック済みの場合は要求時の AssetSystem を完了まで保持する。
+            CookedModelLoadPlan Plan;
             const AsyncModelLoadKey m_Key;
             Thread::TaskPtr Task;
-            AsyncModelLoadResult Result;
+            CookedModelCpuLoadResult Result;
             VariableArray<NorvesLib::Core::Delegate<void, Rendering::ModelHandle>> Callbacks;
             // 完了処理ではロックを解いた後に取り消しの有無を読むため、アトミックに扱う。
             Thread::Atomic<bool> Cancelled{false};
@@ -176,6 +180,25 @@ namespace NorvesLib::Core::ResourceIO
         String ResolveAssetPath(const String& path)
         {
             return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(path);
+        }
+
+        bool UseCookedModelsOnly()
+        {
+            const auto mode = Asset::SelectAssetFallbackMode(
+                NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model,
+                Asset::AssetFallbackMode::FailOnCookedFailure);
+            return mode == Asset::AssetFallbackMode::CookedOnly;
+        }
+
+        bool CanReadGltfFile(const String& path)
+        {
+            if (UseCookedModelsOnly())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みのデータだけを読む設定のため、glTF を直接読みません。%s", path.c_str());
+                return false;
+            }
+            return true;
         }
 
         bool IsAbsoluteLikePath(const String& path)
@@ -889,6 +912,11 @@ namespace NorvesLib::Core::ResourceIO
                                uint32_t requestId,
                                const AssetImport::ImportSettingsFileOptions* importOptions = nullptr)
         {
+            if (!CanReadGltfFile(resolvedGltfPath))
+            {
+                return false;
+            }
+
             auto totalStartTime = LoadProfileNow();
             VariableArray<uint8_t> sourceBytes;
             if (!ModelStaging::ReadBinaryFile(resolvedGltfPath, sourceBytes, role, requestId, "gltf_source_read"))
@@ -1324,7 +1352,8 @@ namespace NorvesLib::Core::ResourceIO
     {
         const String resolvedPath = ResolveAssetPath(gltfPath);
         Container::VariableArray<uint8_t> sourceBytes;
-        if (!ModelStaging::ReadBinaryFile(resolvedPath, sourceBytes, "skeletal", 0, "gltf_skeletal_source_read"))
+        if (!CanReadGltfFile(resolvedPath) ||
+            !ModelStaging::ReadBinaryFile(resolvedPath, sourceBytes, "skeletal", 0, "gltf_skeletal_source_read"))
         {
             Skeletal::SkeletalGltfDecodeResult result;
             result.Status = Skeletal::SkeletalGltfDecodeStatus::FileReadFailed;
@@ -1351,8 +1380,32 @@ namespace NorvesLib::Core::ResourceIO
                                           Rendering::ModelLoadResourceContext resources,
                                           Delegate<void, Rendering::ModelHandle> callback)
     {
-        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
-        AsyncModelLoadKey key{ResolveAssetPath(gltfPath), bUseMaterialVirtualTexture};
+        CookedModelLoadPlan plan;
+        if (UseCookedModelsOnly())
+        {
+            plan.AssetSystem = resources.MegaGeometry.GetModelAssetSystem();
+            if (!plan.AssetSystem)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みモデルを読み込めません。マニフェストの設定と読み込みの受付状態を確認してください。%s",
+                                 gltfPath.c_str());
+                return 0;
+            }
+
+            const auto path = Asset::AssetPath::Normalize(AnsiStringView(gltfPath.data(), gltfPath.size()));
+            if (!path.IsValid() || path.IsAbsolute() || !path.HasLogicalPath())
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みモデルの論理パスが不正です。絶対パスは指定できません。%s",
+                                 gltfPath.c_str());
+                return 0;
+            }
+            plan.NormalizedLogicalPath = path.GetLogicalPath();
+        }
+
+        plan.bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
+        AsyncModelLoadKey key{plan.AssetSystem ? plan.NormalizedLogicalPath : ResolveAssetPath(gltfPath),
+                              plan.bUseMaterialVirtualTexture, plan.AssetSystem.get()};
         {
             Thread::ScopedLock lock(g_AsyncModelLoadMutex);
             if (!g_bAsyncModelLoadAdmissionOpen)
@@ -1372,20 +1425,34 @@ namespace NorvesLib::Core::ResourceIO
 
         auto request = MakeShared<AsyncModelLoadRequest>(std::move(key));
         request->RequestId = g_NextAsyncModelLoadRequestId.FetchAdd(1, std::memory_order_relaxed);
-        request->Path = gltfPath;
+        plan.RequestPath = gltfPath;
+        request->Plan = std::move(plan);
         if (callback.IsBound())
         {
             request->Callbacks.push_back(std::move(callback));
         }
 
-        request->Task = Thread::Task::Create([request]()
+        // 要求がタスクを所有するので、タスクからは弱参照で要求を取得する。
+        TWeakPtr<AsyncModelLoadRequest> weakRequest = request;
+        request->Task = Thread::Task::Create([weakRequest]()
         {
-            request->Result.bSuccess = BuildModelStaging(
-                request->Path,
-                request->m_Key.m_ResolvedPath,
-                request->Result.Staging,
+            auto pending = weakRequest.lock();
+            if (!pending)
+            {
+                return;
+            }
+            if (pending->Plan.AssetSystem)
+            {
+                pending->Result.bSuccess = LoadCookedModelForWorker(
+                    pending->Plan, pending->RequestId, pending->Result);
+                return;
+            }
+            pending->Result.bSuccess = BuildModelStaging(
+                pending->Plan.RequestPath,
+                pending->m_Key.m_ResolvedPath,
+                pending->Result.Staging,
                 "worker",
-                request->RequestId);
+                pending->RequestId);
         }, Thread::TaskPriority::NORMAL);
 
         {
@@ -1422,7 +1489,7 @@ namespace NorvesLib::Core::ResourceIO
                 return 0;
             }
         }
-        NORVES_LOG_INFO("GLTFAnalyzer", "glTF モデルの非同期読み込みを開始しました。%s (RequestId=%u)",
+        NORVES_LOG_INFO("GLTFAnalyzer", "モデルの非同期読み込みを開始しました。%s (RequestId=%u)",
                         request->m_Key.m_ResolvedPath.c_str(),
                         static_cast<unsigned int>(request->RequestId));
         return request->RequestId;
@@ -1472,7 +1539,7 @@ namespace NorvesLib::Core::ResourceIO
                 // 取り消した要求では GPU 資源の作成とコールバックを省き、要求とともに CPU 側のデータを解放する。
                 ++processedCount;
                 NORVES_LOG_INFO("GLTFAnalyzer",
-                                "取り消し済みの glTF モデルの完了処理を省略しました。%s (RequestId=%u)",
+                                "取り消したモデルの完了処理を省略しました。%s (RequestId=%u)",
                                 request->m_Key.m_ResolvedPath.c_str(),
                                 static_cast<unsigned int>(request->RequestId));
                 continue;
@@ -1501,7 +1568,7 @@ namespace NorvesLib::Core::ResourceIO
             else
             {
                 ++failedCount;
-                NORVES_LOG_ERROR("GLTFAnalyzer", "glTF モデルのデータを準備できませんでした。%s",
+                NORVES_LOG_ERROR("GLTFAnalyzer", "モデルのデータを準備できませんでした。%s",
                                  request->m_Key.m_ResolvedPath.c_str());
             }
 
@@ -1560,7 +1627,7 @@ namespace NorvesLib::Core::ResourceIO
         if (!pendingRequests.empty())
         {
             NORVES_LOG_INFO("GLTFAnalyzer",
-                            "保留中の glTF モデルの非同期読み込みを %zu 件取り消しました。",
+                            "保留中のモデルの非同期読み込みを %zu 件取り消しました。",
                             pendingRequests.size());
         }
     }
@@ -1584,7 +1651,7 @@ namespace NorvesLib::Core::ResourceIO
                 // 同じパスと方式で新たな要求を受け付ける。
                 RemovePendingModelLoadKeyLocked(request);
                 NORVES_LOG_INFO("GLTFAnalyzer",
-                                "glTF モデルの非同期読み込みを取り消しました。%s (RequestId=%u)",
+                                "モデルの非同期読み込みを取り消しました。%s (RequestId=%u)",
                                 request->m_Key.m_ResolvedPath.c_str(),
                                 static_cast<unsigned int>(requestId));
                 return;
@@ -1637,12 +1704,6 @@ namespace NorvesLib::Core::ResourceIO
         {
             g_bAsyncModelLoadAdmissionOpen = true;
         }
-    }
-
-    bool GLTFAnalyzer::IsAsyncAssetLoadAdmissionOpen()
-    {
-        Thread::ScopedLock lock(g_AsyncModelLoadMutex);
-        return g_bAsyncModelLoadAdmissionOpen;
     }
 
 } // namespace NorvesLib::Core::ResourceIO

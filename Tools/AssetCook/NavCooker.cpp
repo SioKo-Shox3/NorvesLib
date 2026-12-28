@@ -28,7 +28,9 @@ namespace NorvesLib::Tools::AssetCook
     namespace Detail
     {
         // 定義は SingleAssetCook.cpp にある。
-        bool SameSingleCookOutputFile(const std::filesystem::path& package, const std::filesystem::path& manifest, std::error_code& ec);
+        bool ValidateSingleCookOutputs(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                       std::filesystem::path& packagePath, std::filesystem::path& manifestPath,
+                                       std::string& error);
     }
 
     namespace
@@ -790,22 +792,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 throw InputError("パスまたは variant が不正です: " + detail);
             }
-            const Path packageArgument = find("--out").Value;
-            const Path manifestArgument = find("--manifest").Value;
-            const bool pathsReady = Detail::MakeAbsolutePath(packageArgument, packagePath, detail) &&
-                                    Detail::MakeAbsolutePath(manifestArgument, manifestPath, detail);
-            std::error_code ec;
-            const bool sameFile = pathsReady && Detail::SameSingleCookOutputFile(packagePath, manifestPath, ec);
-            if (!pathsReady || ec)
+            if (!Detail::ValidateSingleCookOutputs(find("--out").Value, find("--manifest").Value,
+                                                   packagePath, manifestPath, detail))
             {
-                throw InputError("--out " + Detail::DescribeCookPath(packageArgument) + " と --manifest " +
-                                 Detail::DescribeCookPath(manifestArgument) +
-                                 " が同じファイルか確認できません。パスとアクセス権を確認してください。");
-            }
-            if (sameFile)
-            {
-                throw InputError("--out と --manifest が同じファイルを指しています: " + Detail::DescribeCookPath(packagePath) +
-                                 "。別のパスを指定してください。");
+                throw InputError(detail);
             }
             if (!Detail::NormalizeSkeletalManifestPath(find("--logical").Value, ref.LogicalPath, detail) ||
                 !Detail::NormalizeSkeletalManifestPath(find("--entry").Value, ref.EntryName, detail) ||

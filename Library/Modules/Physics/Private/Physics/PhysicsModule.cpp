@@ -6,6 +6,7 @@
 #include "Ecs/EcsTypes.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Math/ConvexGeometry.h"
 #include "Math/VectorUtils.h"
 #include "Object/Entity.h"
 #include "Object/IUnknown.h"
@@ -240,6 +241,7 @@ namespace NorvesLib::Modules::Physics
         m_Engine = &engine;
         m_bBound = true;
         m_StaticColliderPayloadHandler.SetScatterSystem(&engine.GetScatterSystem());
+        m_ScatterColliderBinding.SetEngine(&engine);
         engine.GetScatterSystem().SetColliderListener(&m_ScatterColliderBinding);
         if (!engine.GetStreamingSystem().RegisterHandler(&m_StaticColliderPayloadHandler))
         {
@@ -386,6 +388,7 @@ namespace NorvesLib::Modules::Physics
         {
             uint32_t ProxyIndex = 0;
             float DistanceSquared = 0.0f;
+            size_t VertexCount = 0;
         };
 
         /// 点から AABB の最も近い点までの距離の 2 乗（中なら 0）
@@ -397,11 +400,83 @@ namespace NorvesLib::Modules::Physics
             return dx * dx + dy * dy + dz * dz;
         }
 
+        double ProjectDebugVertex(const Math::Vector3& vertex, const Math::Vector3& axis)
+        {
+            return static_cast<double>(vertex.x) * axis.x + static_cast<double>(vertex.y) * axis.y
+                + static_cast<double>(vertex.z) * axis.z;
+        }
+
+        // 頂点数の見積もりと描画で同じ面を使う。頂点と平面はともに凸包の中心からの相対座標。
+        template <typename VisitFace>
+        void ForEachConvexDebugFace(const Math::ConvexHull& hull, VisitFace visit)
+        {
+            const double tolerance = hull.GetMaxExtent() * 1e-4 + 1e-6;
+            uint32_t indices[Math::ConvexHull::MaxVertexCount];
+            for (uint32_t i = 0; i < hull.GetPlaneCount(); ++i)
+            {
+                const Math::Plane& plane = hull.GetPlane(i);
+                uint32_t count = 0;
+                for (uint32_t j = 0; j < hull.GetVertexCount(); ++j)
+                {
+                    const double distance = ProjectDebugVertex(hull.GetVertex(j), plane.Normal);
+                    if (std::abs(distance - plane.Distance) <= tolerance)
+                    {
+                        indices[count++] = j;
+                    }
+                }
+                if (count >= 3)
+                {
+                    visit(plane.Normal, indices, count);
+                }
+            }
+        }
+
+        void DrawConvexDebugShape(const Math::ConvexHull& hull, const Math::Vector4& color,
+                                  Core::Rendering::DebugDrawQueue& queue)
+        {
+            using Math::Vector3;
+            ForEachConvexDebugFace(hull, [&](const Vector3& normal, uint32_t* indices, uint32_t count)
+            {
+                // 法線と平行にならない軸から面内の直交軸を作り、面の頂点の平均を中心に角度順に並べる。
+                const Vector3& axis = std::abs(normal.x) < 0.9f ? Vector3::UnitX : Vector3::UnitY;
+                const Vector3 u = Vector3::Cross(normal, axis).Normalized();
+                const Vector3 v = Vector3::Cross(normal, u);
+                double centerU = 0.0;
+                double centerV = 0.0;
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const Vector3& vertex = hull.GetVertex(indices[i]);
+                    centerU += ProjectDebugVertex(vertex, u);
+                    centerV += ProjectDebugVertex(vertex, v);
+                }
+                centerU /= count;
+                centerV /= count;
+                double angles[Math::ConvexHull::MaxVertexCount];
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const Vector3& vertex = hull.GetVertex(indices[i]);
+                    angles[indices[i]] = std::atan2(ProjectDebugVertex(vertex, v) - centerV,
+                                                    ProjectDebugVertex(vertex, u) - centerU);
+                }
+                std::sort(indices, indices + count, [&](uint32_t a, uint32_t b)
+                {
+                    return angles[a] < angles[b];
+                });
+
+                Vector3 points[Math::ConvexHull::MaxVertexCount];
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    points[i] = hull.GetCenter() + hull.GetVertex(indices[i]);
+                }
+                queue.AddPolyline(points, count, color, true);
+            });
+        }
+
         /// 形を描くのに積む頂点の数（カプセルは両端が重なると球で描くので、大きい方）
-        uint32_t GetPhysicsDebugShapeVertexCount(EPhysicsProxyShape shape)
+        size_t GetPhysicsDebugShapeVertexCount(const PhysicsShapeProxy& proxy)
         {
             using Core::Rendering::DebugDrawQueue;
-            switch (shape)
+            switch (proxy.Shape)
             {
             case EPhysicsProxyShape::Sphere:
                 return DebugDrawQueue::GetSphereVertexCount();
@@ -409,6 +484,18 @@ namespace NorvesLib::Modules::Physics
                 return DebugDrawQueue::GetBoxVertexCount();
             case EPhysicsProxyShape::Capsule:
                 return std::max(DebugDrawQueue::GetCapsuleVertexCount(), DebugDrawQueue::GetSphereVertexCount());
+            case EPhysicsProxyShape::Convex:
+            {
+                size_t vertexCount = 0;
+                if (Core::Container::IsValid(proxy.Convex))
+                {
+                    ForEachConvexDebugFace(*proxy.Convex, [&](const Math::Vector3&, const uint32_t*, uint32_t count)
+                    {
+                        vertexCount += DebugDrawQueue::GetPolylineVertexCount(count, true);
+                    });
+                }
+                return vertexCount;
+            }
             default:
                 return 0;
             }
@@ -424,22 +511,22 @@ namespace NorvesLib::Modules::Physics
                 return 0;
             }
 
-            // 球・箱・カプセルだけを候補にする（高さ場は描かない）
+            // 球・箱・カプセル・凸包を候補にする（高さ場は描かない）
             const float maxDistanceSquared = limits.MaxDistanceMeters * limits.MaxDistanceMeters;
             Core::Container::VariableArray<PhysicsDebugCandidate> candidates;
             for (size_t proxyIndex = 0; proxyIndex < proxies.size(); ++proxyIndex)
             {
                 const PhysicsShapeProxy& proxy = proxies[proxyIndex];
-                if (GetPhysicsDebugShapeVertexCount(proxy.Shape) == 0)
-                {
-                    continue;
-                }
                 const float distanceSquared = DistanceSquaredToBounds(proxy.Bounds, cameraPosition);
                 if (!(distanceSquared <= maxDistanceSquared))
                 {
                     continue;
                 }
-                candidates.push_back({static_cast<uint32_t>(proxyIndex), distanceSquared});
+                const size_t vertexCount = GetPhysicsDebugShapeVertexCount(proxy);
+                if (vertexCount != 0)
+                {
+                    candidates.push_back({static_cast<uint32_t>(proxyIndex), distanceSquared, vertexCount});
+                }
             }
 
             const auto closer = [](const PhysicsDebugCandidate& lhs, const PhysicsDebugCandidate& rhs)
@@ -460,8 +547,7 @@ namespace NorvesLib::Modules::Physics
             for (const PhysicsDebugCandidate& candidate : candidates)
             {
                 const PhysicsShapeProxy& proxy = proxies[candidate.ProxyIndex];
-                const size_t requiredVertices = GetPhysicsDebugShapeVertexCount(proxy.Shape);
-                if (queue.GetVertexCount() + requiredVertices > Core::Rendering::DebugDrawQueue::kMaxDebugLineVertices)
+                if (queue.GetVertexCount() + candidate.VertexCount > Core::Rendering::DebugDrawQueue::kMaxDebugLineVertices)
                 {
                     // 線の列の上限。残りは遠い形なので、ここで止める
                     break;
@@ -478,6 +564,9 @@ namespace NorvesLib::Modules::Physics
                     break;
                 case EPhysicsProxyShape::Capsule:
                     queue.AddCapsule(proxy.Capsule, color);
+                    break;
+                case EPhysicsProxyShape::Convex:
+                    DrawConvexDebugShape(*proxy.Convex, color, queue);
                     break;
                 default:
                     break;
@@ -612,6 +701,7 @@ namespace NorvesLib::Modules::Physics
 
         if (!m_bBound)
         {
+            m_ScatterColliderBinding.SetEngine(nullptr);
             m_Engine = nullptr;
             ResetTransientState();
             m_bInitialized = false;
@@ -638,6 +728,7 @@ namespace NorvesLib::Modules::Physics
         {
             engine.GetScatterSystem().SetColliderListener(nullptr);
         }
+        m_ScatterColliderBinding.SetEngine(nullptr);
 
         m_Engine = nullptr;
         m_bBound = false;
@@ -880,6 +971,7 @@ namespace NorvesLib::Modules::Physics
             {
                 return EPhysicsResult::InvalidArgument;
             }
+            PhysicsShapeProxy proxy;
             EPhysicsProxyShape shape;
             switch (desc.Shape)
             {
@@ -892,6 +984,14 @@ namespace NorvesLib::Modules::Physics
             case EStaticColliderShape::Capsule:
                 shape = EPhysicsProxyShape::Capsule;
                 if (!std::isfinite(desc.CapsuleHalfHeight) || desc.CapsuleHalfHeight <= 0.0f)
+                {
+                    return EPhysicsResult::InvalidArgument;
+                }
+                break;
+            case EStaticColliderShape::Convex:
+                shape = EPhysicsProxyShape::Convex;
+                if (!Core::Container::IsValid(desc.Convex) || !desc.Convex->IsValid()
+                    || !BuildConvexWorldShape(desc.Convex, desc.WorldTransform, Math::Transform(), proxy))
                 {
                     return EPhysicsResult::InvalidArgument;
                 }
@@ -909,9 +1009,9 @@ namespace NorvesLib::Modules::Physics
             {
                 return EPhysicsResult::InvalidArgument;
             }
-            PhysicsShapeProxy proxy;
-            if (!BuildColliderWorldShape(shape, desc.Radius, desc.CapsuleHalfHeight, desc.HalfExtents,
-                desc.WorldTransform, Math::Transform(), proxy))
+            if (shape != EPhysicsProxyShape::Convex
+                && !BuildColliderWorldShape(shape, desc.Radius, desc.CapsuleHalfHeight, desc.HalfExtents,
+                    desc.WorldTransform, Math::Transform(), proxy))
             {
                 return EPhysicsResult::InvalidArgument;
             }
@@ -1212,6 +1312,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         component.m_Radius = radius;
+        component.m_Convex = {};
         component.m_HeightField.reset();
         component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Sphere;
@@ -1233,6 +1334,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         component.m_HalfExtents = halfExtents;
+        component.m_Convex = {};
         component.m_HeightField.reset();
         component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Box;
@@ -1254,6 +1356,7 @@ namespace NorvesLib::Modules::Physics
 
         component.m_Radius = radius;
         component.m_CapsuleHalfHeight = halfHeight;
+        component.m_Convex = {};
         component.m_HeightField.reset();
         component.m_bHeightFieldTransformWarning = false;
         component.m_Shape = ColliderComponent::EColliderShape::Capsule;
@@ -1284,10 +1387,36 @@ namespace NorvesLib::Modules::Physics
             return EPhysicsResult::InvalidArgument;
         }
 
+        component.m_Convex = {};
         component.m_HeightField = std::move(heightField);
         component.m_Shape = ColliderComponent::EColliderShape::HeightField;
         component.m_bHasShape = true;
         component.m_bHeightFieldTransformWarning = false;
+        return EPhysicsResult::Success;
+    }
+
+    EPhysicsResult PhysicsModule::SetColliderConvex(ColliderComponent& component,
+        Core::Container::TSharedPtr<const Math::ConvexHull> hull)
+    {
+        const EPhysicsResult result = ValidateCollider(component);
+        if (result != EPhysicsResult::Success)
+        {
+            return result;
+        }
+        if (!Core::Container::IsValid(hull) || !hull->IsValid())
+        {
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        if (component.m_Convex.Local != hull)
+        {
+            component.m_Convex = {};
+            component.m_Convex.Local = std::move(hull);
+        }
+        component.m_HeightField.reset();
+        component.m_bHeightFieldTransformWarning = false;
+        component.m_Shape = ColliderComponent::EColliderShape::Convex;
+        component.m_bHasShape = true;
         return EPhysicsResult::Success;
     }
 
@@ -1388,16 +1517,21 @@ namespace NorvesLib::Modules::Physics
                     return EPhysicsResult::InvalidArgument;
                 }
                 break;
+            case ColliderComponent::EColliderShape::Convex:
+                if (!BuildConvexWorldShape(component.m_Convex.Local, owner, prepared, candidate))
+                {
+                    return EPhysicsResult::InvalidArgument;
+                }
+                break;
             case ColliderComponent::EColliderShape::None:
-                return EPhysicsResult::InvalidState;
-            }
-            if (!bPrimitiveShape && component.m_Shape != ColliderComponent::EColliderShape::HeightField)
-            {
+            default:
                 return EPhysicsResult::InvalidState;
             }
             if (bPrimitiveShape && !BuildColliderWorldShape(shape, component.m_Radius, component.m_CapsuleHalfHeight,
                                                             component.m_HalfExtents, owner, prepared, candidate))
+            {
                 return EPhysicsResult::InvalidArgument;
+            }
         }
         component.m_LocalPose = prepared;
         return EPhysicsResult::Success;
@@ -2206,21 +2340,17 @@ namespace NorvesLib::Modules::Physics
             proxy.SurfaceId = slot.Component->m_SurfaceId;
             proxy.Surface = slot.Component->m_Surface;
             proxy.bHasSurface = !slot.Component->SurfaceName.Get().empty();
-            EPhysicsProxyShape shape = EPhysicsProxyShape::Sphere;
-            bool bPrimitiveShape = false;
+            EPhysicsProxyShape shape;
             switch (slot.Component->m_Shape)
             {
             case ColliderComponent::EColliderShape::Sphere:
                 shape = EPhysicsProxyShape::Sphere;
-                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Box:
                 shape = EPhysicsProxyShape::Box;
-                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::Capsule:
                 shape = EPhysicsProxyShape::Capsule;
-                bPrimitiveShape = true;
                 break;
             case ColliderComponent::EColliderShape::HeightField:
                 if (!BuildHeightFieldWorldShape(slot.Component->m_HeightField, transform, slot.Component->m_LocalPose, proxy))
@@ -2238,19 +2368,42 @@ namespace NorvesLib::Modules::Physics
                 proxy.bStatic = isProxyStatic(proxy);
                 proxies.push_back(proxy);
                 continue;
+            case ColliderComponent::EColliderShape::Convex:
+                shape = EPhysicsProxyShape::Convex;
+                break;
             case ColliderComponent::EColliderShape::None:
-                continue;
-            }
-            if (!bPrimitiveShape)
-            {
+            default:
                 continue;
             }
             proxy.Body = FindBodyHandle(*slot.Owner, bRefreshLifecycle);
             proxy.Mobility = DetermineProxyMobility(proxy);
             proxy.bStatic = isProxyStatic(proxy);
-            if (!BuildColliderWorldShape(shape, slot.Component->m_Radius, slot.Component->m_CapsuleHalfHeight,
-                                         slot.Component->m_HalfExtents, transform, slot.Component->m_LocalPose, proxy))
+            if (shape == EPhysicsProxyShape::Convex)
+            {
+                // 作業用と公開用の写しで同じ凸包を二度作らず、動かない凸包のポインタを保って静的な木の署名を変えない。
+                auto& convex = slot.Component->m_Convex;
+                const Math::Transform& localPose = slot.Component->m_LocalPose;
+                if (Core::Container::IsValid(convex.World) && convex.OwnerTransform == transform && convex.LocalPose == localPose)
+                {
+                    proxy.Shape = shape;
+                    proxy.Convex = convex.World;
+                }
+                else
+                {
+                    if (!BuildConvexWorldShape(convex.Local, transform, localPose, proxy))
+                    {
+                        continue;
+                    }
+                    convex.World = proxy.Convex;
+                    convex.OwnerTransform = transform;
+                    convex.LocalPose = localPose;
+                }
+            }
+            else if (!BuildColliderWorldShape(shape, slot.Component->m_Radius, slot.Component->m_CapsuleHalfHeight,
+                                              slot.Component->m_HalfExtents, transform, slot.Component->m_LocalPose, proxy))
+            {
                 continue;
+            }
             proxies.push_back(proxy);
         }
         Core::Container::VariableArray<uint64_t> chunkKeys;

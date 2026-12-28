@@ -93,6 +93,23 @@ def read_json(path: str | Path, *, generation_record: bool = False) -> object:
         raise ProvenanceError(source.as_posix(), "JSON の値を読み取れません。") from error
 
 
+def validate_output_path(path: Path) -> Path:
+    """道具のフォルダへの保存を断り、入力との照合用に解決済みのパスを返す。"""
+    try:
+        tool_dir = Path(__file__).resolve().parent
+        # 書き込み時に置き換えるリンク自体と、そのリンク先の両方を調べる。
+        entry = path.parent.resolve() / path.name
+        try:
+            resolved = path.resolve(strict=True)
+        except FileNotFoundError:
+            resolved = path.resolve()
+    except (RuntimeError, OSError) as error:
+        raise ProvenanceError(path.as_posix(), "保存先のパスを解決できません。") from error
+    if entry.is_relative_to(tool_dir) or resolved.is_relative_to(tool_dir):
+        raise ProvenanceError(path.as_posix(), "道具のフォルダには保存できません。別の保存先を指定してください。")
+    return resolved
+
+
 def write_json(path: str | Path, obj: object) -> None:
     """出力先のフォルダ内で UTF-8、BOM なし、LF で書き、閉じてから置き換える。"""
     target = Path(path)

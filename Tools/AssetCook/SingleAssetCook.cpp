@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <utility>
@@ -507,7 +508,8 @@ namespace NorvesLib::Tools::AssetCook
         struct SingleCookOutput
         {
             std::filesystem::path Path;
-            bool bExists = false;
+            std::filesystem::file_status Status;
+            bool bMissingLinkDirectory = false;
         };
 
         bool IsMissingCookOutput(const std::error_code& ec)
@@ -522,15 +524,15 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         SingleCookOutput ResolveSingleCookOutput(const std::filesystem::path& path, std::error_code& ec,
-                                                  unsigned linkCount = 0)
+                                                  unsigned linkCount = 0, bool bAsParent = false)
         {
             (void)std::filesystem::symlink_status(path, ec);
             if (!ec)
             {
-                (void)std::filesystem::status(path, ec);
+                const auto status = std::filesystem::status(path, ec);
                 if (!ec)
                 {
-                    return {std::filesystem::canonical(path, ec), true};
+                    return {std::filesystem::canonical(path, ec), status};
                 }
                 if (!IsMissingCookOutput(ec))
                 {
@@ -558,7 +560,14 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return {};
                 }
-                return ResolveSingleCookOutput(parent / target, ec, linkCount + 1);
+                auto resolved = ResolveSingleCookOutput(parent / target, ec, linkCount + 1);
+                // 行き先のルートがない場合も、親として使うリンクの行き先がない場合も書き出せない。
+                if (IsMissingCookOutput(ec) || (!ec && bAsParent && !std::filesystem::exists(resolved.Status)))
+                {
+                    ec.clear();
+                    resolved.bMissingLinkDirectory = true;
+                }
+                return resolved;
             }
             if (!IsMissingCookOutput(ec))
             {
@@ -584,9 +593,21 @@ namespace NorvesLib::Tools::AssetCook
             }
 #endif
             // 途中のリンクをたどってから「..」の移動先を決める。
-            auto resolved = ResolveSingleCookOutput(parent, ec, linkCount);
-            if (ec)
+            auto resolved = ResolveSingleCookOutput(parent, ec, linkCount, true);
+            if (ec || resolved.bMissingLinkDirectory)
             {
+                return resolved;
+            }
+            // リンク先で未作成でもよいのは最後のファイルだけ。
+            if (linkCount != 0 && !std::filesystem::exists(resolved.Status))
+            {
+                resolved.bMissingLinkDirectory = true;
+                return resolved;
+            }
+            // Windows では親が通常のファイルでも「パスが見つからない」となる。
+            if (std::filesystem::exists(resolved.Status) && !std::filesystem::is_directory(resolved.Status))
+            {
+                ec = std::make_error_code(std::errc::not_a_directory);
                 return {};
             }
             if (name == "..")
@@ -597,8 +618,69 @@ namespace NorvesLib::Tools::AssetCook
             {
                 resolved.Path /= name;
             }
-            resolved.bExists = false;
+            resolved.Status = std::filesystem::file_status(std::filesystem::file_type::not_found);
             return resolved;
+        }
+
+        bool CheckCookOutput(const std::filesystem::path& path, SingleCookOutput& output, std::string& error)
+        {
+            std::error_code ec;
+            output = ResolveSingleCookOutput(path, ec);
+            if (ec == std::errc::not_a_directory)
+            {
+                error = "パスの途中にフォルダでないものがあります。";
+            }
+            else if (ec)
+            {
+                error = "出力先の状態を確認できません。";
+            }
+            else if (output.bMissingLinkDirectory)
+            {
+                error = "リンク先のフォルダがありません。";
+            }
+            else if (!output.Path.has_filename())
+            {
+                error = "出力先にファイル名がありません。";
+            }
+            else if (std::filesystem::exists(output.Status) && !std::filesystem::is_regular_file(output.Status))
+            {
+                error = "出力先にフォルダなど通常のファイル以外のものがあります。";
+            }
+            else
+            {
+                return true;
+            }
+            return false;
+        }
+
+        bool IsCookOutputParent(const std::filesystem::path& parent, const std::filesystem::path& child)
+        {
+            auto part = child.begin();
+            for (const auto& name : parent)
+            {
+                if (part == child.end() || !SameCookOutputPath(name, *part))
+                {
+                    return false;
+                }
+                ++part;
+            }
+            return part != child.end();
+        }
+
+        bool GuardCookOutputPair(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                 const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                                 bool bSameFile, std::string& error)
+        {
+            if (!bSameFile && !IsCookOutputParent(package, manifest) && !IsCookOutputParent(manifest, package))
+            {
+                return true;
+            }
+            error = "--out の出力先「" + DescribeCookPath(packagePath) + "」と --manifest「" +
+                    DescribeCookPath(manifestPath) + "」";
+            error += bSameFile ? "が同じファイルを指しています。"
+                               : "の一方がもう一方の親フォルダになっています。";
+            error += "--out に別のパスを指定してください。";
+            return false;
         }
 
         bool GuardImportSettingsOutput(const std::filesystem::path& output,
@@ -716,20 +798,26 @@ namespace NorvesLib::Tools::AssetCook
             Core::Container::VariableArray<std::filesystem::path> Packages;
         };
 
+        void FormatCookOutputError(const std::filesystem::path& output, bool bManifest, std::string& error)
+        {
+            error = "出力先「" + DescribeCookPath(output) + "」を使えません。" + error;
+            error += bManifest ? "--manifest に別のパスを指定してください。"
+                               : "--out に別のパスを指定してください。";
+        }
+
         // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
         bool NormalizeAndGuardOutputs(ModelOutputPaths& outputs, AssetKind kind,
                                       Core::Container::Span<const std::filesystem::path> canonicalInputs, std::string& error)
         {
-            std::error_code ec;
             const auto guard = [&](std::filesystem::path& output, bool bManifest)
             {
-                output = std::filesystem::weakly_canonical(output, ec);
-                if (ec)
+                SingleCookOutput resolved;
+                if (!CheckCookOutput(output, resolved, error))
                 {
-                    error = kind == AssetKind::World ? "地形の出力パスを正規化できません。"
-                                                     : "モデルに関連する出力パスを正規化できません。";
+                    FormatCookOutputError(output, bManifest, error);
                     return false;
                 }
+                output = std::move(resolved.Path);
                 for (const auto& path : canonicalInputs)
                 {
                     if (SameModelFile(output, path))
@@ -875,6 +963,23 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool MakeModelImagePackagePath(const std::filesystem::path& packagePath, uint64_t imageIndex,
+                                       std::filesystem::path& path)
+        {
+            char indexText[32] = {};
+            const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), imageIndex);
+            if (converted.ec != std::errc{})
+            {
+                return false;
+            }
+            Core::Container::AnsiString filename(packagePath.filename().generic_string().c_str());
+            filename += ".img";
+            filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
+            filename += ".nvpkg";
+            path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
+            return true;
+        }
+
         // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
         bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
                                 const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
@@ -898,18 +1003,11 @@ namespace NorvesLib::Tools::AssetCook
                 if (item.Reference.Kind == AssetKind::Texture)
                 {
                     const auto& image = images[imageIndex++];
-                    char indexText[32] = {};
-                    const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
-                    if (converted.ec != std::errc{})
+                    if (!MakeModelImagePackagePath(packagePath, image.ImageIndex, item.Path))
                     {
                         error = "内包画像の番号を文字列に変換できません。";
                         return false;
                     }
-                    AnsiString filename(packagePath.filename().generic_string().c_str());
-                    filename += ".img";
-                    filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
-                    filename += ".nvpkg";
-                    item.Path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
                 }
                 else
                 {
@@ -943,9 +1041,9 @@ namespace NorvesLib::Tools::AssetCook
                     error = "生成元の記録ファイルと同じファイルをパッケージの出力先に指定できません。";
                     return false;
                 }
-                if (SameModelFile(path, outputs.Manifest))
+                if (!GuardCookOutputPair(path, outputs.Manifest, pending[index].Path, manifestPath,
+                                         SameModelFile(path, outputs.Manifest), error))
                 {
-                    error = "パッケージの出力先がマニフェストと重なっています。";
                     return false;
                 }
                 for (size_t previous = 0; previous < index; ++previous)
@@ -1107,6 +1205,69 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool FingerprintModelInput(const CookOptions& options, const std::filesystem::path& inputPath,
+                                   Core::Container::Span<const uint8_t> source, Core::Container::AnsiStringView logicalPath,
+                                   ModelCookFingerprint& fingerprint, Core::Container::AnsiString& error,
+                                   const ClipOptimizeCookOptions* clipOptimize = nullptr)
+        {
+            const auto* decode = IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr;
+            return FingerprintModelCookSourceNativePath(source.data(), source.size(), options.Format.c_str(), inputPath,
+                                                        logicalPath, fingerprint, error, &options.ImportSettings, decode,
+                                                        clipOptimize);
+        }
+
+        // 計画が得られないときは、入力から派生パッケージの出力先を求め直す。
+        void DiagnoseMissingModelLinkDirectory(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
+        {
+            try
+            {
+                SingleAssetCookRequest normalized;
+                Core::Container::AnsiString reason;
+                Core::Container::VariableArray<uint8_t> source;
+                std::string error;
+                if (!NormalizeCacheCookRequest(request, normalized, reason) ||
+                    !std::filesystem::is_regular_file(normalized.InputPath) ||
+                    !ReadSkeletalBinaryFile(normalized.InputPath, source, error))
+                {
+                    return;
+                }
+                ModelCookFingerprint fingerprint;
+                const auto options = MakeLegacyCookOptions(normalized);
+                if (!FingerprintModelInput(options, normalized.InputPath, source, normalized.LogicalPath, fingerprint, reason))
+                {
+                    return;
+                }
+
+                const auto diagnose = [&](const std::filesystem::path& path)
+                {
+                    SingleCookOutput output;
+                    if (CheckCookOutput(path, output, error) || !output.bMissingLinkDirectory)
+                    {
+                        return false;
+                    }
+                    FormatCookOutputError(path, false, error);
+                    outError = error;
+                    return true;
+                };
+                for (const auto& image : fingerprint.EmbeddedImages)
+                {
+                    std::filesystem::path path;
+                    if (!MakeModelImagePackagePath(normalized.PackagePath, image.ImageIndex, path) || diagnose(path))
+                    {
+                        return;
+                    }
+                }
+                if (fingerprint.bHasCollision)
+                {
+                    diagnose(MakeModelCollisionPackagePath(normalized.PackagePath));
+                }
+            }
+            catch (const std::exception&)
+            {
+                // 派生パスを確認できないときは、計画を作れなかった理由をそのまま返す。
+            }
+        }
+
         bool TrySkipModelCook(const CookOptions& options, const std::filesystem::path& inputPath,
             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
             NorvesLib::Core::Container::Span<const uint8_t> source,
@@ -1123,10 +1284,8 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
             NorvesLib::Core::Container::AnsiString fingerprintError;
-            if (!NorvesLib::Tools::AssetCook::FingerprintModelCookSourceNativePath(source.data(),source.size(),
-                options.Format.c_str(),inputPath,logicalPath,fingerprint,fingerprintError,&options.ImportSettings,
-                NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(options.Format) ? &options.SkeletalImport.Decode : nullptr,
-                &options.ClipOptimize))
+            if (!FingerprintModelInput(options, inputPath, source, logicalPath, fingerprint, fingerprintError,
+                                       &options.ClipOptimize))
             {
                 error.assign(fingerprintError.data(),fingerprintError.size());
                 return false;
@@ -2963,22 +3122,48 @@ namespace NorvesLib::Tools::AssetCook
     }
     namespace Detail
     {
-        bool SameSingleCookOutputFile(const std::filesystem::path& package, const std::filesystem::path& manifest,
-                                      std::error_code& ec)
+        bool ValidateSingleCookOutputs(const std::filesystem::path& package, const std::filesystem::path& manifest,
+                                       std::filesystem::path& packagePath, std::filesystem::path& manifestPath,
+                                       std::string& error)
         {
-            const auto packageOutput = ResolveSingleCookOutput(package, ec);
-            if (ec)
+            const auto prepare = [&](const std::filesystem::path& argument, const char* option,
+                                     std::filesystem::path& path, SingleCookOutput& output)
             {
+                if (!argument.has_filename() || argument.filename() == "." || argument.filename() == "..")
+                {
+                    error = "ファイル名がありません。";
+                }
+                else if (!MakeAbsolutePath(argument, path, error))
+                {
+                    error = "絶対パスを確認できません。";
+                }
+                else if (CheckCookOutput(path, output, error))
+                {
+                    return true;
+                }
+                error += option;
+                error += " に別のファイルのパスを指定してください。";
+                return false;
+            };
+            SingleCookOutput packageOutput, manifestOutput;
+            if (!prepare(package, "--out", packagePath, packageOutput) ||
+                !prepare(manifest, "--manifest", manifestPath, manifestOutput))
+            {
+                error = "--out「" + DescribeCookPath(package) + "」、--manifest「" + DescribeCookPath(manifest) +
+                        "」を指定できません。" + error;
                 return false;
             }
-            const auto manifestOutput = ResolveSingleCookOutput(manifest, ec);
+            std::error_code ec;
+            const bool bSameFile = SameCookOutputPath(packageOutput.Path, manifestOutput.Path) ||
+                (std::filesystem::exists(packageOutput.Status) && std::filesystem::exists(manifestOutput.Status) &&
+                 std::filesystem::equivalent(packageOutput.Path, manifestOutput.Path, ec));
             if (ec)
             {
+                error = "--out " + DescribeCookPath(package) + " と --manifest " + DescribeCookPath(manifest) +
+                        " が同じファイルか確認できません。パスとアクセス権を確認してください。";
                 return false;
             }
-            return SameCookOutputPath(packageOutput.Path, manifestOutput.Path) ||
-                   (packageOutput.bExists && manifestOutput.bExists &&
-                    std::filesystem::equivalent(packageOutput.Path, manifestOutput.Path, ec));
+            return GuardCookOutputPair(packageOutput.Path, manifestOutput.Path, package, manifest, bSameFile, error);
         }
 
         bool MakeCachePackagePath(const std::filesystem::path& package, const std::filesystem::path& parent,
@@ -3691,30 +3876,25 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         std::filesystem::path packagePath, manifestPath;
-        const bool bPathsReady = Detail::MakeAbsolutePath(options.PackagePath, packagePath, error) &&
-                                 Detail::MakeAbsolutePath(options.ManifestPath, manifestPath, error);
-        std::error_code ec;
-        const bool bSameFile = bPathsReady && Detail::SameSingleCookOutputFile(packagePath, manifestPath, ec);
-        if (!bPathsReady || ec)
+        if (!Detail::ValidateSingleCookOutputs(options.PackagePath, options.ManifestPath, packagePath, manifestPath, error))
         {
-            outError = "--out " + Detail::DescribeCookPath(options.PackagePath) + " と --manifest " +
-                       Detail::DescribeCookPath(options.ManifestPath) +
-                       " が同じファイルか確認できません。パスとアクセス権を確認してください。";
-            return false;
-        }
-        if (bSameFile)
-        {
-            outError = "--out と --manifest が同じファイルを指しています: " + Detail::DescribeCookPath(packagePath) +
-                       "。別のパスを指定してください。";
+            outError = error;
             return false;
         }
 
         CookPreparedPlan guardedV1;
         const bool bV1 = options.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered";
-        if (bV1 && (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError) ||
-                    !ValidateCookOutputSet({&guardedV1, 1}, {}, outError)))
+        if (bV1)
         {
-            return false;
+            if (!PrepareCookOutputPlan(request, 1, nullptr, guardedV1, outError))
+            {
+                DiagnoseMissingModelLinkDirectory(request, outError);
+                return false;
+            }
+            if (!ValidateCookOutputSet({&guardedV1, 1}, {}, outError))
+            {
+                return false;
+            }
         }
         bool bSucceeded = false;
         if (options.Kind == "raw")

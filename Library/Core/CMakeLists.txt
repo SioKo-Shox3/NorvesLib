@@ -16,6 +16,7 @@ set(PRIVATE_SOURCES
     Private/Save/SaveSlotStore.cpp
     Private/Save/SettingsStore.cpp
     Private/Math/GeometryIntersection.cpp
+    Private/Math/ConvexGeometry.cpp
     Private/Camera/CameraCollisionSolver.cpp
     Private/Camera/LockOnTarget.cpp
     Private/Camera/SceneCameraProbe.cpp
@@ -1251,6 +1252,7 @@ set(PUBLIC_HEADERS
     Public/Locomotion/QuadrupedLocomotionJson.h
     Public/Math/GeometryTypes.h
     Public/Math/GeometryIntersection.h
+    Public/Math/ConvexGeometry.h
     Public/Math/Curves.h
     Public/Math/PolylinePath.h
     # Thread

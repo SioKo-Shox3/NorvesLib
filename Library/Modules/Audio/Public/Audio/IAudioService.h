@@ -27,6 +27,18 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult StopVoice(VoiceHandle handle) = 0;
         virtual AudioResult DestroyVoice(VoiceHandle handle) = 0;
         virtual AudioResult GetVoiceState(VoiceHandle handle, AudioVoiceState& outState) const = 0;
+
+        /**
+         * @brief GameThread から、ボイスが再生した標本フレームの累計を取得する。
+         * @details クリップの標本化周波数で数え、チャンネル数は掛けない。
+         * AudioVoiceDesc::StartFrame で飛ばした分は除き、ループで繰り返した分は含める。
+         * 再生開始前は 0、個別の一時停止中と全体停止中は止まった時点の値を返す。
+         * 無効なハンドルには StaleHandle、Stopping・Drained・Quarantined には InvalidState を返す。
+         * バックエンドから累計を取得できない場合は BackendFailure を返す。
+         * 失敗時は outSamples を 0 にする。呼び手は Success のときだけ値を使う。
+         */
+        virtual AudioResult GetVoicePlayedSamples(VoiceHandle handle, uint64_t& outSamples) const = 0;
+
         virtual void Tick() = 0;
         virtual AudioResult Shutdown() = 0;
         [[nodiscard]] virtual AudioDiagnostics GetDiagnostics() const = 0;

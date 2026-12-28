@@ -338,6 +338,14 @@ namespace Game::GameModes
             // 資産のルートの下から読む（ルートが決まらなければ作業ディレクトリの Assets/）。
             const Container::String sourcePath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
                 Container::String("Assets/Models/M9Skinned/ValidU8Float.gltf"));
+            if (Asset::IsCookedOnly(GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model))
+            {
+                NORVES_LOG_ERROR("Sandbox",
+                                 "SKINNED_CROWD_LOAD_FAILED path=%s クック済みのデータだけを読む設定のため、"
+                                 "群れのモデルを元の glTF ファイルから読み込めません",
+                                 sourcePath.c_str());
+                return false;
+            }
             Container::VariableArray<uint8_t> sourceBytes;
             if (!Platform::ReadFileBytes(sourcePath, sourceBytes).bSuccess)
             {
