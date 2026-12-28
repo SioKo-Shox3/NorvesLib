@@ -21730,3 +21730,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。7 パッケージの内訳はコードを読んで確かめた。
 - Next: ランナーの評価。後続は G17-GR129-BAKE-BLENDER-P1（接線を描画まで渡す）と G17-GR129-BAKE-BLENDER-P2（`--asset-set` で BC 形式を受け付ける）。
 - Notes: 定数の拒否は `common.py` を通る読み取りすべて（設定・予算・`.gltf` など）に効く。どれも JSON の規格に無い値なので、正しいファイルの扱いは変わらない。
+- U14 モデルのキャッシュを、要求した時点の材質の読み込み方式で分ける: 着地(直し 0 回)

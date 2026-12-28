@@ -57,6 +57,8 @@ namespace NorvesLib::Core::Rendering
         void ReleaseRetiredAfterReload(ResourceIO::ModelCacheHandleBatch batch);
         [[nodiscard]] bool TryBuildPlan(const Container::String& logicalPath,
                                         ResourceIO::CookedModelLoadPlan& outPlan) const;
+        [[nodiscard]] bool TryBuildPlanLocked(const Container::String& logicalPath,
+                                              ResourceIO::CookedModelLoadPlan& outPlan) const;
         [[nodiscard]] bool IsRequestCurrent(const ResourceIO::ModelAsyncLoadQueue::RequestPtr& request) const;
         void ReleaseHandles(ResourceIO::ModelCacheHandleBatch batch);
         void ReleaseHandles(Container::VariableArray<ModelHandle> handles);

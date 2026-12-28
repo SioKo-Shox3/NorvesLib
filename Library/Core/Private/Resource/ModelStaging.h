@@ -137,7 +137,8 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         Success,
         UnsupportedImportedMaterial
     };
-    // outStatusは呼出結果で置換する。未対応材質の早期拒否を、resource失敗と区別できる。
+    // 材質の読み込み方式が未指定なら、この関数の呼び出し時の設定をすべての画像に使う。
+    // outStatus で未対応の材質と資源の作成失敗を区別できる。
     Rendering::ModelHandle FinalizeModelStaging(const ModelStagingData& staging,
                                                 Rendering::ModelLoadResourceContext resources, const char* role,
                                                 uint32_t requestId, ModelFinalizeStatus* outStatus = nullptr);

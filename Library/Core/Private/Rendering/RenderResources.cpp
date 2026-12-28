@@ -540,10 +540,6 @@ namespace NorvesLib::Core::Rendering
         {
             return fallback("tail_not_resident", "VTのミップテイルが常駐しないため、全常駐で読みます");
         }
-        if (!IsMaterialVirtualTextureEnabled())
-        {
-            return {};
-        }
         if (!SupportsVirtualTexture())
         {
             return fallback("unsupported", "装置がVTに対応していないため、全常駐で読みます");
@@ -565,7 +561,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        const TextureHandle vt = request.bPreferVirtualTexture
+        const TextureHandle vt = request.bPreferVirtualTexture && IsMaterialVirtualTextureEnabled()
                                      ? SelectMaterialVirtualTexture(request.Path, request.ColorEncoding)
                                      : TextureHandle::Invalid();
         auto finish = [this, request = std::move(request), callback = std::move(callback), vt](TextureHandle ready)
@@ -615,8 +611,9 @@ namespace NorvesLib::Core::Rendering
         impl.VtPendingReady.push_back(std::move(pending));
     }
 
-    bool TextureResources::CreateMaterialTexture(const PreparedTextureAsset &prepared, TextureHandle &outHandle,
-                                                 Container::TSharedPtr<const void> &outOwner, const char *role, uint32_t requestId)
+    bool TextureResources::CreateMaterialTexture(const PreparedTextureAsset &prepared, bool bUseVirtualTexture,
+                                                 TextureHandle &outHandle, Container::TSharedPtr<const void> &outOwner,
+                                                 const char *role, uint32_t requestId)
     {
         outHandle = {};
         // 出力先が同じ画像の最後の所有者でも、共有の判定が済むまで保持する。
@@ -624,6 +621,12 @@ namespace NorvesLib::Core::Rendering
         if (!prepared.HasCookedPayload() || !IsPreparedTextureAssetCurrent(prepared))
         {
             return false;
+        }
+
+        if (!bUseVirtualTexture)
+        {
+            outHandle = FinalizePreparedTextureAsset(prepared, role, requestId);
+            return outHandle.IsValid();
         }
 
         auto &impl = *m_pOwner->m_Impl;

@@ -135,13 +135,17 @@ namespace NorvesLib::Core::Rendering
         void LoadMaterialTextureAsync(MaterialTextureRequest request,
                                       NorvesLib::Core::Delegate<void, const MaterialTextureResult &> callback);
 
-        // GameThread で同じ画像と世代の所有者を共有する。outOwner はハンドルを使う間保持する（空ならキャッシュが所有）。
+        // GameThread で呼ぶ。bUseVirtualTexture が真なら、同じ世代でその画像の VT を共有する。
+        // VT を作れない場合や指定が偽の場合は全常駐の画像を返す。
+        // outOwner はハンドルを使う間保持する（空ならキャッシュが所有）。
         // VT の常駐待ちは画像の取得が null になる。時間切れならハンドルの番号を保って全常駐へ切り替える。
         // 待つ間に世代が替わった場合は、準備済みの画像をキャッシュに入れず、固定ハンドルの登録が所有する。
-        bool CreateMaterialTexture(const PreparedTextureAsset &prepared, TextureHandle &outHandle,
-                                   Container::TSharedPtr<const void> &outOwner, const char *role, uint32_t requestId);
+        bool CreateMaterialTexture(const PreparedTextureAsset &prepared, bool bUseVirtualTexture,
+                                   TextureHandle &outHandle, Container::TSharedPtr<const void> &outOwner,
+                                   const char *role, uint32_t requestId);
 
-        // 材質の VT は既定で有効。設定はこれから作る画像だけに効き、作成済みの画像は変わらない。
+        // 材質の VT は既定で有効。LoadModelAsync と LoadMaterialTextureAsync は呼び出し時の設定を使う。
+        // 設定を切り替えても、受け付けた非同期要求の読み込み方式と作成済みの画像は変わらない。
         void SetMaterialVirtualTextureEnabled(bool bEnabled);
         bool IsMaterialVirtualTextureEnabled() const;
 
@@ -468,6 +472,7 @@ namespace NorvesLib::Core::Rendering
         ModelHandle LoadModel(const Asset::AssetSystem& assetSystem,
                               const Container::String& logicalPath);
         bool SetModelAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        /// 要求時の材質の VT 設定で読み込み方式を決める。設定ごとにモデルのキャッシュと読み込み中の要求を分ける。
         /// コールバックで受け取った有効なモデルの参照は ReleaseModel で返す。コールバックの省略時は事前読み込みだけを行う。
         /// 現行世代の最後の参照を返すと、仮想テクスチャ（VT）を使うモデルは描画後に解放し、次の要求で読み直す。
         /// VT を使わないモデルはキャッシュに残す。

@@ -23,6 +23,7 @@ namespace NorvesLib::Core::Rendering
     {
         bool BuildNormalizedPathAndKey(const Container::String& logicalPath,
                                        uint64_t generation,
+                                       bool bUseMaterialVirtualTexture,
                                        Container::AnsiString& outNormalizedPath,
                                        Container::String& outCacheKey)
         {
@@ -46,7 +47,7 @@ namespace NorvesLib::Core::Rendering
 
             outCacheKey = "asset:";
             outCacheKey.append(generationText, static_cast<size_t>(conversion.ptr - generationText));
-            outCacheKey += ":default:";
+            outCacheKey += bUseMaterialVirtualTexture ? ":default:vt:" : ":default:resident:";
             outCacheKey.append(outNormalizedPath.data(), outNormalizedPath.size());
             return true;
         }
@@ -151,6 +152,12 @@ namespace NorvesLib::Core::Rendering
                                          CookedModelLoadPlan& outPlan) const
     {
         Thread::ScopedLock lock(m_AssetMutex);
+        return TryBuildPlanLocked(logicalPath, outPlan);
+    }
+
+    bool ModelAssetRuntime::TryBuildPlanLocked(const Container::String& logicalPath,
+                                               CookedModelLoadPlan& outPlan) const
+    {
         if (!m_bBound || m_bClosing || !m_bAcceptingRequests || !m_AssetSystem)
         {
             return false;
@@ -160,9 +167,11 @@ namespace NorvesLib::Core::Rendering
         outPlan.AssetSystem = m_AssetSystem;
         outPlan.RequestPath = logicalPath;
         outPlan.Generation = m_Generation;
+        outPlan.bUseMaterialVirtualTexture = m_pTextures->IsMaterialVirtualTextureEnabled();
         return BuildNormalizedPathAndKey(
             logicalPath,
-            m_Generation,
+            outPlan.Generation,
+            outPlan.bUseMaterialVirtualTexture,
             outPlan.NormalizedLogicalPath,
             outPlan.CacheKey);
     }
@@ -176,19 +185,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t cacheHitRequestId = 0;
         {
             Thread::ScopedLock lock(m_AssetMutex);
-            if (!m_bBound || m_bClosing || !m_bAcceptingRequests || !m_AssetSystem)
-            {
-                return 0;
-            }
-
-            plan.AssetSystem = m_AssetSystem;
-            plan.RequestPath = logicalPath;
-            plan.Generation = m_Generation;
-            if (!BuildNormalizedPathAndKey(
-                    logicalPath,
-                    m_Generation,
-                    plan.NormalizedLogicalPath,
-                    plan.CacheKey))
+            if (!TryBuildPlanLocked(logicalPath, plan))
             {
                 return 0;
             }
@@ -267,9 +264,12 @@ namespace NorvesLib::Core::Rendering
                 {
                     Engine::GEngine->NoteGpuUploadAsset(request->Plan.RequestPath.c_str());
                 }
+                const auto materialMode = request->Plan.bUseMaterialVirtualTexture
+                                              ? MaterialTextureLoadMode::VirtualTexture
+                                              : MaterialTextureLoadMode::FullyResident;
                 ModelHandle candidate = ModelStaging::FinalizeModelStaging(
                     request->Result.Staging,
-                    ModelLoadResourceContext{*pTextures, *pMegaGeometry},
+                    ModelLoadResourceContext{*pTextures, *pMegaGeometry, materialMode},
                     "main_render",
                     request->RequestId);
 
