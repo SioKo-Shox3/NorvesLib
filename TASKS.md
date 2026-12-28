@@ -11877,7 +11877,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
 
 ## G6-GR35-WETNESS-STATE-P4: `SpawnPrefab`・`World::AddObject` で加えた Entity から `TerrainComponent` だけを外したとき、置いた区画の子 Entity も外す
-- status: todo
+- status: done
 - done-when: (1) `TerrainComponent` が覚える持ち主の番号(`m_OwnerEntityId`)を、World に加わって新しい ObjectId が割り当てられた後の値にする。区画を置く時点(`PlaceTile`)では、必ず今の持ち主の ObjectId が入っている。(2) `SpawnPrefab`・`World::AddObject`・シーンのファイルの読み込みで加えた Entity から、区画を置いた後に `RemoveComponent` で `TerrainComponent` だけを外すと、`EndPlay` が持ち主を見つけ、近景と外周の区画の子 Entity を全部外す。Tick の途中で外したときは、今と同じく破棄の予約になる。(3) World に入っている Entity に `World::CreateComponent` で付けた場合の動きは変えない。(4) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さず、モデルを 1 回だけ返す。(5) `World::AttachRootEntity`・`World::AttachChildEntity` の開始処理と番号の割り当ての順は変えない。(6) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
