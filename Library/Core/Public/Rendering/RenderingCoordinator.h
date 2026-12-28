@@ -683,6 +683,8 @@ namespace NorvesLib::Core::Rendering
         const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
         const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
         const WindParameters& GetWindParameters() const { return m_Wind; }
+        /// GameThread 専用。描画で風の時刻を求めるときに使うゲームの積算時間[s]を返す。
+        double GetGameTimeSeconds() const { return m_GameTime; }
 
         /// GameThread で保持している利用者の描画設定を返す。
         const AccessibilityRenderSettings& GetAccessibilityRenderSettings() const { return m_Accessibility; }

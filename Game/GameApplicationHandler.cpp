@@ -1226,6 +1226,9 @@ namespace Game
         m_bFurDebugRequested = false;
         m_FurDebugShellCount = 0;
         m_FurDebugWetness = -1.0f;
+#if NORVES_BUILD_DEVELOPMENT
+        m_CoatShakeAtSeconds = -1.0f;
+#endif
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
@@ -3270,6 +3273,18 @@ namespace Game
                 }
                 continue;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            const bool bMissingCoatShakeAt = args[i] == TEXT("--coat-shake-at");
+            if (bMissingCoatShakeAt || TryStripPrefix(args[i], TEXT("--coat-shake-at="), sceneValue))
+            {
+                if (bMissingCoatShakeAt || !TryParseBoundedFloat(sceneValue, 0.0f, 86400.0f, m_CoatShakeAtSeconds))
+                {
+                    LOG_ERROR("--coat-shake-at は 0 から 86400 までの数値で指定してください");
+                    return false;
+                }
+                continue;
+            }
+#endif
             if (args[i] == TEXT("--pose-modifiers-off"))
             {
                 m_bPoseModifiersOffRequested = true;
@@ -4413,6 +4428,13 @@ namespace Game
             LOG_ERROR("--fur-wetness には --fur-debug が必要です");
             return false;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_CoatShakeAtSeconds >= 0.0f && !m_bFurDebugRequested)
+        {
+            LOG_ERROR("--coat-shake-at には --fur-debug が必要です");
+            return false;
+        }
+#endif
         if (!ResolveStartupScene())
         {
             return false;
@@ -6653,7 +6675,10 @@ namespace Game
         {
             if (m_bFurDebugRequested)
             {
-                LOG_WARNING("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug、--fur-shell-count、--fur-wetness は rendering3dtest だけで使います", sceneId);
+#if NORVES_BUILD_DEVELOPMENT
+                LOG_WARNING("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug、--fur-shell-count、--fur-wetness、--coat-shake-at は rendering3dtest だけで使います", sceneId);
+                m_CoatShakeAtSeconds = -1.0f;
+#endif
                 m_bFurDebugRequested = false;
                 m_FurDebugShellCount = 0;
                 m_FurDebugWetness = -1.0f;
@@ -7101,6 +7126,9 @@ namespace Game
                 mode->GetData().m_bFurDebug = m_bFurDebugRequested;
                 mode->GetData().m_FurDebugShellCount = m_FurDebugShellCount;
                 mode->GetData().m_FurDebugWetness = m_FurDebugWetness;
+#if NORVES_BUILD_DEVELOPMENT
+                mode->GetData().m_CoatShakeAtSeconds = m_CoatShakeAtSeconds;
+#endif
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;

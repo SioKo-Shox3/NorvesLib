@@ -3544,6 +3544,12 @@ namespace Game::GameModes
                 LOG_ERROR("FUR_DEBUG 毛を確認する円筒の準備に失敗しました");
                 return GameModeEnterResult::Failed;
             }
+#if NORVES_BUILD_DEVELOPMENT
+            if (data.m_CoatShakeAtSeconds >= 0.0f)
+            {
+                data.m_FurDebug->ScheduleCoatShake(data.m_CoatShakeAtSeconds);
+            }
+#endif
         }
         const TWeakPtr<AnimationDebugScene> weakAnimationDebug = data.m_AnimationDebug;
 #if NORVES_BUILD_DEVELOPMENT
@@ -3644,7 +3650,8 @@ namespace Game::GameModes
         // PostPhysics で FurCoatComponent が位置を読む前に円筒を動かす。
         if (data.m_FurDebug)
         {
-            data.m_FurDebug->Tick(deltaTime, ctx.EngineRef.GetDeterministicCapture());
+            const float worldDeltaSeconds = ctx.EngineRef.GetTimeSystem().GetFrameTimes().World;
+            data.m_FurDebug->Tick(worldDeltaSeconds, ctx.EngineRef.GetDeterministicCapture());
         }
         // Bridge等による通常Tick前の削除にも、IDから再解決して対応する。
         data.m_pCameraObject = nullptr;
