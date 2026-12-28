@@ -250,7 +250,14 @@ namespace NorvesLib::Tools::AssetCook
                 std::fprintf(stderr, "AssetCook: committed state preserved; no automatic recook\n");
                 return reject(error.c_str());
             case TextureAssetSetCookResult::BudgetExceeded:
-                std::fprintf(stderr, "AssetCook error: budget_exceeded; see adjacent .reports run directory\n");
+                if (report.ReportDirectory.empty())
+                {
+                    std::fprintf(stderr, "AssetCook error: %s\n", error.c_str());
+                }
+                else
+                {
+                    std::fprintf(stderr, "AssetCook error: budget_exceeded; see adjacent .reports run directory\n");
+                }
                 exitCode = 2;
                 return true;
             case TextureAssetSetCookResult::Busy:

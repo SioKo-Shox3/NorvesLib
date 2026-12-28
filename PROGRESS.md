@@ -20880,3 +20880,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 不正な記録で中止したときも、spec v2 の `--asset-set` は `<RuntimeRoot>.reports` に失敗のレポートを書く（判断役の決定。完了条件に明記されている）。
   - 状態のファイルは、ほかの欄の誤りが先に見つかると、記録の理由を出さずに失敗する（`CookOwnedState.cpp:406–491`）。更新は止まり、ファイルは変わらない。完了条件が求めるのはマニフェストの検査なので、変えていない。
   - 要起票: 予算を超えた `--asset-set` で、`<RuntimeRoot>.reports` が通常のファイルなどでレポートを保存できないとき、`TextureAssetSetCli.cpp:252–255` は「see adjacent .reports run directory」とだけ表示し、保存に失敗したことを出さない（コードから確認）。
+- U8 logical_path が読めないときも不正な記録の理由を切らさず、予算超過でレポートを保存できなかった理由を出す: 着地(直し 0 回)

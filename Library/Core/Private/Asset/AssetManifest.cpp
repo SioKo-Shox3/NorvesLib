@@ -537,9 +537,9 @@ namespace NorvesLib::Core::Asset
                 continue;
             }
 
-            Container::AnsiString location = asset.FindMember("logical_path").AsString();
+            Container::AnsiString location;
             Container::AnsiString message("provenance が不正です ");
-            if (location.empty())
+            if (!TryReadStringMember(asset, "logical_path", location) || location.empty())
             {
                 char label[32] = {};
                 std::snprintf(label, sizeof(label), "assets[%zu]", index);
