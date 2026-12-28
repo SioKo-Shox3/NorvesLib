@@ -23741,3 +23741,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 ライセンスの台帳と原文をそろえ、表記を作る台本を書く: 着地(直し 0 回)
 - U2 配布の一覧(入れるシーン・資産のセット・音・元のまま置くファイル)を書く: 着地(直し 0 回)
 - U3 配布の構成だけに install・CPack・ソースのパスを残さない指定を足す: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 途中(2026-12-28、run 20261228-110830、1 回目)
+
+- Done: 調査と、最初の 3 単位(U1〜U3。直しは 0 回)。
+  - ライセンスの台帳 `Docs/ThirdParty/licenses.json`(31 件。配布物に表記が要るもの 27 件)と、足りなかった原文(stb、TinyEXR の中の zstd、shaderc・glslang・SPIRV-Tools など)を足した。`Scripts/CollectThirdPartyLicenses.ps1` が原文をつないで `THIRD_PARTY_NOTICES.txt` を作る。`Library/ThirdParty` に台帳の無いフォルダがある、原文が無いか空、SDK のライブラリやフォントが台帳に無い、のどれかなら失敗で終わる。
+  - 配布の一覧 `Assets/Config/distribution.json` を足した。入れるのはランチャーと `rendering3dtest` だけ。クックするセット 3 つ、音のバンク 1 つ、元のまま置くファイル 55 件。
+  - 配布の構成(`-DNORVES_DISTRIBUTION_BUILD=ON`)だけに、install の規則・ZIP の設定・MSVC のランタイムの同梱・ソースツリーのパスを短くする指定を足した。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U1-verify.txt`〜`-U3-verify.txt`。配布の構成の Release の Game と AssetCook のビルドは exit=0。できた `Game.exe` をソースツリーのパスで探して 0 件。普段の構成の Ninja のファイル 9 件は変更の前後で一致。
+- Next: U4(組み立ての台本)と U5(中身の検査の台本)を同時に渡す。指示書は `.harness/relay/G19-GR110-DIST-PACKAGE-U4.brief.md`・`-U5.brief.md` に書いてある。その後に U6(文書と仕上げのビルド。指示書あり)。
+- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作らない。同じ検査を収集の台本自身が行う。
+- Notes: この PC に PowerShell は無い。公式の PowerShell 7.7.1 を `/tmp/dist-pwsh/ps/pwsh` に置いて(SHA-256 を配布元の値と照合)、台本の確かめに使っている。無くなっていたら同じ版を取り直す。Windows PowerShell 5.1・cl・Visual Studio の再頒布の DLL の収集は、この PC では動かしていない。
+- Notes: shaderc・glslang・SPIRV-Tools の原文は、この PC の SDK の写しに無かったので、SDK 1.4.309.0 に対応する upstream の版から取った。版と取得元は台帳に書いた。
+- Notes: `Assets/Data/disney.ns.bin` は `--raster-direct-brdf=neural` を付けたときだけ読み、無ければ通常の計算で描くので、配布の一覧に入れていない。
+- Notes: 要起票: 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、画面の後処理の設定(`Assets/PostProcess` の場所別・天候別の JSON)が読まれない。`PostProcessLayers` は資産の根を `AssetFileReader::GetCompiledDefaultAssetRoot()` から取り(`Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp:35`)、配布の構成ではこれが空の文字列を返す(`Library/Core/Private/Platform/RuntimePaths.cpp` の `GetDevelopmentAssetDirectory`)。根を設定し直す `PostProcessLayers::SetAssetRoot` を呼ぶ所は Library と Game のどこにも無い。
