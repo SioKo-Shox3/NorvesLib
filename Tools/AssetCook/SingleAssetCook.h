@@ -1,6 +1,8 @@
 ﻿#pragma once
+#include "Asset/AssetManifest.h"
 #include "Container/String.h"
 #include "VideoCooker.h"
+#include "ProvenanceSidecar.h"
 #include "SkeletalRoleFileRequest.h"
 #include "SkeletalImportReport.h"
 #include "ClipOptimizeCliOptions.h"
@@ -56,7 +58,28 @@ namespace NorvesLib::Tools::AssetCook
         // リターゲットの測定値と上限判定を保存する任意の JSON 出力先。
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
+        CookProvenance Provenance;
     };
+    // 焼いた資産 1 件。Reference の CookedPackage・CookedHash・CookedHashHex はパッケージへ書くときに決まる。
+    struct CookedAssetPayload
+    {
+        Core::Asset::AssetCookedReference Reference;
+        Core::Container::VariableArray<uint8_t> Bytes;
+    };
+
+    struct AssetPayloadCookResult
+    {
+        // 先頭が要求した資産。静的モデルはその後に材質画像を並べ、指定があれば最後に衝突形状を入れる。
+        Core::Container::VariableArray<CookedAssetPayload> Payloads;
+        // 出力先との重複を確認できるよう、入力本体、glTF の外部ファイル、取り込み設定、地形の設定が指すファイルの絶対パスを返す。
+        Core::Container::VariableArray<std::filesystem::path> InputFiles;
+    };
+
+    // raw・texture・audio・静的モデル・骨格モデル（nvskel.v0）をファイルに書かずに焼く。
+    // PackagePath・ManifestPath は使わず、成功したときだけ out を置き換える。
+    [[nodiscard]] bool CookAssetPayloads(const SingleAssetCookRequest& request, AssetPayloadCookResult& out,
+                                         Core::Container::AnsiString& error);
+
     struct AudioCookDiagnostics
     {
         bool bAvailable = false;

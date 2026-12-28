@@ -24,13 +24,14 @@ namespace NorvesLib::Core::Component
         struct Guard
         {
             bool& Value;
-            explicit Guard(bool& v) : Value(v)
+            const bool Previous;
+            explicit Guard(bool& v) : Value(v), Previous(v)
             {
                 Value = true;
             }
             ~Guard()
             {
-                Value = false;
+                Value = Previous;
             }
         } guard(m_bNotifying);
         const auto listeners = acquired ? OnAcquired : OnReleased;
@@ -239,6 +240,8 @@ namespace NorvesLib::Core::Component
             }
             m_Holds.erase(m_Holds.begin() + i);
             Notify(hold.Info, false);
+            // 通知中に手前の保持が消えると次の要素を飛ばすため、先頭から調べ直す。
+            i = 0;
         }
     }
     HoldAcquireResult HoldSlotComponent::TryAcquire(Identity slotName, uint64_t item,
@@ -283,7 +286,7 @@ namespace NorvesLib::Core::Component
     }
     bool HoldSlotComponent::ReleaseInternal(Identity slot, uint64_t item, bool force)
     {
-        if (m_bNotifying)
+        if (m_bNotifying && !force)
             return false;
         for (size_t i = 0; i < m_Holds.size(); ++i)
             if (m_Holds[i].Info.Slot == slot && m_Holds[i].Info.Item == item)

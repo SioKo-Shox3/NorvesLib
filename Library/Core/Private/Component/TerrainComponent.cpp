@@ -31,6 +31,39 @@ namespace NorvesLib::Core::Component
         using TextureBytes = Asset::AssetBlob::ByteArray;
         constexpr uint32_t kTerrainLayerTextureMaxSize = 1024u;
 
+        // 通し番号は区画の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱うため、
+        // リフレクションを登録せず Entity::GetClass() を継承する。
+        class TerrainTileEntity final : public Entity
+        {
+        public:
+            TerrainTileEntity()
+                : m_Serial(s_NextSerial++)
+            {
+                if (s_NextSerial == 0)
+                {
+                    ++s_NextSerial;
+                }
+            }
+
+            TerrainTileEntity(const TerrainTileEntity&) = delete;
+            TerrainTileEntity& operator=(const TerrainTileEntity&) = delete;
+
+            uint64_t GetSerial() const { return m_Serial; }
+
+        private:
+            static inline uint64_t s_NextSerial = 1;
+            const uint64_t m_Serial;
+        };
+
+        struct ScopedFlag
+        {
+            bool& Flag;
+            bool Previous;
+
+            explicit ScopedFlag(bool& flag) : Flag(flag), Previous(flag) { Flag = true; }
+            ~ScopedFlag() { Flag = Previous; }
+        };
+
         struct CookedTerrainLayerTexture
         {
             Rendering::TextureHandle Handle = Rendering::TextureHandle::Invalid();
@@ -305,8 +338,6 @@ namespace NorvesLib::Core::Component
             LOG_WARNING("TERRAIN_COMPONENT_SKIPPED エンジンまたは所有者の World がありません");
             return;
         }
-        m_World = world;
-        m_OwnerEntityId = owner->GetObjectId();
         m_TerrainSystem = &Engine::GEngine->GetTerrainSystem();
         m_RenderResources = &Engine::GEngine->GetRenderResources();
 
@@ -835,6 +866,17 @@ namespace NorvesLib::Core::Component
 
     bool TerrainComponent::PlaceTile(const TileCoordinate& tile, uint32_t record)
     {
+        Entity* owner = GetOwner();
+        World* world = owner ? owner->GetWorld() : nullptr;
+        if (!world || m_bEndingPlay || m_bDetaching)
+        {
+            return false;
+        }
+        if (m_PlacedTiles[record].bPlaced)
+        {
+            return true;
+        }
+
         char suffix[64];
         std::snprintf(suffix, sizeof(suffix), "%u_%u.generated", tile.X, tile.Z);
         Container::String logicalPath = GetTilePathPrefix();
@@ -903,13 +945,13 @@ namespace NorvesLib::Core::Component
             return false;
         }
 
-        Entity* child = m_World->SpawnEntity<Entity>(GetOwner());
-        auto* component = child ? m_World->CreateComponent<MegaGeometryComponent>(child) : nullptr;
+        auto* child = world->SpawnEntity<TerrainTileEntity>(owner);
+        auto* component = child ? world->CreateComponent<MegaGeometryComponent>(child) : nullptr;
         if (!component)
         {
             if (child)
             {
-                m_World->RemoveEntity(child);
+                world->RemoveEntity(child);
             }
             megaGeometry.ReleaseModel(model);
             LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s 区画の Entity を作れません", logicalPath.c_str());
@@ -919,7 +961,7 @@ namespace NorvesLib::Core::Component
         component->SetMegaMeshHandle(megaMesh);
         component->SetCastShadow(GetCastShadow());
         auto& placed = m_PlacedTiles[record];
-        placed.ChildEntityId = child->GetObjectId();
+        placed.ChildSerial = child->GetSerial();
         placed.Model = model;
         placed.bPlaced = true;
         ++m_PlacedTileCount;
@@ -933,24 +975,97 @@ namespace NorvesLib::Core::Component
         {
             return false;
         }
-        return m_PlacedTiles[tileId].bPlaced || PlaceTile({x, z}, tileId);
+        return PlaceTile({x, z}, tileId);
     }
 
     void TerrainComponent::RemoveTileAt(uint32_t x, uint32_t z)
     {
         const uint32_t tileId = GetTileIdAt(x, z);
-        if (tileId == Rendering::Terrain::kInvalidTerrainTileId || !m_PlacedTiles[tileId].bPlaced)
+        if (tileId != Rendering::Terrain::kInvalidTerrainTileId)
+        {
+            ReleaseTile(tileId, true);
+        }
+    }
+
+    Entity* TerrainComponent::FindTileChild(uint64_t childSerial)
+    {
+        Entity* owner = GetOwner();
+        if (!owner)
+        {
+            return nullptr;
+        }
+        for (auto* inner : owner->GetInners())
+        {
+            auto* child = dynamic_cast<TerrainTileEntity*>(inner);
+            if (child && child->GetSerial() == childSerial)
+            {
+                return child;
+            }
+        }
+        return nullptr;
+    }
+
+    void TerrainComponent::ReleaseTile(size_t record, bool bRemoveChild)
+    {
+        if (!m_PlacedTiles[record].bPlaced)
         {
             return;
         }
-        auto& placed = m_PlacedTiles[tileId];
-        if (Entity* child = m_World->FindEntityByObjectId(placed.ChildEntityId))
-        {
-            m_World->RemoveEntity(child);
-        }
-        m_RenderResources->MegaGeometry().ReleaseModel(placed.Model);
-        placed = {};
+
+        // 子を外す通知から同じ区画の操作や EndPlay が呼ばれても、元のモデルはここでだけ返す。
+        const PlacedTile placed = m_PlacedTiles[record];
+        auto* resources = m_RenderResources;
+        m_PlacedTiles[record] = {};
         --m_PlacedTileCount;
+
+        if (Entity* child = bRemoveChild ? FindTileChild(placed.ChildSerial) : nullptr)
+        {
+            if (World* world = child->GetWorld())
+            {
+                world->RemoveEntity(child);
+            }
+            else if (Entity* owner = GetOwner(); owner && owner->RemoveInner(child))
+            {
+                if (child->HasFlag(OF_HeapOwned))
+                {
+                    child->SetFlag(OF_PendingDestroy, true);
+                }
+                else
+                {
+                    child->Finalize();
+                    delete child;
+                }
+            }
+        }
+        resources->MegaGeometry().ReleaseModel(placed.Model);
+    }
+
+    void TerrainComponent::ReleaseAllTiles()
+    {
+        // 子を外す通知で EndPlay が配列を空にしたり、持ち主や祖先が破棄待ちになったりする。
+        for (size_t record = 0; record < m_PlacedTiles.size(); ++record)
+        {
+            if (!m_PlacedTiles[record].bPlaced)
+            {
+                continue;
+            }
+            Entity* owner = GetOwner();
+            bool bRemoveChild = owner != nullptr;
+            for (Entity* ancestor = owner; ancestor; ancestor = ancestor->GetParentEntity())
+            {
+                if (ancestor->IsPendingDestroy())
+                {
+                    bRemoveChild = false;
+                    break;
+                }
+            }
+            // 持ち主ごと破棄する子は Inner の連鎖に任せ、モデルだけを EndPlay で返す。
+            if (!bRemoveChild && !m_bEndingPlay)
+            {
+                return;
+            }
+            ReleaseTile(record, bRemoveChild);
+        }
     }
 
     bool TerrainComponent::IsTilePlacedAt(uint32_t x, uint32_t z) const
@@ -1034,54 +1149,36 @@ namespace NorvesLib::Core::Component
         return m_Owner->IsTilePlacedAt(tile.X, tile.Z);
     }
 
+    void TerrainComponent::OnEcsRowDetaching()
+    {
+        ScopedFlag detaching(m_bDetaching);
+        // 部品だけを外すときは先に自分の行の親が切れる。部分木ごと外すときは親が残る。
+        // 子の行は作成の予約中にも存在しないので、子の行の有無では区別できない。
+        Ecs::EcsHierarchy hierarchy{};
+        if (Ecs::EcsReadColumnPart(GetEcsRow(), Ecs::EcsColumnInfoOf<Ecs::EcsHierarchy>().Type,
+                                   0, sizeof(hierarchy), &hierarchy) && hierarchy.Parent.IsNull())
+        {
+            ReleaseAllTiles();
+        }
+        Component::OnEcsRowDetaching();
+    }
+
+    void TerrainComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        ScopedFlag detaching(m_bDetaching);
+        ReleaseAllTiles();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
+
     void TerrainComponent::EndPlay()
     {
-        if (m_bEndingPlay || (!bBegunPlay && !m_World && !m_RenderResources && !m_TerrainSystem))
+        if (m_bEndingPlay || (!bBegunPlay && !m_RenderResources && !m_TerrainSystem))
         {
             return;
         }
-        m_bEndingPlay = true;
+        ScopedFlag ending(m_bEndingPlay);
         SetTickEnabled(false);
-        // World / Entity の破棄では Finalize より先に部分木が World から外れる。
-        // 所有者が見つからない、または祖先までのどこかが破棄待ちなら、子は Inner の連鎖に任せる。
-        Entity* owner = m_World ? m_World->FindEntityByObjectId(m_OwnerEntityId) : nullptr;
-        bool bOwnerSurvives = owner != nullptr;
-        for (Entity* ancestor = owner; ancestor; ancestor = ancestor->GetParentEntity())
-        {
-            if (ancestor->IsPendingDestroy())
-            {
-                bOwnerSurvives = false;
-                break;
-            }
-        }
-        if (bOwnerSurvives)
-        {
-            // Component 単体の解除では、すでに消えた子を ObjectId で避けて、残る子だけを外す。
-            // Tick / cleanup 中なら RemoveEntity が破棄を予約し、安全な回収位置まで待つ。
-            for (const auto& placed : m_PlacedTiles)
-            {
-                if (!placed.bPlaced)
-                {
-                    continue;
-                }
-                if (Entity* child = m_World->FindEntityByObjectId(placed.ChildEntityId))
-                {
-                    m_World->RemoveEntity(child);
-                }
-            }
-        }
-        // モデルはここで返す。子の連鎖破棄が残っていても、GPU 資源はエンジンが使用完了まで保持する。
-        if (m_RenderResources)
-        {
-            for (const auto& placed : m_PlacedTiles)
-            {
-                if (placed.bPlaced)
-                {
-                    m_RenderResources->MegaGeometry().ReleaseModel(placed.Model);
-                }
-            }
-        }
-        m_PlacedTiles.clear();
+        ReleaseAllTiles();
         ReleaseSplatTextures();
         if (m_TerrainSystem && m_TerrainHandle.IsValid())
         {
@@ -1107,6 +1204,7 @@ namespace NorvesLib::Core::Component
         }
         m_OuterRoughness = 0.0f;
         m_bHasOuterMaterial = false;
+        m_PlacedTiles.clear();
         m_Tiles.clear();
         m_TileCountX = 0;
         m_TileCountZ = 0;
@@ -1114,11 +1212,8 @@ namespace NorvesLib::Core::Component
         m_NextTile = 0;
         m_PlacedTileCount = 0;
         m_bLoadFailed = false;
-        m_World = nullptr;
-        m_OwnerEntityId = 0;
         m_RenderResources = nullptr;
         m_TerrainSystem = nullptr;
         Component::EndPlay();
-        m_bEndingPlay = false;
     }
 } // namespace NorvesLib::Core::Component

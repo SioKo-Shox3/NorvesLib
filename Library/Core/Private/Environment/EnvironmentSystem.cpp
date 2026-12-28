@@ -205,7 +205,7 @@ namespace NorvesLib::Core::Environment
         if (!m_bRainNearAssetReady)
         {
             NORVES_LOG_WARNING("General", "EnvironmentSystem の近距離の雨を読み込めません: %s: %s",
-                RainNearEffectPath, rainError.c_str());
+                m_PresetLocation.Resolve(RainNearEffectPath).c_str(), rainError.c_str());
         }
         m_bRainTuningPublishPending = true;
         m_SceneBase = base;
@@ -796,7 +796,7 @@ namespace NorvesLib::Core::Environment
     bool EnvironmentSystem::LoadRainNearEffect(Container::String& error)
     {
         Container::VariableArray<uint8_t> bytes;
-        const Platform::FileOperationResult result = Platform::ReadFileBytes(RainNearEffectPath, bytes);
+        const Platform::FileOperationResult result = Platform::ReadFileBytes(m_PresetLocation.Resolve(RainNearEffectPath), bytes);
         if (!result.bSuccess)
         {
             error = "ファイルを読めません: ";

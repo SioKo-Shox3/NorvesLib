@@ -526,6 +526,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         C::VariableArray<RigSplitCookEntry> entries;
         SkeletalCookDiagnostics diagnostics;
         if (!Read(normalized.InputPath, source) ||
+            !VerifyCookProvenanceSource(normalized.Provenance, normalized.InputPath, source, error) ||
             !BuildRigSingleOutputs(normalized, source, false, entries, error, outSkeletal ? &diagnostics : nullptr))
         {
             return false;
@@ -540,6 +541,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         for (const auto& entry : entries)
         {
             references.push_back(entry.Reference);
+            ApplyCookProvenance(normalized.Provenance, references.back());
         }
         C::AnsiString manifest;
         std::string codecError;

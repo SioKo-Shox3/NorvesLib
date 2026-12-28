@@ -113,7 +113,44 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+
+        struct MaterialTextureRequest
+        {
+            Container::String Path;
+            TextureColorEncoding ColorEncoding = TextureColorEncoding::Default;
+            bool bPreferVirtualTexture = true;
+            NorvesLib::Core::Delegate<bool> IsCancelled;
+        };
+
+        struct MaterialTextureResult
+        {
+            TextureHandle Handle;
+            // 真なら受け手が ReleaseTexture で返す。全常駐の画像はキャッシュが所有する。
+            bool bOwnedVirtualTexture = false;
+        };
+
+        // GameThread で論理パスを指定する。呼び出し中か FlushCompletedTextureLoads で 1 回通知する。
+        // VT の常駐待ちが時間切れになったら、その時点の目録で全常駐の画像を読み直す。
+        // 取消時は全常駐の読み直しを始めず無効なハンドルを渡す。資源の一括消去と終了時は待ちを破棄する。
+        void LoadMaterialTextureAsync(MaterialTextureRequest request,
+                                      NorvesLib::Core::Delegate<void, const MaterialTextureResult &> callback);
+
+        // GameThread で呼ぶ。bUseVirtualTexture が真なら、同じ世代でその画像の VT を共有する。
+        // VT を作れない場合や指定が偽の場合は全常駐の画像を返す。
+        // outOwner はハンドルを使う間保持する（空ならキャッシュが所有）。
+        // VT の常駐待ちは画像の取得が null になる。時間切れならハンドルの番号を保って全常駐へ切り替える。
+        // 待つ間に世代が替わった場合は、準備済みの画像をキャッシュに入れず、固定ハンドルの登録が所有する。
+        bool CreateMaterialTexture(const PreparedTextureAsset &prepared, bool bUseVirtualTexture,
+                                   TextureHandle &outHandle, Container::TSharedPtr<const void> &outOwner,
+                                   const char *role, uint32_t requestId);
+
+        // 材質の VT は既定で有効。LoadModelAsync と LoadMaterialTextureAsync は呼び出し時の設定を使う。
+        // 設定を切り替えても、受け付けた非同期要求の読み込み方式と作成済みの画像は変わらない。
+        void SetMaterialVirtualTextureEnabled(bool bEnabled);
+        bool IsMaterialVirtualTextureEnabled() const;
+
         /// LoadTexture または LoadTextureAsync で読んだテクスチャを手放す。
+        /// キャッシュにない匿名テクスチャも、有効な handle を渡すと描画中のフレームが使い終わってから手放せる。
         /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
         /// 読み込み済みの有効な handle を渡すと、キャッシュの登録がそのハンドルと一致するときだけ登録を外す。
         /// 目録の読み直しなどで登録が消えたり別のハンドルに替わったりしても、渡したハンドルは手放す。
@@ -137,7 +174,8 @@ namespace NorvesLib::Core::Rendering
         /// ミップ数は 1 以上、幅と高さの大きい方から作れる段数（floor(log2(max(Width, Height))) + 1）以下とする。
         /// 行と画像 1 枚のバイト数は uint32_t に収まり、画素列の長さは幅 × 高さ × 1 画素のバイト数に等しいこと。
         /// FlushCompletedTextureLoads が窓の中で作成し、onReady を 1 回呼ぶ。作成に失敗したときは無効なハンドルを渡す。
-        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。保留中の要求は GetPendingAsyncLoadCount に数える。
+        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。描画に使ったものは ReleaseCachedTexture にハンドルを渡す。
+        /// 保留中の要求は GetPendingAsyncLoadCount に数える。
         /// 受け付けなければ 0 を返す。受付拒否、シャットダウン、資源の消去で取り消した要求の onReady は呼ばない。
         uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
                                               Container::VariableArray<uint8_t> pixels,
@@ -190,6 +228,7 @@ namespace NorvesLib::Core::Rendering
         // ミップテイルは次の UpdateVirtualTextureStreaming で結ぶので、IsVirtualTextureReady が true になるまで
         // 材質でサンプルしてはいけない。sparse に対応しないデバイス・v0.2 でないテクスチャ・マニフェストに無いパスは
         // 無効なハンドルを返す。フィードバックを有効にできないときも、VT を解放して無効なハンドルを返す。
+        // 作成中の例外では登録を解く。装置を喪失した場合は例外を投げ直す。
         // pOutVirtualTextureIndex には VT の表の添字（フィードバックの要求が指す番号）を返す。
         // colorEncoding が Srgb なら、クック済みの sRGB を sRGB の形式のまま作る。
         TextureHandle CreateVirtualTexture(const Container::String &path, uint32_t *pOutVirtualTextureIndex = nullptr,
@@ -209,6 +248,8 @@ namespace NorvesLib::Core::Rendering
         // VT のストリーマが落ち着いているか（要求済み・読み込み中・結び待ちのタイルが無い）。VT が無いときは true。
         // 起動画面の決定的な撮影が、タイルがそろってから撮るために使う。
         bool IsVirtualTextureStreamingIdle() const;
+        // RenderThread 専用。VT に結んだタイルの累計を返す。VT が無いときは 0。
+        uint64_t GetVirtualTextureTilesBound() const;
         // VT の表の添字を取る。VT でないハンドルは false
         bool TryGetVirtualTextureIndex(TextureHandle handle, uint32_t &outIndex) const;
 
@@ -232,6 +273,10 @@ namespace NorvesLib::Core::Rendering
         friend class RenderResources;
 
         explicit TextureResources(RenderResources *pOwner);
+
+        TextureHandle SelectMaterialVirtualTexture(const Container::String &path, TextureColorEncoding colorEncoding,
+                                                   const char *preparedLogicalPath = nullptr, bool bTailTimedOut = false);
+        void ReleaseTextureStorage(TextureHandle handle);
 
         RenderResources *m_pOwner = nullptr;
     };
@@ -429,6 +474,12 @@ namespace NorvesLib::Core::Rendering
         ModelHandle LoadModel(const Asset::AssetSystem& assetSystem,
                               const Container::String& logicalPath);
         bool SetModelAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        /// モデルの読み込みに使う AssetSystem を返す。未設定のときや要求を受け付けていないときは null を返す。
+        [[nodiscard]] Container::TSharedPtr<const Asset::AssetSystem> GetModelAssetSystem() const;
+        /// 要求時の材質の VT 設定で読み込み方式を決める。設定ごとにモデルのキャッシュと読み込み中の要求を分ける。
+        /// コールバックで受け取った有効なモデルの参照は ReleaseModel で返す。コールバックの省略時は事前読み込みだけを行う。
+        /// 現行世代の最後の参照を返すと、仮想テクスチャ（VT）を使うモデルは描画後に解放し、次の要求で読み直す。
+        /// VT を使わないモデルはキャッシュに残す。
         uint32_t LoadModelAsync(const Container::String& logicalPath,
                                 Delegate<void, ModelHandle> callback = {});
         uint32_t FlushCompletedModelLoads(uint32_t maxLoadsPerFrame = 1);
@@ -439,6 +490,8 @@ namespace NorvesLib::Core::Rendering
         MegaGeometry::MegaMeshHandle GetModelMegaMeshHandle(ModelHandle handle) const;
         /** @brief RegisterModel に渡した元のパス（資産から読んだモデルは論理パス）。無ければ空文字列。 */
         Container::String GetModelSourcePath(ModelHandle handle) const;
+        /// LoadModelAsync で取得した現行世代の最後の参照を返すと、VT を使うモデルはキャッシュから外し、
+        /// 次の要求で読み直す。実体の解放は描画が終わるまで待つ。VT を使わないモデルはキャッシュに残す。
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;

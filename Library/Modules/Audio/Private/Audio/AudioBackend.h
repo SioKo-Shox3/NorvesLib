@@ -254,6 +254,13 @@ namespace NorvesLib::Modules::Audio::Private
                                              bool bEndOfStream) = 0;
         /** @brief 再生中の 1 本を含む未再生完了のチャンク数を返す。無効なハンドルでは outCount を 0 にして BackendFailure を返す。 */
         virtual AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) = 0;
+        /**
+         * @brief GameThread から、ボイスが再生した標本フレームの累計をクリップの標本化周波数で取得する。
+         * @details チャンネル数は掛けず、AudioVoiceDesc::StartFrame で飛ばした分を除き、ループの反復分を含める。
+         * 再生開始前は 0、個別の一時停止中と全体停止中は止まった時点の値を返す。
+         * 取得できない場合は outSamples を 0 にして BackendFailure を返す。呼び手は Success のときだけ値を使う。
+         */
+        virtual AudioResult GetVoicePlayedSamples(VoiceHandle handle, uint64_t& outSamples) = 0;
         virtual AudioResult SetVoiceVolume(VoiceHandle handle, float volume) = 0;
         virtual AudioResult SetVoiceFrequencyRatio(VoiceHandle handle, float ratio) = 0;
         // ドメインは常にステレオの左右係数を渡し、バックエンドが出力のスピーカー配置へ展開する。

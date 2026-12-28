@@ -52,8 +52,8 @@
 | `SocketAttachmentComponent` | PostPhysics（主群） | 評価済みの姿勢からソケットの追従を更新 | World | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1960` |
 | `SurfaceAttachComponent` | PostPhysics（主群・優先度 50） | 刺さった物を相手のスキンの表面のアンカーフレームと offset の合成へ追従させ、相手の破棄・メッシュの差し替え・無効なフレームで外す。GR20 のしがみつきの拘束はこれより後の優先度 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `RegisterWorldSystems` |
 | `GroundContactComponent` | PostPhysics（主群・優先度 -1） | 固定ステップの公開番号が変わったときに、体と足ごとの接地のレイと表面の照会で同じ群の消費者（`FootSplashComponent` など優先度 0）より先に接地の状態を更新 | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/GroundContactComponent.cpp:171` |
-| `RainShelterVolume` | PostPhysics（主群・優先度 0） | 重なっている相手の一覧を物理の判定結果に合わせる。相手の `FurCoatComponent` の雨の当たり方を、有効な体積と重なっている間は 0 にし、すべての体積から外れたら 1 に戻す | World（渡された delta は使わない） | 非ポーズ時のsimulation | `Game/Gameplay/Weather/RainShelterVolume.cpp` の `BeginPlay` |
-| `FurCoatComponent` | PoseFinalize（優先度 32767）・PostPhysics（主群・優先度 32767） | 各群の最後に持ち主の位置を読む。PoseFinalize で固定ステップの前の位置を記録する。PostPhysics で加速度を求めるとき、`bMovesPerFrameInPostPhysics` が `false` ならこの記録で移動を前後に分け、`true` なら前回と今回の PostPhysics の位置の差だけを使う。重力と加速度から毛の力を求める。PostPhysics では濡れ度を固定していないときだけ時間に応じて更新する。固定中も含め、同じ Entity の最初の `SkinnedMeshComponent` に現在の濡れ度と毛の力を渡す | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/FurCoatComponent.cpp` の `BeginPlay` |
+| `RainShelterVolume` | PostPhysics（主群・優先度 0） | 重なっている相手の一覧を物理の判定結果に合わせる。相手の `FurCoatComponent` の `SetRainExposure` に、有効な体積と重なっている間は 0 を渡し、すべての体積から外れたら 1 を渡す | World（渡された delta は使わない） | 非ポーズ時のsimulation | `Game/Gameplay/Weather/RainShelterVolume.cpp` の `BeginPlay` |
+| `FurCoatComponent` | Animation（優先度 32767）・PoseFinalize（優先度 32767）・PostPhysics（主群・優先度 32767） | Animation の最後に同じ Entity の `AnimatorComponent` を購読し直す。購読できた場合は、今回の更新でアニメーションが進んだ秒数を記録する。PoseFinalize と PostPhysics の最後に持ち主の位置を読み、PoseFinalize の位置を固定ステップ前の記録として使う。PostPhysics で加速度を求めるとき、`bMovesPerFrameInPostPhysics` が `false` ならこの記録で移動を前後に分け、`true` なら前回と今回の PostPhysics の位置の差だけを使う。重力と加速度から毛の力を求める。PostPhysics で、同じ Entity の `AnimatorComponent` から受け取った窓イベント `Shake` を反映し、身震いの残り時間を更新する。真上の遮蔽物から雨の当たり方を毎回求める。濡れ度を固定していないときは、持ち主の位置での風と環境の乾きやすさを読み、雨と身震いも含めて濡れ度を更新する。雨の当たり方には、真上の判定結果と `SetRainExposure` で渡された値の小さい方を使う。固定中も含め、同じ Entity の最初の `SkinnedMeshComponent` に現在の濡れ度と毛の力を渡す。PostPhysics の最後に、更新後の濡れ度と表面の点の速度、身震いしていた秒数から水滴の放出を計画し、GPU パーティクルの単発放出の列に積む。 | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/FurCoatComponent.cpp` の `BeginPlay` |
 | `AnimatorComponent` | Animation（主群）・PoseFinalize | Animation でアニメを進め、PoseFinalize で評価とイベント配信 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1978` |
 | `SkinnedMeshComponent` | Animation（主群）・PoseFinalize | 自前の Animation 時刻更新と PoseFinalize での姿勢評価 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1992` |
 | `GhostPoseComponent` | Animation（主群・優先度 100）・PoseFinalize（優先度 100）・PostPhysics（優先度 100） | Animator・SkinnedMesh の Animation の後に、残像の子の Entity（一時の印）を予算の段数だけ作り・消し、決めた時刻・予告・過去の姿勢を外部駆動の SubmitLocalPose で渡す。子は外部駆動なので自分の PoseFinalize では評価しない。PoseFinalize で Animator・SkinnedMesh の評価の後に、その時点の姿勢とワールドの変換を履歴へ積む。固定ステップと PostPhysics の移動の後に Scheduled・History の各段のワールドの変換を置き直し、そのフレームに積んだ履歴の変換をその時点の持ち主の変換に書き換える。Scheduled・History の子は持ち主の描画の補間を継がない。PostPhysics で残像より後に走る処理（優先度 100 以上）、Camera・PreRender の群、`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外とし、そのフレームは残像も持ち主と一緒に動き、そのフレームに積む履歴の位置は移動前の値のままになる（`SocketAttachmentComponent` と同じ PostPhysics の規約）。 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Component/GhostPoseComponent.cpp` の `BeginPlay` |
@@ -133,7 +133,7 @@
 | 振動の再生 | `bWorldAdvance` | `TickSimulationAndHaptics` が `SetHapticsPaused(!bWorldAdvance)` で停止を反映する。停止時に再生中の振動を取り消し、解除時も自動再開しない。 |
 | ゲームモードの状態機械 | `bBridgeAdvance` | `PreSimulation.GameModeStateMachine` → `UpdateGameModeStateMachine` に `Unscaled` の経過秒を渡す。 |
 | 印付きの対象のポーズ時更新 | `bBridgeAdvance && !bWorldAdvance` | `TickSimulation` → `World::TickWhenPaused(elapsedSeconds)`（100 ms の上限で丸める前の実経過秒） |
-| ストリーミング | `bBridgeAdvance` | 通常は `PostTick.Streaming`、ゲーム内ポーズ中は `TickSimulation` が直接 `StreamingSystem::Update` を呼ぶ。`Loading` によるポーズ中も読み込みが進む。 |
+| ストリーミング | `bBridgeAdvance` | 通常は `PostTick.Streaming`、ゲーム内ポーズ中は `TickSimulation` が直接 `StreamingSystem::Update` を呼ぶ。どちらも直後に `ScatterSystem::PublishSkyOccluders` を呼ぶ。`Loading` によるポーズ中も読み込みが進む。 |
 | 入力の評価 | ゲート外 | `ApplicationProcessor::Tick` → `UpdateInputFrame`（`PreUpdate` の前） |
 | ハンドラの更新と Bridge 受信 | ゲート外 | `PreUpdate.HandlerUpdate` → `OnUpdate`。Bridge の受信はゲーム側の `DrainInbound` が処理する。 |
 | スクリプトのフレーム前処理・後処理 | ゲート外 | `PreUpdate.ScriptBegin` → `BeginFrameMaintenance`、`PostUpdate.ScriptEnd` → `EndFrameMaintenance` |
@@ -152,13 +152,15 @@
 `ApplicationProcessor` のフレーム段は次の順に走る。各段内に記したシステムは登録順で実行される。World の段は Application の段の間に呼ばれる。
 
 1. gate 外で入力を評価し、`PreUpdate` の `PreUpdate.HandlerUpdate`（骨格資産の反映と Handler の `OnUpdate`）→ `PreUpdate.ScriptBegin` を実行する。
-2. `bBridgeAdvance` が開いていれば `PreSimulation.GameModeStateMachine` を実行する。続いて `bWorldAdvance` が開いていれば `World::Tick`（`Input`〜`PoseFinalize`）→ `Vegetation::Tick` → `PostTick.Particles` → `PostTick.Environment` → `PostTick.Streaming` の順に実行する。ゲーム内ポーズ中はこの通常更新に代えて `World::TickWhenPaused` → `StreamingSystem::Update` の順に呼ぶ。
+2. `bBridgeAdvance` が開いていれば `PreSimulation.GameModeStateMachine` を実行する。続いて `bWorldAdvance` が開いていれば `World::Tick`（`Input`〜`PoseFinalize`）→ `Vegetation::Tick` → `PostTick.Particles` → `PostTick.Environment` → `PostTick.Streaming`（`StreamingSystem::Update` → `ScatterSystem::PublishSkyOccluders`）の順に実行する。ゲーム内ポーズ中はこの通常更新に代えて `World::TickWhenPaused` → `StreamingSystem::Update` → `ScatterSystem::PublishSkyOccluders` の順に呼ぶ。
 3. `bWorldAdvance` が開いていれば固定ステップを 0 回以上実行する。各回はワールドの `FixedBegin`（変換の確定・補間準備と `Physics.FixedPre`）→ `FixedModulePre.PreFixedTick` → ワールドの `FixedTick`（`Physics.CharacterFixed`、`Physics.FixedStep` 等）→ `FixedModulePost.FixedTick` → ワールドの `FixedEnd`（変換の確定・補間履歴の記録・破棄予約の回収）の順。AI は `FixedModulePre.PreFixedTick` で動く障害物の押印を更新してから操舵速度を確定し、固定駆動の CharacterBody は同じ歩の `Physics.CharacterFixed` でその値を消費する。可変駆動では手順 2 の Movement または PoseFinalize で直近の固定歩の値を使う。
 4. `bWorldAdvance` が開いていれば、固定ステップが 0 回でも `World::LateTick`（`PostPhysics` → `Camera` → `PreRender`）を 1 回実行する。ゲート外で `UpdateWorldFieldInteractors` → `PublishTo` → `UpdateRainNear` を呼び、同じ `bWorldAdvance` が開いていれば `PostLateTick.ModuleLateTick` → `PostLateTick.HandlerLateUpdate` を実行する。レジストリが `Running` のとき、モジュールは登録順に呼ばれる。`AIModule::LateTick` は直近の運動結果を Animator へ公開し、操舵の描画が有効ならデバッグ描画を積む。
 5. gate 外で振動更新、World の描画同期、SceneQuery の通常 world-AABB 更新を行い、`PostUpdate.ScriptEnd` → `PostUpdate.ModuleTick`（通常の `TickAll`）→ Handler の `OnPreRender` → 描画へ進む。Handler はフレーム内で共有所有し、callback による差し替えでもそのフレームの対象を生存させる。
 
 `PostTick.Streaming` は焦点を受けたセルの状態遷移、Prepare の仕事の投入と完了の回収、予算つきのコミットとアンロードを GameThread で進める。
-マニフェストが無ければ何もしない。
+マニフェストがなければ `StreamingSystem::Update` は何もしない。
+同じフレームの `PostPhysics` で毛の雨よけを判定するときに休眠と常駐の変更を反映できるよう、`StreamingSystem::Update` の直後に `ScatterSystem::PublishSkyOccluders` を呼ぶ。
+ゲーム内ポーズ中も `TickSimulation` がこの順で呼ぶ。
 
 `PostLateTick.ModuleLateTick` の `GameplayModule::LateTick` は攻撃判定を 1 フレームに 1 回評価する。`CombatRuntime::Evaluate` の先頭で `World::UpdateWorldTransforms` を行い、姿勢評価・固定ステップ・PostPhysics のソケット追従後のシミュレーションの Transform（`GetWorldTransform`）を読む。
 時間は `TimeSystem::GetFrameTimes().World` を使い、ヒットストップに追従する。Module `LateTick` の引数の delta は Unscaled のため攻撃判定には使わない。

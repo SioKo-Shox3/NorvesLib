@@ -81,6 +81,24 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        template <typename T>
+        Container::Span<const T> FindGameThreadExtensionArray(
+            const RenderExtensionDataStore& store, const RenderExtensionDataKey<T>& key)
+        {
+            const RenderExtensionBlob* blob = store.Find(key.Name);
+            if (!blob || blob->LayoutHash != ComputeRenderExtensionLayoutHash<T>() ||
+                blob->ElementSize != sizeof(T) || blob->Count == 0)
+            {
+                return {};
+            }
+            const void* data = blob->GetData();
+            if (!data || reinterpret_cast<uintptr_t>(data) % alignof(T) != 0)
+            {
+                return {};
+            }
+            return Container::Span<const T>(static_cast<const T*>(data), blob->Count);
+        }
+
         enum class RayTracingFallbackFeature
         {
             Ddgi,
@@ -2240,7 +2258,7 @@ namespace NorvesLib::Core::Rendering
                                                       bool bPathTracing)
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
-        // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
+        // パストレーシングには材質の基本色と画像を渡し、ほかの光線では表面色に材質の基本色だけを使う。
         // プールの頂点は 32 バイト刻みだけ（MegaGeometryResourceStore::CreateMegaMesh が別の刻みを受けない）なので、
         // BLAS と当たりの頂点の読み出しはプールをこの刻みでそのまま読む（複製しない）
         static_assert(sizeof(Mesh3DVertex) == MegaGeometry::GeometryPageLayout::VertexStrideBytes,
@@ -2286,9 +2304,18 @@ namespace NorvesLib::Core::Rendering
             instance.Material.EmissiveColor[channel] = material.EmissiveColor[channel];
         }
         instance.Material.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
-        if (bPathTracing && IsSequenceFrame(packet))
+        if (bPathTracing)
         {
-            ApplyFurPathTracingMaterial(material, instance.Material);
+            instance.Material.AlbedoTexture = material.AlbedoTexture;
+            instance.Material.NormalTexture = material.NormalTexture;
+            instance.Material.MetallicTexture = material.MetallicTexture;
+            instance.Material.RoughnessTexture = material.RoughnessTexture;
+            instance.Material.ORMTexture = material.ORMTexture;
+            instance.Material.bNormalTwoChannel = material.bNormalTwoChannel;
+            if (IsSequenceFrame(packet))
+            {
+                ApplyFurPathTracingMaterial(material, instance.Material);
+            }
         }
         // 地形の混ぜ合わせ: RTGI が当たりの点の重みと層の平均の色から当たりの色を決める（値はシーンで 1 組）
         const MegaGeometry::MegaTerrainBlend& terrain = material.TerrainBlend;
@@ -9019,6 +9046,52 @@ namespace NorvesLib::Core::Rendering
                 m_SkyOccluders.erase(it);
                 m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
                 return;
+            }
+        }
+    }
+
+    void RenderingCoordinator::CollectRainOccluders(
+        float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const
+    {
+        out.clear();
+        if (!std::isfinite(x) || !std::isfinite(z))
+        {
+            return;
+        }
+
+        const auto coversPosition = [x, z](const SkyOccluderProxy& proxy)
+        {
+            double minX, minZ, maxX, maxZ;
+            GetSkyOccluderHorizontalBounds(proxy, minX, minZ, maxX, maxZ);
+            return minX <= x && x <= maxX && minZ <= z && z <= maxZ;
+        };
+        for (const SkyOccluderEntry& entry : m_SkyOccluders)
+        {
+            if (DoesSkyOccluderBlockRain(entry.Proxy) && coversPosition(entry.Proxy))
+            {
+                out.push_back(entry.Proxy);
+            }
+        }
+
+        const auto ranges = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkRangesKey);
+        const auto occluders = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkOccludersKey);
+        if (ranges.empty() || occluders.empty())
+        {
+            return;
+        }
+        for (const SkyOccluderChunkRange& range : ranges)
+        {
+            if (!(range.MinX <= x && x <= range.MaxX && range.MinZ <= z && z <= range.MaxZ) ||
+                static_cast<uint64_t>(range.Offset) + range.Count > occluders.size())
+            {
+                continue;
+            }
+            for (const SkyOccluderProxy& proxy : occluders.subspan(range.Offset, range.Count))
+            {
+                if (DoesSkyOccluderBlockRain(proxy) && coversPosition(proxy))
+                {
+                    out.push_back(proxy);
+                }
             }
         }
     }

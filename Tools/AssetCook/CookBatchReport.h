@@ -54,6 +54,7 @@ namespace NorvesLib::Tools::AssetCook
         CollisionCookReport Collision;
         bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
         uint64_t ClippedSamples = 0, TrimmedFrames = 0;
+        bool bProvenancePresent = false, bProvenanceStale = false, bProvenanceChecked = false;
     };
     // generator 1 つの結果。Status は "ran"・"skipped"・"failed"・"not_run"(前の generator の失敗で走らなかった)のどれか。
     struct CookGeneratorReportRow

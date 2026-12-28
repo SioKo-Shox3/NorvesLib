@@ -1,6 +1,7 @@
 ﻿#pragma once
 // 分離role専用の有限wire外枠。受入済みClipBank codecの意味とbytesは変更しない。
 #include "Animation/RigV1Types.h"
+#include "Asset/CookedClipBankV1.h"
 #include "Asset/SkinnedMeshLodTables.h"
 #include "Asset/SurfaceSampleTable.h"
 #include "Rendering/MeshVertexExtra.h"
@@ -48,7 +49,7 @@ namespace NorvesLib::Core::Skeletal::SplitWire
     SkeletalRestTransform ReadRest(View, size_t);
     // expectedのCode/Recordを入力とし、成功時だけOffset/Size/Countを設定する。
     RigV1Status ReadEnvelope(View, uint32_t role, Container::Span<Section> expected, const RigV1Limits&,
-                             RigImportProfile = RigImportProfile::DirectTrs128);
+                             RigImportProfile = RigImportProfile::DirectTrs128, RigEntryVerification verification = {});
     RigV1Status WriteEnvelope(uint32_t role, uint64_t skeletonId, Container::Span<const OutputSection>, Bytes&,
                               const RigV1Limits&, RigImportProfile = RigImportProfile::DirectTrs128);
     RigV1Status ReadTopology(View, View strings, const Section&, const RigV1Limits&, RigTopology&);

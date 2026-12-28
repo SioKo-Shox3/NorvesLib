@@ -2202,7 +2202,7 @@ namespace NorvesLib::Core::Rendering
             float TerrainParams[TERRAIN_BLEND_PARAM_FLOATS]; // 地形の 3 層の混ぜ合わせ（TerrainBlendShading.h の並び。layers.x が 0 なら 1 層）
             float ShadingParams[4]; // x=P0, y=P1, z=albedo.a を 1 にするか（1/0）, w=被覆率の乗数（負は未指定）
             float VertexAnimTime[4];
-            float SpecularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale）、w=予約の 0
+            float SpecularAAParams[4]; // x=鏡面の AA の強さ、y=NormalScale、z=材質のテクスチャの印（1=発光テクスチャ、2=NormalScale、4=発光が VT）、w=発光の VT 要求パラメータ（0 は要求なし）
             ViewClearanceGpuData ViewClearance; // 印の付いた区間だけ値が入り、ほかは全 0
             uint32_t ExtraParams[4]; // xy は塊の先頭アドレスの下位・上位。拡張の無い区間では全 0
         };
@@ -4448,14 +4448,6 @@ namespace NorvesLib::Core::Rendering
 
             // マテリアル値を設定
             const auto &mat = gpuData->Material;
-            const uint32_t materialTextureFlags =
-                (mat.EmissiveTexture.IsValid() && mat.EmissiveLuminanceNits > 0.0f ? 1u : 0u) |
-                (mat.NormalScale != 1.0f ? 2u : 0u);
-            if (materialTextureFlags != 0u)
-            {
-                uniform.SpecularAAParams[1] = mat.NormalScale;
-                uniform.SpecularAAParams[2] = static_cast<float>(materialTextureFlags);
-            }
             if (mat.bViewClearanceOccluder && cam.ViewClearance.bAffectOccluders)
             {
                 uniform.ViewClearance = MakeViewClearanceGpuData(cam.ViewClearance, true);
@@ -4620,10 +4612,21 @@ namespace NorvesLib::Core::Rendering
                 farMap = albedo;
             }
 
+            const bool bSampleEmissive = mat.EmissiveTexture.IsValid() && mat.EmissiveLuminanceNits > 0.0f;
+            const bool bVirtualEmissive = AnySparseTexture(emissive);
+            const uint32_t materialTextureFlags =
+                (bSampleEmissive ? 1u : 0u) | (mat.NormalScale != 1.0f ? 2u : 0u) | (bVirtualEmissive ? 4u : 0u);
+            if (materialTextureFlags != 0u)
+            {
+                uniform.SpecularAAParams[1] = mat.NormalScale;
+                uniform.SpecularAAParams[2] = static_cast<float>(materialTextureFlags);
+            }
+
             // 張るテクスチャに sparse（VT）が1枚でもあれば、シェーダーは常駐しないタイルを読まず粗いミップへ逃げる。
             uniform.MaterialParams[2] = AnySparseTexture(albedo, normal, metallic, roughness, ao, height, terrainTextures[0],
                                                          terrainTextures[1], terrainTextures[2], terrainTextures[3],
-                                                         terrainTextures[4], terrainTextures[5], surfaceMask, farMap)
+                                                         terrainTextures[4], terrainTextures[5], surfaceMask, farMap) ||
+                                                bVirtualEmissive
                                             ? 1.0f
                                             : 0.0f;
             // VT の要求を書く先（このフレームのバッファ。対応しないデバイスでは null で、シェーダーに binding は入らない）。
@@ -4633,13 +4636,17 @@ namespace NorvesLib::Core::Rendering
                                  : TextureResources::VirtualTextureFeedbackTarget{};
             uniform.MaterialParams[3] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(command.Textures, mat.AlbedoTexture, albedo.get(), feedbackTarget));
-            // 法線・ORM・高さも VT のとき、それぞれの表の番号で要求を書く（ORM の枠は metallic に張ったテクスチャ）
+            // 法線・ORM・高さ・発光も VT のとき、それぞれの表の番号で要求を書く（ORM の枠は metallic に張ったテクスチャ）
             uniform.VtFeedbackParams[0] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(command.Textures, mat.NormalTexture, normal.get(), feedbackTarget));
             uniform.VtFeedbackParams[1] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(command.Textures, mat.ORMTexture, orm.get(), feedbackTarget));
             uniform.VtFeedbackParams[2] = static_cast<float>(
                 ResolveVirtualTextureFeedbackParam(command.Textures, mat.HeightTexture, height.get(), feedbackTarget));
+            uniform.SpecularAAParams[3] = bSampleEmissive
+                ? static_cast<float>(ResolveVirtualTextureFeedbackParam(command.Textures, mat.EmissiveTexture,
+                                                                        emissive.get(), feedbackTarget))
+                : 0.0f;
 
             sectionDraw.Uniform->Update(&uniform, sizeof(SectionUniformData));
             sectionDraw.TerrainSplatUniform->Update(splatParams, sizeof(splatParams));

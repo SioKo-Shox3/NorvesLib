@@ -1,9 +1,9 @@
 ﻿// VT（sparse の仮想テクスチャ）のフィードバック。材質のサンプルの箇所が、欲しいタイルの要求を GPU のバッファへ書く。
-// 材質のシェーダー（gbuffer.frag・megageometry.frag・forward_transparent.frag）と、ビジビリティバッファの解決
-// （計算シェーダー。Common/VisibilityResolve.glsl）が共有する。
+// 材質のシェーダー（gbuffer.frag・megageometry.frag・forward_transparent.frag）と、ビジビリティバッファの解決、
+// パストレーシングの closest-hit と any-hit が共有する。
 //
-// 計算シェーダーが取り込むときは、先に NORVES_VT_FEEDBACK_COMPUTE を定義する。フラグメント専用の宣言（early_fragment_tests）と
-// gl_FragCoord を使う関数を除き、画素の位置を引数に取る版（…AtPixel）だけを使う。
+// 計算シェーダーとレイトレーシングの各段で取り込むときは、先に NORVES_VT_FEEDBACK_COMPUTE を定義する。フラグメント専用の宣言（early_fragment_tests）と
+// gl_FragCoord を使う関数を除き、画素の位置を引数で渡す。
 // discard で深度の書き込みを止めるフラグメントシェーダー（切り抜きなど）は、取り込み前に
 // NORVES_VT_FEEDBACK_LATE_DEPTH_TESTS を定義して早期の深度テストを外す。隠れた画素も要求を書くことがある。
 //
@@ -57,41 +57,28 @@ uint DecodeVirtualTextureFeedbackParam(float value)
     return uint(value);
 }
 
-// 材質のテクスチャ 1 枚（tex。VT の表の番号が param に入っているテクスチャ）の uv（POM の後）から、
-// 欲しいミップのタイルの要求を書く。
-// param: 0 なら何もしない。描画（UBO）ごとに一様な値。
-// lod: tex の欲しいミップ（uv の textureQueryLOD(tex, uv).y）。画面微分は一様でない制御フローの中では未定義で、
-//      この関数の前には画素ごとに分かれる分岐・ループ・早期 return がありうるので、呼び出し側が main の一様な位置で
-//      先に取って渡す（この関数の中では画面微分を使わない）。
-//        下位から: タイル幅の log2（4bit）・タイル高さの log2（4bit）・フレームの巡回位相（4bit）・テクスチャの番号 + 1（12bit）
-// bEscaped: このテクスチャの標本が非常駐で粗いミップへ逃げたか
-// pixel: 画素の整数の位置（巡回の位相を決める。フラグメントシェーダーは uvec2(gl_FragCoord.xy)、解決は画面の画素）
-// 法線・ORM・高さも、それぞれ自分の VT の表の番号を持つ param で同じ関数を呼ぶ（材質の UBO が 1 枚ごとに持つ）。
-// 画面微分を使わないので、分岐・ループの後でも呼べる。
-void WriteVirtualTextureFeedbackAtPixel(sampler2D tex, vec2 uv, uint param, bool bEscaped, float lod, uvec2 pixel)
-{
 #ifdef NORVES_VT_FEEDBACK
-    if (param == 0u)
-    {
-        return;
-    }
-
+// この画素から要求を書けるときだけ、要求の列の容量を返す。粗いミップへ逃げた画素は巡回を待たない。
+uint VirtualTextureFeedbackCapacity(uint param, bool bEscaped, uvec2 pixel)
+{
     uvec2 phasePixel = pixel & uvec2(3u);
     bool bPhasePixel = (phasePixel.y * 4u + phasePixel.x) == ((param >> 8u) & 15u);
     if (!bPhasePixel && !bEscaped)
     {
-        return;
+        return 0u;
     }
 
     uint totalWords = uint(vtFeedbackWords.length());
     if (totalWords <= VT_FEEDBACK_HEADER_WORDS + 2u * VT_FEEDBACK_HASH_WORDS)
     {
-        return;
+        return 0u;
     }
-    uint capacity = totalWords - VT_FEEDBACK_HEADER_WORDS - 2u * VT_FEEDBACK_HASH_WORDS;
+    return totalWords - VT_FEEDBACK_HEADER_WORDS - 2u * VT_FEEDBACK_HASH_WORDS;
+}
 
-    int mip = clamp(int(floor(lod)), 0, min(textureQueryLevels(tex) - 1, 15));
-    ivec2 mipSize = textureSize(tex, mip);
+// 一様でない配列の添字は画像を参照する命令に必要なので、呼び出し側で求めたミップの大きさを使う。
+void WriteVirtualTextureFeedbackTile(vec2 uv, uint param, int mip, ivec2 mipSize, uint capacity)
+{
     vec2 wrappedUv = uv - floor(uv);
     uvec2 texel = min(uvec2(wrappedUv * vec2(mipSize)), uvec2(max(mipSize, ivec2(1)) - ivec2(1)));
     uvec2 tile = min(texel >> uvec2(param & 15u, (param >> 4u) & 15u), uvec2(255u));
@@ -122,6 +109,37 @@ void WriteVirtualTextureFeedbackAtPixel(sampler2D tex, vec2 uv, uint param, bool
     {
         vtFeedbackWords[VT_FEEDBACK_HEADER_WORDS + index] = word;
     }
+}
+#endif
+
+// 材質のテクスチャ 1 枚（tex。VT の表の番号が param に入っているテクスチャ）の uv（POM の後）から、
+// 欲しいミップのタイルの要求を書く。
+// param: 0 なら何もしない。描画（UBO）ごとに一様な値。
+// lod: tex の欲しいミップ（uv の textureQueryLOD(tex, uv).y）。画面微分は一様でない制御フローの中では未定義で、
+//      この関数の前には画素ごとに分かれる分岐・ループ・早期 return がありうるので、呼び出し側が main の一様な位置で
+//      先に取って渡す（この関数の中では画面微分を使わない）。
+//        下位から: タイル幅の log2（4bit）・タイル高さの log2（4bit）・フレームの巡回位相（4bit）・テクスチャの番号 + 1（12bit）
+// bEscaped: このテクスチャの標本が非常駐で粗いミップへ逃げたか
+// pixel: 画素の整数の位置（巡回の位相を決める。フラグメントシェーダーは uvec2(gl_FragCoord.xy)、解決は画面の画素）
+// 法線・ORM・高さも、それぞれ自分の VT の表の番号を持つ param で同じ関数を呼ぶ（材質の UBO が 1 枚ごとに持つ）。
+// 画面微分を使わないので、分岐・ループの後でも呼べる。
+void WriteVirtualTextureFeedbackAtPixel(sampler2D tex, vec2 uv, uint param, bool bEscaped, float lod, uvec2 pixel)
+{
+#ifdef NORVES_VT_FEEDBACK
+    if (param == 0u)
+    {
+        return;
+    }
+
+    uint capacity = VirtualTextureFeedbackCapacity(param, bEscaped, pixel);
+    if (capacity == 0u)
+    {
+        return;
+    }
+
+    int mip = clamp(int(floor(lod)), 0, min(textureQueryLevels(tex) - 1, 15));
+    ivec2 mipSize = textureSize(tex, mip);
+    WriteVirtualTextureFeedbackTile(uv, param, mip, mipSize, capacity);
 #endif
 }
 

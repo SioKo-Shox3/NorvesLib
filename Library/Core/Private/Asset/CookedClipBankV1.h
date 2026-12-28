@@ -4,6 +4,12 @@
 #include "Animation/RigClipAnalysis.h"
 namespace NorvesLib::Core::Skeletal
 {
+    struct RigEntryVerification
+    {
+        bool bVerified = false;
+        // EntryHash は bVerified が true のときだけ有効で、パッケージの索引にあるエントリ全体のハッシュを表す。
+        uint64_t EntryHash = 0;
+    };
     struct RigClipSnapshot
     {
         Container::AnsiString Label;
@@ -37,7 +43,7 @@ namespace NorvesLib::Core::Skeletal
                                     const RigV1Limits&, RigImportProfile, const RigClipAnalysisOptions*,
                                     Container::Span<const SkeletalAnimationClip>);
         friend bool ParseClipBankV1(Container::Span<const uint8_t>, ClipBankV1&, RigV1Report&, const RigV1Limits&,
-                                    RigImportProfile);
+                                    RigImportProfile, RigEntryVerification);
     };
     [[nodiscard]] bool BuildClipBankV1(Container::Span<const RigAuthoringCpu> sources, ClipBankV1& out,
                                        RigV1Report& report, const RigV1Limits& limits = {},
@@ -54,5 +60,6 @@ namespace NorvesLib::Core::Skeletal
                                        const ClipBankV1WriteOptions& options = {});
     [[nodiscard]] bool ParseClipBankV1(Container::Span<const uint8_t> bytes, ClipBankV1& out, RigV1Report& report,
                                        const RigV1Limits& limits = {},
-                                       RigImportProfile profile = RigImportProfile::DirectTrs128);
+                                       RigImportProfile profile = RigImportProfile::DirectTrs128,
+                                       RigEntryVerification verification = {});
 } // namespace NorvesLib::Core::Skeletal

@@ -34,8 +34,9 @@ namespace NorvesLib::Core::Asset
         Container::Span<const CookedMeshLod0Cluster> clusters, Container::Span<const uint32_t> indices,
         uint32_t vertexCount, uint32_t materialCount) noexcept;
     // 失敗時out保持、入力とoutの領域重複は拒否。受理版はv0.0/v1.0のみ。
+    // bVerifyPayloadHash が偽のときは、ペイロードのハッシュ検査だけを省く。
     [[nodiscard]] CookedMeshWireStatus ValidateCookedMeshWireEnvelope(Container::Span<const uint8_t> bytes,
-        CookedMeshWireEnvelope& out) noexcept;
+        CookedMeshWireEnvelope& out, bool bVerifyPayloadHash = true) noexcept;
     [[nodiscard]] CookedMeshWireStatus ReadCookedMeshLod0Cluster(Container::Span<const uint8_t> bytes,
         uint16_t versionMajor, uint32_t vertexCount, uint32_t indexCount, uint32_t materialCount,
         CookedMeshLod0Cluster& out) noexcept;

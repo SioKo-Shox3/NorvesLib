@@ -18,11 +18,82 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 import fur_maps_core
+import rig_core
 import validate_rig as rig
 
 
 class BakeError(ValueError):
     """画像・モデル・予算の検査やファイルの読み書きに失敗した場合に送出する。"""
+
+
+BAKE_FIELDS = {
+    "low": ("path?", None),
+    "high_object": ("str?", None),
+    "low_object": ("str?", None),
+    "target_triangles": ("int?", None, 4, 10000000),
+    "bbox_tolerance": ("number", 0.005, 0, 0.005),
+    "unwrap": ("choice", "auto", ("auto", "always", "never")),
+    "max_stretch": ("positive", 4.0),
+    "unwrap_angle_deg": ("number", 66, 1, 89),
+    "island_margin": ("number", 0.004, 0, 0.25),
+    "texels_per_meter": ("positive", 1024),
+    "min_texture_size": ("int", 256, 16, 8192),
+    "max_texture_size": ("int", 2048, 16, 8192),
+    "texture_size": ("int?", None, 16, 8192),
+    "bake_samples": ("int", 16, 1, 4096),
+    "ao_samples": ("int", 128, 1, 4096),
+    "bake_seed": ("int", 0, 0, 2147483647),
+    "bake_margin": ("int", 16, 0, 64),
+    "cage_extrusion": ("number", 0.02, 0, 1),
+    "max_ray_distance": ("number", 0.05, 0, 10),
+    "ao_distance": ("positive", 1.0),
+    "transfer_roughness": ("bool", False),
+    "transfer_metallic": ("bool", False),
+    "roughness": ("number", 0.85, 0, 1),
+    "metallic": ("number", 0.0, 0, 1),
+    "delight": ("choice", "off", ("off", "ao", "sh")),
+    "delight_strength": ("number", 1.0, 0, 1),
+    "profile": ("path?", None),
+    "strict_budget": ("bool", False),
+    "logical_root": ("str?", None),
+    "texture_formats": ("choice", "rgba8", ("rgba8", "bc")),
+}
+
+
+def _validate_relative_path(path, label):
+    """AssetCook が扱える相対パスか、Windows の予約名も含めて調べる。"""
+    if (not isinstance(path, str) or not path or path.startswith((" ", "/"))
+            or any(not " " <= c <= "~" or c in '\\:*?"<>|' for c in path)):
+        raise BakeError(f"{label} には Windows で使える印字可能な ASCII で、/ 区切りの相対パスを指定してください。")
+    for part in path.split("/"):
+        stem = part.partition(".")[0]
+        if part in ("", ".", ".."):
+            raise BakeError(f"{label} に空の区間、.、.. は使えません。")
+        if part.endswith((".", " ")) or stem.endswith(" "):
+            raise BakeError(f"{label} の各区間の末尾にピリオドや空白を付けず、拡張子の直前の空白も除いてください。")
+        if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM[1-9]|LPT[1-9]", stem.upper()):
+            raise BakeError(f"{label} に Windows の予約名 {part} は使えません。")
+
+
+def validate_bake_settings(settings, base_dir=None) -> dict:
+    """ベイクの設定を正規化し、入力メッシュと解像度、光線の条件を検査する。"""
+    result = rig_core.validate_fields("bake", settings, BAKE_FIELDS, base_dir)
+    if (result["low"] is None) == (result["target_triangles"] is None):
+        raise rig_core.SettingsError("low と target_triangles はどちらか一方だけを指定してください。")
+    for key in ("min_texture_size", "max_texture_size", "texture_size"):
+        size = result[key]
+        if size is not None and size & (size - 1):
+            raise rig_core.SettingsError(f"{key} は 2 のべき乗にしてください。")
+    if result["min_texture_size"] > result["max_texture_size"]:
+        raise rig_core.SettingsError("min_texture_size は max_texture_size 以下にしてください。")
+    if 0 < result["max_ray_distance"] <= result["cage_extrusion"]:
+        raise rig_core.SettingsError("max_ray_distance は 0 か、cage_extrusion より大きな値にしてください。")
+    if result["logical_root"] is not None:
+        try:
+            _validate_relative_path(result["logical_root"], "logical_root")
+        except BakeError as error:
+            raise rig_core.SettingsError(str(error)) from None
+    return result
 
 
 # 緑の向きと焼き込まれた陰影の判定には仮の閾値を使う。
@@ -86,6 +157,40 @@ def _array(value, label):
     if array.dtype.kind == "f" and not np.isfinite(array).all():
         raise BakeError(f"{label} に有限でない値があります。")
     return array
+
+
+def _bounds(value):
+    bounds = _array(value, "境界ボックス").astype(np.float64, copy=False)
+    if bounds.shape != (2, 3) or (bounds[0] > bounds[1]).any():
+        raise BakeError("境界ボックスは各軸の最小値と最大値を (2,3) の配列で指定してください。")
+    return bounds
+
+
+def bounds_deviation(high_bounds, low_bounds):
+    """最小点と最大点の各軸のずれの最大値を、高密度メッシュの対角の長さで割る。"""
+    high, low = _bounds(high_bounds), _bounds(low_bounds)
+    diagonal = math.dist(*high)
+    if not diagonal:
+        raise BakeError("高密度メッシュの境界ボックスの対角の長さが 0 です。")
+    return float(np.abs(high - low).max()) / diagonal
+
+
+def bake_distances(low_bounds, cage_extrusion, max_ray_distance, ao_distance):
+    """低ポリメッシュの対角に対する割合を、ケージの押し出し距離、光線の最大距離、AO 距離に直す。"""
+    diagonal = math.dist(*_bounds(low_bounds))
+    return diagonal * cage_extrusion, diagonal * max_ray_distance, diagonal * ao_distance
+
+
+def texture_size_for(surface_area, uv_area, texels_per_meter, minimum, maximum):
+    """面積と目標密度から、2 のべき乗に丸めた画像の一辺と実際の密度を返す。"""
+    for value, label in ((surface_area, "3D の面積"), (uv_area, "UV の面積"), (texels_per_meter, "密度")):
+        if (isinstance(value, bool) or not isinstance(value, Real)
+                or not 0 < value <= sys.float_info.max):
+            raise BakeError(f"{label}は正の有限の数にしてください。")
+    # 面積の比を直接求めると、極端な縮尺であふれる。対数上の中点は大きい方に丸める。
+    exponent = math.log2(texels_per_meter) + (math.log2(surface_area) - math.log2(uv_area)) / 2
+    size = max(minimum, min(maximum, 2 ** math.floor(exponent + 0.5)))
+    return size, size * math.sqrt(uv_area) / math.sqrt(surface_area)
 
 
 def _unit_number(value, label):
@@ -511,6 +616,48 @@ def _check_document(doc):
     return primitive
 
 
+def referenced_files(path):
+    """取り込む glTF または GLB の JSON から、実在する外部バッファと画像を列挙する。"""
+    path = Path(path)
+    extension = path.suffix.lower()
+    if extension not in (".gltf", ".glb"):
+        return []
+    try:
+        if extension == ".glb":
+            with path.open("rb") as file:
+                magic, version, size, length, kind = struct.unpack("<4sIII4s", file.read(20))
+                if (magic != b"glTF" or version != 2 or kind != b"JSON"
+                        or length > size - 20 or size != os.fstat(file.fileno()).st_size):
+                    raise BakeError(f"{path} の GLB ヘッダーか JSON の長さが不正です。")
+                doc = common._parse_json(file.read(length).decode("utf-8"))
+        else:
+            doc = common.read_json(path)
+        rig.mapping(doc, "glTF")
+        files = []
+        for key in ("buffers", "images"):
+            for item in rig.objects(doc.get(key, []), key):
+                if "uri" not in item:
+                    continue
+                uri = item["uri"]
+                if not isinstance(uri, str) or not uri:
+                    raise BakeError(f"{path} の {key} に不正な URI があります。")
+                if uri[:5].lower() == "data:":
+                    continue
+                decoded = unquote(uri)
+                if "\0" in decoded:
+                    raise BakeError(f"{path} の {key} の URI にヌル文字があります。")
+                source = path.parent / decoded
+                if source.is_file():
+                    files.append(source)
+        return list(dict.fromkeys(files))
+    except BakeError:
+        raise
+    except (rig.ReadError, common.ConfigError) as error:
+        raise BakeError(f"{path} の参照先を確認できません。{error}") from None
+    except (OSError, ValueError, RecursionError, struct.error):
+        raise BakeError(f"{path} の参照先を読めません。ファイルと JSON の形式を確認してください。") from None
+
+
 def _buffer_path(directory, buffer):
     uri = buffer.get("uri")
     if not isinstance(uri, str) or not uri:
@@ -764,9 +911,62 @@ def _replace_material(doc, primitive, name):
     doc["materials"] = [material]
 
 
-def _prepare_gltf(path, name, out_dir, extra_inputs=(), extra_outputs=()):
+def _validate_asset_name(name):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
         raise BakeError("資産名が不正です。英数字か _ で始め、半角英数字と _ . - だけを使ってください。")
+
+
+_TEXTURE_FORMATS = {
+    "rgba8": {
+        "albedo": "nvtex.v0.rgba8.srgb",
+        "normal": "nvtex.v0.rgba8.linear",
+        "arm": "nvtex.v0.rgba8.linear",
+    },
+    "bc": {
+        "albedo": "nvtex.v0.2.bc7.srgb",
+        "normal": "nvtex.v0.2.bc5.linear",
+        "arm": "nvtex.v0.2.bc7.linear",
+    },
+}
+
+
+def asset_set_spec(name, logical_root=None, texture_formats="rgba8") -> dict:
+    """出力先を --source-root に指定する AssetCook の spec v2 を組み立てる。
+    """
+    _validate_asset_name(name)
+    _validate_relative_path(name, "資産名")
+    if logical_root is None:
+        logical_root = f"Models/Generated/{name}"
+    _validate_relative_path(logical_root, "logical_root")
+    if not isinstance(texture_formats, str) or texture_formats not in _TEXTURE_FORMATS:
+        raise BakeError("texture_formats は rgba8 か bc にしてください。")
+
+    def entry(kind, source, asset_format, entry_type, extension):
+        logical = f"{logical_root}/{source}"
+        return {
+            "kind": kind,
+            "logical_path": logical,
+            "source_path": source,
+            "format": asset_format,
+            "package_name": Path(source).stem + ".nvpkg",
+            "entry_name": logical.rsplit(".", 1)[0] + extension,
+            "entry_type": entry_type,
+        }
+
+    assets = [entry("model", f"{name}.gltf", "nvmesh.v0.mesh3d.pnt.u32.clustered", "Msh0", ".nvmesh")]
+    for role, texture_format in _TEXTURE_FORMATS[texture_formats].items():
+        assets.append(entry("texture", f"tex/{name}_{role}.png", texture_format, "Tex0", ".nvtex"))
+    return {
+        "version": 2,
+        "name": name,
+        "package_root": f"Cooked/Generated/{name}",
+        "default_variant": "default",
+        "assets": assets,
+    }
+
+
+def _prepare_gltf(path, name, out_dir, extra_inputs=(), extra_outputs=()):
+    _validate_asset_name(name)
     path, out_dir = Path(path), Path(out_dir)
     model, geometry = _load_static(path)
     doc = model.doc
@@ -789,8 +989,9 @@ def _prepare_gltf(path, name, out_dir, extra_inputs=(), extra_outputs=()):
                 continue
             if not dest.is_file():
                 raise BakeError(f"出力先 {dest} はファイルではありません。")
-            if any(source.exists() and dest.samefile(source) for source in inputs):
-                raise BakeError(f"出力 {dest} が入力と同じファイルです。別の名前かディレクトリを指定してください。")
+            for source in inputs:
+                if source.exists() and dest.samefile(source):
+                    raise BakeError(f"出力先 {dest} が入力 {source} と同じファイルです。")
             if any(dest.samefile(other) for other in existing):
                 raise BakeError(f"出力 {dest} が別の出力と同じファイルを指しています。")
             existing.add(dest)
@@ -919,19 +1120,46 @@ def measure_budget(triangles, positions, uvs, image_sizes, resolution):
     return _measure_budget(triangles, positions, uvs, image_sizes, (int(resolution),) * 2)
 
 
-def _measure_budget(triangles, positions, uvs, image_sizes, shape, mask=None):
+def _triangle_indices(triangles, count):
+    try:
+        return fur_maps_core._index_array(triangles, count, "三角形の添字")
+    except fur_maps_core.FurMapsError as error:
+        raise BakeError(str(error)) from None
+
+
+_UV_RANGE_ERROR = "面積またはストレッチが計算できる範囲を超えました。位置と UV0 の値を確認してください。"
+
+
+def _uv_mask(corners, shape):
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            mask, _ = _rasterize_uv(corners, shape)
+    except FloatingPointError:
+        raise BakeError(_UV_RANGE_ERROR) from None
+    return mask
+
+
+def uv_coverage(triangles, uvs, shape):
+    """三角形の添字と UV0 から (高さ, 幅) の真偽値の被覆マスクを返す。"""
+    uvs = _array(uvs, "UV0").astype(np.float64, copy=False)
+    if uvs.ndim != 2 or uvs.shape[1] != 2:
+        raise BakeError("UV0 は (N,2) の配列で指定してください。")
+    if (not isinstance(shape, (tuple, list)) or len(shape) != 2
+            or any(isinstance(n, bool) or not isinstance(n, Integral) for n in shape)):
+        raise BakeError("被覆の大きさは (高さ, 幅) の整数の組で指定してください。")
+    corners = uvs[_triangle_indices(triangles, len(uvs))]
+    return _uv_mask(corners, tuple(map(int, shape)))
+
+
+def _measure_uv(triangles, positions, uvs):
+    """被覆を描かずに面積と UV の状態を測る。面積は外積から求めた 2 倍の値で扱う。"""
     positions = _array(positions, "位置").astype(np.float64, copy=False)
     uvs = _array(uvs, "UV0").astype(np.float64, copy=False)
     if positions.ndim != 2 or positions.shape[1] != 3 or uvs.shape != (len(positions), 2):
         raise BakeError("位置は (N,3)、UV0 は (N,2) の配列で指定してください。")
-    try:
-        indices = fur_maps_core._index_array(triangles, len(positions), "三角形の添字")
-    except fur_maps_core.FurMapsError as error:
-        raise BakeError(str(error)) from None
-    byte_count = texture_bytes(image_sizes)
+    indices = _triangle_indices(triangles, len(positions))
     points, corners = positions[indices], uvs[indices]
     try:
-        # 面積の比では 1/2 が消えるため、両方とも外積の大きさをそのまま使う。
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             cross = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
             area = np.hypot.reduce(cross, axis=1)
@@ -940,20 +1168,121 @@ def _measure_budget(triangles, positions, uvs, image_sizes, shape, mask=None):
             valid = uv_area > 0
             stretch = 0.0
             total_area = area.sum()
+            total_uv_area = uv_area.sum()
             if valid.any() and total_area > 0:
-                stretch = float((area[valid] / uv_area[valid]).max() / (total_area / uv_area.sum()))
-            if mask is None:
-                mask, _ = _rasterize_uv(corners[valid], shape)
+                stretch = float((area[valid] / uv_area[valid]).max() / (total_area / total_uv_area))
     except FloatingPointError:
-        raise BakeError("面積またはストレッチが計算できる範囲を超えました。位置と UV0 の値を確認してください。") from None
-    outside = ((corners < 0) | (corners > 1)).any(axis=(1, 2))
+        raise BakeError(_UV_RANGE_ERROR) from None
+    # 境界上の頂点が丸め誤差で画像の外と判定されるのを防ぐ。
+    outside = ((corners < -1e-6) | (corners > 1 + 1e-6)).any(axis=(1, 2))
     return {
         "triangles": len(indices),
         "degenerate_triangles": int((area == 0).sum()),
-        "texture_bytes": byte_count,
-        "uv_coverage": float(mask.mean()),
+        "surface_area": float(total_area / 2),
+        "uv_area": float(total_uv_area / 2),
         "max_stretch": stretch,
         "uv_outside_triangles": int(outside.sum()),
+        "zero_uv_triangles": int(((area > 0) & ~valid).sum()),
+    }, corners, valid
+
+
+def _overlap_on_axes(first, second):
+    """first の各辺に垂直な軸で、両方向に 1e-5 を超えて食い込む組を返す。"""
+    tolerance = 1e-5
+    edges = np.roll(first, -1, axis=1) - first
+    axes = np.stack((-edges[..., 1], edges[..., 0]), axis=-1)
+    axes /= np.hypot(axes[..., 0], axes[..., 1])[..., None]
+    # 各辺を原点とすると、自分の三角形の射影は 0 と対頂点の高さの間になる。
+    height = np.einsum("ijk,ijk->ij", np.roll(first, 1, axis=1) - first, axes)
+    distances = np.einsum("ijkl,ijl->ijk", second[:, None] - first[:, :, None], axes)
+    return ((distances.max(axis=2) - np.minimum(height, 0) > tolerance)
+            & (np.maximum(height, 0) - distances.min(axis=2) > tolerance)).all(axis=1)
+
+
+def _has_uv_overlap(corners):
+    """外接矩形を階層化し、矩形が交わる組だけを小分けにして分離軸で調べる。"""
+    count = len(corners)
+    if count < 2:
+        return False
+    # 全て同じ UV なら、許容幅より薄い場合も 1 組で判定が決まる。
+    if (corners == corners[0]).all():
+        return bool(_overlap_on_axes(corners[:1], corners[:1])[0])
+    # 葉の数を 2 のべき乗にそろえ、余った葉は空の矩形にする。
+    size = 1 << (count - 1).bit_length()
+    lower = np.full((size, 2), np.inf)
+    upper = np.full((size, 2), -np.inf)
+    lower[:count] = corners.min(axis=1)
+    upper[:count] = corners.max(axis=1)
+    centers = np.full((size, 2), np.inf)
+    centers[:count] = lower[:count] * 0.5 + upper[:count] * 0.5
+
+    # U と V を交互に使い、各まとまりを中心座標の中央値で二分する。
+    order = np.arange(size)
+    width, axis = size, 0
+    while width > 2:
+        groups = order.reshape(-1, width)
+        split = np.argpartition(centers[groups, axis], width // 2, axis=1)
+        order = np.take_along_axis(groups, split, axis=1).ravel()
+        width //= 2
+        axis = 1 - axis
+    levels = [(lower[order], upper[order])]
+    while len(levels[-1][0]) > 1:
+        lo, hi = levels[-1]
+        levels.append((np.minimum(lo[::2], lo[1::2]), np.maximum(hi[::2], hi[1::2])))
+
+    def intersects(level, left, right):
+        lo, hi = levels[level]
+        # 同じ枝の中も調べる。葉では自分自身を除き、どの階層でも逆順の組は調べない。
+        keep = left <= right if level else left < right
+        keep &= (lo[left] < hi[right]).all(axis=1) & (lo[right] < hi[left]).all(axis=1)
+        left, right = left[keep], right[keep]
+        if not len(left):
+            return False
+        if not level:
+            a, b = corners[order[left]], corners[order[right]]
+            return bool((_overlap_on_axes(a, b) & _overlap_on_axes(b, a)).any())
+        # 全ての矩形が重なっていても、子の組を一度に 16384 組までしか作らない。
+        for start in range(0, len(left), 4096):
+            a = left[start:start + 4096, None] * 2 + [0, 0, 1, 1]
+            b = right[start:start + 4096, None] * 2 + [0, 1, 0, 1]
+            if intersects(level - 1, a.ravel(), b.ravel()):
+                return True
+        return False
+
+    root = np.array([0])
+    return intersects(len(levels) - 1, root, root)
+
+
+def unwrap_reasons(triangles, positions, uvs, max_stretch):
+    """UV を展開し直す理由のリストと測定値の辞書を返す。UV がなければ辞書は空になる。"""
+    if uvs is None:
+        return ["missing_uv"], {}
+    metrics, corners, valid = _measure_uv(triangles, positions, uvs)
+    reasons = []
+    if metrics["max_stretch"] > max_stretch:
+        reasons.append("stretch")
+    if metrics["uv_outside_triangles"]:
+        reasons.append("outside_uv")
+    if metrics["zero_uv_triangles"]:
+        reasons.append("zero_uv")
+    if _has_uv_overlap(corners[valid]):
+        reasons.append("overlap")
+    return reasons, metrics
+
+
+def _measure_budget(triangles, positions, uvs, image_sizes, shape, mask=None):
+    metrics, corners, valid = _measure_uv(triangles, positions, uvs)
+    byte_count = texture_bytes(image_sizes)
+    if mask is None:
+        mask = _uv_mask(corners[valid], shape)
+    return {
+        "triangles": metrics["triangles"],
+        "degenerate_triangles": metrics["degenerate_triangles"],
+        "texture_bytes": byte_count,
+        "uv_coverage": float(mask.mean()),
+        "max_stretch": metrics["max_stretch"],
+        "uv_outside_triangles": metrics["uv_outside_triangles"],
+        # 予算の記録では 3D 側も面積が 0 の三角形を含める。
         "zero_uv_triangles": int((~valid).sum()),
     }, mask
 
@@ -1014,8 +1343,12 @@ def _ao_for_delight(ao, mask, shape):
 
 
 def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metallic=0.0,
-         coverage=None, profile="prop", delight_mode="off", delight_strength=1.0, seed=0, device=None):
-    """焼いた画像の配列または PNG のパスからモデルと画像を仕上げ、保存した記録を返す。"""
+         coverage=None, profile="prop", delight_mode="off", delight_strength=1.0, seed=0, device=None,
+         sources=(), details=None):
+    """焼いた画像の配列または PNG のパスからモデルと画像を仕上げ、保存した記録を返す。
+
+    sources の元資産とその外部参照のパスとハッシュは inputs に、details の辞書は blender に記録する。
+    """
     start = previous = perf_counter()
     seconds = {}
 
@@ -1032,7 +1365,11 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
     if not isinstance(delight_mode, str) or delight_mode not in ("off", "ao", "sh"):
         raise BakeError("デライトの方式は off・ao・sh のいずれかで指定してください。")
     strength = _unit_number(delight_strength, "AO 補正の強さ")
-    inputs = []
+    if details is not None and not isinstance(details, dict):
+        raise BakeError("details は辞書で指定してください。")
+    inputs = [Path(path) for path in sources]
+    references = [ref for path in inputs for ref in referenced_files(path)]
+    inputs = list(dict.fromkeys([*inputs, *references]))
     if isinstance(profile, (str, os.PathLike)):
         if profile == "prop":
             profile = {}
@@ -1042,9 +1379,9 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
             if not isinstance(profile, dict):
                 raise BakeError("予算の JSON はオブジェクトで指定してください。")
     limits = budget_profile(profile)
-    sources = {}
-    albedo = _read_map(albedo, "albedo", inputs, sources)
-    normal = _read_map(normal, "normal", inputs, sources)
+    map_sources = {}
+    albedo = _read_map(albedo, "albedo", inputs, map_sources)
+    normal = _read_map(normal, "normal", inputs, map_sources)
     if (np.isscalar(albedo) or albedo.ndim != 3 or albedo.shape[2] not in (3, 4)
             or albedo.dtype != np.uint8):
         raise BakeError("アルベドは RGB または RGBA の uint8 画像で指定してください。")
@@ -1053,12 +1390,12 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
     normal = normal[..., :3]
     if normal.dtype != np.uint8:
         _unit_image(normal, "法線マップ")
-    channels = {role: _read_map(value, role, inputs, sources)
+    channels = {role: _read_map(value, role, inputs, map_sources)
                 for role, value in (("ao", ao), ("roughness", roughness), ("metallic", metallic))}
     shape = albedo.shape[:2]
     shapes = {"albedo": shape, "arm": _arm_shape(channels, shape), "normal": normal.shape[:2]}
     if coverage is not None:
-        coverage = _read_map(coverage, "coverage", inputs, sources)
+        coverage = _read_map(coverage, "coverage", inputs, map_sources)
         if any(size != shape for size in shapes.values()):
             raise BakeError("被覆マスクを指定するときはすべての画像の幅と高さをそろえてください。")
         coverage = _coverage(coverage, shape)
@@ -1068,10 +1405,12 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
     record_path = out_dir / "bake_record.json"
     model, geometry, target, buffers = _prepare_gltf(
         gltf, name, out_dir, inputs, [*paths.values(), record_path])
-    config = {"name": name, "maps": sources, "profile": limits, "delight": delight_mode,
+    config = {"name": name, "maps": map_sources, "profile": limits, "delight": delight_mode,
               "delight_strength": strength, "seed": int(seed), "device": device}
     version = common.blender_version() if "bpy" in sys.modules else None
     record = common.make_record("bake", [gltf, *model.paths, *inputs], config, [], blender_version=version)
+    if details is not None:
+        record["blender"] = details
     finish("validate")
 
     triangles, positions, normals, uvs = geometry

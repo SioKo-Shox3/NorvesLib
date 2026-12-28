@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -79,6 +80,53 @@ namespace NorvesLib::Core::Rendering
         uint32_t RegionCount = 0u; ///< 使用する領域数（0〜8、既定の 0 は表なしで既定の FurRegion を一つ使う）。
         FurMapTextures Maps; ///< UV0 のマップ（既定は全て無効）。
     };
+
+    /** @brief ミップ 0 の R 成分を行優先で保存した領域マップ。 */
+    struct FurRegionMap
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        Container::VariableArray<uint8_t> RegionIds;
+    };
+
+    /** @brief UV を繰り返して最近傍の領域の濡れやすさを返す。
+     * 領域マップの指定がなければ領域 0 を使う。指定があって CPU の写しが使えなければ 0 を返す。
+     */
+    inline float EvaluateFurWetSusceptibility(const FurMaterialData& fur, const FurRegionMap* map, float u, float v)
+    {
+        if (!std::isfinite(u) || !std::isfinite(v))
+        {
+            return 0.0f;
+        }
+        const bool bHasRegionMap = fur.Maps.Region.IsValid();
+        if (bHasRegionMap && (!map || !map->Width || !map->Height ||
+                              map->RegionIds.size() != static_cast<uint64_t>(map->Width) * map->Height))
+        {
+            return 0.0f;
+        }
+        if (fur.RegionCount == 0)
+        {
+            return FurRegion{}.WetSusceptibility;
+        }
+
+        uint32_t id = 0;
+        if (bHasRegionMap)
+        {
+            const auto coordinate = [](float uv, uint32_t size)
+            {
+                // 負の UV もシェーダーの fract と同じように折り返す。丸めで端を越えたら最後の画素を使う。
+                const float scaled = (uv - std::floor(uv)) * static_cast<float>(size);
+                return scaled >= static_cast<float>(size) ? size - 1u : static_cast<uint32_t>(scaled);
+            };
+            const uint32_t x = coordinate(u, map->Width);
+            const uint32_t y = coordinate(v, map->Height);
+            id = map->RegionIds[static_cast<size_t>(y) * map->Width + x];
+        }
+
+        const uint32_t count = std::min(fur.RegionCount, FurMaxRegionCount);
+        const float susceptibility = fur.Regions[std::min(id, count - 1u)].WetSusceptibility;
+        return std::fmin(1.0f, std::fmax(0.0f, susceptibility));
+    }
 
     /** @brief 使用中の毛皮の値が有限で指定範囲を満たすかを確かめる。 */
     inline bool IsValidFurMaterialData(const FurMaterialData& data)

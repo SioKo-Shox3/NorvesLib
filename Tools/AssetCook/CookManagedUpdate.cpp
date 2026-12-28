@@ -5,6 +5,7 @@
 #include "CookManagedStoreAccess.h"
 #include "CookOutputSetGuard.h"
 #include "CookReferenceValues.h"
+#include "ProvenanceSidecar.h"
 #include "TextureAssetSetOutput.h"
 #include "CookManagedOutputs.h"
 #include "CookBatchWorkers.h"
@@ -221,15 +222,27 @@ namespace NorvesLib::Tools::AssetCook
             {
                 Text parseError;
                 snap.bManifestParsed = LoadManifest(snap.Manifest.Value.Data, snap.ParsedManifest, parseError);
+                if (!snap.bManifestParsed &&
+                    snap.ParsedManifest.GetParseStatus() == Core::Asset::AssetManifestParseStatus::InvalidProvenance)
+                {
+                    op.Error = std::move(parseError);
+                    return false;
+                }
             }
             for (size_t i = 0; i < request.Assets.size(); ++i)
             {
                 const auto& asset = request.Assets[i];
                 CookPreparedPlan plan;
-                if ((request.bLegacyTextureManifest && asset.Kind != "texture") ||
-                    !PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
-                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error) ||
-                    plan.Outputs.empty() ||
+                if (request.bLegacyTextureManifest && asset.Kind != "texture")
+                {
+                    return Fail(op.Error, "texture_v1_only");
+                }
+                if (!PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
+                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error))
+                {
+                    return false;
+                }
+                if (plan.Outputs.empty() ||
                     (request.bLegacyTextureManifest &&
                      (plan.Outputs.size() != 1 ||
                       plan.Outputs[0].ExpectedIdentity.Kind != Core::Asset::AssetKind::Texture)))
@@ -279,12 +292,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            Array<Core::Asset::AssetCookedReference> references;
             CookOwnedState afterState;
             afterState.Binding = snap.ParsedState.Binding;
             afterState.Generators = request.Generators ? *request.Generators : snap.ParsedState.Generators;
             afterState.Records.resize(snap.Plans.size());
             bool bAllSkip = true;
+            bool bStateProvenanceChanged = false;
             for (size_t i = 0; i < snap.Plans.size(); ++i)
             {
                 bAllSkip &= snap.Decisions[i] == CookDecision::Skip;
@@ -301,9 +314,18 @@ namespace NorvesLib::Tools::AssetCook
                 if (snap.Decisions[i] == CookDecision::Skip && oldIndex != SIZE_MAX)
                 {
                     final.Record = snap.ParsedState.Records[oldIndex].Record;
-                    for (const auto& output : final.Record.Outputs)
+                    const auto& provenance = request.Assets[i].Provenance;
+                    if (provenance.bPresent)
                     {
-                        references.push_back(output.Reference);
+                        for (auto& output : final.Record.Outputs)
+                        {
+                            auto& row = output.Reference;
+                            if (!row.bHasProvenance || row.Provenance != provenance.Value)
+                            {
+                                ApplyCookProvenance(provenance, row);
+                                bStateProvenanceChanged = true;
+                            }
+                        }
                     }
                 }
             }
@@ -318,23 +340,45 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     if (!bRetainedByRequest)
                     {
-                        const auto& retained = snap.ParsedState.Records[oldIndex];
-                        afterState.Records.push_back(retained);
-                        for (const auto& output : retained.Record.Outputs)
-                        {
-                            references.push_back(output.Reference);
-                        }
+                        afterState.Records.push_back(snap.ParsedState.Records[oldIndex]);
                     }
                 }
             }
             bAllSkip &= afterState.Records.size() == snap.ParsedState.Records.size();
+            // この時点で出力があるのは作り直さない資産だけ。生成元の記録は状態ファイルを優先する。
+            Array<Core::Asset::AssetCookedReference> references;
+            for (auto& owned : afterState.Records)
+            {
+                for (auto& output : owned.Record.Outputs)
+                {
+                    auto& row = output.Reference;
+                    if (snap.bManifestParsed)
+                    {
+                        auto found = snap.ParsedManifest.Resolve(row.LogicalPath, row.Kind, row.Variant);
+                        if (found.ShouldUseCooked() && Detail::CookReferenceValues::SameReference(row, found.Reference))
+                        {
+                            row.PreservedMetadataJson = std::move(found.Reference.PreservedMetadataJson);
+                            if (!row.bHasProvenance && found.Reference.bHasProvenance)
+                            {
+                                row.Provenance = std::move(found.Reference.Provenance);
+                                row.bHasProvenance = true;
+                            }
+                        }
+                    }
+                    if (bAllSkip)
+                    {
+                        references.push_back(row);
+                    }
+                }
+            }
             Text aggregate;
             if (bAllSkip &&
                 !SerializeManagedReferences(request.bLegacyTextureManifest, references, aggregate, op.Error))
             {
                 return false;
             }
-            if (bAllSkip && snap.Manifest.bPresent && EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
+            if (bAllSkip && !bStateProvenanceChanged && snap.Manifest.bPresent &&
+                EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
                 SameGenerators(afterState.Generators, snap.ParsedState.Generators))
             {
                 if (!CheckManagedBudgets(request, op.Error))
@@ -451,7 +495,16 @@ namespace NorvesLib::Tools::AssetCook
                     !CaptureStagedCookOutputRecord(snap.Plans[assetIndex], stages[i], fragment, record, op.Error) ||
                     record.Outputs.empty() || (request.bLegacyTextureManifest && record.Outputs.size() != 1))
                 {
-                    return Fail(op.Error, "update_staged_capture");
+                    const auto detail = op.Error;
+                    Fail(op.Error, "update_staged_capture");
+                    op.Error += ": ";
+                    op.Error += snap.Plans[assetIndex].Context.Request.LogicalPath;
+                    if (!detail.empty())
+                    {
+                        op.Error += ": ";
+                        op.Error += detail;
+                    }
+                    return false;
                 }
                 if (!AddCookReportOutputs(request, assetIndex, record.Outputs, diagnostics[i], op.Error))
                 {
@@ -538,7 +591,28 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             draft.Receipt = receipt.Image;
+            // 取引では依頼外の資産も照合する。再作成の判定に使う計画は依頼分だけに保つ。
+            Array<CookPreparedPlan> finalPlans;
             input.FinalPlans = snap.Plans;
+            if (afterState.Records.size() > snap.Plans.size())
+            {
+                finalPlans = snap.Plans;
+                for (size_t i = snap.Plans.size(); i < afterState.Records.size(); ++i)
+                {
+                    const auto& retained = afterState.Records[i].Record;
+                    auto& plan = finalPlans.emplace_back();
+                    plan.Context.Request.ManifestPath = snap.Inventory.ManifestTarget;
+                    plan.Context.Dependencies.SchemaVersion = retained.DependencySchemaVersion;
+                    plan.Context.Dependencies.CookerRevision = retained.CookerRevision;
+                    plan.Context.Dependencies.Fingerprint = retained.DependencyFingerprint;
+                    for (const auto& output : retained.Outputs)
+                    {
+                        const auto target = snap.Inventory.Scope.RuntimeRoot / output.Reference.CookedPackage.c_str();
+                        plan.Outputs.push_back({output.Reference, target});
+                    }
+                }
+                input.FinalPlans = finalPlans;
+            }
             input.FinalRecords = afterState.Records;
             CookManagedControlDocuments docs;
             docs.Controls[0] = {snap.Index.Image.Object, snap.Index.Data};

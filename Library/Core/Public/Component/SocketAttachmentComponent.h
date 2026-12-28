@@ -2,6 +2,8 @@
 #include "Animation/AnimationEvents.h"
 #include "Animation/SocketTypes.h"
 #include "Component/Component.h"
+#include "Container/PointerTypes.h"
+#include "Delegate/Delegate.h"
 #include "Delegate/MulticastDelegate.h"
 namespace NorvesLib::Core::Component
 {
@@ -39,6 +41,16 @@ namespace NorvesLib::Core::Component
         void Detach();
         /// OnAttached は Attach が成立した直後、OnDetached は Detach が状態を片付けた直後に旧装着先の情報で通知する。
         /// GameThread で同期に呼び、受け手の中で同じ部品の Attach・Detach を呼んでよい。
+        /// 持ち主か World から外れるときは、持ち主とのつながりが残っている間に OnDetached が届く。
+        /// このとき、解除中の部品と、同じ操作で先に World から外れた部品の Attach は false を返す。
+        /// 受け手は別の Entity の取り付けを解除してよい。その保持も解除時にその場で返る。
+        /// OnDetached と HoldSlotComponent の OnAcquired・OnReleased の受け手は、次の操作をしてはいけない。
+        /// - 解除中の部品やその持ち主を外す、または破棄する
+        /// - 同じ操作で World から外れるほかの Entity や部品を外す、または破棄する
+        /// - 付け先の Entity を外す、または破棄する
+        /// - 通知を配っている HoldSlotComponent を外す、または破棄する
+        /// - 同じ操作で World から外れる Entity を別の親へ付け替える
+        /// - 同じ操作で World から外れる Entity に部品や子を足す
         MulticastDelegate<const SocketAttachmentEvent&> OnAttached, OnDetached;
         /// 最後の追従更新が成功した付け先を返す。
         [[nodiscard]] Entity* GetRenderTarget() const;
@@ -90,9 +102,16 @@ namespace NorvesLib::Core::Component
         }
 
       private:
+        struct AnimatorSubscription
+        {
+            SocketAttachmentComponent* Target = nullptr;
+        };
+        Container::TSharedPtr<AnimatorSubscription> m_AnimatorSubscription;
+        Core::Delegate<void, const Animation::AnimEventInfo&> m_AnimatorCallback;
         Container::VariableArray<Animation::AttachProfile> m_Profiles;
         Math::Transform m_Grip, m_ProfileCurrent, m_ProfileFrom, m_ProfileTarget, m_AttachFrom, m_LastWorld;
-        // World所有componentのFinalize中もWorld本体は生存する。Outer解除後の清算にだけ使う。
+        // 取り付け時と現在の World が同じかを比べるためだけに保持する。
+        // この部品より先に World が破棄されることがあるため、参照外しはしない。
         World* m_BoundWorld = nullptr;
         uint64_t m_BoundOwner = 0;
         uint64_t m_Target = 0, m_BoundAnimator = 0, m_LastFrame = UINT64_MAX;
@@ -105,9 +124,18 @@ namespace NorvesLib::Core::Component
         bool m_bVisiting = false, m_bHaveSample = false, m_bLastSuccess = false;
         // 同一フレーム用の成功値を変えず、早期失敗だけを描画用に記録する。
         bool m_bRenderUpdateRejected = false;
+        bool m_bRemoving = false;
+        bool m_bAcquiring = false, m_bReleasing = false;
+        // 保持の通知中にこの部品が破棄されたら、呼び出し元の印に書き込む。
+        bool* m_SlotCallbackDestroyed = nullptr;
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
+        bool HasEcsRowOrReservation() const;
         bool UpdateAttachment(float, uint64_t, uint32_t depth);
+        Entity* FindBoundTarget() const;
         Entity* ResolveTarget() const;
-        void UnbindEvents();
+        // 保持の返却にも使えるよう、購読を外すときに見つけた付け先を返す。
+        Entity* UnbindEvents();
         void BindEvents();
         void OnAnimationEvent(const Animation::AnimEventInfo&);
         void MarkSlotTransition(bool);

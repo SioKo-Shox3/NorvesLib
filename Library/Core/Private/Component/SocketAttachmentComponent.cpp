@@ -11,6 +11,35 @@ namespace NorvesLib::Core::Component
 {
     namespace
     {
+        constexpr uint32_t kNoEntityCreateSlot = 0xFFFFFFFFu;
+
+        struct ScopedFlag
+        {
+            bool& Flag;
+            bool Previous;
+            bool** DestructionNotice;
+            bool bDestroyed = false;
+            explicit ScopedFlag(bool& flag, bool** notice = nullptr) : Flag(flag), Previous(flag), DestructionNotice(notice)
+            {
+                Flag = true;
+                if (DestructionNotice)
+                {
+                    *DestructionNotice = &bDestroyed;
+                }
+            }
+            ~ScopedFlag()
+            {
+                if (bDestroyed)
+                {
+                    return;
+                }
+                if (DestructionNotice)
+                {
+                    *DestructionNotice = nullptr;
+                }
+                Flag = Previous;
+            }
+        };
         bool Active(const Entity* entity)
         {
             for (auto* current = entity; current; current = current->GetParentEntity())
@@ -46,7 +75,27 @@ namespace NorvesLib::Core::Component
     {
         SetTickGroup(ETickGroup::PostPhysics);
     }
-    SocketAttachmentComponent::~SocketAttachmentComponent() = default;
+    SocketAttachmentComponent::~SocketAttachmentComponent()
+    {
+        if (m_SlotCallbackDestroyed)
+        {
+            *m_SlotCallbackDestroyed = true;
+        }
+        if (Container::IsValid(m_AnimatorSubscription))
+            m_AnimatorSubscription->Target = nullptr;
+    }
+    void SocketAttachmentComponent::OnEcsRowDetaching()
+    {
+        ScopedFlag removing(m_bRemoving);
+        Detach();
+        Component::OnEcsRowDetaching();
+    }
+    void SocketAttachmentComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        ScopedFlag removing(m_bRemoving);
+        Detach();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
     Entity* SocketAttachmentComponent::GetRenderTarget() const
     {
         return m_State != AttachState::Detached && m_bLastSuccess && !m_bRenderUpdateRejected ? ResolveTarget() : nullptr;
@@ -83,25 +132,37 @@ namespace NorvesLib::Core::Component
                   : wanted;
         return true;
     }
-    Entity* SocketAttachmentComponent::ResolveTarget() const
+    Entity* SocketAttachmentComponent::FindBoundTarget() const
     {
+        if (!m_Target)
+            return nullptr;
         auto* owner = GetOwner();
         auto* world = owner ? owner->GetWorld() : nullptr;
-        if (!world || world != m_BoundWorld || !m_Target)
-            return nullptr;
-        auto* target = world->FindEntityByObjectId(m_Target);
-        return Active(target) && target->GetWorld() == world ? target : nullptr;
+        return world && world == m_BoundWorld ? world->FindEntityByObjectId(m_Target) : nullptr;
     }
-    void SocketAttachmentComponent::UnbindEvents()
+    Entity* SocketAttachmentComponent::ResolveTarget() const
     {
-        auto* world = m_BoundWorld;
-        auto* target = world ? world->FindEntityByObjectId(m_Target) : nullptr;
+        auto* target = FindBoundTarget();
+        return Active(target) && target->GetWorld() == m_BoundWorld ? target : nullptr;
+    }
+    Entity* SocketAttachmentComponent::UnbindEvents()
+    {
+        // 配送中のコピーや、すでに外れた付け先に残る購読からの呼び出しも止める。
+        if (Container::IsValid(m_AnimatorSubscription))
+            m_AnimatorSubscription->Target = nullptr;
+        auto* target = FindBoundTarget();
         if (target && m_BoundAnimator)
             for (auto* inner : target->GetInners())
                 if (auto* animator = CastTo<AnimatorComponent>(inner);
                     animator && animator->GetComponentId() == m_BoundAnimator)
-                    animator->OnEvent.Remove(this, &SocketAttachmentComponent::OnAnimationEvent);
+                {
+                    animator->OnEvent.Remove(m_AnimatorCallback);
+                    break;
+                }
         m_BoundAnimator = 0;
+        m_AnimatorSubscription = {};
+        m_AnimatorCallback.Clear();
+        return target;
     }
     void SocketAttachmentComponent::BindEvents()
     {
@@ -115,7 +176,14 @@ namespace NorvesLib::Core::Component
         if (m_BoundAnimator == animator->GetComponentId())
             return;
         UnbindEvents();
-        animator->OnEvent.Add(this, &SocketAttachmentComponent::OnAnimationEvent);
+        m_AnimatorSubscription = Container::MakeShared<AnimatorSubscription>();
+        m_AnimatorSubscription->Target = this;
+        m_AnimatorCallback.Bind([subscription = m_AnimatorSubscription](const Animation::AnimEventInfo& event)
+        {
+            if (subscription->Target)
+                subscription->Target->OnAnimationEvent(event);
+        });
+        animator->OnEvent.Add(m_AnimatorCallback);
         m_BoundAnimator = animator->GetComponentId();
     }
     void SocketAttachmentComponent::OnAnimationEvent(const Animation::AnimEventInfo& event)
@@ -131,9 +199,18 @@ namespace NorvesLib::Core::Component
         if (slots && m_Slot.IsValid() && GetOwner())
             (void)slots->SetTransitioning(m_Slot, GetOwner()->GetObjectId(), value);
     }
+    bool SocketAttachmentComponent::HasEcsRowOrReservation() const
+    {
+        // 行を外した後も、親を切り離すまでは GetWorld() が有効なため。
+        return !m_EcsEntity.IsNull() || m_EcsCreateSlot != kNoEntityCreateSlot;
+    }
     bool SocketAttachmentComponent::Attach(uint64_t targetId, Identity socket, Identity slot, float seconds,
                                            Container::Span<const Identity> tags, float mass)
     {
+        if (m_bRemoving || m_bAcquiring || !HasEcsRowOrReservation())
+        {
+            return false;
+        }
         auto* owner = GetOwner();
         auto* world = owner ? owner->GetWorld() : nullptr;
         if (!world || !Active(owner) || IsPendingDestroy() || !IsActive() || m_State != AttachState::Detached ||
@@ -165,19 +242,32 @@ namespace NorvesLib::Core::Component
         };
         if (!validDependency(validDependency, target, 0))
             return false;
+        const auto ownerId = owner->GetObjectId();
         if (slot.IsValid())
         {
             auto* slots = target->GetComponent<HoldSlotComponent>();
             if (!slots || slots->IsPendingDestroy() || !slots->IsActive())
                 return false;
-            const auto result = slots->TryAcquire(slot, owner->GetObjectId(), tags, mass, seconds > 0);
+            // 取得や期限切れの通知から同じ部品を取り付けると、先に成立した取り付けが上書きされる。
+            ScopedFlag acquiring(m_bAcquiring, &m_SlotCallbackDestroyed);
+            const auto result = slots->TryAcquire(slot, ownerId, tags, mass, seconds > 0);
             if (result != HoldAcquireResult::Granted && result != HoldAcquireResult::AlreadyHeld)
+            {
                 return false;
-            if (!slots->SetTransitioning(slot, owner->GetObjectId(), seconds > 0))
+            }
+            if (acquiring.bDestroyed || GetOwner() != owner || owner->GetWorld() != world ||
+                !HasEcsRowOrReservation())
+            {
+                (void)slots->ReleaseInternal(slot, ownerId, true);
                 return false;
+            }
+            if (!slots->SetTransitioning(slot, ownerId, seconds > 0))
+            {
+                return false;
+            }
         }
         m_BoundWorld = world;
-        m_BoundOwner = owner->GetObjectId();
+        m_BoundOwner = ownerId;
         m_Target = targetId;
         m_Socket = socket;
         m_Slot = slot;
@@ -194,6 +284,10 @@ namespace NorvesLib::Core::Component
     }
     void SocketAttachmentComponent::Detach()
     {
+        if (m_bReleasing)
+        {
+            return;
+        }
         if (m_State == AttachState::Detached)
         {
             UnbindEvents();
@@ -201,12 +295,19 @@ namespace NorvesLib::Core::Component
         }
         const SocketAttachmentEvent event{m_Target, m_Socket, m_Slot};
         m_ReleaseVelocity = m_Velocity;
-        UnbindEvents();
-        auto* world = m_BoundWorld;
-        auto* target = world ? world->FindEntityByObjectId(m_Target) : nullptr;
+        auto* target = UnbindEvents();
         if (target && m_Slot.IsValid())
+        {
             if (auto* slots = target->GetComponent<HoldSlotComponent>())
+            {
+                ScopedFlag releasing(m_bReleasing, &m_SlotCallbackDestroyed);
                 (void)slots->ReleaseInternal(m_Slot, m_BoundOwner, true);
+                if (releasing.bDestroyed)
+                {
+                    return;
+                }
+            }
+        }
         m_State = AttachState::Detached;
         m_Target = 0;
         m_BoundWorld = nullptr;
@@ -325,6 +426,11 @@ namespace NorvesLib::Core::Component
     }
     bool SocketAttachmentComponent::UpdateAttachment(float dt, uint64_t frame, uint32_t depth)
     {
+        // 返却の通知から追従を更新しても、外した購読を登録し直さない。
+        if (m_bReleasing)
+        {
+            return true;
+        }
         m_bRenderUpdateRejected = false;
         if (m_State == AttachState::Detached)
             return true;
@@ -342,18 +448,7 @@ namespace NorvesLib::Core::Component
         }
         m_LastFrame = frame;
         m_bLastSuccess = false;
-        struct Guard
-        {
-            bool& Flag;
-            explicit Guard(bool& b) : Flag(b)
-            {
-                Flag = true;
-            }
-            ~Guard()
-            {
-                Flag = false;
-            }
-        } guard(m_bVisiting);
+        ScopedFlag visiting(m_bVisiting);
         auto* owner = GetOwner();
         auto* target = ResolveTarget();
         if (!Active(owner) || !target)
@@ -437,7 +532,7 @@ namespace NorvesLib::Core::Component
         if (m_State == AttachState::Detached)
             return;
         auto* world = GetOwner() ? GetOwner()->GetWorld() : nullptr;
-        if (!world || !UpdateAttachment(dt, world->GetTickSerial(), 0))
+        if (!world || !HasEcsRowOrReservation() || !UpdateAttachment(dt, world->GetTickSerial(), 0))
             Detach();
     }
     void SocketAttachmentComponent::EndPlay()

@@ -101,6 +101,8 @@ namespace NorvesLib::Tools::AssetCook
     struct MeshCookResult
     {
         Core::Container::VariableArray<uint8_t> NvmeshBytes;
+        // メッシュの生成に使った外部ファイルの絶対パス。
+        Core::Container::VariableArray<std::filesystem::path> InputFiles;
         uint32_t VersionMajor = 0;
         uint32_t DuplicateMaterialNameGroups = 0, FirstDuplicateMaterialIndex = UINT32_MAX,
                  SecondDuplicateMaterialIndex = UINT32_MAX;
@@ -332,6 +334,12 @@ namespace NorvesLib::Tools::AssetCook
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
         const ClipOptimizeCookOptions* clipOptimize = nullptr);
+    // glTF/GLB の外部バッファと画像の URI のうち、読み込み側が受け付けるものだけを調べる。
+    // 参照先が実在するファイルなら、中身を読まずにパスを集める。
+    // 文書を解析できないときは空の一覧で成功し、元のモデルのフォルダを正規化できないときは失敗する。
+    [[nodiscard]] bool CollectGltfExternalFilePaths(
+        Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
+        Core::Container::VariableArray<std::filesystem::path>& outPaths, Core::Container::AnsiString& error);
     // v0 の primitive が使う材質から、テクスチャの論理パスを重複なく辞書順に集める。
     // nvmesh v0 では cookedImages（出力に使った glTF の画像番号、昇順）にある画像を除く。骨格 v0 では空の一覧を渡す。
     // 照合済みの glTF/GLB 本体のバイト列だけを使い、外部ファイルは読み込まない。

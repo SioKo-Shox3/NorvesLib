@@ -7,6 +7,7 @@
 #include "Thread/Atomic.h"
 #include "Object/ResourceRegistry.h"
 #include "Engine/AssetRegistry.h"
+#include "Asset/AssetManifest.h"
 #include "Platform/RuntimePaths.h"
 #include "Scripting/ScriptRuntime.h"
 #include "Save/GameStateStore.h"
@@ -210,9 +211,15 @@ namespace NorvesLib::Core
         /** @brief 起動時に描画・資産の初期化より前に 1 回だけ呼び、その後は読むだけにする */
         void SetRuntimePaths(const Platform::RuntimePaths& paths);
 
+        /** @brief クック済みの資産が読めないときに元のファイルで代用するかどうかの設定を取得する */
+        const Asset::AssetFallbackPolicy& GetAssetFallbackPolicy() const;
+        /** @brief 起動時にワーカーの起動と資産の読み込みより前に 1 回だけ呼び、その後は読むだけにする */
+        void SetAssetFallbackPolicy(const Asset::AssetFallbackPolicy& policy);
+
     private:
         // ほかのサブシステムの構築中に読まれても構築済みであるよう先頭に置く。
         Platform::RuntimePaths m_RuntimePaths = Platform::RuntimePaths::CreateDevelopmentDefaults(); ///< 実行時の場所
+        Asset::AssetFallbackPolicy m_AssetFallbackPolicy = Asset::GetDefaultAssetFallbackPolicy();
         Rendering::DepthConventionMode m_DepthConventionMode = Rendering::DepthConventionMode::Reversed;
         Thread::Atomic<bool> m_isRunning;             ///< エンジンが実行中かどうか
         NorvesLib::Core::Container::String m_version; ///< エンジンのバージョン

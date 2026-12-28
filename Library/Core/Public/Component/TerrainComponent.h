@@ -1,8 +1,8 @@
 ﻿// クック済み地形の高さ場と区画メッシュを所有し、層の表からスプラット材質を作って区画を配置する。
 // 地形は BeginPlay ではなくパス設定後の最初の Tick で読むため、作成してから値を設定できる。
 // 流し込みを有効にすると、区画を 1 つずつ出し入れできる。
-// EndPlay でモデルと高さ場の登録を返し、配置途中でも保持した資源を残さない。
-// 所有者の破棄では子 Entity を Inner の連鎖に任せ、所有者が残る場合だけ明示的に外す。
+// World は保持せず、必要なときに持ち主から取得する。部品だけを外すときは、その場で区画の子とモデルを片付ける。
+// 持ち主ごと外れるときは子を Inner の連鎖に任せ、モデルは EndPlay で返す。高さ場とテクスチャも EndPlay で返す。
 #pragma once
 
 #include "Component.h"
@@ -57,8 +57,9 @@ namespace NorvesLib::Core::Component
         bool IsTileStreaming() const { return m_bTileStreaming; }
 
         /// 以下の区画の操作・照会はすべて GameThread で行う。読込み前・範囲外の操作は何もしない。
-        /// 既に置いてあれば真。常駐の印は呼ぶ側が設定する。
+        /// World の外や取り外し・終了の途中では配置できず、偽を返す。配置済みなら真。常駐の印は呼ぶ側が設定する。
         bool PlaceTileAt(uint32_t x, uint32_t z);
+        /// World の外でも、持ち主の直下に残る区画の子を外し、子が見つからなくてもモデルを返す。
         void RemoveTileAt(uint32_t x, uint32_t z);
         bool IsTilePlacedAt(uint32_t x, uint32_t z) const;
         /// 行優先の番号。読込み前・範囲外は kInvalidTerrainTileId。
@@ -86,6 +87,10 @@ namespace NorvesLib::Core::Component
         PROPERTY(float, Roughness)
         PROPERTY(bool, bCastShadow)
         PROPERTY(uint32_t, TilesPerFrame)
+
+    protected:
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
 
     private:
         class TileSite final : public Streaming::ITerrainTileSite
@@ -119,7 +124,7 @@ namespace NorvesLib::Core::Component
 
         struct PlacedTile
         {
-            uint64_t ChildEntityId = 0;
+            uint64_t ChildSerial = 0;
             Rendering::ModelHandle Model;
             bool bPlaced = false;
         };
@@ -132,6 +137,9 @@ namespace NorvesLib::Core::Component
         void PlacePendingTiles();
         /// record は m_Tiles と同じ並びの配置の記録の番号（近景は行優先の番号、外周はその後ろ）。
         bool PlaceTile(const TileCoordinate& tile, uint32_t record);
+        Entity* FindTileChild(uint64_t childSerial);
+        void ReleaseTile(size_t record, bool bRemoveChild);
+        void ReleaseAllTiles();
 
         // 保存するのは上の値だけ。以下の登録と所有物は BeginPlay / EndPlay の間だけ有効。
         Container::TSharedPtr<const Asset::AssetSystem> m_AssetSystem;
@@ -140,15 +148,14 @@ namespace NorvesLib::Core::Component
         Container::VariableArray<OuterTerrainRegistration> m_OuterTerrains;
         Rendering::Terrain::TerrainSystem* m_TerrainSystem = nullptr;
         Rendering::RenderResources* m_RenderResources = nullptr;
-        World* m_World = nullptr;
-        // Component を単独で外すと Outer が先に切れるため、所有者を World 内で引き直す。
-        uint64_t m_OwnerEntityId = 0;
+        bool m_bDetaching = false;
         bool m_bEndingPlay = false;
         bool m_bLoadFailed = false;
         bool m_bTileStreaming = false;
         TileSite m_TileSite{this};
         Container::VariableArray<TileCoordinate> m_Tiles;
-        // Tick 内の生成では ECS の行が未作成なので、即座に発行される ObjectId で子を記録する。
+        // 子 Entity 自身の通し番号で区画の子を見分ける。ECS の行を作る前でも、別の World に移っても、
+        // メッシュ部品を付け替えても、同じ子を指す。
         Container::VariableArray<PlacedTile> m_PlacedTiles;
         uint32_t m_TileCountX = 0;
         uint32_t m_TileCountZ = 0;

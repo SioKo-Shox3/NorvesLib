@@ -4,7 +4,7 @@ CookPreparedPlanは、単体cookと同じPrepare / BuildInventory / dependency c
 
 ## 出力一覧
 
-PrepareCookOutputPlanは正規化済みCookDecisionContextと、ExpectedIdentity / TargetPathの組を返す。primaryが先で、参照された内包画像はImageIndex順。外部画像は依存に含むが追加packageにはしない。ExpectedIdentityはcook前に分かるkey・source hash・format・package相対名・entryの照合用で、CookedHashや骨格数量の実測ではない。ContextのReasonはForcedを格納するだけで、cache判定の結果として使わない。
+PrepareCookOutputPlanは正規化済みCookDecisionContextと、ExpectedIdentity / TargetPathの組を返す。静的モデルでは本体の次に、出力する全画像（外部画像と、合成した ORM や `.opaque.rgba8` などの派生画像を含む）を `ImageIndex` 順に並べる。設定で衝突形状の出力を求めた場合だけ、最後に衝突形状を加える。外部画像は依存に含め、既定では追加の package として出力する。nvmesh v0 で `--model-external-images=reference` を指定した場合（`bReferenceExternalModelImages` が true）は、外部画像を依存にだけ含め、package にはしない。ExpectedIdentityはcook前に分かるkey・source hash・format・package相対名・entryの照合用で、CookedHashや骨格数量の実測ではない。ContextのReasonはForcedを格納するだけで、cache判定の結果として使わない。
 
 失敗時のoutは保持する。計画のためにsource・外部依存・選択sidecarを読むが、runtime / stage / state / temp / journalは作成しない。mtimeや内容を変更する処理も行わない（readによるaccess timeの扱いはfilesystem側の規則による）。
 

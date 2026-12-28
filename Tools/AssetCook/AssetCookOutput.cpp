@@ -4,8 +4,10 @@
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
+#include "PackWriter.h"
 #include <format>
 #include <iterator>
+#include <utility>
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
@@ -92,80 +94,6 @@ namespace NorvesLib::Tools::AssetCook::Detail
             result += static_cast<TCHAR>(static_cast<unsigned char>(character));
         }
         return result;
-    }
-
-    bool CheckedAdd(size_t lhs, size_t rhs, size_t &outValue)
-    {
-        if (lhs > std::numeric_limits<size_t>::max() - rhs)
-        {
-            return false;
-        }
-
-        outValue = lhs + rhs;
-        return true;
-    }
-
-    bool AlignUp(size_t value, size_t alignment, size_t &outValue)
-    {
-        if (alignment == 0)
-        {
-            return false;
-        }
-
-        size_t withPadding = 0;
-        if (!CheckedAdd(value, alignment - 1, withPadding))
-        {
-            return false;
-        }
-
-        outValue = withPadding & ~(alignment - 1);
-        return true;
-    }
-
-    void WriteLe16(std::vector<uint8_t> &bytes, size_t offset, uint16_t value)
-    {
-        bytes[offset + 0] = static_cast<uint8_t>(value & 0xffu);
-        bytes[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xffu);
-    }
-
-    void WriteLe32(std::vector<uint8_t> &bytes, size_t offset, uint32_t value)
-    {
-        bytes[offset + 0] = static_cast<uint8_t>(value & 0xffu);
-        bytes[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xffu);
-        bytes[offset + 2] = static_cast<uint8_t>((value >> 16) & 0xffu);
-        bytes[offset + 3] = static_cast<uint8_t>((value >> 24) & 0xffu);
-    }
-
-    void WriteLe64(std::vector<uint8_t> &bytes, size_t offset, uint64_t value)
-    {
-        WriteLe32(bytes, offset, static_cast<uint32_t>(value & 0xffffffffull));
-        WriteLe32(bytes, offset + 4, static_cast<uint32_t>((value >> 32) & 0xffffffffull));
-    }
-
-    void WriteSkeletalLe16(NorvesLib::Core::Container::VariableArray<uint8_t>& bytes,
-                           size_t offset,
-                           uint16_t value)
-    {
-        bytes[offset + 0] = static_cast<uint8_t>(value & 0xffu);
-        bytes[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xffu);
-    }
-
-    void WriteSkeletalLe32(NorvesLib::Core::Container::VariableArray<uint8_t>& bytes,
-                           size_t offset,
-                           uint32_t value)
-    {
-        bytes[offset + 0] = static_cast<uint8_t>(value & 0xffu);
-        bytes[offset + 1] = static_cast<uint8_t>((value >> 8) & 0xffu);
-        bytes[offset + 2] = static_cast<uint8_t>((value >> 16) & 0xffu);
-        bytes[offset + 3] = static_cast<uint8_t>((value >> 24) & 0xffu);
-    }
-
-    void WriteSkeletalLe64(NorvesLib::Core::Container::VariableArray<uint8_t>& bytes,
-                           size_t offset,
-                           uint64_t value)
-    {
-        WriteSkeletalLe32(bytes, offset, static_cast<uint32_t>(value & 0xffffffffull));
-        WriteSkeletalLe32(bytes, offset + 4, static_cast<uint32_t>((value >> 32) & 0xffffffffull));
     }
 
     bool IsAsciiPrintable(char value)
@@ -320,6 +248,36 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
     }
 
+    namespace
+    {
+        template<typename TBuffer>
+        bool WriteSingleEntry(const PackWriterEntry& entry, TBuffer& outBytes, uint64_t& outPayloadHash, std::string& error)
+        {
+            const Core::Container::Span<const PackWriterEntry> entries(&entry, 1);
+            PackLayout layout;
+            Core::Container::AnsiString message;
+            if (!BuildPackLayout(entries, MinimumAlignment, layout, message))
+            {
+                error = ToStdString(message);
+                return false;
+            }
+            if (layout.PackageSize > outBytes.max_size())
+            {
+                error = "パッケージが出力バッファの上限を超えています。";
+                return false;
+            }
+
+            outBytes.resize(static_cast<size_t>(layout.PackageSize));
+            if (!WritePackBytes(entries, layout, outBytes, message))
+            {
+                error = ToStdString(message);
+                return false;
+            }
+            outPayloadHash = layout.PayloadHashes[0];
+            return true;
+        }
+    } // namespace
+
     bool BuildSingleEntryPackage(const std::string &entryName,
                                  AssetPackageFourCC entryType,
                                  const std::vector<uint8_t> &payload,
@@ -327,91 +285,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                  uint64_t &outPayloadHash,
                                  std::string &error)
     {
-        if (entryName.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
-        {
-            error = "entry name is too large";
-            return false;
-        }
-
-        size_t entryTableEnd = 0;
-        if (!CheckedAdd(HeaderSize, EntryRecordSize, entryTableEnd))
-        {
-            error = "package entry table size overflow";
-            return false;
-        }
-
-        size_t nameTableOffset = 0;
-        if (!AlignUp(entryTableEnd, MinimumAlignment, nameTableOffset))
-        {
-            error = "package name table offset overflow";
-            return false;
-        }
-
-        size_t nameTableEnd = 0;
-        if (!CheckedAdd(nameTableOffset, entryName.size(), nameTableEnd))
-        {
-            error = "package name table size overflow";
-            return false;
-        }
-
-        size_t blobDataOffset = 0;
-        if (!AlignUp(nameTableEnd, MinimumAlignment, blobDataOffset))
-        {
-            error = "package blob data offset overflow";
-            return false;
-        }
-
-        size_t packageSize = 0;
-        if (!CheckedAdd(blobDataOffset, payload.size(), packageSize))
-        {
-            error = "package payload size overflow";
-            return false;
-        }
-
-        outBytes.assign(packageSize, 0);
-        std::memcpy(outBytes.data() + HeaderOffset::Magic, Magic, MagicSize);
-        WriteLe32(outBytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
-        WriteLe16(outBytes, HeaderOffset::VersionMajor, VersionMajor);
-        WriteLe16(outBytes, HeaderOffset::VersionMinor, VersionMinor);
-        WriteLe32(outBytes, HeaderOffset::EndianMarker, EndianMarker);
-        WriteLe32(outBytes, HeaderOffset::EntryRecordSize, static_cast<uint32_t>(EntryRecordSize));
-        WriteLe64(outBytes, HeaderOffset::PackageSize, static_cast<uint64_t>(packageSize));
-        WriteLe32(outBytes, HeaderOffset::EntryCount, 1);
-        WriteLe32(outBytes, HeaderOffset::Flags, 0);
-        WriteLe64(outBytes, HeaderOffset::EntryTableOffset, static_cast<uint64_t>(HeaderSize));
-        WriteLe64(outBytes, HeaderOffset::EntryTableSize, static_cast<uint64_t>(EntryRecordSize));
-        WriteLe64(outBytes, HeaderOffset::NameTableOffset, static_cast<uint64_t>(nameTableOffset));
-        WriteLe64(outBytes, HeaderOffset::NameTableSize, static_cast<uint64_t>(entryName.size()));
-        WriteLe64(outBytes, HeaderOffset::BlobDataOffset, static_cast<uint64_t>(blobDataOffset));
-        WriteLe32(outBytes, HeaderOffset::Alignment, static_cast<uint32_t>(MinimumAlignment));
-        WriteLe32(outBytes, HeaderOffset::Reserved0, 0);
-        WriteLe64(outBytes, HeaderOffset::Reserved1, 0);
-
-        if (!entryName.empty())
-        {
-            std::memcpy(outBytes.data() + nameTableOffset, entryName.data(), entryName.size());
-        }
-
-        if (!payload.empty())
-        {
-            std::memcpy(outBytes.data() + blobDataOffset, payload.data(), payload.size());
-        }
-
-        outPayloadHash = ComputeAssetPackagePayloadHash(payload.data(), payload.size());
-
-        const size_t recordOffset = HeaderSize;
-        WriteLe64(outBytes, recordOffset + EntryOffset::NameOffset, static_cast<uint64_t>(nameTableOffset));
-        WriteLe32(outBytes, recordOffset + EntryOffset::NameSize, static_cast<uint32_t>(entryName.size()));
-        WriteLe32(outBytes, recordOffset + EntryOffset::Type, entryType);
-        WriteLe32(outBytes, recordOffset + EntryOffset::Compression, static_cast<uint32_t>(AssetPackageCompression::None));
-        WriteLe32(outBytes, recordOffset + EntryOffset::Flags, 0);
-        WriteLe64(outBytes, recordOffset + EntryOffset::DataOffset, static_cast<uint64_t>(blobDataOffset));
-        WriteLe64(outBytes, recordOffset + EntryOffset::StoredSize, static_cast<uint64_t>(payload.size()));
-        WriteLe64(outBytes, recordOffset + EntryOffset::UncompressedSize, static_cast<uint64_t>(payload.size()));
-        WriteLe64(outBytes, recordOffset + EntryOffset::PayloadHash, outPayloadHash);
-        WriteLe64(outBytes, recordOffset + EntryOffset::Reserved0, 0);
-
-        return true;
+        return WriteSingleEntry({entryName, entryType, payload, PackCompression::None}, outBytes, outPayloadHash, error);
     }
 
     bool BuildSingleSkeletalEntryPackage(
@@ -422,94 +296,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint64_t& outPayloadHash,
         std::string& error)
     {
-        if (entryName.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
-        {
-            error = "entry name is too large";
-            return false;
-        }
-
-        size_t entryTableEnd = 0;
-        if (!CheckedAdd(HeaderSize, EntryRecordSize, entryTableEnd))
-        {
-            error = "package entry table size overflow";
-            return false;
-        }
-
-        size_t nameTableOffset = 0;
-        if (!AlignUp(entryTableEnd, MinimumAlignment, nameTableOffset))
-        {
-            error = "package name table offset overflow";
-            return false;
-        }
-
-        size_t nameTableEnd = 0;
-        if (!CheckedAdd(nameTableOffset, entryName.size(), nameTableEnd))
-        {
-            error = "package name table size overflow";
-            return false;
-        }
-
-        size_t blobDataOffset = 0;
-        if (!AlignUp(nameTableEnd, MinimumAlignment, blobDataOffset))
-        {
-            error = "package blob data offset overflow";
-            return false;
-        }
-
-        size_t packageSize = 0;
-        if (!CheckedAdd(blobDataOffset, payload.size(), packageSize))
-        {
-            error = "package payload size overflow";
-            return false;
-        }
-
-        outBytes.assign(packageSize, 0);
-        std::memcpy(outBytes.data() + HeaderOffset::Magic, Magic, MagicSize);
-        WriteSkeletalLe32(outBytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
-        WriteSkeletalLe16(outBytes, HeaderOffset::VersionMajor, VersionMajor);
-        WriteSkeletalLe16(outBytes, HeaderOffset::VersionMinor, VersionMinor);
-        WriteSkeletalLe32(outBytes, HeaderOffset::EndianMarker, EndianMarker);
-        WriteSkeletalLe32(outBytes, HeaderOffset::EntryRecordSize, static_cast<uint32_t>(EntryRecordSize));
-        WriteSkeletalLe64(outBytes, HeaderOffset::PackageSize, static_cast<uint64_t>(packageSize));
-        WriteSkeletalLe32(outBytes, HeaderOffset::EntryCount, 1);
-        WriteSkeletalLe32(outBytes, HeaderOffset::Flags, 0);
-        WriteSkeletalLe64(outBytes, HeaderOffset::EntryTableOffset, static_cast<uint64_t>(HeaderSize));
-        WriteSkeletalLe64(outBytes, HeaderOffset::EntryTableSize, static_cast<uint64_t>(EntryRecordSize));
-        WriteSkeletalLe64(outBytes, HeaderOffset::NameTableOffset, static_cast<uint64_t>(nameTableOffset));
-        WriteSkeletalLe64(outBytes, HeaderOffset::NameTableSize, static_cast<uint64_t>(entryName.size()));
-        WriteSkeletalLe64(outBytes, HeaderOffset::BlobDataOffset, static_cast<uint64_t>(blobDataOffset));
-        WriteSkeletalLe32(outBytes, HeaderOffset::Alignment, static_cast<uint32_t>(MinimumAlignment));
-        WriteSkeletalLe32(outBytes, HeaderOffset::Reserved0, 0);
-        WriteSkeletalLe64(outBytes, HeaderOffset::Reserved1, 0);
-
-        if (!entryName.empty())
-        {
-            std::memcpy(outBytes.data() + nameTableOffset, entryName.data(), entryName.size());
-        }
-
-        if (!payload.empty())
-        {
-            std::memcpy(outBytes.data() + blobDataOffset, payload.data(), payload.size());
-        }
-
-        outPayloadHash = ComputeAssetPackagePayloadHash(payload.data(), payload.size());
-
-        const size_t recordOffset = HeaderSize;
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::NameOffset, static_cast<uint64_t>(nameTableOffset));
-        WriteSkeletalLe32(outBytes, recordOffset + EntryOffset::NameSize, static_cast<uint32_t>(entryName.size()));
-        WriteSkeletalLe32(outBytes, recordOffset + EntryOffset::Type, entryType);
-        WriteSkeletalLe32(
-            outBytes,
-            recordOffset + EntryOffset::Compression,
-            static_cast<uint32_t>(AssetPackageCompression::None));
-        WriteSkeletalLe32(outBytes, recordOffset + EntryOffset::Flags, 0);
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::DataOffset, static_cast<uint64_t>(blobDataOffset));
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::StoredSize, static_cast<uint64_t>(payload.size()));
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::UncompressedSize, static_cast<uint64_t>(payload.size()));
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::PayloadHash, outPayloadHash);
-        WriteSkeletalLe64(outBytes, recordOffset + EntryOffset::Reserved0, 0);
-
-        return true;
+        return WriteSingleEntry({entryName, entryType, payload, PackCompression::None}, outBytes, outPayloadHash, error);
     }
 
     bool ReadBinaryFile(const std::filesystem::path &path, std::vector<uint8_t> &outBytes, std::string &error)
@@ -821,6 +608,44 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
 
+    bool BuildManifestProvenanceJson(Core::Container::AnsiStringView logicalPath,
+                                     const Core::Asset::AssetProvenance& provenance,
+                                     Core::Container::AnsiString& outJson,
+                                     Core::Container::AnsiString& error)
+    {
+        Core::Container::AnsiString reason;
+        if (!Core::Asset::TryWriteAssetProvenanceJson(provenance, outJson, reason))
+        {
+            error = "logical_path=";
+            error.append(logicalPath.data(), logicalPath.size());
+            error += Utf8Text(u8" の provenance を書き出せません。");
+            error += reason;
+            return false;
+        }
+        return true;
+    }
+
+    static bool AppendManifestProvenanceField(Core::Container::AnsiStringView logicalPath,
+                                              const Core::Asset::AssetProvenance* provenance,
+                                              Core::Container::AnsiString& json, std::string& error)
+    {
+        if (!provenance)
+        {
+            return true;
+        }
+        Core::Container::AnsiString value;
+        Core::Container::AnsiString reason;
+        if (!BuildManifestProvenanceJson(logicalPath, *provenance, value, reason))
+        {
+            error = ToStdString(reason);
+            return false;
+        }
+        json += "\"provenance\":";
+        json += value;
+        json += ",\n      ";
+        return true;
+    }
+
     bool BuildManifestJson(const std::string &logicalPath,
                            const std::string &kind,
                            uint64_t sourceHash,
@@ -831,7 +656,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                            const std::string &entryTypeText,
                            uint64_t cookedHash,
                            std::string &outJson,
-                           std::string &error)
+                           std::string &error,
+                           const Core::Asset::AssetProvenance* provenance)
     {
         const std::pair<const char *, const std::string *> fields[] = {
             {"logical_path", &logicalPath},
@@ -851,6 +677,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
         }
 
+        Core::Container::AnsiString provenanceField;
+        if (!AppendManifestProvenanceField(logicalPath, provenance, provenanceField, error))
+        {
+            return false;
+        }
         outJson.clear();
         outJson += "{\n";
         outJson += "  \"version\":1,\n";
@@ -874,9 +705,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
         AppendJsonStringField(outJson, "entry_type", entryTypeText, true);
         outJson += "\n      ";
         AppendJsonStringField(outJson, "cooked_hash", ToStdString(FormatAssetHashHex(cookedHash)), true);
+        outJson += "\n      ";
+        outJson += provenanceField.c_str();
         outJson += (format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
-                       ? "\n      \"cooked_version\":1\n"
-                                                                  : "\n      \"cooked_version\":0\n";
+                       ? "\"cooked_version\":1\n"
+                       : "\"cooked_version\":0\n";
         outJson += "    }\n";
         outJson += "  ]\n";
         outJson += "}\n";
@@ -940,7 +773,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                    const SkeletalManifestMetadata& metadata,
                                    uint64_t cookedHash,
                                    NorvesLib::Core::Container::AnsiString& outJson,
-                                   std::string& error)
+                                   std::string& error,
+                                   const Core::Asset::AssetProvenance* provenance)
     {
         if (!NorvesLib::Core::Skeletal::IsValidSkeletalTableMetadata(
                 metadata.SubmeshCount, metadata.MaterialSlotCount, metadata.IndexCount))
@@ -959,6 +793,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
         const NorvesLib::Core::Container::AnsiString sourceHashText = FormatAssetHashHex(sourceHash);
         const NorvesLib::Core::Container::AnsiString cookedHashText = FormatAssetHashHex(cookedHash);
+        Core::Container::AnsiString provenanceField;
+        if (!AppendManifestProvenanceField(logicalPath, provenance, provenanceField, error))
+        {
+            return false;
+        }
         outJson.clear();
         outJson += "{\n  \"version\":1,\n  \"assets\":[\n    {\n      ";
         AppendSkeletalJsonStringField(outJson, "logical_path", logicalPath, true);
@@ -990,7 +829,9 @@ namespace NorvesLib::Tools::AssetCook::Detail
         AppendSkeletalJsonUInt32Field(outJson, "submesh_count", metadata.SubmeshCount, true);
         outJson += "\n        ";
         AppendSkeletalJsonUInt32Field(outJson, "material_slot_count", metadata.MaterialSlotCount, false);
-        outJson += "\n      },\n      \"cooked_version\":0\n    }\n  ]\n}\n";
+        outJson += "\n      },\n      ";
+        outJson += provenanceField;
+        outJson += "\"cooked_version\":0\n    }\n  ]\n}\n";
         return true;
     }
 
@@ -1026,10 +867,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
             return false;
         }
-        Core::Container::AnsiString manifestText;
-        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
         const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        if (!manifest.LoadFromJsonUtf8({manifestBytes.data(), manifestBytes.size()}, sourceName))
         {
             error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
             error += ToStdString(manifest.GetParseError());
@@ -1176,7 +1015,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
-                error = "manifest reference count overflow";
+                error = "マニフェストの参照数が上限を超えます。";
                 return false;
             }
             references.reserve(manifest.GetReferenceCount() + incoming.size());
@@ -1199,9 +1038,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
     bool SerializeCookedManifestReferences(
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> input,
-        NorvesLib::Core::Container::AnsiString& outJson, std::string& error)
+        NorvesLib::Core::Container::AnsiString& output, std::string& error)
     {
-        (void)error;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references(
             input.begin(), input.end());
         std::sort(references.begin(), references.end(), [](const auto& left, const auto& right)
@@ -1219,7 +1057,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             return left.Variant < right.Variant;
         });
 
-        outJson = "{\n  \"version\":1,\n  \"assets\":[\n";
+        Core::Container::AnsiString outJson = "{\n  \"version\":1,\n  \"assets\":[\n";
         for (size_t index = 0; index < references.size(); ++index)
         {
             const auto& reference = references[index];
@@ -1310,11 +1148,23 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 appendDouble(video.GetDurationSeconds());
                 outJson += "\n      },\n      ";
             }
+            if (!reference.PreservedMetadataJson.empty())
+            {
+                outJson += "\"metadata\":";
+                outJson += reference.PreservedMetadataJson;
+                outJson += ",\n      ";
+            }
+            if (reference.bHasProvenance &&
+                !AppendManifestProvenanceField(reference.LogicalPath, &reference.Provenance, outJson, error))
+            {
+                return false;
+            }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
             outJson += index + 1 < references.size() ? ",\n" : "\n";
         }
         outJson += "  ]\n}\n";
+        output = std::move(outJson);
         return true;
     }
 

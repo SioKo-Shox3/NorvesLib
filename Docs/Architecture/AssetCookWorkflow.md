@@ -34,6 +34,15 @@ The final manifest defaults to:
 
 spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算・異常を `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に記録する。`cooked` と `skipped` のどちらでも、nvmesh v0/v1、骨格 v0（nvskel v0）、骨格 v1（nvskel v1 の skinmesh）のパッケージを解析する。対象外の種別や解析できなかった行の `anomalies` は `null` になる。
 
+`cook_report.json` は `assets` の各行の `provenance` 欄に、今回の入力に[生成元の記録](AssetProvenance.md#cook-の入力に記録を付ける)があるかどうかと、ハッシュの照合結果を書く。例えば `"provenance":{"present":true,"stale":null}` は、入力に記録があり、ハッシュを照合していないことを表す。
+
+| 欄 | 値の意味 |
+|---|---|
+| `present` | 入力に記録があれば `true`、なければ `false`。既存の記録を引き継いだだけなら `false`。 |
+| `stale` | 記録の `output_hash` が主ファイルのハッシュと違えば `true`、一致すれば `false`。記録がない場合や `output_hash` がなく照合していない場合は `null`。 |
+
+`cook_report.md` にも `provenance: present=true, stale=null` のように同じ値が出る。`cooked` と `skipped` のどちらの行にも表示する。`--require-provenance` または `--strict-provenance` の条件で中止した場合は、警告のない資産も含めて全行の `status` が `not_completed` になり、各行に `provenance` が残る。
+
 `cook_report.json` の各行には `audio` 欄がある。音声以外の行や音声を解析できなかった行では `null` になる。解析できた v0・v1 の音声では、次の 6 項目を JSON と Markdown の両方に記録する。
 
 - `duration_s`（再生秒数）、`peak_dbfs`（ピーク）、`lufs`（統合ラウドネス）、`seam_diff_rms`（ループの継ぎ目の差分 RMS）は、`cooked` と `skipped` のどちらでもパッケージ内の音声から求める。Vorbis は PCM16 に復号して測る。測れない値やループのない音の `seam_diff_rms` は `null` になる。
@@ -301,7 +310,16 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 
 `CookedTextureFormatV0`（`Library/Core/Public/Asset/CookedTextureFormat.h`）の VersionMinor 1 は、v0.0 の上位互換で PixelFormat を足した版。
 ヘッダ・ミップ表のレイアウトと、ミップを全段（フルチェーン）必須とする規則は v0.0 と同じ。ローダーは v0.0 と v0.1 のどちらも読む。
-`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16・RGBA16F・RG16）は v0.2（下記）で書く。
+
+テクスチャのクックで `--usage` を付けずに `--format` だけを指定すると、形式名によって NVTEX の出力バージョンが決まる。
+`--asset-set` の spec で画像の `format` に指定した形式名も同じように扱う。
+
+| NVTEX の出力バージョン | 指定できる形式名 |
+| --- | --- |
+| v0.0（非圧縮の 4 形式） | `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` |
+| v0.2（BC と R16 の 5 形式） | `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` |
+
+`--usage` を指定すると、どの用途でも v0.2 で書く。
 
 | PixelFormat | 値 | 1 ブロック | ColorSpace |
 | --- | --- | --- | --- |
@@ -313,11 +331,14 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | R16UNorm | 8 | 1x1 画素・2 バイト | Linear のみ |
 | RGBA16F | 9 | 1x1 画素・8 バイト | Linear のみ（v0.1 以降） |
 | RG16UNorm | 10 | 1x1 画素・4 バイト | Linear のみ（v0.1 以降） |
+| BC3 | 11 | 4x4 画素・16 バイト | Linear / sRGB（v0.2 以降） |
+| BC6H | 12 | 4x4 画素・16 バイト | Linear のみ（v0.2 以降） |
 
 - BC1/BC4/BC5/BC7/R16UNorm/RGBA16F/RG16UNorm は VersionMinor 1 以降で有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
+- BC3 と BC6H は VersionMinor 2 以降でのみ有効。v0.0・v0.1 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
 - BC 形式のミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
-- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
+- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC3_UNORM`/`BC3_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC6H_UFLOAT`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
 - nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
   BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
@@ -330,10 +351,14 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 
 VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイル（64 KiB）ずつをファイルの範囲読みで取り出せるように、
 段のデータを標準ブロック形状のタイル単位に並べ、タイルの表を持つ。v0.0・v0.1 も引き続き読む。
-`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。
+`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。前節の BC と R16 の 5 形式を `--format` だけで指定した場合も v0.2 で書く。
 用途は `albedo`・`normal`・`orm`・`single`・`height16`・`hdr`・`rg16` を指定できる。
 
-- `--usage hdr`: EXR・HDR の浮動小数の入力を `nvtex.v0.2.rgba16f.linear` へ焼く。無圧縮で全ミップを持ち、ミップは線形の平均で作る。
+- `--usage albedo` に `--format bc3` を付けると `nvtex.v0.2.bc3.srgb` へ焼く。
+- `--usage orm` に `--format bc3` を付けると `nvtex.v0.2.bc3.linear` へ焼く。
+- `--usage hdr` は既定で EXR・HDR の浮動小数点データを BC6H（`nvtex.v0.2.bc6h.linear`）に圧縮する。
+  BC6H では入力に負の値が含まれるとクックに失敗する。RGB だけを保存するため、アルファは残らない。
+  `--format rgba16f` を付けたときだけ、無圧縮の `nvtex.v0.2.rgba16f.linear` へ焼く。どちらの形式でも全ミップを出力し、各ミップは線形空間で平均を取って作る。
 - `--usage rg16`: R・G を 16bit で保ち、`nvtex.v0.2.rg16.linear` へ焼く。
 - `--usage height16`: `nvtex.v0.2.r16.linear` へ焼く。浮動小数の入力には `--height-range <min>,<max>` が必須。
   2 数は有限で `min < max` とし、この範囲を 0..65535 へ正規化する。範囲外の入力は失敗する。
@@ -352,7 +377,7 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   | 4 | 128x128 | RGBA8 / RG16 | 128x128 |
   | 8 | 128x64 | BC1 / BC4 | 512x256 |
   | 8 | 128x64 | RGBA16F | 128x64 |
-  | 16 | 64x64 | BC5 / BC7 | 256x256 |
+  | 16 | 64x64 | BC3 / BC5 / BC6H / BC7 | 256x256 |
 
   どれも 64 KiB。デバイスが標準ブロック形状でないタイルを返す形式は、結び付けの側が VT を使わず全常駐で描く
   （`DeviceCapabilities` の `bStandardBlockShape`）。クックの形状を実行時に変える必要はない。
@@ -483,6 +508,32 @@ failures, or a non-shorter cooked median as failures and retains the evidence.
 
 生成したパッケージ・manifest・ログはビルド出力として `build/` などの管理外の場所に置き、コミットしない。
 
+## 単発の cook の出力先
+
+単発の cook ではアセットの種類にかかわらず、`--out`（パッケージ）と `--manifest`（マニフェスト）に別々のファイルを指定してください。
+リンクを含まないパスなら、親フォルダはまだなくてもかまいません。次のいずれかに当てはまると、ファイルもフォルダも作らずに停止します。既存のファイルも変更しません。
+
+- `out/` のようにファイル名がないか、出力先にフォルダなど通常のファイル以外のものがある場合
+- パスの途中にフォルダでないものがある場合。たとえば `x.txt` がファイルなら、`x.txt/m.json` も `x.txt/new/m.json` も指定できません。
+- 出力先のシンボリックリンクが存在しないフォルダ内のファイルを指す場合。たとえば `m.json` からリンクをたどった先が `data/m.json` なら、`data` が必要です。
+- パスの途中にあるシンボリックリンクやジャンクションが存在しないフォルダを指す場合。たとえば `link` が指すフォルダがなければ、`link/m.json` も `link/new/m.json` も指定できません。
+- 両方のパスが同じファイルを指すか、一方をもう一方の親フォルダとして使う場合。`a.nvpkg` と `a.nvpkg/m.json` はどちらもまだなくても指定できません。
+- ファイル名に使えない文字が含まれるなどの理由で出力先を確認できない場合
+
+リンク先のフォルダがないときは、先にそのフォルダを作るか、別のパスを指定してください。もう一方の出力で同じフォルダを作る予定でも、確認時にフォルダがなければ停止します。
+リンク先のファイルだけがまだない場合は、そのリンクを使えます。`link` が既存のフォルダを指していれば、`new` がまだなくても `link/new/m.json` を指定できます。
+
+ただし、`nvmesh.v1.mesh3d.pnt.u32.clustered` と動画では、リンク先が存在していても、`--out` と `--manifest` にシンボリックリンクやジャンクションを含むパスは指定できません。
+この制限はモデルの埋め込み画像や衝突形状の出力先にも当てはまります。
+
+モデルの埋め込み画像や衝突形状を別のパッケージに書き出すときは、`--out` から決まる各パッケージの出力先も同じ条件で調べます。
+たとえば `--out a.nvpkg` で画像を書き出すとき、`a.nvpkg.img0.nvpkg` がフォルダだったり、その下にマニフェストを置く指定だったりすると、モデル本体を含めて何も書き出しません。
+この場合は `--out` に別のパスを指定してください。
+
+相対パスと絶対パスの違い、`..` の有無、Windows での大文字と小文字の違いがあっても、同じ場所を指すパスは同じファイルとして扱います。
+ハードリンクで同じファイルに別の名前が付いている場合も同様です。
+シンボリックリンクやジャンクションを含むパスは、リンクをたどった先のパスで比較します。
+
 ## モデルの取込設定
 
 source隣の `<source>.import.json` をstatic/skeletalのcookとlooseで共有します。
@@ -493,6 +544,13 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 診断のみの場合は `AssetCook --inspect <model.gltf|model.glb>` を使います。
 元のmesh-local形状、画像の8/16bit整数統計、材質係数を表示し、sourceや設定fileを変更しません。
 単一mesh/primitiveの現行static profileが対象です。表示されるforward候補の符号と実寸は手動で決めてください。
+
+### モデルを単体で焼くときの出力先
+
+元のモデルや、そこから参照する外部のバッファ・画像と同じファイルを出力先に指定すると、何も書き出さずに失敗します。
+地形の区画や地形本体を焼くときも、出力先が地形スペックやその参照先（高さ画像・外周の高さ画像・ペイント画像）と重なると書き出す前に止まります。
+親フォルダを指す `..` を含むなど、glTF の読み込み側が受け付けない URI の参照先は調べません。
+モデル・埋め込み画像・衝突形状のパッケージの出力先が重なる場合は `--out` に、マニフェストの出力先が重なる場合は `--manifest` に別のパスを指定してください。
 
 ### 高密度の静的メッシュを修復してから焼く
 

@@ -86,6 +86,7 @@ namespace Game::Scenes
         const SceneViewDescriptor *Views;
         std::size_t ViewCount;
         /// 読み込めないとシーンが成り立たない資産（リポジトリのルートからの相対パス）
+        /// SceneAssetAvailability.h の IsRequiredAssetAvailable で有無を判定する。CookedOnly ではモデルと画像の登録をマニフェストで調べる。
         const char *const *RequiredAssets;
         std::size_t RequiredAssetCount;
         /// 必要な資産が欠けているときにランチャーのカードへ出す取得のコマンド（リポジトリのルートから実行する）。

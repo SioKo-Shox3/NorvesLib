@@ -8,24 +8,11 @@
 #endif
 
 #include "PathTracing/PathTracingCommon.glsl"
+#define NORVES_PATH_HIT 1
 #include "PathTracing/PathTracingScene.glsl"
 #include "Common/AlphaClip.glsl"
-#include "Common/SparseResidencySampling.glsl"
-
-layout(set = 0, binding = 8) uniform sampler2D materialTextures[PATH_MATERIAL_TEXTURE_CAPACITY];
 
 hitAttributeEXT vec2 hitBarycentrics;
-
-vec4 SampleAlbedo(uint textureIndex, uint index, vec2 uv)
-{
-#ifdef NORVES_SPARSE_RESIDENCY_SHADING
-    if ((textureIndex & RAY_ALPHA_TEXTURE_SPARSE_BIT) != 0u)
-    {
-        NORVES_RETURN_SPARSE_RESIDENT_LOD(materialTextures[nonuniformEXT(index)], uv, 0.0);
-    }
-#endif
-    return textureLod(materialTextures[nonuniformEXT(index)], uv, 0.0);
-}
 
 void main()
 {
@@ -62,8 +49,8 @@ void main()
               ReadFloat2(vertices, triangleIndices.y, stride, RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET) * weights.y +
               ReadFloat2(vertices, triangleIndices.z, stride, RAY_ALPHA_VERTEX_UV_FLOAT_OFFSET) * weights.z;
 
-    if (RayAlphaClipShouldIgnore(SampleAlbedo(instance.alphaClip.x, textureIndex, uv).a,
-                                 instance.alphaClip))
+    float alpha = NORVES_SAMPLE_PATH_TEXTURE(instance.alphaClip.x, uv, instance.virtualTextureFeedback.x).a;
+    if (RayAlphaClipShouldIgnore(alpha, instance.alphaClip))
     {
         ignoreIntersectionEXT;
     }

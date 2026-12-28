@@ -608,6 +608,14 @@ namespace NorvesLib::Core::Rendering
         void UpdateSkyOccluder(SkyOccluderHandle handle, const SkyOccluderProxy& proxy);
         void UnregisterSkyOccluder(SkyOccluderHandle handle);
         uint32_t GetSkyOccluderCount() const { return static_cast<uint32_t>(m_SkyOccluders.size()); }
+        /// GameThread 専用。出力を空にし、ワールド座標 (x, z) に掛かる遮蔽物を GameThread のデータから集める。
+        /// 手置きは RegisterSkyOccluder で登録した物のうち、bBlocksRain が有効な物だけを集める。
+        /// 散布の遮蔽物は GameThread の拡張データに最後に公開された配列から読む。
+        /// ScatterSystem が公開する遮蔽物は、読み込み時の設定で影を落とす MegaGeometry の種だけが対象。
+        /// Foliage の種、休眠中のチャンク、SetInstanceHidden で隠した個体は除く。
+        /// GetMegaComponent で得た部品での表示や影の変更も、メッシュの材質が地形かどうかも判定に使わない。
+        /// 雨の遮蔽マップとは対象となる遮蔽物が異なる。
+        void CollectRainOccluders(float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const;
 
         LocalFogVolumeHandle RegisterLocalFogVolume(const LocalFogVolumeProxy& proxy);
         void UpdateLocalFogVolume(LocalFogVolumeHandle handle, const LocalFogVolumeProxy& proxy);
@@ -675,6 +683,8 @@ namespace NorvesLib::Core::Rendering
         const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
         const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
         const WindParameters& GetWindParameters() const { return m_Wind; }
+        /// GameThread 専用。描画で風の時刻を求めるときに使うゲームの積算時間[s]を返す。
+        double GetGameTimeSeconds() const { return m_GameTime; }
 
         /// GameThread で保持している利用者の描画設定を返す。
         const AccessibilityRenderSettings& GetAccessibilityRenderSettings() const { return m_Accessibility; }

@@ -7,6 +7,7 @@
 #include "Core/Public/Container/Containers.h"
 #include "Core/Public/Delegate/Delegate.h"
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Input/LightController.h"
 #include "Core/Public/Input/MayaCameraController.h"
 #include "Input/CameraInputCollector.h"
@@ -301,7 +302,10 @@ namespace Game::GameModes
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bFurDebug = false;
         uint32_t m_FurDebugShellCount = 0; // 0 のときは距離に応じて殻数を変える。
-        float m_FurDebugWetness = -1.0f; // 未指定なら濡れ度を固定しない。
+        float m_FurDebugWetness = -1.0f; // 身震いを指定したときは初期値、指定しなければ固定値。負なら未指定。
+#if NORVES_BUILD_DEVELOPMENT
+        float m_CoatShakeAtSeconds = -1.0f; // 負なら身震いを予約しない。
+#endif
         NorvesLib::Core::Container::TSharedPtr<FurDebugScene> m_FurDebug;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;
@@ -347,9 +351,9 @@ namespace Game::GameModes
         // 起動画面の岩・小屋をクック済み（NVMESH v1・BC・VT）で読むか。false が既定で、クック済みが無ければ glTF の実行時の経路へ戻して警告する。
         // true（--rendering3dtest-model-source=gltf、--no-cooked-textures）は、最初から glTF の経路で読む（見た目・VRAM の比較用）。
         bool m_bStartupModelsFromGltf = false;
-        // 起動画面の大きな球をクック済み（NVMESH v1。クッカーが変位した球の階層を焼いてある）で読むか。false が既定で、
-        // クック済みが無ければ実行時の生成（約3.6秒）へ戻して警告する。true（--rendering3dtest-big-sphere-source=runtime、
-        // --no-cooked-textures）は、最初から実行時に生成する（見た目・起動時間の比較用）。
+        // 大きな球は既定でクック済みのメッシュを読み、読めなければ実行時に生成する。
+        // --rendering3dtest-big-sphere-source=runtime または --no-cooked-textures で最初から実行時に生成する。
+        // CookedOnly ではこの指定を無視し、クック済みのメッシュを読めなければ仮の球を残す。
         bool m_bBigSphereFromRuntime = false;
         // 読み込んだクック済みの大きな球（石畳の材質がそろって MegaMesh を作るまで持つ）
         TSharedPtr<NorvesLib::Core::Asset::CookedMeshData> m_pBigSphereCooked;

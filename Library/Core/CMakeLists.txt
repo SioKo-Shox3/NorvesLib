@@ -16,6 +16,7 @@ set(PRIVATE_SOURCES
     Private/Save/SaveSlotStore.cpp
     Private/Save/SettingsStore.cpp
     Private/Math/GeometryIntersection.cpp
+    Private/Math/ConvexGeometry.cpp
     Private/Camera/CameraCollisionSolver.cpp
     Private/Camera/LockOnTarget.cpp
     Private/Camera/SceneCameraProbe.cpp
@@ -59,8 +60,15 @@ set(PRIVATE_SOURCES
     Private/Asset/TextAssetReloadTracker.cpp
     Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
+    Private/Asset/AssetProvenance.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
+    Private/Asset/PackageIndex.cpp
+    Private/Asset/PackageChunks.h
+    Private/Asset/PackageChunks.cpp
+    Private/Asset/PackageSource.cpp
+    Private/Asset/AssetPackageStore.h
+    Private/Asset/AssetPackageStore.cpp
     Private/Object/Object.cpp
     Private/Object/UnknownImpl.cpp
     Private/Object/ObjectPropertyOps.cpp
@@ -424,6 +432,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurPathTracingMaterial.cpp
     Private/Rendering/FurCoatDynamics.cpp
     Private/Rendering/CoatWetness.cpp
+    Private/Rendering/CoatDroplets.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -763,10 +772,13 @@ set(PUBLIC_HEADERS
     Public/Asset/TextAssetReloadTracker.h
     Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
+    Public/Asset/AssetProvenance.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h
     Public/Asset/AssetResolveResult.h
     Public/Asset/AssetSystem.h
+    Public/Asset/PackageIndex.h
+    Public/Asset/PackageSource.h
     Public/Asset/AssetPath.h
     Public/Asset/AssetRef.h
     Public/Object/Object.h
@@ -985,6 +997,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FurMaterialAsset.h
     Public/Rendering/FurCoatDynamics.h
     Public/Rendering/CoatWetness.h
+    Public/Rendering/CoatDroplets.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h
@@ -1239,6 +1252,7 @@ set(PUBLIC_HEADERS
     Public/Locomotion/QuadrupedLocomotionJson.h
     Public/Math/GeometryTypes.h
     Public/Math/GeometryIntersection.h
+    Public/Math/ConvexGeometry.h
     Public/Math/Curves.h
     Public/Math/PolylinePath.h
     # Thread
@@ -1360,6 +1374,8 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(NorvesThirdParty_TinyEXR PRIVATE /experimental:c11atomics)
 endif()
 
+add_subdirectory(${CMAKE_SOURCE_DIR}/Library/ThirdParty/zstd ${CMAKE_BINARY_DIR}/ThirdParty/zstd)
+
 # ライブラリの作成
 add_library(${MODULE_NAME} STATIC ${PRIVATE_SOURCES} ${PUBLIC_HEADERS})
 
@@ -1453,6 +1469,7 @@ target_link_libraries(${MODULE_NAME}
         NorvesThirdParty_AngelScript
     PRIVATE
         NorvesThirdParty_TinyEXR
+        NorvesThirdParty_Zstd
         $<$<CONFIG:Debug>:${SHADERC_LIB_DEBUG}>
         $<$<NOT:$<CONFIG:Debug>>:${SHADERC_LIB_RELEASE}>
 )

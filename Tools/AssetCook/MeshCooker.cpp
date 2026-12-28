@@ -745,26 +745,10 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool ResolveCookBuffers(const JsonValue& root, const Gltf::ContainerView& container,
-                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error,
-                                VariableArray<std::filesystem::path>* paths = nullptr)
+                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error)
         {
-            struct Reader
-            {
-                Gltf::BufferFileContext File;
-                VariableArray<std::filesystem::path>* Paths;
-            } context{{sourcePath}, paths};
-            const auto read = [](Core::Container::Span<const uint8_t> uri, VariableArray<uint8_t>& bytes, void* data)
-            {
-                auto& reader = *static_cast<Reader*>(data);
-                std::filesystem::path path;
-                const auto result = Gltf::ReadBufferFileWithPath(uri, bytes, &reader.File, reader.Paths ? &path : nullptr);
-                if (reader.Paths && result == Gltf::ExternalBufferReadResult::Success)
-                {
-                    reader.Paths->push_back(std::move(path));
-                }
-                return result;
-            };
-            const auto outcome = Gltf::ResolveJsonBuffers(root, container, read, &context, buffers);
+            Gltf::BufferFileContext context{sourcePath};
+            const auto outcome = Gltf::ResolveJsonBuffers(root, container, Gltf::ReadBufferFile, &context, buffers);
             if (outcome.Result == Gltf::BufferResolveResult::Success)
             {
                 return true;
@@ -2761,57 +2745,6 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        void RecordCollisionInputs(const JsonValue& root, const Gltf::BufferSet& buffers,
-                                   const std::filesystem::path& sourcePath,
-                                   VariableArray<std::filesystem::path>& bufferPaths, CollisionCookResult& collision)
-        {
-            if (!collision.bRequested)
-            {
-                return;
-            }
-            collision.ExternalInputPaths = std::move(bufferPaths);
-
-            // 画像の中身は読まず、実在する外部ファイルのパスだけを記録する。
-            const auto images = root.FindMember("images");
-            if (sourcePath.empty() || images.GetArraySize() == 0)
-            {
-                return;
-            }
-            std::error_code ec;
-            const auto absolute = std::filesystem::absolute(sourcePath, ec);
-            if (ec)
-            {
-                return;
-            }
-            const auto directory = std::filesystem::weakly_canonical(absolute.parent_path(), ec);
-            if (ec)
-            {
-                return;
-            }
-            for (size_t i = 0; i < images.GetArraySize(); ++i)
-            {
-                Gltf::ImageSource image;
-                if (Gltf::ImageSource::Resolve(root, i, buffers, image) != Gltf::ImageSourceResult::Success ||
-                    image.GetKind() != Gltf::ImageSourceKind::ExternalFile)
-                {
-                    continue;
-                }
-                const auto uri = image.GetExternalUri();
-                String utf8Uri;
-                utf8Uri.append(reinterpret_cast<const char*>(uri.data()), uri.size());
-                const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
-                if (relative.empty())
-                {
-                    continue;
-                }
-                auto path = std::filesystem::weakly_canonical(directory / relative, ec);
-                if (!ec && std::filesystem::is_regular_file(path, ec))
-                {
-                    collision.ExternalInputPaths.push_back(std::move(path));
-                }
-            }
-        }
-
         bool CookMeshCollision(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                                uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
                                AnsiStringView logicalPath, bool bCollisionOnly, CollisionCookResult& out, AnsiString& error)
@@ -3549,8 +3482,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             Gltf::BufferSet buffers;
-            VariableArray<std::filesystem::path> bufferPaths;
-            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error, &bufferPaths))
+            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error))
             {
                 return false;
             }
@@ -3558,13 +3490,8 @@ namespace NorvesLib::Tools::AssetCook
             const uint64_t gltfSourceHash = ComputeGltfSourceHash(sourceBytes, sourceSize, buffers);
             if (bMultiple)
             {
-                if (!CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
-                                          accessors, bufferViews, outResult, error, bCollisionOnly))
-                {
-                    return false;
-                }
-                RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, outResult.Collision);
-                return true;
+                return CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
+                                            accessors, bufferViews, outResult, error, bCollisionOnly);
             }
 
             const bool bV1 = format == SupportedMeshFormatV1;
@@ -3647,7 +3574,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, result.Collision);
             if (bCollisionOnly)
             {
                 outResult = std::move(result);
@@ -4093,6 +4019,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             NorvesLib::Core::Container::TSharedPtr<const NorvesLib::Core::Rendering::Terrain::TerrainHeightField> Field;
             NorvesLib::Core::Rendering::Terrain::TerrainGridLayout Layout;
+            VariableArray<std::filesystem::path> InputFiles;
             // 格子のファイルの SHA-256（記述の sha256 と一致することを確かめた値）
             AnsiString GridSha256;
             // 格子の記述の中身の FNV-1a（造成の値の変更をクックの元のハッシュに入れる）
@@ -4100,6 +4027,44 @@ namespace NorvesLib::Tools::AssetCook
             uint32_t TilesX = 0;
             uint32_t TilesZ = 0;
         };
+
+        NorvesLib::Core::Asset::AssetReadResult ReadDemGridDescriptor()
+        {
+            namespace Spec = NorvesLib::Core::Rendering::Terrain::WastelandTerrain;
+
+            NorvesLib::Core::Asset::AssetFileReader reader;
+            NorvesLib::Core::Asset::AssetReadRequest request;
+            request.InputPath = Spec::kDemGridDescriptorPath;
+            request.bAllowAbsolutePath = false;
+            request.MaxReadBytes = 1024u * 1024u;
+            return reader.Read(request);
+        }
+
+        // LoadGrid が確認した格子のファイル名を、記述と同じフォルダの絶対パスに直す。
+        bool AppendDemGridInputs(const NorvesLib::Core::Asset::AssetReadResult& descriptor, JsonDocument& document,
+                                 VariableArray<std::filesystem::path>& inputFiles, AnsiString& error)
+        {
+            NorvesLib::Core::Container::Span<const uint8_t> text(descriptor.Blob.GetData(), descriptor.Blob.GetSize());
+            if (text.size() >= 3 && text[0] == 0xefu && text[1] == 0xbbu && text[2] == 0xbfu)
+            {
+                text = {text.data() + 3, text.size() - 3};
+            }
+            if (!JsonDocument::TryParseUtf8(text, document))
+            {
+                error = "DEM の格子の記述が JSON として読めません";
+                return false;
+            }
+            AnsiString fileName;
+            if (!TryConvertAsciiString(document.GetRoot().FindMember("file"), fileName) || fileName.empty())
+            {
+                error = "DEM の格子のファイル名が不正です";
+                return false;
+            }
+            const auto descriptorPath = std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str());
+            inputFiles.push_back(descriptorPath);
+            inputFiles.push_back(descriptorPath.parent_path() / fileName.c_str());
+            return true;
+        }
 
         // DEM の格子を読み、記述の sha256 と格子のファイルの SHA-256 が一致するか確かめて、区画の数を格子の大きさから決める。
         // inputBytes が空でなければ、CookAssets が渡した入力（一覧の source_path）が同じ記述であることも確かめる
@@ -4109,12 +4074,7 @@ namespace NorvesLib::Tools::AssetCook
             namespace Terrain = NorvesLib::Core::Rendering::Terrain;
             namespace Spec = NorvesLib::Core::Rendering::Terrain::WastelandTerrain;
 
-            NorvesLib::Core::Asset::AssetFileReader reader;
-            NorvesLib::Core::Asset::AssetReadRequest request;
-            request.InputPath = Spec::kDemGridDescriptorPath;
-            request.bAllowAbsolutePath = false;
-            request.MaxReadBytes = 1024u * 1024u;
-            const NorvesLib::Core::Asset::AssetReadResult descriptor = reader.Read(request);
+            const auto descriptor = ReadDemGridDescriptor();
             if (!descriptor.Succeeded())
             {
                 error = AnsiString("DEM の格子の記述を読めません: ") + Spec::kDemGridDescriptorPath;
@@ -4138,15 +4098,9 @@ namespace NorvesLib::Tools::AssetCook
             }
             out.Layout = out.Field->GetGridLayout();
 
-            NorvesLib::Core::Container::Span<const uint8_t> text(descriptor.Blob.GetData(), descriptor.Blob.GetSize());
-            if (text.size() >= 3 && text[0] == 0xefu && text[1] == 0xbbu && text[2] == 0xbfu)
-            {
-                text = {text.data() + 3, text.size() - 3};
-            }
             JsonDocument document;
-            if (!JsonDocument::TryParseUtf8(text, document))
+            if (!AppendDemGridInputs(descriptor, document, out.InputFiles, error))
             {
-                error = "DEM の格子の記述が JSON として読めません";
                 return false;
             }
             const JsonValue declared = document.GetRoot().FindMember("sha256");
@@ -4413,7 +4367,8 @@ namespace NorvesLib::Tools::AssetCook
         bool LoadHorizonLevelGrid(NorvesLib::Core::Asset::AssetFileReader& reader,
                                   const VariableArray<NorvesLib::Core::Rendering::Terrain::TerrainHorizonMesh>& meshes,
                                   const char* prefix, VariableArray<float>& outHeights,
-                                  NorvesLib::Core::Rendering::Terrain::TerrainGridLayout& outLayout, AnsiString& error)
+                                  NorvesLib::Core::Rendering::Terrain::TerrainGridLayout& outLayout,
+                                  VariableArray<std::filesystem::path>& inputFiles, AnsiString& error)
         {
             const size_t prefixLength = std::strlen(prefix);
             struct LevelMesh
@@ -4447,6 +4402,7 @@ namespace NorvesLib::Tools::AssetCook
                     error = AnsiString("遠景の段のメッシュを読めないか、大きさ・SHA-256 が記述と違います: ") + entry.FilePath;
                     return false;
                 }
+                inputFiles.push_back(std::filesystem::u8path(file.Path.GetResolvedPath().c_str()));
                 LevelMesh& mesh = levelMeshes.emplace_back();
                 mesh.Positions.resize(static_cast<size_t>(entry.VertexCount) * 3u);
                 for (uint32_t index = 0; index < entry.VertexCount; ++index)
@@ -4566,6 +4522,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            VariableArray<std::filesystem::path> inputFiles;
+            inputFiles.push_back(std::filesystem::u8path(descriptor.Path.GetResolvedPath().c_str()));
+            inputFiles.push_back(std::filesystem::u8path(file.Path.GetResolvedPath().c_str()));
+
             // 近景の格子の外周の頂点の法線は、近景の区画（BuildDemTerrainTile）と同じ式で埋める
             NorvesLib::Core::Container::TSharedPtr<const Terrain::TerrainHeightField> nearField;
             float nearNormalSpacing = 0.0f;
@@ -4594,6 +4554,17 @@ namespace NorvesLib::Tools::AssetCook
                         if (!nearField)
                         {
                             error = loadError;
+                            return false;
+                        }
+                        const auto gridDescriptor = ReadDemGridDescriptor();
+                        if (!gridDescriptor.Succeeded())
+                        {
+                            error = AnsiString("DEM の格子の記述を読めません: ") + Spec::kDemGridDescriptorPath;
+                            return false;
+                        }
+                        JsonDocument gridDocument;
+                        if (!AppendDemGridInputs(gridDescriptor, gridDocument, inputFiles, error))
+                        {
                             return false;
                         }
                         nearNormalSpacing = static_cast<float>(nearField->GetGridLayout().Spacing * 0.5);
@@ -4638,7 +4609,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 TerrainCliffHorizonGrid grid;
                 VariableArray<float> levelHeights;
-                if (!LoadHorizonLevelGrid(reader, meshes, kHorizonCliffLevelPrefix, levelHeights, grid.Layout, error))
+                if (!LoadHorizonLevelGrid(reader, meshes, kHorizonCliffLevelPrefix, levelHeights, grid.Layout,
+                                          inputFiles, error))
                 {
                     return false;
                 }
@@ -4689,6 +4661,7 @@ namespace NorvesLib::Tools::AssetCook
                 hash = Fnv1a64UpdateLe64(hash, static_cast<uint64_t>(kTerrainCliffDetailVersion));
             }
             v1Result.SourceHash = hash;
+            v1Result.InputFiles = std::move(inputFiles);
             std::printf("TERRAIN_HORIZON_MESH index=%u name=%s vertices=%zu triangles=%zu normals_from_grid=%u sha256=%s\n",
                         meshIndex, entry.Name.c_str(), vertices.size(), indices.size() / 3, normalsFromGrid,
                         fileSha256.c_str());
@@ -4787,6 +4760,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             v1Result.SourceHash = hash;
+            v1Result.InputFiles = std::move(source.InputFiles);
             std::printf("TERRAIN_DEM_TILE tile=%u,%u tiles=%ux%u grid=%ux%u spacing=%.9g vertices=%zu triangles=%zu "
                         "grid_sha256=%s\n",
                         tileX, tileZ, source.TilesX, source.TilesZ, source.Layout.Columns, source.Layout.Rows,
@@ -4976,6 +4950,7 @@ namespace NorvesLib::Tools::AssetCook
             hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint32_t>(kTerrainNvtrnTextureTileMeters));
             hash = Fnv1a64UpdateLe64(hash, kTerrainNvtrnTileVersion);
             result.SourceHash = hash;
+            result.InputFiles = std::move(specResult.InputFiles);
             if (bOuter)
             {
                 std::printf("TERRAIN_NVTRN_OUTER_TILE tile=%u,%u tiles=%ux%u vertices=%zu triangles=%zu edge_vertices=%u\n",
@@ -5756,6 +5731,79 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         return InspectGltfModelInternal(sourceBytes, sourceSize, sourcePath, outInspection, error);
+    }
+
+    bool CollectGltfExternalFilePaths(Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
+                                      VariableArray<std::filesystem::path>& outPaths, AnsiString& error)
+    {
+        Gltf::ContainerView container;
+        const auto parsed = Gltf::ParseContainer(source, container);
+        JsonDocument document;
+        if ((parsed != Gltf::ContainerParseResult::Success && parsed != Gltf::ContainerParseResult::NotGlb) ||
+            !JsonDocument::TryParseUtf8(container.Json, document) || !document.GetRoot().IsObject())
+        {
+            // 解析エラーは変換側で報告するため、ここでは入力本体だけを照合できるようにする。
+            outPaths.clear();
+            return true;
+        }
+
+        std::error_code ec;
+        const auto absolute = std::filesystem::absolute(sourcePath, ec);
+        if (ec || !sourcePath.has_filename() || sourcePath.filename() == "." || sourcePath.filename() == "..")
+        {
+            error = "元のモデルのパスを絶対パスにできません。";
+            return false;
+        }
+        const auto directory = std::filesystem::weakly_canonical(absolute.parent_path(), ec);
+        if (ec)
+        {
+            error = "元のモデルのフォルダを正規化できません。";
+            return false;
+        }
+
+        outPaths.clear();
+        const auto root = document.GetRoot();
+        for (const char* name : {"buffers", "images"})
+        {
+            const auto entries = root.FindMember(name);
+            for (size_t i = 0; i < entries.GetArraySize(); ++i)
+            {
+                const auto uri = entries.GetArrayElement(i).FindMember("uri");
+                if (!uri.IsString() || StartsWithDataUri(uri.AsString()))
+                {
+                    continue;
+                }
+                const auto& text = uri.AsString();
+                // %23 や %3F と区別するため、# と ? は復号前に調べる。
+                if (text.find('#') != String::npos || text.find('?') != String::npos)
+                {
+                    continue;
+                }
+                const Core::Container::Span<const uint8_t> encoded{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+                VariableArray<uint8_t> decoded(encoded.size());
+                const auto result = Gltf::DecodePercentBytes(encoded, {decoded.data(), decoded.size()});
+                // 読み込み側が受け付けない URI は出力先と照合しない。
+                if (result.Result != Gltf::BufferSourceResult::Success ||
+                    !Gltf::IsValidRelativeBufferUri({decoded.data(), result.Size}))
+                {
+                    continue;
+                }
+                String utf8Uri;
+                utf8Uri.append(reinterpret_cast<const char*>(decoded.data()), result.Size);
+                const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
+                if (relative.empty())
+                {
+                    continue;
+                }
+
+                auto path = std::filesystem::weakly_canonical(directory / relative, ec);
+                if (!ec && std::filesystem::is_regular_file(path, ec))
+                {
+                    outPaths.push_back(std::move(path));
+                }
+            }
+        }
+        return true;
     }
 
     bool CollectModelV0TextureReferences(Core::Container::Span<const uint8_t> source, AnsiStringView logicalPath,

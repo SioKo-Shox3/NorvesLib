@@ -1,9 +1,12 @@
 ﻿#pragma once
 
 #include "Asset/AssetPackageFormat.h"
+#include "Asset/AssetProvenance.h"
+#include "Container/PointerTypes.h"
+#include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
-#include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
 #include <cstdint>
 
 namespace NorvesLib::Core
@@ -37,7 +40,8 @@ namespace NorvesLib::Core::Asset
         AssetsNotArray,
         RequiredFieldMissing,
         InvalidField,
-        DuplicateAsset
+        DuplicateAsset,
+        InvalidProvenance
     };
 
     enum class AssetManifestResolveStatus : uint8_t
@@ -51,9 +55,50 @@ namespace NorvesLib::Core::Asset
 
     enum class AssetFallbackMode : uint8_t
     {
-        FailOnCookedFailure,
-        DebugAllowLooseFallback
+        FailOnCookedFailure,     ///< 登録がなければ元のファイルを読み、登録済みのデータを読めなければ失敗する。
+        DebugAllowLooseFallback, ///< 登録済みのデータを読めない場合も元のファイルで代用する。
+        CookedOnly               ///< クック済みのデータだけを読み、登録がない場合も失敗する。
     };
+
+    struct AssetFallbackPolicy
+    {
+        AssetFallbackMode Mode = AssetFallbackMode::FailOnCookedFailure;
+        bool bOverrideRequests = false; ///< 対象の種別では、要求ごとの指定より Mode を優先する。ただし明示した CookedOnly は維持する。
+    };
+
+    [[nodiscard]] constexpr AssetFallbackPolicy GetDefaultAssetFallbackPolicy() noexcept
+    {
+#if defined(NORVES_BUILD_DISTRIBUTION) && NORVES_BUILD_DISTRIBUTION
+        return {AssetFallbackMode::CookedOnly, true};
+#else
+        return {};
+#endif
+    }
+
+    [[nodiscard]] constexpr bool IsAssetFallbackPolicyTarget(AssetKind kind) noexcept
+    {
+        return kind == AssetKind::Texture || kind == AssetKind::Model || kind == AssetKind::Audio;
+    }
+
+    [[nodiscard]] constexpr AssetFallbackMode SelectAssetFallbackMode(const AssetFallbackPolicy &policy,
+                                                                     AssetKind kind,
+                                                                     AssetFallbackMode requested) noexcept
+    {
+        if (!IsAssetFallbackPolicyTarget(kind))
+        {
+            return requested == AssetFallbackMode::CookedOnly ? AssetFallbackMode::FailOnCookedFailure : requested;
+        }
+        if (requested == AssetFallbackMode::CookedOnly)
+        {
+            return requested;
+        }
+        return policy.bOverrideRequests ? policy.Mode : requested;
+    }
+
+    [[nodiscard]] constexpr bool IsCookedOnly(const AssetFallbackPolicy &policy, AssetKind kind) noexcept
+    {
+        return SelectAssetFallbackMode(policy, kind, AssetFallbackMode::FailOnCookedFailure) == AssetFallbackMode::CookedOnly;
+    }
 
     enum class AssetCookedFailureKind : uint8_t
     {
@@ -142,6 +187,10 @@ namespace NorvesLib::Core::Asset
         AssetRigSplitMetadata RigSplitMetadata;
         bool bHasVideoMetadata = false;
         AssetVideoMetadata VideoMetadata;
+        // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
+        Container::AnsiString PreservedMetadataJson;
+        bool bHasProvenance = false;
+        AssetProvenance Provenance;
     };
 
     struct AssetManifestResolveResult
@@ -184,6 +233,16 @@ namespace NorvesLib::Core::Asset
     [[nodiscard]] bool TryParseAssetPackageFourCCText(Container::AnsiStringView text, AssetPackageFourCC &outFourCC);
     [[nodiscard]] Container::AnsiString FormatAssetPackageFourCCText(AssetPackageFourCC fourCC);
 
+#if NORVES_ENABLE_STATS
+    struct AssetManifestIndexStats
+    {
+        size_t ReferenceCount = 0;
+        size_t SlotCount = 0;
+        uint64_t TotalProbes = 0;
+        size_t MaxProbes = 0;
+    };
+#endif
+
     class AssetManifest
     {
     public:
@@ -194,11 +253,16 @@ namespace NorvesLib::Core::Asset
         void Reset();
 
         [[nodiscard]] bool LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName = {});
+        [[nodiscard]] bool LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName = {});
         [[nodiscard]] AssetManifestParseStatus GetParseStatus() const noexcept { return m_ParseStatus; }
         [[nodiscard]] const Container::AnsiString &GetParseError() const noexcept { return m_ParseError; }
         [[nodiscard]] bool IsLoaded() const noexcept { return m_bLoaded; }
-        [[nodiscard]] size_t GetReferenceCount() const noexcept { return m_References.size(); }
-        [[nodiscard]] const AssetCookedReference &GetReference(size_t index) const noexcept { return m_References[index]; }
+        [[nodiscard]] size_t GetReferenceCount() const noexcept;
+        [[nodiscard]] const AssetCookedReference& GetReference(size_t index) const noexcept;
+#if NORVES_ENABLE_STATS
+        // 全参照を一度ずつ検索したときに調べる枠の数を集計する。
+        [[nodiscard]] AssetManifestIndexStats ComputeIndexStats() const;
+#endif
 
         [[nodiscard]] AssetManifestResolveResult Resolve(Container::AnsiStringView logicalPath,
                                                          AssetKind kind,
@@ -214,14 +278,16 @@ namespace NorvesLib::Core::Asset
                                                                                Container::AnsiStringView reason = {});
 
     private:
-        bool LoadFromDocument(const JsonDocument &document);
-        bool AddReference(const AssetCookedReference &reference);
+        template <typename Char>
+        bool LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName,
+                              Container::Span<const Char> jsonText);
         void SetParseFailure(AssetManifestParseStatus status, Container::AnsiStringView message);
 
         AssetManifestParseStatus m_ParseStatus = AssetManifestParseStatus::ParseError;
         Container::AnsiString m_ParseError;
         bool m_bLoadAttempted = false;
         bool m_bLoaded = false;
-        Container::VariableArray<AssetCookedReference> m_References;
+        struct ReferenceTable;
+        Container::TSharedPtr<const ReferenceTable> m_ReferenceTable;
     };
 }

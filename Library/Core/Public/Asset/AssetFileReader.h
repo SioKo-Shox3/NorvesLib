@@ -12,16 +12,28 @@ namespace NorvesLib::Core::Asset
         AssetFileReader();
         explicit AssetFileReader(const Container::AnsiString &defaultAssetRoot);
 
+        // ファイルを読まずにパスを解決する。成功時は Status と Path を参照する。
+        [[nodiscard]] AssetReadResult ResolvePath(const AssetReadRequest &request) const;
+
+        /** @brief ファイル全体を読む。圧縮エントリを指定した場合は、そのエントリ全体を展開して返す。 */
         [[nodiscard]] AssetReadResult Read(const AssetReadRequest &request) const;
         [[nodiscard]] AssetReadResult Read(Container::AnsiStringView inputPath) const;
 
         /**
-         * @brief ファイルの offset から size バイトだけを読む（全体は読まない）。
+         * @brief offset から size バイトを読み、Blob にその範囲だけを返す。
          *
-         * 結果の Blob は読んだ範囲だけを持ち、FileSize はファイル全体の大きさ。範囲がファイルの外、または size が 0 の
-         * ときは失敗する（ReadFailed / InvalidRequest）。
+         * 通常はファイルの先頭を基準とし、FileSize はファイル全体の大きさを表す。
+         * 圧縮エントリを指定した場合は展開後の先頭を基準とし、範囲に重なるチャンクだけを展開する。
+         * このとき FileSize は展開後のエントリ全体の大きさを表す。
+         * 範囲外なら ReadFailed、size が 0 なら InvalidRequest を返す。
          */
         [[nodiscard]] AssetReadResult ReadRange(const AssetReadRequest &request, uint64_t offset, size_t size) const;
+
+        /**
+         * @brief 解決済みのパスでファイルを開けなかった理由を返す。
+         * リンクはリンク自体の有無で判定し、リンク先だけが存在しない場合は OpenFailed を返す。
+         */
+        [[nodiscard]] static AssetReadStatus DiagnoseOpenFailure(const Container::AnsiString &resolvedPath);
 
         /** @brief 開発の構成のコンパイル時の資産のルート。配布の構成では空 */
         [[nodiscard]] static Container::AnsiString GetCompiledDefaultAssetRoot();

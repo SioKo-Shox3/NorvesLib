@@ -2,6 +2,7 @@
 
 #include "CameraLateUpdate.h"
 #include "Input/GameInputSettings.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Scene/PhysicsLayerTable.h"
 #include <cstdint>
 
@@ -217,6 +218,9 @@ namespace Game
         bool IsTextureCooked(const NorvesLib::Core::Container::String &logicalPath) const;
 
     private:
+        bool WriteStartupSceneReport(const char *sceneId, const NorvesLib::Core::Container::String &sceneReport) const;
+        bool FinishPendingSceneAssetCheck();
+
         bool ProvideSaveSnapshot(NorvesLib::Core::Container::String& payloadUtf8);
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
         void ResetProgressForNewGame();
@@ -380,6 +384,9 @@ namespace Game
         bool m_bFurDebugRequested = false;
         uint32_t m_FurDebugShellCount = 0;
         float m_FurDebugWetness = -1.0f;
+#if NORVES_BUILD_DEVELOPMENT
+        float m_CoatShakeAtSeconds = -1.0f;
+#endif
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
@@ -403,6 +410,9 @@ namespace Game
         NorvesLib::Core::Container::String m_StartupSceneView;
         /// --scene-report=<path> で指定された、シーンの解決結果（未知の id・視点、欠けた資産）の出力先。空なら書かない
         NorvesLib::Core::Container::String m_SceneReportPath;
+        /// マニフェストの読み込みを待つシーンと、先に報告した視点などの行
+        const Game::Scenes::SceneDescriptor *m_pPendingAssetCheckScene = nullptr;
+        NorvesLib::Core::Container::String m_PendingSceneReport;
         /// --camera-script=<file>（開発ビルドだけ）で指定された、自由飛行カメラへ流す入力の台本。空なら流さない
         NorvesLib::Core::Container::String m_CameraScriptPath;
         /// --camera-path-time=<秒> で指定された、起動時にカメラパスの途中へ置く時刻。負なら置かない

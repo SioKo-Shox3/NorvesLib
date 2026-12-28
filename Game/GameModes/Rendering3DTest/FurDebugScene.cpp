@@ -25,6 +25,7 @@
 #include "Core/Private/Asset/FurMaterialJson.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -47,6 +48,12 @@ namespace Game::GameModes
                 position.x += 1.0f;
             }
             return position;
+        }
+
+        Component::FurCoatComponent* FindCoat(const Entity* cylinder)
+        {
+            auto* coat = cylinder ? cylinder->GetComponent<Component::FurCoatComponent>() : nullptr;
+            return coat && !coat->IsPendingDestroy() ? coat : nullptr;
         }
 
         void BuildCylinder(SkinnedMeshResource& mesh)
@@ -160,7 +167,8 @@ namespace Game::GameModes
     }
 
     bool FurDebugScene::Prepare(GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
-                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness)
+                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount,
+                                float initialWetness)
     {
         if (m_World)
         {
@@ -220,9 +228,9 @@ namespace Game::GameModes
             return false;
         }
 
-        if (fixedWetness >= 0.0f)
+        if (initialWetness >= 0.0f)
         {
-            coat->SetWetness(fixedWetness);
+            coat->SetWetness(initialWetness);
             coat->SetWetnessFrozen(true);
         }
         skin->SetSkeletalAsset(asset);
@@ -260,11 +268,20 @@ namespace Game::GameModes
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    void FurDebugScene::ScheduleCoatShake(float atSeconds)
+    {
+        if (auto* coat = GetCylinderCoat())
+        {
+            m_ShakeAtSeconds = atSeconds;
+            coat->SetWetnessFrozen(false);
+        }
+    }
+#endif
+
     Component::FurCoatComponent* FurDebugScene::GetCylinderCoat() const
     {
-        auto* cylinder = m_World ? m_World->FindEntityByObjectId(m_CylinderId) : nullptr;
-        auto* coat = cylinder ? cylinder->GetComponent<Component::FurCoatComponent>() : nullptr;
-        return coat && !coat->IsPendingDestroy() ? coat : nullptr;
+        return FindCoat(m_World ? m_World->FindEntityByObjectId(m_CylinderId) : nullptr);
     }
 
     bool FurDebugScene::IsRainShelterOverCylinder() const
@@ -488,7 +505,7 @@ namespace Game::GameModes
 #endif
     }
 
-    void FurDebugScene::Tick(float deltaTime, const Engine::DeterministicCapture& capture)
+    void FurDebugScene::Tick(double worldDeltaSeconds, const Engine::DeterministicCapture& capture)
     {
         auto* cylinder = m_World ? m_World->FindEntityByObjectId(m_CylinderId) : nullptr;
         if (!cylinder)
@@ -496,6 +513,23 @@ namespace Game::GameModes
             Stop();
             return;
         }
+        const bool bAtOrBeforeEpoch = capture.IsEnabled() && capture.GetEpochFrames() == 0;
+#if NORVES_BUILD_DEVELOPMENT
+        auto* coat = FindCoat(cylinder);
+        // 濡れ度は PostPhysics で更新するので、ここでは前のフレームの時刻と組にする。
+        if (coat && !bAtOrBeforeEpoch)
+        {
+            const double remaining = coat->GetShakeRemainingSeconds();
+            const bool bShaking = remaining > 0.0;
+            if (m_Seconds >= m_NextWetnessLogSeconds || bShaking != m_bWasShaking)
+            {
+                LOG_INFO("COAT_WETNESS time=%.3f wetness=%.6f shake_remaining=%.3f",
+                         m_Seconds, coat->GetWetness(), remaining);
+                m_NextWetnessLogSeconds = m_Seconds + (bShaking ? 0.1 : 1.0);
+                m_bWasShaking = bShaking;
+            }
+        }
+#endif
         if (m_bMaterialPending)
         {
             auto* skin = cylinder->GetComponent<Component::SkinnedMeshComponent>();
@@ -506,7 +540,24 @@ namespace Game::GameModes
             }
             UpdateMaterial(*skin);
         }
-        m_Seconds = capture.IsEnabled() ? capture.GetEpochSeconds() : m_Seconds + deltaTime;
+        m_Seconds = bAtOrBeforeEpoch ? 0.0 : m_Seconds + worldDeltaSeconds;
+#if NORVES_BUILD_DEVELOPMENT
+        if (bAtOrBeforeEpoch && capture.IsEpochActive())
+        {
+            // 次の Tick で基準フレームの終わりの濡れ度を 0 秒として記録する。
+            m_NextWetnessLogSeconds = 0.0;
+        }
+        if (coat && m_ShakeAtSeconds >= 0.0f && m_Seconds >= m_ShakeAtSeconds &&
+            (!capture.IsEnabled() || capture.IsEpochActive()))
+        {
+            const double frameStart = m_Seconds - worldDeltaSeconds;
+            const double delaySeconds = std::clamp(m_ShakeAtSeconds - frameStart, 0.0, worldDeltaSeconds);
+            coat->Shake(Rendering::CoatShakeDefaultDurationSeconds, delaySeconds);
+            m_ShakeAtSeconds = -1.0f;
+            // 1 フレームで身震いが終わっても、次の Tick で記録する。
+            m_NextWetnessLogSeconds = m_Seconds;
+        }
+#endif
         auto position = GetCenter();
         position.x += 0.15f * static_cast<float>(std::sin(NorvesLib::Math::Constants::TWO_PI * m_Seconds));
         cylinder->SetPosition(position);
@@ -537,5 +588,10 @@ namespace Game::GameModes
         m_CylinderId = 0;
         m_RainShelterId = 0;
         m_Seconds = 0.0;
+#if NORVES_BUILD_DEVELOPMENT
+        m_ShakeAtSeconds = -1.0f;
+        m_NextWetnessLogSeconds = 0.0;
+        m_bWasShaking = false;
+#endif
     }
 }

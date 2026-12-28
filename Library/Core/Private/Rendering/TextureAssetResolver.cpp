@@ -49,8 +49,7 @@ namespace NorvesLib::Core::Rendering
     {
         m_AssetRoot = ToAnsiString(assetRoot);
         m_System = candidate;
-        m_ManifestJson.clear();
-        m_ManifestSourceName.clear();
+        m_Manifest.Reset();
         m_bManifestLoadAttempted = false;
         ++m_Generation;
     }
@@ -58,12 +57,9 @@ namespace NorvesLib::Core::Rendering
     bool TextureAssetResolver::LoadManifestFromJsonText(const Container::String &jsonText,
                                                         const Container::String &sourceName)
     {
-        auto newSystem = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
-        const bool bLoaded = newSystem->LoadManifestFromJsonText(jsonText, ToAnsiString(sourceName));
-        m_System = newSystem;
-        m_ManifestJson = jsonText;
-        m_ManifestSourceName = sourceName;
+        const bool bLoaded = m_Manifest.LoadFromJsonText(jsonText, ToAnsiString(sourceName));
         m_bManifestLoadAttempted = true;
+        m_System = CreateSystemSnapshot();
         ++m_Generation;
         return bLoaded;
     }
@@ -71,8 +67,7 @@ namespace NorvesLib::Core::Rendering
     void TextureAssetResolver::ResetManifest()
     {
         m_System = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
-        m_ManifestJson.clear();
-        m_ManifestSourceName.clear();
+        m_Manifest.Reset();
         m_bManifestLoadAttempted = false;
         ++m_Generation;
     }
@@ -90,7 +85,8 @@ namespace NorvesLib::Core::Rendering
 
         const Asset::AssetPath assetPath = Asset::AssetPath::Normalize(ToAnsiString(requestPath), m_AssetRoot);
         plan.Generation = m_Generation;
-        plan.FallbackMode = m_FallbackMode;
+        plan.FallbackMode = Asset::SelectAssetFallbackMode(
+            GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture, m_FallbackMode);
 
         if (assetPath.IsValid() && assetPath.HasLogicalPath() && !assetPath.IsAbsolute())
         {
@@ -125,7 +121,8 @@ namespace NorvesLib::Core::Rendering
         plan.Prepared.RequestPath = requestPath;
         plan.Prepared.ResolvedFallbackPath = resolvedFallbackPath;
         plan.Prepared.Generation = m_Generation;
-        plan.Prepared.FallbackMode = ToTextureAssetFallbackMode(m_FallbackMode);
+        plan.Prepared.FallbackMode = ToTextureAssetFallbackMode(Asset::SelectAssetFallbackMode(
+            GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture, m_FallbackMode));
         plan.AssetRoot = m_AssetRoot;
         plan.AssetSystem = m_System;
 
@@ -202,6 +199,8 @@ namespace NorvesLib::Core::Rendering
         {
         case TextureAssetFallbackMode::DebugAllowLooseFallback:
             return Asset::AssetFallbackMode::DebugAllowLooseFallback;
+        case TextureAssetFallbackMode::CookedOnly:
+            return Asset::AssetFallbackMode::CookedOnly;
         case TextureAssetFallbackMode::FailOnCookedFailure:
         default:
             return Asset::AssetFallbackMode::FailOnCookedFailure;
@@ -214,6 +213,8 @@ namespace NorvesLib::Core::Rendering
         {
         case Asset::AssetFallbackMode::DebugAllowLooseFallback:
             return TextureAssetFallbackMode::DebugAllowLooseFallback;
+        case Asset::AssetFallbackMode::CookedOnly:
+            return TextureAssetFallbackMode::CookedOnly;
         case Asset::AssetFallbackMode::FailOnCookedFailure:
         default:
             return TextureAssetFallbackMode::FailOnCookedFailure;
@@ -230,8 +231,7 @@ namespace NorvesLib::Core::Rendering
         auto system = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
         if (m_bManifestLoadAttempted)
         {
-            const bool bLoaded = system->LoadManifestFromJsonText(m_ManifestJson, ToAnsiString(m_ManifestSourceName));
-            (void)bLoaded;
+            system->SetManifest(m_Manifest);
         }
         return system;
     }

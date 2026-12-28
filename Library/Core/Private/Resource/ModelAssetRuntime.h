@@ -29,6 +29,7 @@ namespace NorvesLib::Core::Rendering
         void Unbind();
         [[nodiscard]] bool IsBound() const;
         [[nodiscard]] bool SetAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
+        [[nodiscard]] Container::TSharedPtr<const Asset::AssetSystem> GetAssetSystem() const;
         uint32_t LoadModelAsync(const Container::String& logicalPath,
                                 ResourceIO::ModelAsyncLoadQueue::Callback callback);
         uint32_t FlushCompletedModelLoads(uint32_t maxLoadsPerFrame);
@@ -36,6 +37,7 @@ namespace NorvesLib::Core::Rendering
         [[nodiscard]] bool CancelPendingModelLoadsAndWait();
         [[nodiscard]] uint32_t GetPendingAsyncModelLoadCount() const;
         [[nodiscard]] ResourceIO::ModelCacheReleaseResult ReleaseManagedModel(ModelHandle handle);
+        void DetachUnusedModelIf(ModelHandle handle, const Delegate<bool>& tryQueueRelease);
 
         void CloseAndDrain();
         void ReopenAfterClear();
@@ -56,6 +58,8 @@ namespace NorvesLib::Core::Rendering
         void ReleaseRetiredAfterReload(ResourceIO::ModelCacheHandleBatch batch);
         [[nodiscard]] bool TryBuildPlan(const Container::String& logicalPath,
                                         ResourceIO::CookedModelLoadPlan& outPlan) const;
+        [[nodiscard]] bool TryBuildPlanLocked(const Container::String& logicalPath,
+                                              ResourceIO::CookedModelLoadPlan& outPlan) const;
         [[nodiscard]] bool IsRequestCurrent(const ResourceIO::ModelAsyncLoadQueue::RequestPtr& request) const;
         void ReleaseHandles(ResourceIO::ModelCacheHandleBatch batch);
         void ReleaseHandles(Container::VariableArray<ModelHandle> handles);
