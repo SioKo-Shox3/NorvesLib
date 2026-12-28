@@ -142,6 +142,10 @@ namespace NorvesLib::Core::Asset
         AssetRigSplitMetadata RigSplitMetadata;
         bool bHasVideoMetadata = false;
         AssetVideoMetadata VideoMetadata;
+        // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
+        Container::AnsiString PreservedMetadataJson;
+        Container::AnsiString ProvenanceJson;
+        bool bHasUnrepresentableInteger = false;
     };
 
     struct AssetManifestResolveResult

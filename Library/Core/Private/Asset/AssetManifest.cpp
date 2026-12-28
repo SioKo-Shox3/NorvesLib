@@ -3,11 +3,14 @@
 #include "Asset/AssetPath.h"
 #include "Container/VariableArray.h"
 #include "Text/JsonDocument.h"
+#include "Text/JsonUnicodeScalar.h"
+#include "Text/UnicodeText.h"
 #include "Resource/SkeletalLimits.h"
 
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <new>
 #include <string>
@@ -17,6 +20,26 @@ namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        struct AssetKindName
+        {
+            AssetKind Kind;
+            const char *Name;
+        };
+
+        // 種別を追加するときは AssetKind とこの表に追記し、メタデータの検査が必要なら MetadataReaders にも加える。
+        constexpr AssetKindName AssetKindNames[] = {
+            {AssetKind::Texture, "texture"},
+            {AssetKind::Model, "model"},
+            {AssetKind::Raw, "raw"},
+            {AssetKind::Audio, "audio"},
+            {AssetKind::Skeleton, "skeleton"},
+            {AssetKind::Animation, "animation"},
+            {AssetKind::World, "world"},
+            {AssetKind::Material, "material"},
+            {AssetKind::Collision, "collision"},
+            {AssetKind::Video, "video"},
+        };
+
         std::string ToStdString(Container::AnsiStringView view)
         {
             if (view.data() == nullptr || view.size() == 0)
@@ -193,6 +216,206 @@ namespace NorvesLib::Core::Asset
             return true;
         }
 
+        template <uint32_t Role>
+        const char *ReadRigMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            return ReadRigSplitMetadata(metadata, reference, Role) ? nullptr : "分離骨格v1のrole/数量metadataが不正です";
+        }
+
+        const char *ReadVideoMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            // fps と duration はフレーム数とフレームレートの分数から求め直す。
+            auto &video = reference.VideoMetadata;
+            if (!metadata.IsObject() ||
+                !TryReadUInt32Member(metadata, "frame_count", video.FrameCount) || video.FrameCount == 0 ||
+                !TryReadUInt32Member(metadata, "fps_numerator", video.FpsNumerator) || video.FpsNumerator == 0 ||
+                !TryReadUInt32Member(metadata, "fps_denominator", video.FpsDenominator) || video.FpsDenominator == 0)
+            {
+                return "動画のフレーム数またはフレームレートのmetadataが不正です";
+            }
+            reference.bHasVideoMetadata = true;
+            return nullptr;
+        }
+
+        const char *ReadSkeletalMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            if (!metadata.IsValid())
+            {
+                return nullptr;
+            }
+
+            auto &skeletal = reference.SkeletalMetadata;
+            if (!metadata.IsObject() ||
+                !TryReadUInt32Member(metadata, "vertex_count", skeletal.VertexCount) ||
+                !TryReadUInt32Member(metadata, "index_count", skeletal.IndexCount) ||
+                !TryReadUInt32Member(metadata, "joint_count", skeletal.JointCount) ||
+                !TryReadUInt32Member(metadata, "clip_count", skeletal.ClipCount))
+            {
+                return "skeletal metadata is incomplete or invalid";
+            }
+            const bool bHasSubmesh = metadata.HasMember("submesh_count");
+            const bool bHasSlots = metadata.HasMember("material_slot_count");
+            if (bHasSubmesh || bHasSlots)
+            {
+                if (!bHasSubmesh || !bHasSlots ||
+                    !TryReadUInt32Member(metadata, "submesh_count", skeletal.SubmeshCount) ||
+                    !TryReadUInt32Member(metadata, "material_slot_count", skeletal.MaterialSlotCount) ||
+                    !Skeletal::IsValidSkeletalTableMetadata(skeletal.SubmeshCount, skeletal.MaterialSlotCount, skeletal.IndexCount))
+                {
+                    return "骨格submesh/材質slotの数量metadataが不正です";
+                }
+                skeletal.bHasSubmeshCounts = true;
+            }
+            reference.bHasSkeletalMetadata = true;
+            return nullptr;
+        }
+
+        struct MetadataReader
+        {
+            const char *Format;
+            AssetKind Kind;
+            const char *(*Read)(const JsonValue &, AssetCookedReference &);
+        };
+
+        // 分割リグは種別が違う場合も専用の読み手で検査するため、形式を先に照合する。
+        constexpr MetadataReader MetadataReaders[] = {
+            {"nvskel.v1.skeleton", AssetKind::Unknown, ReadRigMetadata<1>},
+            {"nvskel.v1.skinmesh.pnujiw.u32", AssetKind::Unknown, ReadRigMetadata<2>},
+            {"nvskel.v1.clips", AssetKind::Unknown, ReadRigMetadata<3>},
+            {nullptr, AssetKind::Video, ReadVideoMetadata},
+            {nullptr, AssetKind::Model, ReadSkeletalMetadata},
+        };
+
+        const MetadataReader *FindMetadataReader(const AssetCookedReference &reference)
+        {
+            for (const auto &reader : MetadataReaders)
+            {
+                if (reader.Format ? reference.Format == reader.Format : reference.Kind == reader.Kind)
+                {
+                    return &reader;
+                }
+            }
+            return nullptr;
+        }
+
+        void AppendJsonString(const Container::String &value, Container::AnsiString &json)
+        {
+            json.push_back('"');
+            // JsonDocument が検証した文字を UTF-16 の単位ごとにエスケープする。
+            (void)TextDetail::ForEachUnicodeScalar<Container::String::value_type>(
+                {value.data(), value.size()}, [&json](uint32_t scalar)
+                {
+                    if (scalar >= 0x20 && scalar < 0x7f)
+                    {
+                        if (scalar == '"' || scalar == '\\')
+                        {
+                            json.push_back('\\');
+                        }
+                        json.push_back(static_cast<char>(scalar));
+                        return;
+                    }
+
+                    constexpr char Hex[] = "0123456789abcdef";
+                    const auto encoded = TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
+                    for (size_t i = 0; i < encoded.Count; ++i)
+                    {
+                        json += "\\u";
+                        for (int shift = 12; shift >= 0; shift -= 4)
+                        {
+                            json.push_back(Hex[(encoded.Units[i] >> shift) & 0xf]);
+                        }
+                    }
+                });
+            json.push_back('"');
+        }
+
+        bool AppendPreservedJson(const JsonValue &value, Container::AnsiString &json)
+        {
+            switch (value.GetType())
+            {
+            case JsonType::Object:
+            case JsonType::Array:
+            {
+                const bool object = value.IsObject();
+                const size_t count = object ? value.GetObjectSize() : value.GetArraySize();
+                json.push_back(object ? '{' : '[');
+                for (size_t i = 0; i < count; ++i)
+                {
+                    if (i != 0)
+                    {
+                        json.push_back(',');
+                    }
+                    if (object)
+                    {
+                        AppendJsonString(value.GetMemberName(i), json);
+                        json.push_back(':');
+                    }
+                    if (!AppendPreservedJson(object ? value.GetMemberValue(i) : value.GetArrayElement(i), json))
+                    {
+                        return false;
+                    }
+                }
+                json.push_back(object ? '}' : ']');
+                break;
+            }
+            case JsonType::String:
+                AppendJsonString(value.AsString(), json);
+                break;
+            case JsonType::Number:
+            {
+                const double number = value.AsNumber();
+                constexpr double IntegerLimit = 9007199254740992.0;
+                if (value.IsIntegerLiteral() && (number <= -IntegerLimit || number >= IntegerLimit))
+                {
+                    return false;
+                }
+                // 負のゼロは整数に変換すると符号が消える。
+                char digits[32];
+                const auto result = value.IsIntegerLiteral() && number != 0.0
+                    ? std::to_chars(digits, digits + sizeof(digits), static_cast<int64_t>(number))
+                    : std::to_chars(digits, digits + sizeof(digits), number);
+                json.append(digits, static_cast<size_t>(result.ptr - digits));
+                break;
+            }
+            case JsonType::Boolean:
+                json += value.AsBool() ? "true" : "false";
+                break;
+            case JsonType::Null:
+                json += "null";
+                break;
+            case JsonType::Invalid:
+                break;
+            }
+            return true;
+        }
+
+        void PreserveFields(const JsonValue &asset, bool preserveMetadata, AssetCookedReference &reference)
+        {
+            bool preserveProvenance = true;
+            for (size_t i = 0; i < asset.GetObjectSize(); ++i)
+            {
+                const auto &name = asset.GetMemberName(i);
+                const JsonValue value = asset.GetMemberValue(i);
+                Container::AnsiString *json = nullptr;
+                if (preserveMetadata && name == TEXT("metadata"))
+                {
+                    json = &reference.PreservedMetadataJson;
+                    preserveMetadata = false;
+                }
+                else if (preserveProvenance && name == TEXT("provenance"))
+                {
+                    json = &reference.ProvenanceJson;
+                    preserveProvenance = false;
+                }
+
+                if (json && !AppendPreservedJson(value, *json))
+                {
+                    json->clear();
+                    reference.bHasUnrepresentableInteger = true;
+                }
+            }
+        }
+
         bool IsValidLogicalManifestPath(Container::AnsiStringView input, Container::AnsiString &outNormalized)
         {
             const AssetPath path = AssetPath::Normalize(input);
@@ -238,60 +461,13 @@ namespace NorvesLib::Core::Asset
 
     bool TryParseAssetKind(Container::AnsiStringView text, AssetKind &outKind)
     {
-        if (text == Container::AnsiStringView("texture"))
+        for (const auto &entry : AssetKindNames)
         {
-            outKind = AssetKind::Texture;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("model"))
-        {
-            outKind = AssetKind::Model;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("audio"))
-        {
-            outKind = AssetKind::Audio;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("raw"))
-        {
-            outKind = AssetKind::Raw;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("video"))
-        {
-            outKind = AssetKind::Video;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("skeleton"))
-        {
-            outKind = AssetKind::Skeleton;
-            return true;
-        }
-        if (text == Container::AnsiStringView("animation"))
-        {
-            outKind = AssetKind::Animation;
-            return true;
-        }
-        if (text == Container::AnsiStringView("world"))
-        {
-            outKind = AssetKind::World;
-            return true;
-        }
-        if (text == Container::AnsiStringView("material"))
-        {
-            outKind = AssetKind::Material;
-            return true;
-        }
-        if (text == Container::AnsiStringView("collision"))
-        {
-            outKind = AssetKind::Collision;
-            return true;
+            if (text == Container::AnsiStringView(entry.Name))
+            {
+                outKind = entry.Kind;
+                return true;
+            }
         }
         outKind = AssetKind::Unknown;
         return false;
@@ -299,31 +475,14 @@ namespace NorvesLib::Core::Asset
 
     Container::AnsiString GetAssetKindName(AssetKind kind)
     {
-        switch (kind)
+        for (const auto &entry : AssetKindNames)
         {
-        case AssetKind::Skeleton:
-            return Container::AnsiString("skeleton");
-        case AssetKind::Animation:
-            return Container::AnsiString("animation");
-        case AssetKind::World:
-            return Container::AnsiString("world");
-        case AssetKind::Material:
-            return Container::AnsiString("material");
-        case AssetKind::Collision:
-            return Container::AnsiString("collision");
-        case AssetKind::Texture:
-            return Container::AnsiString("texture");
-        case AssetKind::Model:
-            return Container::AnsiString("model");
-        case AssetKind::Audio:
-            return Container::AnsiString("audio");
-        case AssetKind::Raw:
-            return Container::AnsiString("raw");
-        case AssetKind::Video:
-            return Container::AnsiString("video");
-        default:
-            return Container::AnsiString("unknown");
+            if (entry.Kind == kind)
+            {
+                return Container::AnsiString(entry.Name);
+            }
         }
+        return Container::AnsiString("unknown");
     }
 
     bool TryParseAssetHashHex(Container::AnsiStringView text, uint64_t &outHash)
@@ -688,65 +847,16 @@ namespace NorvesLib::Core::Asset
                 return false;
             }
 
-            const JsonValue metadata = assetValue.FindMember("metadata");
-            const uint32_t splitRole = reference.Format == "nvskel.v1.skeleton"              ? 1
-                                       : reference.Format == "nvskel.v1.skinmesh.pnujiw.u32" ? 2
-                                       : reference.Format == "nvskel.v1.clips"               ? 3
-                                                                                             : 0;
-            if (splitRole)
+            const auto *reader = FindMetadataReader(reference);
+            if (reader)
             {
-                if (!ReadRigSplitMetadata(metadata, reference, splitRole))
+                if (const char *error = reader->Read(assetValue.FindMember("metadata"), reference))
                 {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("分離骨格v1のrole/数量metadataが不正です"));
+                    SetParseFailure(AssetManifestParseStatus::InvalidField, error);
                     return false;
                 }
             }
-            else if (reference.Kind == AssetKind::Video)
-            {
-                // fps と duration は人や外部ツール向けの値なので、読み込まずにフレーム数と分数から求め直す。
-                auto &video = reference.VideoMetadata;
-                if (!metadata.IsObject() ||
-                    !TryReadUInt32Member(metadata, "frame_count", video.FrameCount) || video.FrameCount == 0 ||
-                    !TryReadUInt32Member(metadata, "fps_numerator", video.FpsNumerator) || video.FpsNumerator == 0 ||
-                    !TryReadUInt32Member(metadata, "fps_denominator", video.FpsDenominator) || video.FpsDenominator == 0)
-                {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("動画のフレーム数またはフレームレートのmetadataが不正です"));
-                    return false;
-                }
-                reference.bHasVideoMetadata = true;
-            }
-            else if (reference.Kind == AssetKind::Model && metadata.IsValid())
-            {
-                if (!metadata.IsObject() ||
-                    !TryReadUInt32Member(metadata, "vertex_count", reference.SkeletalMetadata.VertexCount) ||
-                    !TryReadUInt32Member(metadata, "index_count", reference.SkeletalMetadata.IndexCount) ||
-                    !TryReadUInt32Member(metadata, "joint_count", reference.SkeletalMetadata.JointCount) ||
-                    !TryReadUInt32Member(metadata, "clip_count", reference.SkeletalMetadata.ClipCount))
-                {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("skeletal metadata is incomplete or invalid"));
-                    return false;
-                }
-                const bool bHasSubmesh = metadata.FindMember("submesh_count").IsValid();
-                const bool bHasSlots = metadata.FindMember("material_slot_count").IsValid();
-                if (bHasSubmesh || bHasSlots)
-                {
-                    if (!bHasSubmesh || !bHasSlots ||
-                        !TryReadUInt32Member(metadata, "submesh_count", reference.SkeletalMetadata.SubmeshCount) ||
-                        !TryReadUInt32Member(metadata, "material_slot_count", reference.SkeletalMetadata.MaterialSlotCount) ||
-                        !Skeletal::IsValidSkeletalTableMetadata(reference.SkeletalMetadata.SubmeshCount,
-                            reference.SkeletalMetadata.MaterialSlotCount, reference.SkeletalMetadata.IndexCount))
-                    {
-                        SetParseFailure(AssetManifestParseStatus::InvalidField,
-                            Container::AnsiStringView("骨格submesh/材質slotの数量metadataが不正です"));
-                        return false;
-                    }
-                    reference.SkeletalMetadata.bHasSubmeshCounts = true;
-                }
-                reference.bHasSkeletalMetadata = true;
-            }
+            PreserveFields(assetValue, reader == nullptr, reference);
 
             reference.SourceHashHex = sourceHashText;
             reference.CookedHashHex = cookedHashText;

@@ -4,6 +4,8 @@
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
+#include "Text/JsonUnicodeScalar.h"
+#include "Text/UnicodeText.h"
 #include <format>
 #include <iterator>
 
@@ -1026,10 +1028,21 @@ namespace NorvesLib::Tools::AssetCook::Detail
             error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
             return false;
         }
-        Core::Container::AnsiString manifestText;
-        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
+        Core::Container::String manifestText;
+        manifestText.reserve(manifestBytes.size());
+        const bool validUtf8 = Core::TextDetail::ForEachUnicodeScalar<uint8_t>(
+            manifestBytes, [&manifestText](uint32_t scalar)
+            {
+                const auto encoded = Core::TextDetail::EncodeJsonUnicodeScalar<Core::Container::String::value_type>(scalar);
+                manifestText.append(encoded.Units, encoded.Count);
+            });
+        if (!validUtf8)
+        {
+            // 変換できた先頭部分だけで解析が成功しないよう、空の入力として解析エラーにする。
+            manifestText.clear();
+        }
         const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        if (!manifest.LoadFromJsonText(manifestText, sourceName))
         {
             error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
             error += ToStdString(manifest.GetParseError());
@@ -1201,7 +1214,16 @@ namespace NorvesLib::Tools::AssetCook::Detail
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> input,
         NorvesLib::Core::Container::AnsiString& outJson, std::string& error)
     {
-        (void)error;
+        for (const auto& reference : input)
+        {
+            if (reference.bHasUnrepresentableInteger)
+            {
+                error = Utf8Text(u8"アセット「");
+                error += ToStdString(reference.LogicalPath);
+                error += Utf8Text(u8"」の metadata または provenance に絶対値が 2^53 以上の整数があり、正確に書き戻せません。");
+                return false;
+            }
+        }
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references(
             input.begin(), input.end());
         std::sort(references.begin(), references.end(), [](const auto& left, const auto& right)
@@ -1309,6 +1331,22 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 outJson += ",\n        \"duration\":";
                 appendDouble(video.GetDurationSeconds());
                 outJson += "\n      },\n      ";
+            }
+            if (!reference.PreservedMetadataJson.empty())
+            {
+                outJson += "\"metadata\":";
+                outJson += reference.PreservedMetadataJson;
+                outJson += ",\n      ";
+            }
+            if (!reference.ProvenanceJson.empty())
+            {
+                if (reference.bHasRigSplitMetadata)
+                {
+                    outJson += "\n      ";
+                }
+                outJson += "\"provenance\":";
+                outJson += reference.ProvenanceJson;
+                outJson += ",\n      ";
             }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
