@@ -23081,3 +23081,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
 - U3 テクスチャの読み込みを CookedOnly に従わせる: 着地(直し 0 回)
 - U4 glTF の直読みと、モデルの材質画像の直読みを CookedOnly で止める: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、2 回目)
+
+- Done: U2・U3・U4 を同時に渡して着地させた(直しは 0 回)。
+  - 起動引数 `--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose`。JobSystem の起動と資産の読み込みより前に決める。不正な値は起動を断り、配布の構成では引数を無視して警告する。
+  - テクスチャ: `CookedOnly` では、マニフェストの未読み込みは `ManifestInvalid`、バリアントの欠けは `CookedEntryMissing` で終わり、元の画像を直に開く旧い経路も失敗を返す。
+  - モデル: `CookedOnly` では `GLTFAnalyzer::LoadModelAsync` と取り消しをクック済みのモデルの経路へ渡し、glTF と材質の元画像のファイルを開く入口で失敗を返す。
+  - 証拠は `.harness/relay/G19-GR110-COOKED-ONLY-U2-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`。3 単位とも、それぞれの作業ツリーで Debug の Game のビルドが exit=0。U2 は配布の構成の Release で、変えたファイルのコンパイルも exit=0。3 つを合わせた版のビルドはまだ回していない(U5 で回す)。
+- Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
