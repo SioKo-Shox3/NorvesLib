@@ -6626,7 +6626,7 @@
 - notes: 要件 `#### GR105` とロードマップ 2406〜2476 行。ロードマップの GR105 の方式（ベースミップの切り捨て、sparse とフィードバックは不採用）は、`Docs/Plans/VirtualizedTextureGeometryPlan.md`（2026-10-04 ユーザー承認、50 行目に「GR105 を本計画（sparse VT）が置き換える」とある）と、その段 1〜9 の受け入れ（`Docs/RenderingValidation/VirtualizationAcceptance.md`、VTG9-ACCEPT は done）で置き換わった。今あるもの: BC1/BC4/BC5/BC7 と R16、タイル配置の v0.2（`CookedTextureFormat.h:23-37`）、`VK_EXT_memory_budget`（`VulkanDevice.cpp:2004`）、予算の割り振り `VideoMemoryBudgetManager`、sparse の VT のストリーマ（LRU の追い出し・フィードバック・ミップテイルの常駐。`Library/Core/Private/Rendering/VirtualTextureStreamer.h`）、遅延の破棄 `GpuRetireQueue`、`MegaMeshMaterial` のハンドル化（`MegaGeometryTypes.h:443-460`）。足りないのは、VT を使うのが起動画面とメガストレスの地面の材質だけ（`CreateVirtualTextureAsync` の呼び手は `Rendering3DTestRoutine.cpp:257` と `MegaStressRoutine.cpp:429` だけ）で、AI の GLB の材質は無圧縮の RGBA8 のまま全常駐になる点（要件の「生成AI由来の大量の4K PBR素材に耐える運用」に当たる）。このタスクは cook の側、実行時の側は G12-GR105-MODEL-VT-RUNTIME。G5 の `G5-GR29-RHI-FORMATS`・`G5-GR88-HDR-INPUT`・`G5-GR88-BC6H-QUALITY` が同じクッカーのテクスチャの経路（`Tools/AssetCook`・`CookedTexture*`）を触るので、GR29・GR88 を needs-gr に入れて同時の書き換えを避ける（ロードマップ 102 行の表の GR105 → GR29・GR88）。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 実行時の VT の作成、ストリーマの変更。
 
 ## G12-GR105-MODEL-VT-RUNTIME: モデルの材質のテクスチャが cook 済みのタイル配置なら仮想テクスチャで作り、使えない装置では全常駐へ戻し、すべての材質の経路でストリーミングと予算が効く
-- status: todo
+- status: blocked
 - after: G12-GR105-MODEL-TEXTURE-COOK
 - gr: GR105
 - done-when: この項目の VT は仮想テクスチャ(要るタイルだけを GPU に載せるテクスチャ)、全常駐は画像の全体を GPU に載せる読み方のこと。
