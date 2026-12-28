@@ -23227,3 +23227,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `Test/Modules/Audio` は既に消えていて、`FakeAudioBackend` も無い。試験は作らない決まりなので、`VideoPlaybackClockTest` は足さない。
 - U3 パッケージの索引から NVVID のフレームを範囲読みする読み手を足す: 着地(直し 0 回)
 - U4 復号したフレームの置き場と待ち行列を足す: 着地(直し 0 回)
+- U5 基準の時計（AudioClock・FrameClock）と動画の音声のボイスの持ち主を足す: 着地(直し 0 回)
