@@ -5725,6 +5725,11 @@ namespace NorvesLib::Tools::AssetCook
                     continue;
                 }
                 const auto& text = uri.AsString();
+                // 読み込み側がクエリやフラグメントを含む URI を拒否するため、外部ファイルとして集めない。
+                if (text.find('#') != String::npos || text.find('?') != String::npos)
+                {
+                    continue;
+                }
                 const Core::Container::Span<const uint8_t> encoded{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
                 VariableArray<uint8_t> decoded(encoded.size());
                 const auto result = Gltf::DecodePercentBytes(encoded, {decoded.data(), decoded.size()});
