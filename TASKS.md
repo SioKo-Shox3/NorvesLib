@@ -7567,7 +7567,7 @@
 - notes: GR36 の (A)(B)（要件 3831・3833 行）。段階をまたぐ注意（ロードマップ 4418・4453・4473 行）に従い、トリガーは `shake_begin`・`shake_end` の 2 つの点イベントでなく GR11 の窓イベント 1 つにし、名前は G3 の規約（ドット区切り。1 語なので `Shake`）に合わせる。風は GR46 と GR49 のどちらの値かという問い（4473 行）は、G7-S1 の決定（G5-GR46-WIND-FIELD の notes: 式の正本は GR46、値は GR49 が書く）で `EvaluateWind` を呼ぶ形に決まる。要件の「GR11 が来るまでのクリップ名＋時刻区間の暫定の層」は、窓イベントが G3-GR11 で done なので作らない。`CoatWetness.h`・`FurCoatComponent`・`CoatWetnessStateTest` は G6 の項目（G6-GR35-WETNESS-STATE・G6-GR34-COAT-SCENE）の名前に合わせた（`Assets/Fur` と書いた係数の置き場は仮で、G6 の材質の値の置き場があればそこへ）。係数の既定（無風の時定数 60〜180 秒・τ 0.35 秒・25%）は要件の案で、根拠は要件だけ。水滴の放出は G11-GR36-DROPLETS。試験を足す理由: 反証する契約は「dt の刻み方に依らない」「大きな dt で安定」「窓の Begin・End が 1 回ずつ」。刻みへの依存はフレームの速さで乾き方が変わる形で、撮影でもログでも気づけず黙って起きる。ロードマップ 1985・1996 行、要件 `#### GR36`。
 
 ## G11-GR36-DROPLETS: 濡れた毛の表面の点の速さと濡れ度から、身震いや走りで飛ぶ水滴の放出の要求を決定的に作り、GPU パーティクルへ渡す
-- status: todo
+- status: done
 - after: G11-GR36-WETNESS-DYNAMICS, G7-GR57-GPU-DEFINITION, G7-GR57-GPU-SIMULATION, G7-GR57-GPU-DRAW, G7-GR57-GPU-INDIRECT
 - gr: GR36
 - needs-gr: GR34, GR35, GR57, GR60
@@ -11753,7 +11753,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。`<RuntimeRoot>.reports` が通常のファイルだと、`CookBatchReport.cpp` の `WriteCookBatchReport` は `N::Directory` で失敗し、理由 `cook_managed_store: type_reparse_or_identity` を返す。`ReportDirectory` は空のまま残る。`TextureAssetSetCook.cpp:600-606` は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。しかし `TextureAssetSetCli.cpp:252-255` はその `error` を使わず固定の案内文だけを出すので、利用者は存在しないレポートを探すことになる。フォルダの作成やファイルの書き込みに失敗したときも同じ。元のタスクの paths に `TextureAssetSetCli.cpp` は無く、一覧にも同じ直しは無い。この案内文を読み取っているスクリプトは無い。レポートの保存先や書き方、`TextureAssetSetCook.cpp` は変えない。試験は作らない・回さない。
 
 ## G17-GR97-MANIFEST-P1: `--asset-set` の更新が復旧の要る状態で止まり、レポートの保存にも失敗したとき、`--recover` を使う案内を出す
-- status: todo
+- status: done
 - after: G17-GR97-MANIFEST
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCook.cpp` の `CookTextureAssetSetWithOutcome` が、cook の結果が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` のどれかで、レポートの保存にも失敗したとき（保存の途中で例外が出たときを含む）、結果を `Error` に替えずにそのまま返す。(2) そのときの `error` に、元の失敗の理由とレポートを保存できなかった理由の両方が入る（`<元の理由>; report: <保存の理由>` の形）。(3) これにより `TextureAssetSetCli.cpp` の既存の分岐に入り、`NeedsRecovery` では `--recover --runtime-root` の案内、残り 2 つでは「published store preserved」「committed state preserved」の案内が stderr に出て、続けて (2) の理由が出る。終了コードは 1 のまま。(4) 次の結果と表示は、G17-GR97-MANIFEST を統合した時点から変えない: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき（`CommittedButError`）、予算超過（`BudgetExceeded`、終了コード 2）、`Busy`・`Conflict`・`Error`。(5) `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合に (3) の案内が出ることを、`UpdateCookManagedAssetSet` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。(6) verify のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -12010,7 +12010,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（資産の読み込み）なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
 
 ## G6-GR35-WETNESS-STATE-P8: `TerrainComponent` を World から外した後、World が先に破棄されても、解放済みの World に触らない
-- status: todo
+- status: done
 - done-when: (1) `ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。区画を置く前でも置いた後でも同じ。(2) `TerrainComponent` を持つ Entity を `World::RemoveInner` で切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity が World の破棄で外された場合も同じ。(3) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。(4) 部品か Entity が World から外れた後に `PlaceTileAt`・`RemoveTileAt`・`GetTileSite()` の区画の出し入れを呼んでも、外れる前の World に触らず、null の World も参照しない。(5) World が残っている間に `RemoveComponent` で部品だけを外すと、近景と外周の区画の子 Entity が全部外れる。Tick か回収の途中なら今と同じく破棄の予約になる。`ObjectHeap` が持つ部品でも、回収が終わった時点で子が残らない。World の中で `EndPlay` を直接呼んだときに子を外す動きも変えない。(6) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さない。どの経路でもモデルと高さ場の登録を 1 回だけ返す。(7) 子を外すときは、覚えた番号の Entity が今の持ち主の直下の子であることを確かめ、別の World に加え直した後でも無関係な Entity を外さない。(8) `TerrainComponent.h` の寿命の説明を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md

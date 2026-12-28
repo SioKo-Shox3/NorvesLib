@@ -866,8 +866,20 @@ namespace NorvesLib::Tools::AssetCook
             }
             Fail(reportError, "adapter_exception");
         }
+        const bool needsRecoveryOrHasSavedState = result == Result::NeedsRecovery ||
+                                                  result == Result::StorePublishedButError ||
+                                                  result == Result::CommittedButError;
+        if (needsRecoveryOrHasSavedState && reportError.empty())
+        {
+            reportError = "cook_report: レポートの保存先を確認できませんでした";
+        }
         error += "; report: " + reportError;
-        return result == Result::BudgetExceeded ? Result::BudgetExceeded : Result::Error;
+        // CLIで復旧手順や保存済みの状態、予算超過を伝えるため、該当する結果だけを保つ。
+        if (needsRecoveryOrHasSavedState || result == Result::BudgetExceeded)
+        {
+            return result;
+        }
+        return Result::Error;
     }
     bool CookTextureAssetSet(const TextureAssetSetCookRequest& request, Text& error)
     {

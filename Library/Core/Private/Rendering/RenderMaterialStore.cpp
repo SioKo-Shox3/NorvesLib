@@ -81,6 +81,7 @@ namespace NorvesLib::Core::Rendering
                     return false;
                 }
                 data.Fur = createInfo.Fur;
+                data.FurRegionTexels = createInfo.FurRegionTexels;
             }
             data.VertexAnimation = SanitizeVertexAnimationParams(createInfo.VertexAnimation);
             data.Revision = 1;

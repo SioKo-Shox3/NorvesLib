@@ -7,6 +7,7 @@
 #include "RHI/FormatInfo.h"
 #include "RHI/ITexture.h"
 #include "Rendering/RenderResources.h"
+#include "Rendering/TextureAssetLoader.h"
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Asset/FurMaterialJson.h"
@@ -23,9 +24,118 @@ namespace NorvesLib::Core::Rendering
         using Slot = Asset::FurMaterialTextureSlot;
         using State = FurMaterialAssetState;
 
+        constexpr const char* MapLoadError = "参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。";
         constexpr const char* SrgbMapError = "このマップは sRGB なので使えません。線形の形式で焼き直してください。";
         constexpr const char* SlotNames[] = {"albedo", "normal", "length", "flow", "densityClump", "region"};
         static_assert(sizeof(SlotNames) / sizeof(SlotNames[0]) == Asset::FurMaterialTextureSlotCount);
+
+        enum class RegionMapReadStatus
+        {
+            Failed,
+            UnsupportedFormat,
+            Success
+        };
+
+        struct RegionMapReadResult
+        {
+            RegionMapReadStatus Status = RegionMapReadStatus::Failed;
+            Container::TSharedPtr<const FurRegionMap> Map;
+        };
+
+        RegionMapReadResult ReadRegionMap(TextureResources& textures, const Container::AnsiString& logicalPath)
+        try
+        {
+            const auto prepared = textures.PrepareTextureAssetForWorker("Assets/" + logicalPath, {}, "main_render");
+            TextureAssetLooseDecodeResult decoded;
+            Container::Span<const uint8_t> pixels;
+            uint32_t width, height;
+            size_t stride;
+            if (prepared.HasCookedPayload())
+            {
+                const auto& cooked = prepared.Payload->Texture;
+                using Pixel = Asset::CookedTexturePixelFormat;
+                if (cooked.LayerCount != 1 || cooked.ColorSpace != Asset::CookedTextureColorSpace::Linear ||
+                    cooked.StoredColorSpace != Asset::CookedTextureColorSpace::Linear ||
+                    (cooked.PixelFormat != Pixel::R8UNorm && cooked.PixelFormat != Pixel::RG8UNorm &&
+                     cooked.PixelFormat != Pixel::RGBA8UNorm))
+                {
+                    return {RegionMapReadStatus::UnsupportedFormat, {}};
+                }
+                width = cooked.Width;
+                height = cooked.Height;
+                stride = Asset::GetCookedTextureBytesPerPixel(cooked.PixelFormat);
+                pixels = cooked.GetMipBytes(0);
+            }
+            else if (prepared.ShouldUseLooseFallback())
+            {
+                decoded = TextureAssetLoader::DecodeLooseFallbackForMainRender(
+                    prepared.RequestPath, prepared.LogicalPath, prepared.ResolvedFallbackPath);
+                if (!decoded.bSuccess)
+                {
+                    return {};
+                }
+                using Format = TextureCreateInfo::Format;
+                switch (decoded.CreateInfo.PixelFormat)
+                {
+                case Format::R8_UNORM:
+                    stride = 1;
+                    break;
+                case Format::RG8_UNORM:
+                    stride = 2;
+                    break;
+                case Format::RGBA8_UNORM:
+                    stride = 4;
+                    break;
+                default:
+                    return {RegionMapReadStatus::UnsupportedFormat, {}};
+                }
+                width = decoded.CreateInfo.Width;
+                height = decoded.CreateInfo.Height;
+                pixels = decoded.PixelData;
+            }
+            else
+            {
+                return {};
+            }
+
+            const uint64_t count = static_cast<uint64_t>(width) * height;
+            if (count == 0 || pixels.size() % stride != 0 || pixels.size() / stride != count)
+            {
+                return {};
+            }
+
+            auto map = Container::MakeShared<FurRegionMap>();
+            map->Width = width;
+            map->Height = height;
+            map->RegionIds.resize(static_cast<size_t>(count));
+            for (size_t i = 0; i < map->RegionIds.size(); ++i)
+            {
+                map->RegionIds[i] = pixels[i * stride];
+            }
+            if (!textures.IsPreparedTextureAssetCurrent(prepared))
+            {
+                return {};
+            }
+            return {RegionMapReadStatus::Success, std::move(map)};
+        }
+        catch (...)
+        {
+            return {};
+        }
+
+        struct OwnedRegionTexture
+        {
+            Container::String Path;
+            TextureHandle Handle;
+
+            void Release(TextureResources& textures)
+            {
+                if (Handle.IsValid())
+                {
+                    textures.ReleaseCachedTexture(Path, TextureColorEncoding::Default, std::exchange(Handle, {}));
+                }
+            }
+        };
     }
 
     struct FurMaterialAsset::SharedState
@@ -37,8 +147,11 @@ namespace NorvesLib::Core::Rendering
         State Status = State::Empty;
         Asset::FurMaterialDesc Desc;
         MaterialHandle Material;
-        // キャッシュが所有し、共有する利用者の数を管理していないので、ここでは解放しない。
+        // 描画に渡す参照。画素から作った領域マップだけをこの材質が所有し、ほかはキャッシュが所有する。
         TextureHandle Textures[Asset::FurMaterialTextureSlotCount];
+        OwnedRegionTexture ActiveRegion;
+        OwnedRegionTexture PendingRegion;
+        Container::TSharedPtr<const FurRegionMap> FurRegionTexels;
         bool bNormalTwoChannel = false;
         uint32_t Pending = 0;
         uint64_t CancelSerial = 0;
@@ -47,6 +160,7 @@ namespace NorvesLib::Core::Rendering
         {
             Error = std::move(reason);
             Status = State::Failed;
+            PendingRegion.Release(Resources->Textures());
             return false;
         }
 
@@ -121,6 +235,7 @@ namespace NorvesLib::Core::Rendering
             data.Fur.Maps.Flow = texture(Slot::Flow);
             data.Fur.Maps.DensityClump = texture(Slot::DensityClump);
             data.Fur.Maps.Region = texture(Slot::Region);
+            data.FurRegionTexels = FurRegionTexels;
             data.AlbedoTexture = texture(Slot::Albedo);
             data.NormalTexture = texture(Slot::Normal);
             data.bNormalTwoChannel = bNormalTwoChannel;
@@ -149,6 +264,9 @@ namespace NorvesLib::Core::Rendering
                     return;
                 }
             }
+            // 材質の登録が新しいテクスチャと写しに切り替わってから、前のテクスチャを手放す。
+            ActiveRegion.Release(Resources->Textures());
+            ActiveRegion = std::exchange(PendingRegion, {});
             Status = State::Ready;
         }
 
@@ -176,7 +294,7 @@ namespace NorvesLib::Core::Rendering
             const auto* texture = handle.IsValid() ? Resources->Textures().GetRHITexture(handle) : nullptr;
             if (!texture)
             {
-                FailTexture(index, "参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。");
+                FailTexture(index, MapLoadError);
                 return;
             }
             const auto slot = static_cast<Slot>(index);
@@ -189,6 +307,11 @@ namespace NorvesLib::Core::Rendering
             if (slot == Slot::Normal)
             {
                 bNormalTwoChannel = format == RHI::Format::BC5_UNORM;
+            }
+            else if (slot == Slot::Region && !FurRegionTexels)
+            {
+                NORVES_LOG_WARNING("FurMaterialAsset", "領域マップを CPU に写せないため、この材質からは水滴を出しません。path=%s",
+                                   Desc.Textures[index].LogicalPath.c_str());
             }
             Textures[index] = handle;
             if (--Pending == 0)
@@ -218,7 +341,10 @@ namespace NorvesLib::Core::Rendering
         state->Assets = assets;
         if (m_State->Resources == &resources)
         {
-            state->Material = m_State->Material;
+            m_State->Status = State::Empty;
+            state->Material = std::exchange(m_State->Material, {});
+            state->ActiveRegion = std::exchange(m_State->ActiveRegion, {});
+            m_State->PendingRegion.Release(resources.Textures());
         }
         else if (m_State->Resources)
         {
@@ -280,18 +406,58 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            const auto encoding = static_cast<Slot>(i) == Slot::Albedo ? TextureColorEncoding::Srgb : TextureColorEncoding::Default;
-            const uint32_t pendingBefore = state->Pending;
-            const uint32_t request = textures.LoadTextureAsync(
-                "Assets/" + ref.LogicalPath,
-                [weakState, i](TextureHandle handle)
+            const auto slot = static_cast<Slot>(i);
+            if (slot == Slot::Region)
+            {
+                auto result = ReadRegionMap(textures, ref.LogicalPath);
+                if (result.Status == RegionMapReadStatus::Failed)
                 {
-                    if (auto current = weakState.lock())
+                    state->FailTexture(i, MapLoadError);
+                    return false;
+                }
+                state->FurRegionTexels = std::move(result.Map);
+            }
+            const uint32_t pendingBefore = state->Pending;
+            uint32_t request;
+            if (slot == Slot::Region && state->FurRegionTexels)
+            {
+                const auto& map = *state->FurRegionTexels;
+                TextureCreateInfo info;
+                info.Width = map.Width;
+                info.Height = map.Height;
+                info.PixelFormat = TextureCreateInfo::Format::R8_UNORM;
+                info.MipLevels = 1;
+                info.DebugName = ref.LogicalPath;
+                request = textures.CreateTextureAsyncFromPixels(
+                    info, map.RegionIds,
+                    [weakState, i, &textures, path = "Assets/" + ref.LogicalPath](TextureHandle handle) mutable
                     {
+                        // Reset や破棄の後でも、作成元にハンドルを返せるようにする。
+                        auto current = weakState.lock();
+                        if (!current || current->Status != State::Loading)
+                        {
+                            OwnedRegionTexture{std::move(path), handle}.Release(textures);
+                            return;
+                        }
+                        // 取り消しや検査の失敗でも Fail が手放せるよう、先に預ける。
+                        current->PendingRegion = {std::move(path), handle};
                         current->FinishTexture(i, handle);
-                    }
-                },
-                encoding);
+                    });
+            }
+            else
+            {
+                const auto encoding = slot == Slot::Albedo ? TextureColorEncoding::Srgb : TextureColorEncoding::Default;
+                request = textures.LoadTextureAsync(
+                    "Assets/" + ref.LogicalPath,
+                    [weakState, i](TextureHandle handle)
+                    {
+                        if (auto current = weakState.lock())
+                        {
+                            current->FinishTexture(i, handle);
+                        }
+                    },
+                    encoding);
+            }
             // 戻り値 0 は即時完了か受付拒否。状態も残りの件数も変わらなければ受付拒否と判断する。
             if (request == 0 && state->Status == State::Loading && state->Pending == pendingBefore)
             {
@@ -307,6 +473,12 @@ namespace NorvesLib::Core::Rendering
         if (m_State->Material.IsValid())
         {
             m_State->Resources->Materials().Release(m_State->Material);
+        }
+        if (m_State->Resources)
+        {
+            auto& textures = m_State->Resources->Textures();
+            m_State->ActiveRegion.Release(textures);
+            m_State->PendingRegion.Release(textures);
         }
         *m_State = SharedState{};
     }

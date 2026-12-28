@@ -1,4 +1,4 @@
-﻿// 移動と重力から求めた毛の力と、雨・風・環境の乾きやすさ・身震いで変わる濡れ度を同じ Entity のスキンに渡す。
+﻿// 移動と重力から求めた毛の力と、雨・風・環境の乾きやすさ・身震いで変わる濡れ度を同じ Entity のスキンに渡し、濡れた毛から水滴を出す。
 #pragma once
 
 #include "Component.h"
@@ -11,6 +11,7 @@
 namespace NorvesLib::Core::Component
 {
     class AnimatorComponent;
+    class SkinnedMeshComponent;
 
     /// 1 つの Entity に付ける FurCoatComponent は 1 つだけとする。複数付けた場合の動作は定めていない。
     class FurCoatComponent : public Component
@@ -80,6 +81,37 @@ namespace NorvesLib::Core::Component
         /// 身震いで水を振り落とす時定数[s]。
         PROPERTY(float, ShakeTimeConstantSeconds)
 
+        /// 濡れた毛から水滴を出す。
+        PROPERTY(bool, bDropletsEnabled)
+        /// 水滴の効果ファイルのパス。相対パスは資産のルートから解決する。
+        /// 変更すると飛んでいる水滴が消え、次に放出できるときに効果を作り直す。
+        PROPERTY(Container::String, DropletEffectPath)
+        /// 表面から選ぶ点の上限[点]。
+        PROPERTY(uint32_t, DropletPointCount)
+        /// 1 フレームの放出数の上限[個]。
+        PROPERTY(uint32_t, DropletMaxPerFrame)
+        /// 同時に生きている水滴の上限[個]。効果の容量の合計を超えず、0 なら効果を作らない。
+        /// 変更すると飛んでいる水滴が消え、次に放出できるときに効果を作り直す。
+        PROPERTY(uint32_t, DropletMaxLive)
+        /// しきい値を 1 m/s 超えたときの基準放出率[個/秒/点]。
+        PROPERTY(float, DropletGain)
+        /// 動きで水滴が飛び始める速さ[m/s]。
+        PROPERTY(float, DropletSpeedThreshold)
+        /// しきい値を超えた速さに掛けるべき指数[無次元]。
+        PROPERTY(float, DropletSpeedExponent)
+        /// 身震い中の基準放出率[個/秒/点]。
+        PROPERTY(float, DropletShakeRate)
+        /// 表面から外向きに加える速さの下限[m/s]。
+        PROPERTY(float, DropletNormalSpeedMin)
+        /// 表面から外向きに加える速さの上限[m/s]。
+        PROPERTY(float, DropletNormalSpeedMax)
+        /// 法線を中心に水滴が広がる半角[度]。
+        PROPERTY(float, DropletConeAngleDegrees)
+        /// 水滴の大きさの下限[m]。
+        PROPERTY(float, DropletSizeMin)
+        /// 水滴の大きさの上限[m]。
+        PROPERTY(float, DropletSizeMax)
+
         PROPERTY(float, Stiffness)
         PROPERTY(float, GravityScale)
         PROPERTY(float, InertiaScale)
@@ -107,6 +139,7 @@ namespace NorvesLib::Core::Component
         };
 
         struct ShakeSubscription;
+        struct DropletState;
 
         void SetDefaults();
         const AnimatorComponent* BindEvents();
@@ -114,11 +147,15 @@ namespace NorvesLib::Core::Component
         void CapturePreStepPosition();
         void UpdateWetness(const Entity* owner, float dt);
         void TickFurCoat(float dt);
+        void UpdateFurForce(const Entity& owner, SkinnedMeshComponent& skin, float dt);
+        void UpdateDroplets(Entity* owner, const SkinnedMeshComponent* skin, float dt);
         float EvaluateOverheadRainExposure() const;
         bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
 
         Container::TSharedPtr<ShakeSubscription> m_ShakeSubscription;
+        Container::TUniquePtr<DropletState> m_Droplets;
+        double m_FrameShakeSeconds = 0.0;
         double m_ShakeRemainingSeconds = 0.0;
         double m_ShakeAtIntervalEndSeconds = 0.0;
         double m_ShakeDelaySeconds = 0.0;
