@@ -3,8 +3,11 @@
 
 #include "Component.h"
 #include "Container/FixedArray.h"
+#include "Container/PointerTypes.h"
 #include "Container/Span.h"
 #include "Container/String.h"
+#include "Delegate/Delegate.h"
+#include "Object/EntityHandle.h"
 #include "Particle/VfxEffectSystem.h"
 
 namespace NorvesLib::Core::Animation
@@ -81,6 +84,11 @@ namespace NorvesLib::Core::Component
             bool bPending = false;
         };
 
+        struct AnimatorSubscription
+        {
+            FootSplashComponent* Target = nullptr;
+        };
+
         void SetDefaults();
         void OnEcsRowAttached() override;
         void OnEcsRowDetaching() override;
@@ -97,6 +105,10 @@ namespace NorvesLib::Core::Component
         Container::FixedArray<LegState, 8> m_LegStates;
         size_t m_LegCount = 0;
         uint64_t m_BoundAnimator = 0;
+        World* m_PendingRowWorld = nullptr;
+        EntityHandle m_PendingRowOwner;
+        Container::TSharedPtr<AnimatorSubscription> m_AnimatorSubscription;
+        Core::Delegate<void, const Animation::AnimEventInfo&> m_AnimatorCallback;
         Engine::Engine* m_RegisteredEngine = nullptr;
         Particle::VfxEffectSystem* m_RegisteredSystem = nullptr;
         Particle::VfxEffectHandle m_EffectHandle;

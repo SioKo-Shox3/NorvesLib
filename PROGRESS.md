@@ -21729,3 +21729,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、2 つの `.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
 - Next: ランナーの評価。
 - Notes: World の外で `HitboxComponent` を付けた Entity を Tick の途中に World へ加え、行ができる前に部品を外した場合は、通知が来ないので購読が 1 件残りうる。中身は無効にしてあるので、イベントが届いても何も起きない（完了条件は行ができた後の取り外し）。
+- U2 足のしぶきの購読を配送中の解除でも無効にし、行を待たずに購読する: 着地(直し 0 回)
