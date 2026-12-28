@@ -2,8 +2,6 @@
 #include "CookManagedTransactionController.h"
 #include "CookManagedStoreNative.h"
 #include "CookManagedTransactionIntent.h"
-#include "Text/JsonDocument.h"
-#include "Text/UnicodeText.h"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -320,27 +318,16 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
     }
     bool LoadManifest(ByteView bytes, Core::Asset::AssetManifest& out, Text& error)
     {
-        Core::Container::String text;
-        if (bytes.empty() || bytes.size() > MaximumCookStateBytes ||
-            !Core::TextDetail::ForEachUnicodeScalar<char>(
-                {reinterpret_cast<const char*>(bytes.data()), bytes.size()},
-                [&](uint32_t scalar)
-                {
-                    if constexpr (sizeof(wchar_t) == 2)
-                    {
-                        if (scalar > 0xffff)
-                        {
-                            scalar -= 0x10000;
-                            text.push_back(static_cast<wchar_t>(0xd800 + (scalar >> 10)));
-                            text.push_back(static_cast<wchar_t>(0xdc00 + (scalar & 1023)));
-                            return;
-                        }
-                    }
-                    text.push_back(static_cast<wchar_t>(scalar));
-                }) ||
-            !out.LoadFromJsonText(text))
+        if (bytes.empty() || bytes.size() > MaximumCookStateBytes)
         {
             return Fail(error, "manifest_read");
+        }
+        if (!out.LoadFromJsonUtf8(bytes))
+        {
+            Fail(error, "manifest_read");
+            error += ": ";
+            error += out.GetParseError();
+            return false;
         }
         return true;
     }
@@ -1356,13 +1343,24 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         return DeleteKnown(op.Scope.Store, op.Scope.Pending.Canonical.filename(), Object(op.Scope.Pending), true,
                            nullptr, cleanup);
     }
+    static bool FailWithDetail(Text& error, const char* code)
+    {
+        const auto detail = error;
+        Fail(error, code);
+        if (!detail.empty())
+        {
+            error += ": ";
+            error += detail;
+        }
+        return false;
+    }
     bool Retire(Operation& op)
     {
         ActiveTransaction tx;
         if (!LoadActive(op.Scope, tx, op.Error) || !Terminal(tx) || !Checkpoint(op, Point::BeforeRetire) ||
             !LoadActive(op.Scope, tx, op.Error) || !Terminal(tx))
         {
-            return Fail(op.Error, "retirement_requires_stable_state");
+            return FailWithDetail(op.Error, "retirement_requires_stable_state");
         }
         const auto& d = tx.Intent.Value();
         Text retired = ".transaction-retired-";
@@ -1458,7 +1456,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         ActiveTransaction tx;
         if (!LoadActive(op.Scope, tx, op.Error) || !tx.bUpdate || tx.bCommitted || !Terminal(tx))
         {
-            return Fail(op.Error, "update_start_state");
+            return FailWithDetail(op.Error, "update_start_state");
         }
         const auto& d = tx.Intent.Value();
         for (size_t i = 0; i < d.Packages.size(); ++i)
@@ -1489,7 +1487,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         if (!LoadActive(op.Scope, after, op.Error) || !after.bUpdate || after.bCommitted || !after.bStateFinal ||
             !after.bIndexAfterFinal || !after.UpdateManifest.bAfterFinal)
         {
-            return Fail(op.Error, "update_postimage_required");
+            return FailWithDetail(op.Error, "update_postimage_required");
         }
         for (const auto& package : after.Packages)
         {
@@ -1541,7 +1539,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         ActiveTransaction tx;
         if (!LoadActive(op.Scope, tx, op.Error) || tx.bCommitted)
         {
-            return Fail(op.Error, "rollback_uncommitted_required");
+            return FailWithDetail(op.Error, "rollback_uncommitted_required");
         }
         if (tx.bUpdate)
         {
@@ -1606,7 +1604,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         if (!LoadActive(op.Scope, tx, op.Error) || tx.bCommitted || tx.bRootFinal || tx.bStateFinal ||
             !tx.bIndexBeforeFinal)
         {
-            return Fail(op.Error, "bootstrap_start_state");
+            return FailWithDetail(op.Error, "bootstrap_start_state");
         }
         if (!Rename(op.Scope.Pending, L"root.stage", tx.Intent.Value().Root, op.Scope.Workspace,
                     Leaf(tx.Intent.Value().Anchor.RootLeaf), true, nullptr, op.Error, nullptr, false, true) ||
