@@ -620,42 +620,25 @@ namespace NorvesLib::Tools::AssetCook
         };
 
         // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
-        bool NormalizeAndGuardModelOutputs(const std::filesystem::path& inputPath, Core::Container::Span<const uint8_t> source,
-                                           ModelOutputPaths& outputs, std::string& error, bool bGenerated = false)
+        bool NormalizeAndGuardOutputs(ModelOutputPaths& outputs, AssetKind kind,
+                                      Core::Container::Span<const std::filesystem::path> canonicalInputs, std::string& error)
         {
             std::error_code ec;
-            auto input = std::filesystem::weakly_canonical(inputPath, ec);
-            if (ec)
-            {
-                error = "モデルの入力パスを正規化できません。";
-                return false;
-            }
-            Core::Container::VariableArray<std::filesystem::path> inputs;
-            Core::Container::AnsiString reason;
-            if (!bGenerated && !CollectGltfExternalFilePaths(source, inputPath, inputs, reason))
-            {
-                error.assign(reason.data(), reason.size());
-                return false;
-            }
-            inputs.push_back(std::move(input));
-
             const auto guard = [&](std::filesystem::path& output, bool bManifest)
             {
                 output = std::filesystem::weakly_canonical(output, ec);
                 if (ec)
                 {
-                    error = "モデルに関連する出力パスを正規化できません。";
+                    error = kind == AssetKind::World ? "地形の出力パスを正規化できません。"
+                                                     : "モデルに関連する出力パスを正規化できません。";
                     return false;
                 }
-                if (bGenerated && bManifest)
-                {
-                    return true;
-                }
-                for (const auto& path : inputs)
+                for (const auto& path : canonicalInputs)
                 {
                     if (SameModelFile(output, path))
                     {
-                        error = Utf8Text(u8"出力先がモデルの入力ファイル「");
+                        error = kind == AssetKind::World ? Utf8Text(u8"出力先が地形の入力ファイル「")
+                                                         : Utf8Text(u8"出力先がモデルの入力ファイル「");
                         error += DescribeCookPath(path);
                         error += bManifest ? Utf8Text(u8"」と重なっています。--manifest に別のパスを指定してください。")
                                            : Utf8Text(u8"」と重なっています。--out に別のパスを指定してください。");
@@ -676,6 +659,46 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             return true;
+        }
+
+        bool NormalizeAndGuardModelOutputs(const std::filesystem::path& inputPath, Core::Container::Span<const uint8_t> source,
+                                           ModelOutputPaths& outputs, std::string& error)
+        {
+            std::error_code ec;
+            auto input = std::filesystem::weakly_canonical(inputPath, ec);
+            if (ec)
+            {
+                error = "モデルの入力パスを正規化できません。";
+                return false;
+            }
+            Core::Container::VariableArray<std::filesystem::path> inputs;
+            Core::Container::AnsiString reason;
+            if (!CollectGltfExternalFilePaths(source, inputPath, inputs, reason))
+            {
+                error.assign(reason.data(), reason.size());
+                return false;
+            }
+            inputs.push_back(std::move(input));
+            return NormalizeAndGuardOutputs(outputs, AssetKind::Model, inputs, error);
+        }
+
+        bool GuardGeneratedOutputs(const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                                   AssetKind kind, Core::Container::VariableArray<std::filesystem::path> inputs,
+                                   std::string& error)
+        {
+            std::error_code ec;
+            for (auto& path : inputs)
+            {
+                path = std::filesystem::weakly_canonical(path, ec);
+                if (ec)
+                {
+                    error = kind == AssetKind::World ? "地形の入力パスを正規化できません。"
+                                                     : "モデルの入力パスを正規化できません。";
+                    return false;
+                }
+            }
+            ModelOutputPaths outputs{manifestPath, {packagePath}};
+            return NormalizeAndGuardOutputs(outputs, kind, inputs, error);
         }
 
         using ModelReferences = Core::Container::VariableArray<Core::Asset::AssetCookedReference>;
@@ -803,7 +826,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 outputs.Packages.push_back(item.Path);
             }
-            if (!NormalizeAndGuardModelOutputs(inputPath, source, outputs, error, !options.Generate.empty()))
+            // 生成モデルはメッシュの生成直後に入力と照合済み。ここでは出力同士の比較用にパスを正規化する。
+            const bool bValidOutputs = options.Generate.empty()
+                ? NormalizeAndGuardModelOutputs(inputPath, source, outputs, error)
+                : NormalizeAndGuardOutputs(outputs, AssetKind::Model, {}, error);
+            if (!bValidOutputs)
             {
                 return false;
             }
@@ -1297,6 +1324,14 @@ namespace NorvesLib::Tools::AssetCook
             if (!CookMeshPayload(options, inputPath, inputBytes, model, meshResult, collisionReference, error))
             {
                 return false;
+            }
+            if (!options.Generate.empty())
+            {
+                meshResult.InputFiles.push_back(inputPath);
+                if (!GuardGeneratedOutputs(packagePath, manifestPath, AssetKind::Model, std::move(meshResult.InputFiles), error))
+                {
+                    return false;
+                }
             }
             const size_t meshSize = model.Bytes.size();
             const auto& collision = meshResult.Collision;
@@ -2736,6 +2771,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             guard.Close();
+            if (!GuardGeneratedOutputs(packagePath, manifestPath, AssetKind::World, std::move(terrainResult.InputFiles), error))
+            {
+                return false;
+            }
             for (const auto& warning : terrainResult.Warnings)
             {
                 std::cerr << "\xe8\xad\xa6\xe5\x91\x8a: " << TerrainWarningUtf8(warning) << "\n";

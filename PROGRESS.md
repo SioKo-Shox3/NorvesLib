@@ -23087,15 +23087,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 濡れた地面を歩いたとき、足元に水しぶきが出るか。ログに `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` が出ないか。
 - Notes: `G18-GR99-TUNING-GROUPS`（まだ todo）が雨の 2 つの調整値を保存するときは、同じ `m_PresetLocation` で解決したパスへ書くと、読む場所とそろう。
 - Next: ランナーの評価。
-- U1 入力の隣の生成元の記録を 2 つの台本の変更の検出に足す: 着地(直し 0 回)
 
-## 2026-12-28 G17-GR97-COOK-INPUT-P2（run 20261228-081217 の反復 1。完了）
-- Done: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` が、入力の隣の生成元の記録（`<ソース>.prov.json`）だけを変えたときも cook をやり直すようにした（U1、5128a0409）。
-- 差分とコードを読んで確かめたこと（台本は実行していない。この PC に `pwsh` が無く、構文の検査もしていない）:
-  - (1) `Invoke-CookEntry` が `$SourceTexts[0]` の隣の記録を、あるときだけ `$StampTexts` の最後（NVTRN のソース一覧より後ろ）に足す。textures・models（`generate` 付きも）・worlds はすべてこの関数を通る。印は `src:<パス>=<SHA-256>;` の並びから求めるので、記録を足す・変える・消すのどれでも変わる。通常の実行と `-CheckStamps` は同じ印を使い、地形の `terrain_stamp` にも同じ並びが入る。
-  - (2) 元画像を分けて渡す orm の `$sourceTexts` は `orm_ao`・`orm_roughness`・`orm_metallic`・`orm_occlusion` の順に作られ、先頭が AssetCook の `PrimaryInputPath` と同じ画像になる。残りの画像の隣は見ない。
-  - (3) `BuildMap.ps1` は `textures`・展開した `tile_textures`・`raws` が通る 1 つのループで、記録があれば `source_provenance` として `$cookInputs` に足す。撮影と合成の印は変えていない。
-  - (4) 記録が無いときは何も足さないので、印の元の文字列は前と同じ。`$SourceTexts` には足さないので `COOK_ASSETS missing=` にも数えない。リポジトリに `.prov.json` は 1 つも無い。
-  - (5) `CookAssets.ps1` の冒頭と `Scripts/Map/README.md` の説明に、記録も含むことを書いた。
-- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が 5128a0409 で終了コード 0（`.harness/relay/G17-GR97-COOK-INPUT-P2.verify/verify-1.txt`）。変えた 3 ファイルで、行末の違いを無視した場合としない場合の `git diff --numstat` が一致した。
+- U1 生成するモデルと地形本体の単発の cook で、入力と同じ出力先を拒む: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1（run 20261228-073723 の反復 1。完了）
+- Done: `--generate` のモデルと地形本体（`--kind world --format nvtrn.v0.height16`）の単発の cook で、`--out` か `--manifest` が読んだ入力と同じファイルなら、何も書かずに終了コード 1 で終わるようにした（U1、2beb2d041）。
+  - エラーは「出力先がモデルの入力ファイル「<パス>」と重なっています。--out に別のパスを指定してください。」の形。マニフェストが重なるときは `--manifest`、地形本体では「地形の入力ファイル」になる。
+  - 判定は既存の `SameModelFile`（`SingleAssetCook.cpp:609`）。入力は同 692 行、出力は同 629 行で正規化し、同 638 行で比べる。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に、地形の区画と地形本体の場合を書いた。
+- 種類ごとの比べる入力と行番号（S = `Tools/AssetCook/SingleAssetCook.cpp`、M = `MeshCooker.cpp`、T = `TerrainSpec.cpp`）。`--generate` はどれも S1330 で `--input` を一覧に足し、S1331 で比べる。最初の書き出しは S1434（通常）か S936（衝突形状の古い登録を外すとき。S1331 より後に呼ばれる `WriteModelPackages` の中）。
+  - `displaced-sphere`: `--input` の高さの画像（S1330）。
+  - `terrain-tile:<x>,<z>`: `--input`（S1330）。高さは関数から作るので、ほかに読むファイルは無い。
+  - `dem`・`dem-plain` の近景: `--input`、格子の記述と格子のファイル（M4064・M4065、M4102 から呼ぶ。結果へは M4763）。
+  - `dem`・`dem-plain` の遠景: `--input`、遠景の記述とメッシュのファイル（M4526・M4527）、法線を近景の格子から補うときは格子の記述と格子のファイル（M4566）。`dem` で崖の細部を調べるときに読む段のメッシュも入る（M4405）。結果へは M4664。
+  - `nvtrn`・`nvtrn:outer`: `--input`。地形スペックのときは、スペックと高さの画像（T1277・T1278）、外周の高さの画像（T1298）、ペイントの画像（T1323）も入る。結果へは M4953。
+  - 地形本体（`CookWorldAsset`）: スペックと上の画像の全部。S2774 で比べ、最初の書き出しは S2824。
+  - `MeshCookResult::InputFiles` に欠けは無かったので、`MeshCooker.*` は変えていない。`CookerRevisions.h` も変えていない。
+- 証拠（`.harness/runs/20261228-073723/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX-P1.txt`: Debug の AssetCook と ImpostorBaker のビルド。exit=0。C++ の警告は無い。
+  - `U1-verify-G12-GR111-MANIFEST-INDEX-P1.txt`: RelWithDebInfo の AssetCook を変更の前後で wine で動かした記録。重なる 40 件はすべて exit=1 で、全ファイルのバイト列と一覧が実行の前と同じ。重ならない 12 件は、パッケージ・マニフェスト・標準出力が変更前とバイト一致。大文字小文字だけ違うパスとハードリンクも 1 件ずつ拒んだ。
+- Notes:
+  - 単発の cook は、`dem` の格子をビルド時に決まる資産フォルダから読む。`NORVES_ASSET_ROOT` では切り替わらない。`--input` に写しを渡しても、比べる格子は実際に読んだ側のファイルになる。
+  - 照合してから書き終わるまでの間に、外からファイルやリンク先が変わる場合は防げない（既存のモデルの cook と同じ前提）。
 - Next: ランナーの評価。
+
+- G12-GR111-MANIFEST-INDEX-P1 要起票: 生成モデルの通常の単発 cook で、入力と異なる未作成の同一パスを `--out result.nvpkg --manifest result.nvpkg` に指定すると、パッケージをマニフェストで上書きしてから検証に失敗する。`SingleAssetCook.cpp:1434–1444` で確認した変更前からの不具合。
