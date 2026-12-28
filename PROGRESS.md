@@ -23623,3 +23623,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 タイムラインの videoClip のトラックを読み書き・検査・評価し、ホストへ渡す: 着地(直し 0 回)
 - U3 カットシーンのホストで動画を開き、タイムラインに合わせて流す: 着地(直し 1 回)
 - U4 動画だけを流す GameMode と場面 video を足し、Game に登録する: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-VIDEO-OVERLAY（run 20261228-101217 の反復 1〜3、完了）
+- Done:
+  - 動画の描画: `NorvesModule_Video` に、最後の合成の後に重ねる描画 `VideoOverlayPass` を足した。GameThread が渡すフレームをパケットのスロットごとに確定し、RenderThread がフレームの持ち主から借りた領域を通して `R16_UNORM` の 3 枚（Y・U・V）へ写し、全画面に描く。`video_yuv.frag` は BT.709 limited の YUV を RGB にし、区分的 sRGB を線形へ戻し、三角分布のディザ・不透明度・余白の黒を掛ける。
+  - タイムライン: 予約だけだった `videoClip` のトラックを使えるようにした（動画の論理 ID・開始・終了・音量・フェード）。編集画面のタイムラインにも動画の帯が出る。
+  - カットシーンのホスト: 動画の準備・再生・一時停止・終了をつないだ（`Game/Cutscene/CutsceneVideo`）。
+  - モード: 動画 1 本を流して元のモードへ戻る `CutsceneVideo` を足した（`Game/GameModes/CutsceneVideo/`）。中身はカットシーンのモードと同じクラスに「動画 1 本だけのタイムライン」を渡したもので、スキップ・一時停止・終了の通知が共用になる。時刻は動画の再生位置に合わせて進み、動画を開けない・途中で失敗したときは、飛ばしたときと同じ続きへ進む。
+  - 確認用の場面: `CinematicShowcase` に `video` を足し、起動引数 `--cinematic-video=<動画の論理 ID>`（開発ビルドだけ）で流す動画を選べるようにした。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`VideoOverlayPass.cpp`・`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-101217/verify-G14-GR127-VIDEO-OVERLAY.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各コミットで一致。
+- 回していないもの: 試験（作らない・回さない決まり。`VideoOverlayPassVulkanTest` も作っていない）と、アプリの起動・撮影。色の誤差（±2/255）・検証レイヤーのエラー 0・スロットを回したときの表示は、コードを読んだだけで実際には測っていない。
+- 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>`。色、余白の黒、飛ばした後と終わった後に元の場面へ戻ること。フェードは動画のモードでは使わないので、カットシーンの `videoClip` にフェードを付けて見る。
+- 既知の限界:
+  - 本物の復号器（G14-GR127-DAV1D）が入るまで、開発ビルドでは実際の映像の代わりに確認用の模様が出る。Release では動画を開けず、すぐ続きへ進む。
+  - 動画は Canvas の UI より上に出る（別のモードを積んでいる間は隠す）。動画の終わりから元のモードが再開するまでの 1 フレームは、動画の無い下の場面が見える。
+  - 途中からの再生は未対応で、先頭から流れる。
+  - カットシーンの中の動画は、ウィンドウがフォーカスを失うと止まるが、タイムラインは進むので、戻ったときに動画が遅れる。動画だけを流すモードではずれない。
+  - 次のクリップの先読みは直前のクリップの終わりを基準に選ぶ。分岐で複数のクリップを飛び越すと別の動画を先読みするが、クリップが始まる時点で正しい動画を開き直す。
+  - 連番の書き出しには動画が写らない（警告を 1 回出す）。場面 `video` は連番に書き出せない（起動時にエラー）。
+- Notes:
+  - G14-GR127-VIDEO-OVERLAY 要起票: `Assets/Shaders/shaders.manifest.json` に `video_yuv.vert`・`video_yuv.frag` が無く、シェーダーをまとめたファイルだけを使う起動（`--shader-bundle-required`）では動画を描けない。一覧に 2 行足せば直る（このタスクの `paths` の外）。
+- Next: ランナーの評価。
