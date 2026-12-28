@@ -23772,3 +23772,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作っていない。同じ検査は `Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly` でできる(31 件、exit=0)。
 - Notes: 人が見るときの見どころ。Windows で文書のとおりに組み立て、別の場所へ写した `Game.exe` でランチャーが開き、`rendering3dtest`(天球・地面・球・岩)に入って戻れること。
 - U8 TinyEXR の NOTICE に足した zstd の説明文を日本語にする: 着地(直し 0 回)
+- U7 試験用の資産を配布物に入れず、骨格付きモデルのセットを組み立てられるようにする: 着地(直し 0 回)

@@ -8,11 +8,18 @@
     "Assets/AssetSets/Rendering3DTestStartupScanProps.json"
   ],
   "sound_banks": ["Assets/Audio/Banks/default.soundbank.json"],
+  "test_only": [
+    "Test/*",
+    "*/Test/*",
+    "Assets/Scenes/M6AngelScriptDemo.scene.json",
+    "Assets/Scripts/M6Mover.as",
+    "Assets/Textures/LookLuts/Identity.lut3d"
+  ],
   "raw": [
     { "path": "Assets/Fonts", "include": ["*.ttf", "*.otf", "*.txt"] },
     { "path": "Assets/ColorManagement", "include": ["*.lut3d"] },
     { "path": "Assets/Textures/Atmosphere", "include": ["*.hdr"] },
-    { "path": "Assets/Textures/LookLuts", "include": ["*.lut3d"] },
+    { "path": "Assets/Textures/LookLuts", "include": ["WarmFilm.lut3d"] },
     { "path": "Assets/Textures/Launcher", "include": ["*.png"], "optional": true },
     { "path": "Assets/Lighting", "include": ["DfgLutGgxSmith256.bin"] },
     {
@@ -45,7 +52,7 @@
     { "path": "Assets/UI/InputGlyphs", "include": ["input_glyphs.json", "input_glyphs.png"] },
     { "path": "Assets/Text", "include": ["*.strings.json"] },
     { "path": "Assets/PostProcess", "include": ["*.json"] },
-    { "path": "Assets/Scenes", "include": ["*.scene.json"] },
-    { "path": "Assets/Scripts", "include": ["*.as"] }
+    { "path": "Assets/Scenes", "include": [] },
+    { "path": "Assets/Scripts", "include": [] }
   ]
 }

@@ -56,6 +56,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 | `Assets/manifest.json` | 変換後の資産の一覧（マニフェスト）をまとめます。ゲームはここで資産の名前から読み込むパックとその中の項目を探します。 |
 | `Assets/Cooked/` | 画像、モデル、音声などを実行用に変換してまとめたファイル（パック）のうち、マニフェストが参照する `.nvpkg` を置きます。音声は `Assets/Cooked/shared/audio.nvpkg` にまとまります。 |
 | `Assets/Fonts/`、`Assets/Config/` など | 配布一覧の `raw` に合うファイルを、元のフォルダ構成のままコピーします。 |
+| `Assets/Scenes/`、`Assets/Scripts/` | 既定ではどちらも空のフォルダです。ZIP にも空のまま入ります。 |
 | `Shaders/shaders.nvspv` | `Assets/Shaders/shaders.manifest.json` に従って AssetCook が描画用のプログラム（シェーダー）を変換し、1 ファイルにまとめます。 |
 | `Licenses/THIRD_PARTY_NOTICES.txt`、`Licenses/<id>/` | ライセンスの台帳から、各製品の表記と原文をまとめたファイルと、製品別の原文を作ります。 |
 | `build_info.json` | `BuildInfo.<構成>.json`、配布一覧、`shaders.nvspv.json` から製品名、版、ビルド ID、Git の情報、構成、シーン、シェーダーの変換情報を記録します。 |
@@ -66,11 +67,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 | 段 | 処理 |
 |---|---|
-| 1 | 配布一覧の形式、資産セットの定義、音声ファイル、`raw` の対象、出力先を確認します。 |
+| 1 | 配布一覧の形式、資産セットの定義、音声ファイル、`raw` の対象、出力先を確認します。試験用の資産があれば、`test_only` に一致したパスをすべて表示して止まります。 |
 | 2 | CMake に `-DNORVES_DISTRIBUTION_BUILD=ON` と `-DNORVES_DISTRIBUTION_NAME=<製品名>` を渡し、Game と AssetCook をビルドします。 |
 | 3 | 指定したセットをクックします。音声は同じクリップへの重複した参照をまとめ、1 つのパックにします。 |
 | 4 | 変換対象の一覧と各マニフェストを照合します。項目の重複、パックの有無、コピー先の重複を調べ、マニフェストを 1 つにまとめます。 |
-| 5 | パック、マニフェスト、`raw` のファイル、変換したシェーダー、ライセンスを配置前のフォルダに集めます。 |
+| 5 | パック、マニフェスト、`raw` のファイル、変換したシェーダー、ライセンスを配置前のフォルダに集めます。`raw` で指定した空のフォルダも作ります。 |
 | 6 | `build_info.json` を作ります。未コミットの変更があると `dirty` が `true` になり、警告が出ます。 |
 | 7 | `cmake --install` で [Game/CMakeLists.txt](../../Game/CMakeLists.txt) の `NorvesDistribution` に属するファイルを出力先に配置します。 |
 | 8 | `Game.exe` 内で見つけた MSVC の再頒布用 DLL が実行ファイルの隣にあるかを調べます。 |
@@ -108,7 +109,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 - 実行ファイル、ビルド情報、マニフェスト、シェーダー、ライセンス表記、必要な原文の有無を調べます。表記に対象の製品名が 1 行ずつあるかも確認します。
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
-- マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。配布一覧からは `raw` の条件を読みます。
+- マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
+- `raw` で指定した必須ファイルと、`include` が空の項目のフォルダがあるかを確認します。
+- 配布フォルダ内の全ファイルの相対パスと、マニフェストの各行の `logical_path` に `Assets/` を付けたパスを `test_only` と照合します。他の条件で許可されたファイルでも、一致すれば問題として報告します。
 - 許可していないファイル、リンクやジャンクション、大文字と小文字だけが異なるファイルを報告します。
 - 各ファイルの中から検査を実行したリポジトリの絶対パスを探します。UTF-8 と UTF-16LE で、区切り文字や大文字と小文字の違いも調べます。別の場所でビルドした場合、その場所のパスは検出できないことがあります。
 
@@ -117,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 ## 配布するシーンの追加
 
-[Assets/Config/distribution.json](../../Assets/Config/distribution.json) の 6 つの欄を使います。ファイルやフォルダはリポジトリの先頭から `Assets/` で始まる相対パスで指定します。
+[Assets/Config/distribution.json](../../Assets/Config/distribution.json) には次の 7 つの欄が必要です。`asset_sets`、`sound_banks`、`raw` のパスはリポジトリの先頭から `Assets/` で始まる相対パスで指定します。
 
 | 欄 | 意味 |
 |---|---|
@@ -126,23 +129,40 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 | `scenes` | 配布対象のシーン ID の配列。最低 1 件必要です。`build_info.json` に記録します。 |
 | `asset_sets` | 変換する資産を列挙した JSON のパスの配列。既定では `Assets/AssetSets/` の `Rendering3DTestStartupMaterials.json`、`Rendering3DTestStartupModels.json`、`Rendering3DTestStartupScanProps.json` を使います。 |
 | `sound_banks` | 音とクリップの対応を定めた JSON のパスの配列。既定は `Assets/Audio/Banks/default.soundbank.json` です。 |
-| `raw` | 変換せずに置くファイルの条件をまとめた配列です。 |
+| `test_only` | 配布に含めない試験用の資産のパスを並べた配列です。ワイルドカードを使えます。 |
+| `raw` | 変換せずに置くファイルの条件や空のフォルダを指定する配列です。 |
 
 1. `scenes` に ID を足します。ID を書いただけでは必要な資産は増えません。
 2. `asset_sets` に必要なセットを足します。同じ資産から用途別に作ったデータをバリアントと呼びます。資産の名前（論理パス）、種別、バリアントの組が他の項目と重ならないようにします。`cook_assets` が `true` のセットは `CookAssets.ps1` がまとめて処理し、それ以外は `CookTextureAssetSet.ps1` が個別に処理します。
 3. 音声を追加するときは `sound_banks` にバンクを足します。ゲームが直接読むバンクの JSON 自体も `raw` に含めます。
 4. [資産の種別と用途ごとの配置](AssetFallbackPolicy.md#種別と用途ごとの配置)の表で「元のまま」とあるもののうち、シーンが使うファイルを `raw` に足します。組み立てとフォルダの検査をもう一度実行します。
 
+骨格付きモデルも `asset_sets` に追加できます。[資産セットの例](TextureAssetSetSpec.md)に従い、`"version": 2` のセットで `assets` の項目に `"kind": "skeletal"` を指定してください。`cook_assets` は省きます。AssetCook はマニフェストに `model` と書くため、段 1 の重複確認と段 4 の照合でも `model` として扱います。
+
+### 試験用の資産を指定する `test_only`
+
+パスはリポジトリの先頭からの相対パスで、区切りには `/` を使います。大文字と小文字は区別しません。`*` は `/` を含む文字列にも一致します。例えば `Test/*` はリポジトリ直下の `Test/` 以下に、`*/Test/*` は `Assets/Scripts/Test/` などの下にあるファイルに一致します。配列は空でも構いませんが、欄の省略や空文字の指定はできません。
+
+組み立ての段 1 では次のパスを調べます。
+
+- `raw` の条件に合うすべてのファイル
+- 資産セットの JSON と、各項目の論理パス（`logical_path`）と元ファイル（`source_path`）。複数の画像をまとめる場合は `orm_ao`、`orm_roughness`、`orm_metallic` の元画像も調べます。
+- 音声バンクの JSON と、各バンクが参照する音声ファイル
+
+論理パスと音声のパスで先頭の `Assets/` を省いた場合は、補ってから照合します。既定では `Test/` 以下のほか、`Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、色変換の検査に使う `Assets/Textures/LookLuts/Identity.lut3d` も試験用です。
+
 ### `raw` に指定する名前と必須条件
 
-`path` は検索するフォルダ、`include` はファイル名かワイルドカードを 1 つ以上並べた配列です。`include` にフォルダ名は書けません。
+`path` は検索するフォルダ、`include` はファイル名かワイルドカードを並べる必須の配列です。`include` にフォルダ名は書けません。
 `recurse` が `true` ならサブフォルダも探します。`recurse` と `optional` の既定値はどちらも `false` です。
 
 ```json
 { "path": "Assets/Fonts", "include": ["*.ttf", "*.otf", "*.txt"] }
 ```
 
-組み立て時はコピー元、検査時は配布フォルダに対して、同じ決まりで照合します。
+`"include": []` と書くと、ファイルをコピーせずにフォルダだけを作ります。コピー元のフォルダはなくても構いません。配布フォルダの検査では `optional` の値にかかわらず、そのフォルダが必要です。
+
+`include` に名前やワイルドカードを指定した場合は、組み立て時はコピー元、検査時は配布フォルダに対して、同じ決まりで照合します。
 
 - ワイルドカードを含まない名前は、指定したものが 1 つずつ全部必要です。
 - 項目全体で 1 ファイル以上が一致すれば、ワイルドカードごとに一致する必要はありません。上の例なら `.ttf` が 1 つあれば、`.otf` と `.txt` がなくても通ります。名前とワイルドカードを混ぜた場合も、名前で指定したファイルはすべて必要です。そのファイルも一致数に含みます。
@@ -218,9 +238,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 
 ## 確認できた範囲
 
-Linux で PowerShell 7.7.1 と clang-cl を使い、Windows 向けにビルドしました。クックの対象は画像 1 枚と既定の音声バンクで、`raw` は既定のままです。再頒布用 DLL がない環境のため、段 8 の確認だけを省きました。段 9 では 2 パックの 37 項目を検査してエラーはなく、段 10 で ZIP を作成できました。
+Linux で PowerShell 7.7.1 と clang-cl を使い、Windows 向けに Release でビルドしました。クックの対象は画像 1 枚と既定の音声バンクで、`raw` と `test_only` は既定のままです。再頒布用 DLL がない環境のため、段 8 の確認だけを省きました。段 9 では 2 パックの 37 項目を検査してエラーはなく、段 10 で ZIP を作成できました。
 
-このフォルダを `-ContentOnly` で調べると、上の表にある MSVC ランタイム 4 件の不足だけを報告して終了コード 1 になりました。別のコピーに同名の空ファイルを 4 つ置くと終了コードは 0 になりました。空ファイルでは DLL の代わりにならないため、この結果から実行できるとは判断できません。
+配布フォルダと ZIP はどちらも 90 ファイルで、`Assets/Scenes/` と `Assets/Scripts/` は空でした。`M6AngelScriptDemo.scene.json`、`M6Mover.as`、`Identity.lut3d` はどちらにもありませんでした。
+
+このフォルダを `-ContentOnly` で調べると、上の表にある MSVC ランタイム 4 件の不足だけを報告して終了コード 1 になりました。別のコピーに同名の空ファイルを 4 つ置くと、94 ファイルを確認して終了コード 0 になりました。空ファイルでは DLL の代わりにならないため、この結果から実行できるとは判断できません。
+
+骨格付きモデル 1 件を指定した `"version": 2` のセットでも、段 4 の照合と段 9 のパック検査が通り、段 10 で ZIP を作成できました。確認に使った環境では Wine で `AssetCook --asset-set` を実行できないため、AssetCook でモデルを個別に変換し、出力されたパックとマニフェストを使いました。セット全体を一括で変換する処理は未確認です。
 
 Windows PowerShell 5.1 での実行、MSVC の `cl` でのビルド、再頒布用 DLL の収集、モデルを含む既定の一覧での組み立てから検査までの一連の処理、完成した配布物の起動は確認していません。
 

@@ -26,6 +26,7 @@ if ($ListPath -eq '') {
 }
 $problems = [System.Collections.Generic.List[string]]::new()
 $files = @{}
+$directories = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $noticePath = 'Licenses/THIRD_PARTY_NOTICES.txt'
 $manifestPath = 'Assets/manifest.json'
 $required = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -36,6 +37,34 @@ $runtimes = @(
     'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll',
     'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll', 'concrt140.dll'
 )
+
+function Read-DistributionList {
+    try {
+        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ListPath)
+        $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, $utf8))
+        if (-not $list.PSObject.Properties['test_only']) { throw '配布一覧に test_only がありません。' }
+        if ($list.test_only -isnot [array]) { throw '配布一覧の test_only には配列が必要です。' }
+        foreach ($pattern in $list.test_only) {
+            if ($pattern -isnot [string] -or [string]::IsNullOrWhiteSpace($pattern)) {
+                throw 'test_only には空でない文字列を指定してください。'
+            }
+        }
+        return $list
+    }
+    catch {
+        throw "配布一覧を読み取れません（$ListPath）。$($_.Exception.Message)"
+    }
+}
+
+function Add-TestOnlyProblem([string]$Path, [string]$Field) {
+    $relative = $Path.Replace('\', '/')
+    foreach ($pattern in $list.test_only) {
+        if ($relative -like $pattern) {
+            $problems.Add("試験用の資産は配布できません。$Field（$relative）は test_only の $pattern に一致します。")
+            break
+        }
+    }
+}
 
 function Test-Link([IO.FileSystemInfo]$Item) {
     if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -72,9 +101,11 @@ function Read-Directory([IO.DirectoryInfo]$Directory, [string]$Prefix) {
             if (Test-Link $item) { continue }
             $path = $Prefix + $item.Name
             if ($item -is [IO.DirectoryInfo]) {
+                [void]$directories.Add("$path/")
                 Read-Directory $item "$path/"
             }
             else {
+                Add-TestOnlyProblem $path '配布ファイル'
                 if ($files.ContainsKey($path)) {
                     $problems.Add("大文字と小文字だけが異なるファイルがあります（$path）。")
                 }
@@ -100,6 +131,9 @@ function Read-Packages {
         if ($manifest.assets -isnot [array]) { throw 'assets が配列ではありません。' }
         $index = 0
         foreach ($asset in $manifest.assets) {
+            if ($null -ne $asset -and $asset.PSObject.Properties['logical_path'] -and $asset.logical_path -is [string]) {
+                Add-TestOnlyProblem "Assets/$($asset.logical_path)" "$manifestPath の assets[$index].logical_path"
+            }
             $field = "assets[$index].cooked_package"
             $index++
             if ($null -eq $asset -or -not $asset.PSObject.Properties['cooked_package'] -or $asset.cooked_package -isnot [string]) {
@@ -151,11 +185,18 @@ function Read-Licenses {
 
 function Read-RawFiles {
     try {
-        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ListPath)
-        $list = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, $utf8))
         if ($list.raw -isnot [array]) { throw 'raw が配列ではありません。' }
         foreach ($rule in $list.raw) {
             $prefix = $rule.path.Replace('\', '/').TrimEnd('/') + '/'
+            if (-not $rule.PSObject.Properties['include'] -or $rule.include -isnot [array]) {
+                throw "$prefix の include にはファイル名の配列が必要です。"
+            }
+            if ($rule.include.Count -eq 0) {
+                if (-not $directories.Contains($prefix)) {
+                    $problems.Add("必要なフォルダがありません（$prefix）。")
+                }
+                continue
+            }
             $recursive = $rule.PSObject.Properties['recurse'] -and $rule.recurse
             $foundNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($relative in $files.Keys) {
@@ -248,6 +289,7 @@ function Find-EmbeddedPaths([string]$Relative, [IO.FileInfo]$File) {
 try {
     $root = Get-DistributionRoot
     if ($root) {
+        $list = Read-DistributionList
         # Vulkan SDK のライブラリには提供元のビルド機のパスもあるため、このリポジトリの根だけを探す。
         $slash = $repoRoot.Replace('\', '/')
         $paths = @($slash, $slash.Replace('/', '\'), $slash.Replace('/', '\\'))

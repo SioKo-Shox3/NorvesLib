@@ -118,13 +118,25 @@ function Reset-WorkDirectory([string]$Path) {
     [void][IO.Directory]::CreateDirectory($Path)
 }
 
-function Get-RawFiles($Rule, $Missing) {
+function Add-TestOnlyProblem([string]$Path, [string]$Field, [switch]$Logical) {
+    $relative = $Path.Replace('\', '/')
+    if ($Logical -and $relative -notlike 'Assets/*') { $relative = "Assets/$relative" }
+    foreach ($pattern in $list.test_only) {
+        if ($relative -like $pattern) {
+            $inputProblems.Add("試験用の資産は配布できません。$Field（$relative）は test_only の $pattern に一致します。")
+            break
+        }
+    }
+}
+
+function Get-RawFiles($Rule) {
     $dir = Get-AssetPath $Rule.path -Directory
     $optional = Get-Flag $Rule 'optional'
     $recurse = Get-Flag $Rule 'recurse'
-    if ($Rule.include -isnot [array] -or $Rule.include.Count -eq 0) {
+    if (-not $Rule.PSObject.Properties['include'] -or $Rule.include -isnot [array]) {
         throw "$dir の include にはファイル名の配列が必要です。"
     }
+    if ($Rule.include.Count -eq 0) { return }
     $required = [ordered]@{}
     foreach ($pattern in $Rule.include) {
         Assert-Text $pattern 'include'
@@ -141,8 +153,9 @@ function Get-RawFiles($Rule, $Missing) {
                 if ($file.Name -like $pattern) {
                     Assert-NoLink $file.FullName
                     $relative = $file.FullName.Substring($repo.Length + 1).Replace('\', '/')
+                    Add-TestOnlyProblem $relative 'raw'
                     if ($relative -match '^Assets/(Cooked/|Shaders/|manifest\.json$)|\.nvpkg$|\.pdb$') {
-                        throw "raw に指定できないファイルです。$relative"
+                        $inputProblems.Add("raw に指定できないファイルです。$relative")
                     }
                     $relative
                     # ワイルドカードに先に一致した場合も、同じファイル名の指定を満たす。
@@ -154,10 +167,10 @@ function Get-RawFiles($Rule, $Missing) {
         }
     }
     if (-not $found -and -not $optional) {
-        $Missing.Add("raw に一致するファイルがありません。$dir（$($Rule.include -join '、')）")
+        $inputProblems.Add("raw に一致するファイルがありません。$dir（$($Rule.include -join '、')）")
     }
     elseif ($required.psbase.Count -gt 0) {
-        $Missing.Add("raw に一致するファイルがありません。$dir（$($required.psbase.Keys -join '、')）")
+        $inputProblems.Add("raw に一致するファイルがありません。$dir（$($required.psbase.Keys -join '、')）")
     }
 }
 
@@ -178,11 +191,26 @@ function Get-SetKeys($Spec) {
         foreach ($item in $Spec.$field) {
             $kind = $kinds[$field]
             if ($field -eq 'assets') { $kind = $item.kind }
+            # AssetCook は骨格付きモデルも model としてマニフェストに登録する。
+            if ($kind -eq 'skeletal') { $kind = 'model' }
             $variant = $Spec.default_variant
             if ($item.PSObject.Properties['variant']) { $variant = $item.variant }
             $null = Get-RelativePath $item.package_name
-            $logical = (Get-RelativePath $item.logical_path) -creplace '^Assets/', ''
-            Get-AssetKey $logical $kind $variant
+            $logical = Get-RelativePath $item.logical_path
+            Add-TestOnlyProblem $logical "$($Spec.name) の logical_path" -Logical
+            # 複数の画像をまとめる場合は、各チャンネルの元画像も調べる。
+            foreach ($source in @('source_path', 'orm_ao', 'orm_roughness', 'orm_metallic')) {
+                if ($item.PSObject.Properties[$source]) {
+                    # 元ファイルは絶対パスや . を含む指定でもリポジトリからの相対パスで比べる。
+                    $path = $item.$source.Replace('\', '/')
+                    $full = [IO.Path]::GetFullPath([IO.Path]::Combine($repo, $path))
+                    if ($full.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                        $path = $full.Substring($repo.Length + 1)
+                    }
+                    Add-TestOnlyProblem $path "$($Spec.name) の $source"
+                }
+            }
+            Get-AssetKey ($logical -creplace '^Assets/', '') $kind $variant
         }
     }
 }
@@ -190,7 +218,9 @@ function Get-SetKeys($Spec) {
 function Get-AudioEntries($Banks) {
     $clips = @{}
     foreach ($path in $Banks) {
-        $bank = Read-Json (Get-AssetPath $path)
+        Add-TestOnlyProblem $path 'sound_banks'
+        try { $bank = Read-Json (Get-AssetPath $path) }
+        catch { $inputProblems.Add($_.Exception.Message); continue }
         if ($bank.sounds -isnot [array] -or $bank.sounds.Count -eq 0) {
             throw "音声の一覧がありません。$path"
         }
@@ -200,7 +230,9 @@ function Get-AudioEntries($Banks) {
             }
             foreach ($clip in $sound.clips) {
                 $logical = (Get-RelativePath $clip) -creplace '^Assets/', ''
-                $null = Get-AssetPath "Assets/$logical"
+                Add-TestOnlyProblem $clip "$path の clips" -Logical
+                try { $null = Get-AssetPath "Assets/$logical" }
+                catch { $inputProblems.Add($_.Exception.Message); continue }
                 # 同じ音声を複数の音やバンクから参照できる。
                 if ($clips.ContainsKey($logical)) { continue }
                 $clips[$logical] = $true
@@ -403,14 +435,14 @@ try {
     $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
     if ($ListPath -eq '') { $ListPath = Join-Path $repo 'Assets/Config/distribution.json' }
     $list = Read-Json (Get-Item -LiteralPath $ListPath).FullName
-    foreach ($field in @('version', 'name', 'scenes', 'asset_sets', 'sound_banks', 'raw')) {
+    foreach ($field in @('version', 'name', 'scenes', 'asset_sets', 'sound_banks', 'raw', 'test_only')) {
         if (-not $list.PSObject.Properties[$field]) { throw "配布一覧に $field がありません。" }
     }
     if (($list.version -isnot [int] -and $list.version -isnot [long]) -or $list.version -ne 1) {
         throw '配布一覧の version には数値の 1 を指定してください。'
     }
     Assert-FileName $list.name
-    foreach ($field in @('scenes', 'asset_sets', 'sound_banks', 'raw')) {
+    foreach ($field in @('scenes', 'asset_sets', 'sound_banks', 'raw', 'test_only')) {
         if ($list.$field -isnot [array]) { throw "配布一覧の $field には配列が必要です。" }
     }
     if ($list.scenes.Count -eq 0) { throw '配布するシーンを指定してください。' }
@@ -418,14 +450,20 @@ try {
         Assert-Text $scene 'scenes'
         if ($scene -match '[/\\:]') { throw "シーンにはパスを指定できません。$scene" }
     }
+    foreach ($pattern in $list.test_only) { Assert-Text $pattern 'test_only' }
+    $inputProblems = [System.Collections.Generic.List[string]]::new()
     $sets = @()
     $requested = @{}
     foreach ($relative in $list.asset_sets) {
-        $path = Get-AssetPath $relative
-        $spec = Read-Json $path
+        Add-TestOnlyProblem $relative 'asset_sets'
+        try {
+            $path = Get-AssetPath $relative
+            $spec = Read-Json $path
+        }
+        catch { $inputProblems.Add($_.Exception.Message); continue }
         $keys = @(Get-SetKeys $spec)
         foreach ($key in $keys) {
-            if ($requested.ContainsKey($key)) { throw "資産のキーが重複しています。$key" }
+            if ($requested.ContainsKey($key)) { $inputProblems.Add("資産のキーが重複しています。$key") }
             $requested[$key] = $true
         }
         $sets += [pscustomobject]@{
@@ -437,9 +475,8 @@ try {
         }
     }
     $audio = @(Get-AudioEntries $list.sound_banks)
-    $missingRaw = [System.Collections.Generic.List[string]]::new()
-    $raw = @(foreach ($rule in $list.raw) { Get-RawFiles $rule $missingRaw })
-    if ($missingRaw.Count -gt 0) { throw ($missingRaw -join [Environment]::NewLine) }
+    $raw = @(foreach ($rule in $list.raw) { Get-RawFiles $rule })
+    if ($inputProblems.Count -gt 0) { throw ($inputProblems -join [Environment]::NewLine) }
     foreach ($dir in @((Join-Path $repo 'build'), $root, $work, $cmake, $package, $cooked)) {
         Assert-NoLink $dir
     }
@@ -472,6 +509,11 @@ try {
         Copy-ToStage $merged.Packages[$target] "Assets/$target"
     }
     Write-Json (Join-Path $stage 'Assets/manifest.json') $merged.Manifest
+    foreach ($rule in $list.raw) {
+        if ($rule.include.Count -eq 0) {
+            [void][IO.Directory]::CreateDirectory((Join-Path $stage $rule.path))
+        }
+    }
     foreach ($relative in ($raw | Sort-Object -Unique)) {
         Copy-ToStage (Join-Path $repo $relative) $relative
     }
