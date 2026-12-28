@@ -22298,3 +22298,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 今は水滴を見られる場面が無い。`SURF` 節を焼いたスキンのメッシュに毛の材質と `FurCoatComponent` を付け、濡らして身震いさせたとき、表面から外向きに水滴が飛ぶか、濡れ度が下がるにつれて減るかを見る。
 - 要起票: `FootSplashComponent` は既定の効果 `Assets/Vfx/FootSplash.vfx.json` を資産のルートから解決せずに読む（`FootSplashComponent.cpp:50,380`）。起動時に作業フォルダが実行ファイルの場所へ変わる（`AppLauncher.cpp:274`）ので、そこに `Assets` が無い配置では `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` になる（コードを読んだだけで、実行はしていない）。
 - Next: ランナーの評価（危険地帯: Public API・Object の寿命）。
+- U8 濡れやすさを点の選択だけに使い、選んだ点の期待値から重みを外す: 着地(直し 0 回)

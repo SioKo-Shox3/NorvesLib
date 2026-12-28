@@ -1148,7 +1148,6 @@ namespace NorvesLib::Core::Component
         const Rendering::CoatDropletPlanInput input
         {
             .States = state.States,
-            .Points = state.Points,
             .Wetness = wetness,
             .DeltaSeconds = dt,
             .ShakeSeconds = m_FrameShakeSeconds,

@@ -14,7 +14,7 @@ namespace NorvesLib::Core::Rendering
 {
     struct SkinnedMeshVertex;
 
-    /// 速さは m/s、大きさは m。身震いの放出率は濡れ度と重みがともに 1 のときの 1 点あたりの個数/秒。
+    /// 速さは m/s、大きさは m。身震いの放出率は濡れ度が 1 のときの 1 点あたりの個数/秒。
     struct CoatDropletTuning
     {
         uint32_t PointCount = 256;
@@ -36,12 +36,11 @@ namespace NorvesLib::Core::Rendering
         Skeletal::SkeletalVertex Vertices[3];
         float Barycentrics[3] = {};
         float FaceSign = 1.0f;  ///< 頂点法線と外積の向きが一致すれば 1、逆なら −1、判定できなければ 0。
-        double Weight = 0.0;
     };
 
-    /// 濡れやすさが正の有限値の点だけを選ぶ。1 を超える値は 1 とする。
-    /// 全点を使えるときの重みは各点の濡れやすさ。間引くときは累積和を等分し、
-    /// 濡れやすさが 0 の点も含めた有効な標本の平均を重みとする。同じ点を複数回選ぶことがある。
+    /// 濡れやすさが正の有限値の点を候補とし、1 を超える値は 1 とする。
+    /// 候補数と pointCount の小さい方で濡れやすさの累積和を等分し、各区間の中央に当たる点を選ぶ。
+    /// 同じ点を複数回選ぶことがある。濡れやすさは点の選択にだけ使い、放出数の期待値には掛けない。
     void SelectCoatDropletPoints(Container::Span<const Skeletal::SurfaceSampleRecord> samples,
                                  Container::Span<const SkinnedMeshVertex> vertices,
                                  Container::Span<const float> susceptibility, uint32_t pointCount,
@@ -77,7 +76,6 @@ namespace NorvesLib::Core::Rendering
     struct CoatDropletPlanInput
     {
         Container::Span<const CoatDropletPointState> States;
-        Container::Span<const CoatDropletSurfacePoint> Points;
         double Wetness = 0.0;
         double DeltaSeconds = 0.0;
         double ShakeSeconds = 0.0;  ///< このフレームで身震いしていた秒数。0 から DeltaSeconds に収める。
@@ -91,7 +89,7 @@ namespace NorvesLib::Core::Rendering
     public:
         /// 出力を置き換え、フレームの上限と生存数の空きの両方に収まる放出個数を返す。
         /// 1 粒ごとに初速と大きさを抽選し、初速が有限の粒だけを Count = 1 の要求として追加する。
-        /// States と Points は同じ順で渡す。要素数が異なる場合は 0 個。
+        /// 各点の放出数の期待値は、濡れ度、速さ、経過秒数、身震いの秒数から求める。
         /// 濡れ度や経過秒数が正の有限値でない場合と係数が不正な場合は 0 個。
         /// 法線が無効な点と、身震いがなく速さがしきい値以下の点からは放出しない。
         static uint32_t Plan(const CoatDropletTuning& tuning, const CoatDropletPlanInput& input,

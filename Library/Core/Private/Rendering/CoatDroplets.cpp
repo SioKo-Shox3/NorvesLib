@@ -121,45 +121,35 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Candidate> candidates;
         candidates.reserve(samples.size());
         double sum = 0.0;
-        size_t validCount = 0;
         for (size_t i = 0; i < samples.size(); ++i)
         {
             const float s = susceptibility[i];
             float sign;
-            if (!std::isfinite(s) || s < 0.0f || !GetFaceSign(samples[i], vertices, sign))
+            if (!std::isfinite(s) || s <= 0.0f || !GetFaceSign(samples[i], vertices, sign))
             {
                 continue;
             }
-            ++validCount;
-            if (s > 0.0f)
-            {
-                const float weight = std::min(s, 1.0f);
-                sum += weight;
-                candidates.push_back({i, weight, sign});
-            }
+            const float clamped = std::min(s, 1.0f);
+            sum += clamped;
+            candidates.push_back({i, clamped, sign});
         }
         if (candidates.empty())
         {
             return;
         }
 
-        const bool bResample = candidates.size() > pointCount;
         const size_t count = std::min<size_t>(candidates.size(), pointCount);
-        const double mean = sum / static_cast<double>(validCount);
         outPoints.reserve(count);
         size_t index = 0;
         double cumulative = candidates[0].Susceptibility;
         for (size_t j = 0; j < count; ++j)
         {
-            if (bResample)
+            const double target = (static_cast<double>(j) + 0.5) * sum / static_cast<double>(count);
+            while (cumulative <= target && index + 1 < candidates.size())
             {
-                const double target = (static_cast<double>(j) + 0.5) * sum / pointCount;
-                while (cumulative <= target && index + 1 < candidates.size())
-                {
-                    cumulative += candidates[++index].Susceptibility;
-                }
+                cumulative += candidates[++index].Susceptibility;
             }
-            const Candidate& candidate = candidates[bResample ? index : j];
+            const Candidate& candidate = candidates[index];
             const auto& sample = samples[candidate.SampleIndex];
             auto& point = outPoints.emplace_back();
             uint32_t indices[3];
@@ -171,7 +161,6 @@ namespace NorvesLib::Core::Rendering
             auto& b = point.Barycentrics;
             Skeletal::UnpackSurfaceSampleBarycentrics(sample, b[0], b[1], b[2]);
             point.FaceSign = candidate.FaceSign;
-            point.Weight = bResample ? mean : candidate.Susceptibility;
         }
     }
 
@@ -295,8 +284,7 @@ namespace NorvesLib::Core::Rendering
         outRequests.clear();
         if (!IsValidTuning(tuning) || !std::isfinite(input.Wetness) || input.Wetness <= 0.0 ||
             !std::isfinite(input.DeltaSeconds) || input.DeltaSeconds <= 0.0 || std::isnan(input.ShakeSeconds) ||
-            input.States.empty() || input.States.size() != input.Points.size() || input.LiveCount >= tuning.MaxLive ||
-            tuning.MaxPerFrame == 0)
+            input.States.empty() || input.LiveCount >= tuning.MaxLive || tuning.MaxPerFrame == 0)
         {
             return 0;
         }
@@ -312,10 +300,9 @@ namespace NorvesLib::Core::Rendering
         {
             const size_t i = (start + offset) % count;
             const auto& state = input.States[i];
-            const double weight = input.Points[i].Weight;
             Vector3 normal;
             if (!state.bNormalValid || !IsFinite(state.Position) || !IsFinite(state.Velocity) ||
-                !std::isfinite(weight) || weight <= 0.0 || !UnitVector(state.Normal, normal))
+                !UnitVector(state.Normal, normal))
             {
                 continue;
             }
@@ -326,7 +313,7 @@ namespace NorvesLib::Core::Rendering
             {
                 motion = tuning.Gain * std::pow(excess, double(tuning.SpeedExponent)) * input.DeltaSeconds;
             }
-            const double mean = input.Wetness * weight * (motion + shake);
+            const double mean = input.Wetness * (motion + shake);
             if (!(mean > 0.0))
             {
                 continue;
