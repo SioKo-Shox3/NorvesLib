@@ -21715,3 +21715,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Rendering3DTest のアニメーションの確認の場面: `AnimationDebugSockets.json` の `attachProfiles` から `Along` を外で消し、`Side` の位置だけを変えて保存すると、保存できて `Along` は戻らない。`holdSlots` の `capacity` を外で 0 にすると、保存は断られ、ファイルは変わらない。
   - 雨の場面: `RainTuning.json` の `near.fadeZeroMeters` を外で 2 にすると、`rain` の保存は断られ、ファイルは変わらない。
 - U21 雨と雨のしぶきの保存を、読み込みの関数が既定値へ戻したかどうかで判定する: 着地(直し 0 回)
+- U22 専用の JSON の保存で、編集した値は元の値を読まずに置き換える: 着地(直し 0 回)

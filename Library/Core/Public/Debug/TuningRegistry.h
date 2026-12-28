@@ -1,5 +1,6 @@
 ﻿// GameThread 専用。Assets/Tuning の JSON は登録簿が読み込み、変更を監視する。
 // 機能が読む JSON には、前回の読み込みか保存から編集した成分だけを丸めずに書き戻す。
+// Vector3 と Color の元の値が 3 要素の配列でないときは、編集した項目の全成分を書き戻す。
 #pragma once
 
 #include "Container/PointerTypes.h"

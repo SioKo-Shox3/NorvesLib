@@ -468,6 +468,16 @@ namespace NorvesLib::Debug
             return item.Type == TuningType::Vector3 || item.Type == TuningType::Color;
         }
 
+        const char* ReadSourceFloat(JsonValue number, double& value)
+        {
+            if (!IsFiniteNumber(number) || !std::isfinite(static_cast<float>(number.AsNumber())))
+            {
+                return "float で読める数値ではありません。";
+            }
+            value = static_cast<float>(number.AsNumber());
+            return nullptr;
+        }
+
         const char* ReadSourceValues(JsonValue value, const TuningItem& item, SourceValues& values)
         {
             if (item.Type == TuningType::Bool)
@@ -496,11 +506,10 @@ namespace NorvesLib::Debug
                 for (size_t i = 0; i < (bVector ? 3 : 1); ++i)
                 {
                     const auto number = bVector ? value.GetArrayElement(i) : value;
-                    if (!IsFiniteNumber(number) || !std::isfinite(static_cast<float>(number.AsNumber())))
+                    if (const char* error = ReadSourceFloat(number, values.Components[i]))
                     {
-                        return "float で読める数値ではありません。";
+                        return error;
                     }
-                    values.Components[i] = static_cast<float>(number.AsNumber());
                 }
             }
             return nullptr;
@@ -981,52 +990,92 @@ namespace NorvesLib::Debug
                 return failItem(item, error);
             }
             const auto current = CurrentValues(item);
+            const bool bVector = IsVector(item);
+            const size_t count = bVector ? 3 : 1;
+            bool edited[3]{};
+            bool bAnyEdited = false;
+            for (size_t i = 0; i < count; ++i)
+            {
+                edited[i] = current.Components[i] != item.SourceBaseline.Components[i];
+                bAnyEdited |= edited[i];
+            }
             if (field.bMissingKey)
             {
-                if (current != item.SourceBaseline)
+                if (bAnyEdited)
                 {
                     return failItem(item, "はファイルにキーがないため保存できません。先に JSON にキーを追加してください。");
                 }
                 continue;
             }
-            SourceValues original;
-            if (const char* error = ReadSourceValues(field.Value, item, original))
+            for (size_t i = 0; i < count; ++i)
             {
-                return failItem(item, error);
-            }
-
-            auto values = original;
-            for (size_t i = 0; i < (IsVector(item) ? 3 : 1); ++i)
-            {
-                const double value = current.Components[i];
-                if (!std::isfinite(value))
+                if (!std::isfinite(current.Components[i]))
                 {
                     return failItem(item, "有限の数値ではないため保存できません。");
                 }
-                if (value == item.SourceBaseline.Components[i])
-                {
-                    bExternalChanges |= value != original.Components[i];
-                    continue;
-                }
-                if (value == original.Components[i])
-                {
-                    continue;
-                }
-                values.Components[i] = value;
+            }
 
-                if (IsVector(item))
+            auto values = current;
+            if (!bAnyEdited)
+            {
+                if (const char* error = ReadSourceValues(field.Value, item, values))
                 {
-                    field.Indices.push_back(i);
+                    return failItem(item, error);
                 }
+                bExternalChanges |= values != current;
+            }
+            else if (bVector && field.Value.GetArraySize() != 3)
+            {
+                // 成分ごとに残せない値は、画面の 3 成分でまとめて置き換える。
                 SourceEdit edit;
-                if (!LocateValue(bytes, field.Indices, edit) || !FormatValue(item.Type, value, edit.Text))
+                if (!LocateValue(bytes, field.Indices, edit))
                 {
                     return failItem(item, "JSON の値を置き換えられませんでした。");
                 }
-                edits.push_back(std::move(edit));
-                if (IsVector(item))
+                edit.Text = "[";
+                for (size_t i = 0; i < count; ++i)
                 {
-                    field.Indices.pop_back();
+                    if (i != 0)
+                    {
+                        edit.Text += ", ";
+                    }
+                    if (!FormatValue(item.Type, current.Components[i], edit.Text))
+                    {
+                        return failItem(item, "JSON の値を置き換えられませんでした。");
+                    }
+                }
+                edit.Text += "]";
+                edits.push_back(std::move(edit));
+            }
+            else
+            {
+                for (size_t i = 0; i < count; ++i)
+                {
+                    if (!edited[i])
+                    {
+                        // 一部だけ編集した配列では、残す成分だけを元のファイルから読む。
+                        if (const char* error = ReadSourceFloat(field.Value.GetArrayElement(i), values.Components[i]))
+                        {
+                            return failItem(item, error);
+                        }
+                        bExternalChanges |= values.Components[i] != current.Components[i];
+                        continue;
+                    }
+                    if (bVector)
+                    {
+                        field.Indices.push_back(i);
+                    }
+                    SourceEdit edit;
+                    if (!LocateValue(bytes, field.Indices, edit) ||
+                        !FormatValue(item.Type, current.Components[i], edit.Text))
+                    {
+                        return failItem(item, "JSON の値を置き換えられませんでした。");
+                    }
+                    edits.push_back(std::move(edit));
+                    if (bVector)
+                    {
+                        field.Indices.pop_back();
+                    }
                 }
             }
             expected.push_back({&item, values});
@@ -1055,6 +1104,10 @@ namespace NorvesLib::Debug
         }
 
         const Span<const uint8_t> output{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+        if (std::equal(output.begin(), output.end(), bytes.begin(), bytes.end()))
+        {
+            return validate(output) && finish("書き込む変更はありません。");
+        }
         if (m_Source.MaximumBytes != 0 && output.size() > m_Source.MaximumBytes)
         {
             char message[256];

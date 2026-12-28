@@ -95,7 +95,7 @@ namespace NorvesLib::Core::Component
             report.Detail = _T("hold_slots");
             return false;
         }
-    } // namespace
+    } // 無名名前空間
 
     bool HoldSlotComponent::CanSetSlots() const
     {
