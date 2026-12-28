@@ -21966,13 +21966,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - (1)(2) `RemoveComponent` は `Entity::RemoveInner` → `World::ReleaseComponentRow` を通り、Outer を外す前に上の 2 つの関数（85〜96 行）のどちらかが `Detach` を呼ぶ。購読・保持・`m_BoundWorld` はここで消える。`ObjectHeap` の回収が後で `Finalize` を呼んでも、付け先の番号が 0 で持ち主も無いので World を探さない（133〜140 行）。デストラクタは購読の呼び出し先を null にするだけ。
   - (3) `World::RemoveInner` と、World の破棄が通る `DestroyEntitySubtree` は、どちらも切り離す前に `UnbindEntitySubtreeRows` で行を外すので、そこで解除される。`ObjectHeap` が持つ Entity は、後で破棄されるときには解除済み。
   - (4) 行ができる前に部分木ごと外れると取り付けの状態は残るが、後の解除は `GetOwner()->GetWorld()` が null なので World に触らない。残った購読は解除かデストラクタで呼び出し先が null になり、破棄済みの部品を呼ばない。残った保持は、持ち物が World に居ないことを見て `HoldSlotComponent::Prune` が外す。
-  - (5) どの解除も同じ `Detach`（277〜312 行）を通る。保持を返す間は `HoldSlotComponent::OnReleased` が同期で届き、その受け手が同じ部品の `Detach` を呼べるが、この間の `Detach` は先頭で戻る（279 行）。外側の `Detach` だけが後始末をするので、保持の返却・`OnDetached`・`GetReleaseVelocity` の更新は 1 回ずつ。`OnDetached` の情報と速度は、保持を返す前に控える。後始末の後の `Detach` は状態が Detached なので通知を送らない。付け先が先に破棄待ちになった場合の保持は、`HoldSlotComponent` 側の `ReleaseAll` か `Prune` が 1 回だけ返す（変更前と同じ）。
+  - (5) どの解除も同じ `Detach`（277〜312 行）を通る。`OnDetached` の情報と速度は、保持を返す前に控える。保持を返す間は `HoldSlotComponent::OnReleased` が同期で届くが、この間の同じ部品の `Detach` は先頭で戻る（279 行）ので、保持の返却・`OnDetached`・`GetReleaseVelocity` の更新は 1 回ずつ。付け先が先に破棄待ちになった場合の保持は、`HoldSlotComponent` 側の `ReleaseAll` か `Prune` が 1 回だけ返す（変更前と同じ）。
+  - (5) の通知中の解除: `OnAcquired`・`OnReleased` の受け手が別の Entity B の取り付けを解除すると、`HoldSlotComponent.cpp` の `ReleaseInternal`（204〜219 行）が通知中でも受け付け、B の保持を消してから `OnReleased` を 1 回配る。消してから配るので、同じ保持の通知は重ならない。B の `OnDetached` は B の `Detach` が 1 回配る。外側の通知ごとの結果は次のとおり（行は `HoldSlotComponent.cpp`）。
+    - `Detach`・公開の `Release`: `ReleaseInternal` は通知の内容を控えてから配り、配った後はすぐ戻る。古い添字を使わない。
+    - `TryAcquire`: 先に呼ぶ `Prune` の通知で B が外れても、スロットと保持はその後で調べ直す。`OnAcquired` は手元の写しで配り、配った後はすぐ戻る。
+    - `Prune`（145〜163 行）: 配った後は先頭から調べ直すので、途中で手前の保持が消えても次を飛ばさない。
+    - `ReleaseAll`（232〜242 行）: 末尾を取り除いてから配り、残りがあれば末尾を取り直す。`HoldSlotComponent` が持ち主から外れた後の `Finalize` から呼ばれた場合、B の `Detach` は付け先から `HoldSlotComponent` を見つけられず、B の保持は続きの `ReleaseAll` が 1 回だけ返す。
+    - 入れ子の通知が終わると、通知中の印は入る前の値に戻る（22〜39 行）。外側の残りの受け手の中でも、公開の `Release`・`TryAcquire`・`SetTransitioning`・`SetSlots` は断られる。
+    - 外側が `RemoveComponent` で行を外す途中でも、`World::MoveComponentValuesToFallback` は通知の後に列を引き直すので、受け手が別の Entity の部品を外しても後始末は壊れない。World の更新・回収の最中の `RemoveComponent` は後回しになり、保持は次の回収で返る。
   - (6) `World::MoveEntityInnerAtomic` は行をつなぎ直すだけで、上の 2 つの関数を呼ばない。
   - (7) 付け先は毎回 ObjectId と部品の ID で探し、ポインタを覚えない。見つからないときは購読の呼び出し先を null にするだけで終わる。
 - 採った判断: World から外れる途中に届く `OnDetached` の受け手が同じ部品の `Attach` を呼ぶと、false を返す。許すと、購読と保持を残したまま World から外れるため。ヘッダの説明にも書いた。
 - Done（評価の指摘への対応）: 保持を返す通知の途中で同じ部品の `Detach` が呼ばれると `OnDetached` が 2 回届く不具合を直した。`OnDetached` の受け手が `Attach` を呼べる動きは変えていない。
 - Done（同じ形の箇所）: `Attach` が保持を取得する通知の途中で、部品が持ち主や World から外れたり破棄されたりしたら、取得した保持を返して false を返す（251 行）。この通知の途中に同じ部品の `Attach` を呼ぶと false を返す。保持を返す通知の途中の追従の更新は、何もしない（422 行）。
-- 既知の限界: 持ち主か World から外れる途中に届く `OnDetached`・`HoldSlotComponent::OnReleased` の受け手は、この部品や持ち主をさらに外したり破棄したりしてはいけない（外す処理が途中のため）。ヘッダの説明に書いた。今のコードに `OnReleased`・`OnAcquired` を購読する箇所は無い。
+- 既知の限界: `OnDetached`・`OnAcquired`・`OnReleased` の受け手が、解除の途中の部品とその持ち主、同じ操作で World から外れるほかの Entity と部品、付け先の Entity、通知を配っている `HoldSlotComponent` を外す・破棄する使い方は扱わない。`SocketAttachmentComponent.h` と `HoldSlotComponent.h` の説明に書いた。今のコードに `OnReleased`・`OnAcquired` を購読する箇所は無い。
+- Done（通知中の別の取り付けの解除）: 同じ `HoldSlotComponent` の通知の途中に別の Entity の取り付けを解除すると、その保持が残る不具合を直した。解除による返却だけをその場で受け付け、`OnReleased` が入れ子で届く。`Docs/Architecture/AnimationRuntime.md` の `HoldSlotComponent` の段落も今の動きに直した。
 - Next: ランナーの評価。
 - 要起票: `TerrainComponent` も `m_World` を覚え、`EndPlay`（`TerrainComponent.cpp` 1051 行）で `FindEntityByObjectId` を呼ぶ。World から外れるときに `m_World` を消す処理が無いので、`ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（コードを読んで確かめた。実行はしていない）。
 - U2 保持の通知の途中で同じ部品の解除が重なっても、解除の通知を 1 回にする: 着地(直し 1 回)
