@@ -1,6 +1,7 @@
 ﻿#pragma once
 // 明示library入口。候補bytes/manifestを所有し、file公開や増分skipは行わない。
 #include "CollisionCook.h"
+#include "ProvenanceSidecar.h"
 #include "RigSplitImageInputs.h"
 #include "SkeletalImportReport.h"
 #include "SkinnedLodBuilder.h"
@@ -31,6 +32,7 @@ namespace NorvesLib::Tools::AssetCook
         Core::Skeletal::RigV1Limits Limits;
         RigSplitImageLimits ImageLimits;
         Core::Skeletal::RigImportProfile Profile = Core::Skeletal::RigImportProfile::DirectTrs128;
+        CookProvenance Provenance;
     };
     struct RigSplitCookEntry
     {

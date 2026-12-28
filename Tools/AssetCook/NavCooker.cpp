@@ -2,8 +2,11 @@
 #include "NavCooker.h"
 
 #include "AssetCookOutput.h"
+#include "CookOutputPaths.h"
 #include "GrassFieldCooker.h"
+#include "ImportCliOptions.h"
 #include "NativeCookPath.h"
+#include "ProvenanceSidecar.h"
 #include "ScatterSpec.h"
 #include "AI/Navigation/NavCookedTiles.h"
 #include "AI/Navigation/NavStaticFootprints.h"
@@ -730,8 +733,19 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 throw InputError("未知の引数です: " + std::string(name));
             };
+            ProvenanceCliOptions provenanceOptions;
             for (int i = 1; i < argc; ++i)
             {
+                const char* argumentError = nullptr;
+                const auto parsed = ParseProvenanceArgument(argc, argv, i, provenanceOptions, argumentError);
+                if (parsed == ImportArgumentResult::Rejected)
+                {
+                    throw InputError(argumentError);
+                }
+                if (parsed == ImportArgumentResult::Accepted)
+                {
+                    continue;
+                }
                 const std::string_view arg(argv[i]);
                 const auto equals = arg.find('=');
                 auto& option = find(arg.substr(0, equals));
@@ -776,9 +790,35 @@ namespace NorvesLib::Tools::AssetCook
             {
                 throw InputError("パスまたは variant が不正です: " + detail);
             }
-            NavCookResult result;
+            CookProvenance provenance;
             AnsiString error;
-            if (!CookNavSpecFile(inputPath, result, error)) throw InputError(error.c_str());
+            if (!PrepareSingleCookProvenance(inputPath, find("--logical").Value, provenanceOptions, provenance, error))
+            {
+                throw InputError(error.c_str());
+            }
+            const auto record = std::filesystem::weakly_canonical(provenance.FilePath);
+            for (const auto* output : {&packagePath, &manifestPath})
+            {
+                const auto path = std::filesystem::weakly_canonical(*output);
+#if defined(_WIN32)
+                const bool same = Detail::CookOutputPaths::SamePath(record, path);
+#else
+                const bool same = record == path;
+#endif
+                if (same || (provenance.bFilePresent && std::filesystem::exists(path) &&
+                             std::filesystem::equivalent(record, path)))
+                {
+                    throw InputError("ナビの出力先に生成元の記録ファイルは指定できません。");
+                }
+            }
+            NavCookResult result;
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(provenance, inputPath, error) || !CookNavSpecFile(inputPath, result, error))
+            {
+                throw InputError(error.c_str());
+            }
+
+            guard.Close();
 
             Bytes package;
             ref.EntryType = Asset::CookedNavFormatV0::PackageEntryType;
@@ -793,6 +833,11 @@ namespace NorvesLib::Tools::AssetCook
             ref.SourceHashHex = Asset::FormatAssetHashHex(ref.SourceHash);
             ref.CookedHashHex = Asset::FormatAssetHashHex(ref.CookedHash);
             ref.CookedVersion = 0;
+            ApplyCookProvenance(provenance, ref);
+            if (!VerifyCookProvenanceFile(provenance, error))
+            {
+                throw InputError(error.c_str());
+            }
             AnsiString manifest;
             if (!Detail::BuildMergedManifestJson(manifestPath, {&ref, 1}, manifest, detail) ||
                 !Detail::WriteSkeletalBinaryFile(packagePath, package, detail) ||

@@ -6,6 +6,8 @@
 #include "CookStateFile.h"
 #include "CookManagedTransactionController.h"
 #include "CookManagedStoreInitialization.h"
+#include "CookManagedOutputs.h"
+#include "ProvenanceSidecar.h"
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
 #include "CookPathIdentity.h"
@@ -257,6 +259,13 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        void AppendNumber(Text& text, size_t value)
+        {
+            char digits[32];
+            const auto converted = std::to_chars(digits, digits + sizeof(digits), value);
+            text.append(digits, static_cast<size_t>(converted.ptr - digits));
+        }
+
         Result InvalidSpecField(const TextureAssetSetResult& parsed, Text& error)
         {
             error = ErrorPrefix;
@@ -269,13 +278,70 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (parsed.TextureIndex != SIZE_MAX)
             {
-                char digits[32];
-                const auto converted = std::to_chars(digits, digits + sizeof(digits), parsed.TextureIndex);
                 error.append(" index=");
-                error.append(digits, static_cast<size_t>(converted.ptr - digits));
+                AppendNumber(error, parsed.TextureIndex);
+            }
+            if (!parsed.Detail.empty())
+            {
+                error.append(": ");
+                error.append(parsed.Detail);
             }
             return Result::Error;
         }
+
+#if defined(_WIN32)
+        bool LoadEntryProvenance(const TextureAssetSetEntry& entry, const std::filesystem::path& specPath,
+                                 const std::filesystem::path& sourceRoot, SingleAssetCookRequest& single, Text& reason)
+        {
+            if (entry.bHasProvenance)
+            {
+                single.Provenance.bPresent = true;
+                single.Provenance.Value = entry.Provenance;
+                return true;
+            }
+            if (entry.ProvenanceRef.empty())
+            {
+                return LoadCookProvenance(single.InputPath, {}, single.Provenance, reason);
+            }
+
+            const auto ref = std::filesystem::u8path(entry.ProvenanceRef.begin(), entry.ProvenanceRef.end());
+            std::filesystem::path path;
+            if (!Detail::ResolveTextureCliPath(ref, specPath.parent_path(), path, reason))
+            {
+                reason = "記録ファイルのパスが不正です。 " + WithoutErrorPrefix(reason);
+                return false;
+            }
+            // 親を一階層ずつ比べ、名前の先頭だけが一致する別のフォルダを除く。
+            auto parent = path.parent_path();
+            while (!Paths::SamePath(parent, sourceRoot))
+            {
+                if (parent == parent.root_path())
+                {
+                    reason = "記録ファイルがソースのルートフォルダの外にあります。";
+                    return false;
+                }
+                parent = parent.parent_path();
+            }
+            if (!Paths::NoReparse(path))
+            {
+                reason = "記録ファイルのパスにリンクやジャンクションがあるか、パスを確認できません。";
+                return false;
+            }
+            // 大文字と小文字を区別するフォルダでは、表記の違うルートが別の実体を指すことがある。
+            if (parent != sourceRoot && parent != parent.root_path())
+            {
+                Detail::CookPathIdentity root, actual;
+                if (!Detail::ObserveCookDirectoryIdentity(sourceRoot, root, reason) ||
+                    !Detail::ObserveCookDirectoryIdentity(parent, actual, reason) || !root.bPresent || !actual.bPresent ||
+                    Detail::CompareCookFileIdentity(root, actual) != 0)
+                {
+                    reason = "記録ファイルがソースのルートフォルダ内にあることを確認できません。";
+                    return false;
+                }
+            }
+            return LoadCookProvenance(single.InputPath, path, single.Provenance, reason);
+        }
+#endif
 
         bool ReplaceOutOfRangeNumbers(Bytes& bytes, size_t cursor)
         {
@@ -544,17 +610,71 @@ namespace NorvesLib::Tools::AssetCook
                     single.RetargetClipName = entry.ClipName;
                 }
                 single.AssetSetEmission = spec.Emission;
+                Text reason;
+                if (!LoadEntryProvenance(entry, specPath, sourceRoot, single, reason))
+                {
+                    if (!entry.ProvenanceRef.empty())
+                    {
+                        return InvalidSpecField({TextureAssetSetError::InvalidValue, assets.size(), "provenance_ref",
+                                                 {}, std::move(reason)}, error);
+                    }
+                    error = ErrorPrefix;
+                    error += "生成元の記録を読めません。資産=" + single.LogicalPath + " " + reason;
+                    return Result::Error;
+                }
                 CookPreparedPlan plan;
                 if (!PrepareCookOutputPlan(single, revision, nullptr, plan, error))
                 {
                     return Result::Error;
                 }
+                const auto& files = plan.Context.Dependencies.Files;
+                if (files.empty() || files[0].Role != CookDependencyRole::Source || !files[0].bPresent)
+                {
+                    return Fail(error, "missing_source_snapshot");
+                }
+                CompareCookProvenanceSource(single.Provenance, files[0].ContentHash);
+                plan.Context.Request.Provenance = single.Provenance;
                 plans.push_back(std::move(plan));
                 assets.push_back(std::move(single));
                 revisions.push_back(revision);
             }
             if (!ValidateCookOutputSet(plans, {&specPath, 1}, error))
             {
+                return Result::Error;
+            }
+            CookManagedBootstrapRequest managed{owner, assets, bytes};
+            if (spec.Version == 2)
+            {
+                managed.Budgets = budgets;
+                managed.Report = request.Report;
+            }
+            size_t missing = 0, stale = 0;
+            for (const auto& plan : plans)
+            {
+                const auto& asset = plan.Context.Request;
+                WarnCookProvenance(asset.LogicalPath, asset.Provenance);
+                missing += !asset.Provenance.bPresent;
+                stale += asset.Provenance.bStale;
+            }
+            if ((request.bRequireProvenance && missing) || (request.bStrictProvenance && stale))
+            {
+                if (!Detail::ManagedTransaction::InitializeCookReport(managed, plans, error))
+                {
+                    return Result::Error;
+                }
+                error = ErrorPrefix;
+                if (request.bRequireProvenance && missing)
+                {
+                    error += "生成元の記録がない資産が ";
+                    AppendNumber(error, missing);
+                    error += " 件あります（--require-provenance）。";
+                }
+                if (request.bStrictProvenance && stale)
+                {
+                    error += "output_hash が主ファイルと一致しない資産が ";
+                    AppendNumber(error, stale);
+                    error += " 件あります（--strict-provenance）。";
+                }
                 return Result::Error;
             }
             if (observed == CookManagedStoreResult::StoreMissing)
@@ -582,7 +702,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return ObservationFailure(observed);
             }
-            CookManagedBootstrapRequest managed{owner, assets, bytes};
             managed.bLegacyTextureManifest = spec.Version == 1;
             managed.CookerRevisions = revisions;
             managed.Jobs = request.Jobs;
@@ -595,9 +714,7 @@ namespace NorvesLib::Tools::AssetCook
             if (spec.Version == 2)
             {
                 PrepareTextureReport(reportContext, manifest, plans);
-                managed.Budgets = budgets;
                 managed.TotalBudget = spec.TotalBudget;
-                managed.Report = request.Report;
             }
             CookManagedBootstrapOutcome candidate;
             const auto finish = [&](Result result)

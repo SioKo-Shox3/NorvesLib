@@ -71,6 +71,64 @@ manifestに出るlogical/package/entry/variant/formatは既存単体CLIのASCII�
 
 割合に `1e999` や `1e-999` のような `double` で表せない数を書くと、欄の名前と資産の添字を表示して拒否する。例えば 2 件目の `fail_dropped_weight` が `1e999` なら `texture_asset_set: invalid spec field settings.skin.fail_dropped_weight index=1` と表示する。カンマの抜けなど、ほかにも JSON の構文に誤りがあるときは `texture_asset_set: invalid_spec_json` と表示する。
 
+## spec v2 の provenance と provenance_ref
+
+`assets` の各資産に生成元の記録を付けられる。次の例では、1 件目は `provenance` に記録を直接書き、2 件目は `provenance_ref` で記録ファイルを指定している。
+
+```json
+{
+  "version": 2,
+  "name": "Textures",
+  "package_root": "Cooked/Textures",
+  "default_variant": "default",
+  "assets": [
+    {
+      "kind": "texture",
+      "logical_path": "Textures/color.png",
+      "source_path": "Source/color.png",
+      "format": "nvtex.v0.rgba8.srgb",
+      "package_name": "color.nvpkg",
+      "entry_name": "color.nvtex",
+      "provenance": {
+        "schema": 1,
+        "origin": "human_made",
+        "license": {"id": "Custom", "commercial": "unknown"}
+      }
+    },
+    {
+      "kind": "texture",
+      "logical_path": "Textures/mask.png",
+      "source_path": "Source/mask.png",
+      "format": "nvtex.v0.r8.linear",
+      "package_name": "mask.nvpkg",
+      "entry_name": "mask.nvtex",
+      "provenance_ref": "records/mask.prov.json"
+    }
+  ]
+}
+```
+
+`provenance_ref` は spec ファイルのあるフォルダからの相対パスで指定する。前後の空白を除き、区切りの `\` を `/` にそろえる。参照先はソースのルートフォルダ（`--source-root`、省略時は作業フォルダ）の中に置く。絶対パスや、途中にリンクやジャンクションがあるパスは使えない。
+
+両方の欄を省くとソースの隣の `.prov.json` を探す。spec v1 ではどちらも未知の欄として無視し、隣のファイルを探す。[記録の書き方と優先順位](AssetProvenance.md#cook-の入力に記録を付ける)も参照。
+
+| 拒否する場合 | `Field` | エラー |
+|---|---|---|
+| 同じ資産に両方の欄がある | `provenance_ref` | `InvalidValue` |
+| 同じ資産で同じ欄を重複して指定した | 重複した `provenance` または `provenance_ref` | `DuplicateField` |
+| `provenance` がオブジェクト以外（`null` を含む）、または記録の欄、型、値が不正 | `provenance` | `InvalidValue` |
+| `provenance_ref` が文字列以外（`null` を含む） | `provenance_ref` | `InvalidType` |
+| パスが空、空白だけ、または UTF-8 に変換できない | `provenance_ref` | `InvalidValue` |
+| 絶対パス、`/` か `\` で始まるパス、制御文字かコロンを含むパス | `provenance_ref` | `UnsafePath` |
+| パスを解決できない、参照先がソースのルート外にある、またはリンクやジャンクションを含む | `provenance_ref` | `InvalidValue` |
+| 指定したファイルがない、読めない、上限を超える、JSON が壊れている、または記録が不正 | `provenance_ref` | `InvalidValue` |
+
+例えば 2 件目に両方の欄を書くと、次のように表示する。`index` は 0 から数える。
+
+```text
+AssetCook error: texture_asset_set: invalid spec field provenance_ref index=1: provenance と provenance_ref は同時に指定できません
+```
+
 ## spec v2 の generators
 
 `AssetCook --asset-set` が受け付ける spec v2 では、トップレベルの任意欄 `generators` に cook 前の外部コマンドを宣言できる。省略または空配列は宣言なしを表す。spec v1 では `generators` は未知の欄として無視され、内容の検査も実行も行わない。
