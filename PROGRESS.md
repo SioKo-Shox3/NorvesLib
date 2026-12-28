@@ -23091,3 +23091,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 証拠は `.harness/relay/G19-GR110-COOKED-ONLY-U2-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`。3 単位とも、それぞれの作業ツリーで Debug の Game のビルドが exit=0。U2 は配布の構成の Release で、変えたファイルのコンパイルも exit=0。3 つを合わせた版のビルドはまだ回していない(U5 で回す)。
 - Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
 - Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
+- U5 種別ごとの読み方の文書と、仕上げのビルド: 着地(直し 0 回)
