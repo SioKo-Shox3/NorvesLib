@@ -24307,16 +24307,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
 
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
-- U1 配布の確かめから生成 AI の申告の検査を呼ぶ: 着地(直し 0 回)
 
-## G19-GR122-DISCLOSURE-GATE 完了(2026-12-28、run 20261228-143635、1 回目)
-- Done: 配布の確かめ(`Scripts/VerifyDistribution.ps1`)で、パックの検査に続けて生成 AI の使用申告の検査(`ExportAiDisclosure.py --check`)も走るようにした。片方が失敗してももう片方を走らせ、両方の結果を出し、どちらかが失敗なら 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` が見つからないときも、理由を出して 1 で終わる。
-  - `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らずに 1 で終わる。`-SkipAiDisclosure` を付けたときだけ申告の検査を省き、頒布には使えないという警告を出す。文書 2 つにも書いた。
-- 確かめ: 一時フォルダの小さなマニフェスト 2 つに `python3 -B Scripts/ExportAiDisclosure.py <マニフェスト> --check` を回した。AI 由来の資産の記録がそろったものは終了コード 0、元の記録への参照(`records`)が欠けたものは 1(`AI_DISCLOSURE_RECORD_MISSING`)。
-  - PowerShell 7.7.1(Linux)で `VerifyDistribution.ps1` を両方のマニフェストで回し、0 と 1 になった。パックの検査の失敗との組み合わせ、`-SkipAiDisclosure`、マニフェスト・Python・台本・AssetCook が無い場合、空白と日本語を含むパスも、決めたとおりの終了コードだった。AssetCook は 0 か 1 を返すだけの代役を使った。
-  - `BuildDistribution.ps1` は、段 9 から末尾までを抜き出した写しで動かした(ZIP を作る関数も代役)。確かめが失敗すると ZIP はできず 1、`-SkipAiDisclosure` を付けると ZIP まで進んで 0。組み立て全体は通していない。
-  - verify の 2 行(Debug の AssetCook のビルド、`--help`)は exit=0。変えた 4 ファイルの numstat は 2 通りとも一致。
-  - 証拠: `.harness/runs/20261228-143635/G19-GR122-DISCLOSURE-GATE-U1.txt`、`.harness/relay/G19-GR122-DISCLOSURE-GATE.verify/verify-1.txt`・`verify-2.txt`。
-- Next: 資産への生成元の記録の追加と、許可するライセンスの決定(作者が決める)。記録の無い資産が残っている間、既定の組み立ては段 9 で止まる。
-- Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
-- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
+- U1 保存済みの固定の反映を登録の最後に回し、途中で無効化・再有効化されたら残りを止める: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1-P1（run 20261228-143019 の反復 1）
+- Done（U1）: `RegisterTuning` は `environment`・`rain`・`rain_splash` の登録と項目の設定をすべて済ませ、最後に `environment` の変更時の処理を設定する。保存済みの固定の反映と通知はこの時点で起きる。通し番号（`m_TuningRegistrationSerial` に改名）を `Disable` でも進め、`ApplyEnvironmentTuning` は固定の操作から戻るたびに番号を比べ、変わっていれば残りを行わず true を返す。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-P1-P1.verify/verify-1.txt`・`verify-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) 通知が届く時点で 3 つとも登録済みで、ポインタも `m_Tuning` にある。通知の中の `Disable` は `UnregisterTuning` で 3 つとも外す。`RegisterTuning` は変更時の処理の設定が最後の文なので、戻った後に登録されるものは無い。
+  - (2) 通知の中の `Enable` は、先に外側の 3 つを外し、番号を進めて 3 つを登録し直す。外側に登録の処理は残っていないので、内側のグループとポインタがそのまま残る。その後の `Disable` で 3 つとも外れ、名前が空くので次の `Enable` で登録できる。
+  - (3) 時刻の固定の通知で番号が変われば、`m_Tuning` に触らず、天候の固定へ進まずに true を返す。時計が動かない設定では `HoldClock` が通知を出さずに false を返して天候の固定へ進むが、その通知で `Disable` が呼ばれれば番号が変わるので true を返す。`NotifyChanged` が `m_LastResult` に書くのは false のときだけなので、解除済みのグループには書かない。`ReleaseClock` と `PopOverride` の後も同じ。
+  - (4) グループを登録する順番・見出し・項目・保存先は変えていない。`rain` と `rain_splash` は専用の保存先を持つので、登録中に変更の通知を出さない。登録は今までどおり `Enabled` の通知の後。その通知の中で `Enable` を呼ぶと番号の違いで外側は登録しない。`Disable` だけを呼んだときも、今までどおり登録しない。変更はすべて `NORVES_BUILD_DEVELOPMENT` の中なので、Release の動きは同じ。
+- Next: このタスクに残りは無い。
+
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで「天候を固定する」をオンにして保存し、「再読込」で届く `OverridePushed` の通知中に `Disable` を呼ぶと、`TuningRegistry.cpp:903–907` が解除済みのグループから `m_pRegistry` を読みます。
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで天候を固定し、「既定へ戻す」で届く `OverridePopped` の通知中に `Disable` を呼ぶと、`TuningImGuiView.cpp:193–201` が解除済みのグループで `CanReload()` を呼びます。
