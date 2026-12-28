@@ -5,7 +5,6 @@
 #include "Engine/Engine.h"
 #include "Environment/EnvironmentSystem.h"
 #include "Platform/PlatformFile.h"
-#include "Text/JsonDocument.h"
 
 namespace NorvesLib::Core::Environment
 {
@@ -28,7 +27,7 @@ namespace NorvesLib::Core::Environment
         }
 
         template<typename Settings>
-        bool TryReloadTuning(const Container::String& path, bool (*parse)(const Container::String&, Settings&),
+        bool TryReloadTuning(const Container::String& path, bool (*parse)(const Container::String&, Settings&, bool*),
             Settings& current, Settings& editing)
         {
             Container::VariableArray<uint8_t> bytes;
@@ -44,7 +43,7 @@ namespace NorvesLib::Core::Environment
 
             // 解析に失敗すると出力先に既定値が入るため、成功するまで現在値と編集用の写しを保つ。
             Settings loaded;
-            if (!parse(TuningText(content), loaded))
+            if (!parse(TuningText(content), loaded, nullptr))
             {
                 return false;
             }
@@ -53,7 +52,7 @@ namespace NorvesLib::Core::Environment
             return true;
         }
 
-        // 登録、画面での変更の検査、保存候補の照合に同じ欄を使う。
+        // 登録と画面での変更の検査に同じ欄を使う。
         struct TuningField
         {
             Container::String Name;
@@ -78,33 +77,6 @@ namespace NorvesLib::Core::Environment
                     }
                     group.Key(path);
                 }
-            }
-
-            bool Matches(JsonValue root) const
-            {
-                const auto section = Section ? root.FindMember(Section) : root;
-                if (!section.IsValid())
-                {
-                    return true;
-                }
-                if (!section.IsObject())
-                {
-                    return false;
-                }
-                auto number = section.FindMember(Section ? Key : Name.c_str());
-                if (!number.IsValid())
-                {
-                    return true;
-                }
-                if (Layer < Rendering::RainCurtainLayerCount)
-                {
-                    if (number.GetArraySize() != Rendering::RainCurtainLayerCount)
-                    {
-                        return false;
-                    }
-                    number = number.GetArrayElement(Layer);
-                }
-                return number.IsNumber() && static_cast<float>(number.AsNumber()) == Value;
             }
         };
 
@@ -154,19 +126,6 @@ namespace NorvesLib::Core::Environment
                 "fog", "boostExponent"});
         };
 
-        // 保存時だけ、画面に出していない近距離の雨の設定も照合する。
-        constexpr auto BindRainValuesForSave = [](Rendering::RainTuning& rain, const auto& bind)
-        {
-            BindRainValues(rain, bind);
-            bind({.Value = rain.NearFadeZeroMeters, .Section = "near", .Key = "fadeZeroMeters"});
-            bind({.Value = rain.NearFadeFullMeters, .Section = "near", .Key = "fadeFullMeters"});
-            bind({.Value = rain.NearFallSpeedVariation, .Section = "near", .Key = "fallSpeedVariation"});
-            for (uint32_t i = 0; i < Rendering::RainCurtainLayerCount; ++i)
-            {
-                bind({.Value = rain.NearColorScale[i], .Section = "near", .Key = "colorScale", .Layer = i});
-            }
-        };
-
         constexpr auto BindSplashValues = [](RainSplashBudgetSettings& splash, const auto& bind)
         {
             bind({"maxSplashesPerSecond", splash.MaxSplashesPerSecond, 0.0f, 16000.0f, "組/秒", "しぶきの発生数の上限"});
@@ -177,23 +136,13 @@ namespace NorvesLib::Core::Environment
             bind({"canopyDripsPerSecondAtFullRain", splash.CanopyDripsPerSecondAtFullRain, 0.0f, 120.0f, "滴/秒", "樹冠からの滴り（最大雨量時）"});
         };
 
-        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。保存候補にある欄を読み込み結果と比べる。
+        // 読み込みに成功しても、不正な欄を既定値に戻した場合は保存しない。
         template<typename Settings>
-        bool ValidateTuning(Container::Span<const uint8_t> bytes, bool (*parse)(const Container::String&, Settings&),
-            const auto& bind)
+        bool ValidateTuning(Container::Span<const uint8_t> bytes, bool (*parse)(const Container::String&, Settings&, bool*))
         {
             Settings loaded;
-            JsonDocument candidate;
-            if (!parse(TuningText(bytes), loaded) || !JsonDocument::TryParseUtf8(bytes, candidate))
-            {
-                return false;
-            }
-            bool bMatches = true;
-            bind(loaded, [&](const TuningField& field)
-            {
-                bMatches &= field.Matches(candidate.GetRoot());
-            });
-            return bMatches;
+            bool bUsedFallback = false;
+            return parse(TuningText(bytes), loaded, &bUsedFallback) && !bUsedFallback;
         }
 
         bool MatchesEditedValues(const Debug::TuningGroup& group, auto sanitized, const auto& bind)
@@ -286,7 +235,7 @@ namespace NorvesLib::Core::Environment
             Rendering::DefaultRainTuningPath,
             [](Container::Span<const uint8_t> bytes)
             {
-                return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText, BindRainValuesForSave);
+                return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText);
             },
             [this]
             {
@@ -320,7 +269,7 @@ namespace NorvesLib::Core::Environment
             DefaultRainSplashBudgetPath,
             [](Container::Span<const uint8_t> bytes)
             {
-                return ValidateTuning(bytes, TryLoadRainSplashBudgetFromJsonText, BindSplashValues);
+                return ValidateTuning(bytes, TryLoadRainSplashBudgetFromJsonText);
             },
             [this]
             {
