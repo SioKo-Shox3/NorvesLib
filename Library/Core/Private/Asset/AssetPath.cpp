@@ -133,8 +133,19 @@ namespace NorvesLib::Core::Asset
         bool NormalizeRelativePath(std::string path, std::string &outPath)
         {
             StripLeadingCurrentDirectory(path);
+            // Assets/../a をルートより上に出るパスとして拒否するため、.. の処理前に先頭の Assets を一度だけ除く。
             StripAssetsPrefix(path);
-            return NormalizeSegments(path, outPath);
+            if (!NormalizeSegments(path, outPath))
+            {
+                return false;
+            }
+
+            while (StripAssetsPrefix(outPath))
+            {
+            }
+
+            // ドライブ名で始まると、再び正規化したときに絶対パスまたは無効なパスと判定される。
+            return !outPath.empty() && !IsDriveAbsolute(outPath) && !IsDriveRelative(outPath);
         }
 
         bool NormalizeAbsolutePath(const std::string &path, std::string &outPath)
