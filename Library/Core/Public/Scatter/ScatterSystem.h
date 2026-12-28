@@ -185,6 +185,10 @@ namespace NorvesLib::Core::Scatter
         /// データのある全種の単位が常駐しているか。対象の単位がなければ true。
         bool IsChunkResident(ScatterHandle handle, uint32_t chunk) const;
         /// 常駐を保ったままチャンクの表示を休眠・再開する。
+        /// 毛の雨よけを調べる CollectRainOccluders は休眠中のチャンクを除く。
+        /// PostTick が終わるまでの切り替えは同じフレームの PostPhysics の判定に反映する。
+        /// その後の固定ステップや LateTick での切り替えは次のフレームに反映する。
+        /// PinChunk、UnpinChunk、SetDistanceResidency による常駐の変更も同じ時期に反映する。
         bool SetChunkDormant(ScatterHandle handle, uint32_t chunk, bool bDormant);
         bool IsChunkDormant(ScatterHandle handle, uint32_t chunk) const;
         /// XZ の半開区間に格子の中心が入るチャンクを番号順に返す。
@@ -192,6 +196,10 @@ namespace NorvesLib::Core::Scatter
                                    Container::VariableArray<uint32_t>& outChunks) const;
         uint64_t GetChunkBytes(ScatterHandle handle, uint32_t chunk) const;
         void Update(const Math::Vector3& cameraPosition);
+        /// GameThread 専用。遮蔽物の未公開の変更をまとめて公開する。変更がなければ何もしない。
+        /// ApplicationProcessor が毎フレーム 1 回、ストリーミングの更新直後に呼ぶ。
+        /// 全チャンクの遮蔽物の写しを作り直すため、チャンクを切り替えるたびには呼ばない。
+        void PublishSkyOccluders();
         /// この散布の距離内と固定の要求、および mega の行の作成がすべて済んだか。
         bool IsSettled(ScatterHandle handle) const;
         const ScatterResidencyStats& GetStats() const;
@@ -373,7 +381,6 @@ namespace NorvesLib::Core::Scatter
                                     void* context, void (*visitor)(void*, const ScatterQueryHit&)) const;
         void RebuildFoliageScene();
         void RebuildSkyOccluderChunk(ScatterState& scatter, uint32_t chunk);
-        void PublishSkyOccluders();
 
         Container::VariableArray<ScatterState> m_Scatters;
         Container::VariableArray<MegaImpostorRegistration> m_MegaImpostorRegistrations;

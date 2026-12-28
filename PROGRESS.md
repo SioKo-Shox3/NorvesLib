@@ -21738,3 +21738,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界:
   - `SkyOccluderComponent` の無い建物の下では、地面は濡れないのに毛は濡れることがある（完了の条件で求めないと決めた違い。`FurRendering.md` にも書いた）。
   - 反復 1・2 の既知の限界のうち、文書とコメントが古いという点は今回で無くなった。ほかは変わらない。
+- U4 散布の休眠と常駐の変更を、ストリーミングの更新の直後にまとめて公開し、同じフレームの毛の判定に効かせる: 着地(直し 0 回)

@@ -155,6 +155,8 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 - 手置きの遮蔽物は `RegisterSkyOccluder` で登録した物のうち、雨を遮る印（`bBlocksRain`）がある物だけを集める。`SkyOccluderComponent` もこの関数で登録する。
 - 散布の遮蔽物は `ScatterSystem` がチャンクごとに公開する物のうち、読み込み時の設定で影を落とす MegaGeometry の種だけを集める。`ScatterSpeciesBinding::bCastShadow` が有効で、資産に `ScatterSpeciesFlagNoCastShadow` の印がないことが条件になる。Foliage の種、影を落とさない種、休眠中のチャンク、`ScatterSystem::SetInstanceHidden` で隠した個体は除く。
 
+散布の遮蔽物は `SetChunkDormant`、`PinChunk`、`UnpinChunk`、`SetDistanceResidency` で変わる。`ApplicationProcessor` はストリーミングの更新直後に、`PostTick` が終わるまでの変更をまとめて 1 回公開する。同じフレームの `PostPhysics` ではこの配列を使って雨の当たり方を判定する。`PostTick` が終わった後の固定ステップや `LateTick` での変更は次のフレームの判定に反映する。常駐中の遮蔽物を `SetInstanceHidden` で隠すと、その個体を除いた配列をその場で公開する。
+
 `ScatterSystem::GetMegaComponent` で得た部品の表示や影を直接変えても（`SetVisible`、`SetRangeVisible`、`SetCastShadow`）、集める遮蔽物は変わらない。メッシュの材質が地形かどうかも調べない。
 
 `ComputeOverheadRainExposure` は真上で最も高い天面と原点の高さを比べる。天面が原点より 0.15 m（`OverheadRainSurfaceBiasMeters`）を超えて高いときだけ 0 を返す。遮蔽物がない場合も含め、それ以外は 1 を返す。
