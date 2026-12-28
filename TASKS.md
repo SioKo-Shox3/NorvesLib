@@ -11931,7 +11931,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合は統合ブランチの 458e7d064 のコードを読んで確かめた。`AssetPath.cpp` の `NormalizeRelativePath` は先頭の `Assets/` を 1 回だけ、`.`・`..` を片付ける前に除く。`AssetSystem::FindCookedVariant` と `ResolveAsset` は正規化した結果を `AssetManifest::Resolve` に渡し、そこ（`AssetManifest.cpp:413`）でもう一度正規化するので、`Assets/Assets/a.collision` は `Assets/a.collision` を経て `a.collision` になる。`AssetSystem` の 1 か所だけを直さない理由: `TextureAssetResolver`・`ModelAssetRuntime` も正規化済みのパスを `AssetSystem` に渡し、ばらのファイルの読み込み（`AssetFileReader`）も正規化し直すので、同じ食い違いが残る。リポジトリに `Assets/Assets/` の下のファイルは無いので、今ある資産の引き方は変わらない。資産の読み込みの危険地帯なので評価者を通す。やらないこと: マニフェストの検索の作り替え（G12-GR111-MANIFEST-INDEX の範囲）、試験。
 
 ## G17-GR129-BAKE-BLENDER-P1: cook した静的モデルの接線・頂点色・第 2 UV を描画まで渡す
-- status: todo
+- status: done
 - after: G17-GR129-BAKE-BLENDER
 - done-when: (1) `BuildModelStagingFromCookedMesh`（`Library/Core/Private/Resource/ModelAssetLoader.cpp`）が、`CookedMeshData::VertexExtras` が空でないとき、`Vertices` と同じ並びのまま `ModelStagingData::VertexExtras` に写す。これで `FinalizeModelStaging` が `MegaMeshCreateInfo::ExtraVertexData` に渡し、法線マップが頂点の接線で解かれる。(2) 数が頂点の数と違うときは、資産の名前と両方の数をログに出して失敗を返す。(3) 空のとき（拡張の頂点を持たない資産）の結果は今と同じ。(4) 同期の読み込み・ワーカーの読み込み・確認ビューアの再読み込みは、どれもこの関数を通ったまま同じ結果になる。(5) `Docs/Architecture/BakeLowPoly.md` の「制限と未確認の範囲」から、接線が描画まで届かないという記述を外し、今の動きに直す。(6) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
