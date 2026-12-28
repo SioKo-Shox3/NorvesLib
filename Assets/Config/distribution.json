@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "NorvesLib",
+  "scenes": ["launcher", "rendering3dtest"],
+  "asset_sets": [
+    "Assets/AssetSets/Rendering3DTestStartupMaterials.json",
+    "Assets/AssetSets/Rendering3DTestStartupModels.json",
+    "Assets/AssetSets/Rendering3DTestStartupScanProps.json"
+  ],
+  "sound_banks": ["Assets/Audio/Banks/default.soundbank.json"],
+  "raw": [
+    { "path": "Assets/Fonts", "include": ["*.ttf", "*.otf", "*.txt"] },
+    { "path": "Assets/ColorManagement", "include": ["*.lut3d"] },
+    { "path": "Assets/Textures/Atmosphere", "include": ["*.hdr"] },
+    { "path": "Assets/Textures/LookLuts", "include": ["*.lut3d"] },
+    { "path": "Assets/Textures/Launcher", "include": ["*.png"], "optional": true },
+    { "path": "Assets/Lighting", "include": ["DfgLutGgxSmith256.bin"] },
+    {
+      "path": "Assets/Config",
+      "include": [
+        "CollisionLayers.json",
+        "DefaultInputBindings.json",
+        "HapticsEffects.json",
+        "quality_tiers.json",
+        "game_flow.json",
+        "perf_budget.json"
+      ]
+    },
+    { "path": "Assets/Data", "include": ["*.json"], "recurse": true },
+    { "path": "Assets/AI", "include": ["NavProfiles.json", "PerceptionTuning.json"] },
+    { "path": "Assets/Gameplay", "include": ["progression.json"] },
+    { "path": "Assets/Audio", "include": ["Mixer.json", "Footsteps.json", "Events.json"] },
+    { "path": "Assets/Audio/Ambience", "include": ["*.json"] },
+    { "path": "Assets/Audio/Banks", "include": ["default.soundbank.json"] },
+    {
+      "path": "Assets/UI",
+      "include": [
+        "map_markers.json",
+        "ui_atlas.json",
+        "ui_atlas.png",
+        "ui_hud_policy.json",
+        "ui_text_styles.json"
+      ]
+    },
+    { "path": "Assets/UI/InputGlyphs", "include": ["input_glyphs.json", "input_glyphs.png"] },
+    { "path": "Assets/Text", "include": ["*.strings.json"] },
+    { "path": "Assets/PostProcess", "include": ["*.json"] },
+    { "path": "Assets/Scenes", "include": ["*.scene.json"] },
+    { "path": "Assets/Scripts", "include": ["*.as"] }
+  ]
+}
