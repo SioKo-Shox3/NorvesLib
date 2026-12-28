@@ -119,7 +119,7 @@ namespace Game::GameModes
                                       (status.PositionNs % nsPerSecond) * TimelineTicksPerSecond / nsPerSecond;
             player.AdvanceTo(std::clamp(tick, player.GetTick(), duration - 1));
         }
-    } // namespace
+    } // 無名名前空間
 
     GameMode::GameModeRegistry::Creator MakeCutsceneVideoModeCreator(CutsceneGameModeConfig config)
     {

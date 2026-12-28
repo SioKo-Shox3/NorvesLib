@@ -117,9 +117,6 @@
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
 #include "Video/IVideoModule.h"
-#if NORVES_BUILD_DEVELOPMENT
-#include "Video/FakeVideoDecoder.h"
-#endif
 #include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
 #include "World/FastTravel/ObservedGameMode.h"
@@ -4067,20 +4064,14 @@ namespace Game
 #endif
 
         {
-            NorvesLib::Modules::Video::VideoModuleOptions options;
-#if NORVES_BUILD_DEVELOPMENT
-            options.CreateDecoder = &NorvesLib::Modules::Video::CreateFakeVideoDecoder;
-#endif
-            if (!NorvesLib::Modules::Video::RegisterVideoModule(NorvesLib::Core::Module::GetModuleRegistry(), options))
+            if (NorvesLib::Modules::Video::RegisterVideoModule(NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
             {
                 LOG_WARNING("VIDEO_MODULE register=failed");
             }
-#if NORVES_BUILD_DEVELOPMENT
             else
             {
-                LOG_WARNING("VIDEO_MODULE register=ok decoder=fake 動画の映像は復号せず、確認用の模様を表示します");
+                LOG_INFO("VIDEO_MODULE register=ok");
             }
-#endif
         }
 
         auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(

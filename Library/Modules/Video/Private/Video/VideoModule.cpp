@@ -1,10 +1,12 @@
 ﻿#include "Video/IVideoModule.h"
 
+#include "Video/FakeVideoDecoder.h"
 #include "Video/VideoOverlayPass.h"
 #include "Video/VideoPlayer.h"
 #include "Module/IRenderModule.h"
 #include "Engine/Engine.h"
 #include "Engine/SimulationPauseState.h"
+#include "Logging/LogMacros.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/RenderingCoordinator.h"
 
@@ -12,11 +14,25 @@ namespace NorvesLib::Modules::Video
 {
     namespace
     {
+        VideoDecoderFactory SelectDecoderFactory(const VideoModuleOptions& options)
+        {
+            if (options.CreateDecoder)
+            {
+                return options.CreateDecoder;
+            }
+#if NORVES_BUILD_DEVELOPMENT
+            NORVES_LOG_WARNING("Video", "VIDEO_MODULE decoder=fake 映像は復号せず、確認用の模様を表示します");
+            return &CreateFakeVideoDecoder;
+#else
+            return nullptr;
+#endif
+        }
+
         class VideoModule final : public IVideoModule, public Core::Module::IRenderModule
         {
         public:
             VideoModule(Core::Module::ModuleRegistry& registry, const VideoModuleOptions& options)
-                : m_Player(registry, options.CreateDecoder)
+                : m_Player(registry, SelectDecoderFactory(options))
             {
             }
 

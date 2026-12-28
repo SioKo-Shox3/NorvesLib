@@ -24,7 +24,7 @@ namespace Game::Cutscene
 
             return &track.Video.Clips[clipIndex];
         }
-    } // namespace
+    } // 無名名前空間
 
     CutsceneVideo::CutsceneVideo(CutsceneVideoOwnership& ownership)
         : m_Ownership(ownership)

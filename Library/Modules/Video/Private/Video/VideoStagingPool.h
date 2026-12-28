@@ -36,6 +36,9 @@ namespace NorvesLib::Modules::Video::Private
 
     using VideoStagingFramePtr = Core::Container::TSharedPtr<const VideoStagingFrame>;
 
+    // GameThread でパケットを作るときに、画素を写す転送用バッファを貸し出す。
+    // フレームの持ち主の領域は RenderThread での記録中にしか AllocateUpload で借りられない。
+    // バッファの使用が終わったかどうかは、フレームの持ち主からの回収通知で判断する。
     class VideoStagingPool final : public Core::Rendering::IFrameResourceAllocator
     {
     public:
