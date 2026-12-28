@@ -22856,3 +22856,217 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-COOK-INPUT 要起票: `AssetCook --pack-spec` で入力ファイルの隣に正しい `.prov.json` を置いても、マニフェストに生成元の記録が入りません。`G17-GR97-COOK-INPUT-merge-run.txt:443–447` で確認しました。
 - G17-GR97-COOK-INPUT 要起票: `Scripts/CookAssets.ps1:654–681,955–969` でモデルを cook した後、`.prov.json` だけを変更して再実行すると、以前の記録が残ります。
 - G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略されて記録が更新されません。
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-070708 の反復 1）
+
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `Docs/Architecture/AssetProvenance.md` と `PROGRESS.md` の 2 つ。文書は、統合ブランチの「入力の記録」の説明に、このタスクの `metadata` の規則を合わせた。`PROGRESS.md` は統合ブランチの版を採ったので、このタスクの以前の記録はコミット 83a21e580 の版にある。コードは自動で合わさり、手で直した所は無い。
+- このタスクで入れたもの: ハッシュの索引による重複の検出と `Resolve`、`TextureAssetResolver` での解析結果の共有、種別の名前の表とメタデータの読み手の表、読み手の無い種別の `metadata` の保持と書き戻し、`Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1`。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、取り込んだ後のコードを追って確かめた。`Tools/AssetCook/CookManagedUpdate.cpp` の行番号）
+  - 依頼のうち cook を省略した資産は 316 行、依頼に無いが残す資産は 343 行で状態ファイルから取り出す。
+  - 入力に生成元の記録があるときは、先に 325 行で `provenance` を入れ替える。`SameReference` は `provenance` を比べないので、`metadata` の照合には影響しない。
+  - 355〜366 行で既存のマニフェストの同じキーのエントリと照合し、一致したら 360 行で `metadata` を補う。
+  - 作り直した資産は 536 行で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが 376 行、それ以外が 576 行。書き手は v2 が `AssetCookOutput.cpp:1151-1156`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）は `metadata` を扱わない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0。
+  - `merge-wine-audio.txt`: 音声 2 件のうち 1 件を作り直した。作り直さない資産の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した資産には今回の `provenance` だけが付いた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。
+  - `merge-wine-model.txt`: 画像を埋め込んだモデルで、生成元の記録ファイルだけを足して `--skip-if-unchanged` で回した。画像のエントリの `metadata` は残り、`provenance` だけが加わり、パッケージの SHA-256 は変わらなかった。省略せずに作り直すと `metadata` は消えた。
+  - `merge-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回動かし、表が出ること。
+- Notes:
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。
+  - 種別 `model` の `metadata` は、静的モデルでも骨格の数の欄として検査する（統合ブランチと同じ）。ほかの欄を入れるとマニフェストが不正になり、`--skip-if-unchanged` でも作り直す。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。`provenance` は入力側の記録ファイルに置けば残る。
+- U9 マニフェストの読み込みで、入力を読み終えるまで前の参照の表を手放さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX の評価の指摘への対応（20261228-070708 の反復 2、完了）
+
+- Done: `AssetManifest` の読み込みで、入力の JSON と読み込み元の名前を読み終えるまで、前の参照の表とエラー文を手放さないようにした。
+  - 原因: `LoadFromDocument` が最初に `Reset()` で前の表を手放し、そのあとで入力を読んでいた。入力が同じマニフェストの参照の中を指していると、解放済みの領域を読むことがあった。
+  - 直し: 最初の `Reset()` を無くした。状態は、成功なら末尾で、失敗なら `SetParseFailure` で 1 回だけ入れ替える。失敗の 14 か所と成功の 1 か所で、最後の状態は前と同じ。失敗したときに前の参照を残さない動きも変わらない。
+  - `AssetManifest` の中で入力を受け取るほかの関数、`TextureAssetResolver`、`AssetSystem` も見たが、同じ形の箇所は無かった。
+- Done: 索引の統計（`AssetManifestIndexStats`・`ComputeIndexStats`）を Debug と RelWithDebInfo だけに置いた。`PackageBenchmark` は、Release では索引の統計の 4 つの欄を書かない。Debug と RelWithDebInfo の JSON の欄は変わらない。
+- 証拠（`.harness/runs/20261228-070708/`）:
+  - `verify-1-iter2-G12-GR111-MANIFEST-INDEX.txt`: Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game のビルド。exit=0、警告とエラーは 0 件。
+  - `verify-2-iter2-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の AssetCook・PackageBenchmark のビルド。exit=0、警告とエラーは 0 件。
+  - `U9-unit-verify.txt`: Release は、変えた 2 つの cpp のコンパイルだけを確かめた。exit=0。
+  - `iter2-wine-audio.txt`: 作り直さない音声の `metadata`（`9007199254740993`・`1.50`・日本語）は残り、作り直した音声からは消えた。両欄の無いマニフェストは、出し直してもバイト単位で同じ。壊れたマニフェストは読み込み元の付いたエラーで exit=1 になり、ファイルは変わらなかった。
+  - `iter2-wine-bench.txt`: `PackageBenchmark.exe` を 50 資産・5 パックで動かした。exit=0。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころは反復 1 と同じ（Rendering3DTest と、クック済みのテクスチャを使うシーン。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回）。
+- Notes:
+  - 自分の参照の中を指す入力は、コードの順序で確かめた。試験は作らない決まりなので、実際に動かして再現してはいない。
+  - 読み込みの間は前の表と新しい表の両方がメモリにある。
+- U1 AssetManifest の参照の表を共有できる不変のデータにし、ハッシュの索引で重複の検出と解決をする: 着地(直し 0 回)
+- U2 TextureAssetResolver のスナップショットの作成で JSON を読み直さない: 着地(直し 0 回)
+- 反復 1（G12-GR111-MANIFEST-INDEX）:
+  - `AssetManifest` は、読み込んだ参照の配列とハッシュの索引を、書き換えない 1 つの表として持つ。複製した `AssetManifest` は同じ表を共有する。重複の検出と `Resolve` は、正規化した logical_path・kind・variant の FNV-1a64 で索引を引き、ハッシュが同じときは 3 つとも比べる。衝突したら次の枠へ進む。
+  - `AssetManifest::ComputeIndexStats` は、全参照を 1 回ずつ引いたときに見る枠の数の合計と最大を返す。呼んだときだけ集計する。
+  - `TextureAssetResolver` は JSON の文の代わりに解析済みのマニフェストを持つ。資産のルートが変わって `AssetSystem` を作り直すとき、JSON を解析し直さない。解析に失敗した状態も今までどおり引き継ぐ。
+- Done: 完了条件の (1) と (2)。
+- 証拠（`.harness/relay/`）:
+  - `G12-GR111-MANIFEST-INDEX-U1-verify.txt`: Debug の Game・AssetCook のビルド。exit=0。`AssetManifest.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクの行がある。途中の `exit=143` は、並列数を 16 に固定する `cmake` の包みを、ビルドの開始前に止めた記録。
+  - `G12-GR111-MANIFEST-INDEX-U2-verify.txt`: Debug の Core のビルド。exit=0。
+- まだ確かめていないこと: 2 つを合わせた後のビルドと、ImpostorBaker のビルド（最後の単位でまとめて回す）。索引の動きはコードを読んで確かめただけで、動かしてはいない。
+- Next: U3（種別の表、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し）、U4（計測の道具と `Scripts/RunAssetPackBenchmark.ps1`）、仕上げのビルド。
+  - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
+  - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
+- U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
+- U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
+- 反復 2（G12-GR111-MANIFEST-INDEX）:
+  - 種別の名前を 1 つの表にまとめ、`TryParseAssetKind` と `GetAssetKindName` が使う。メタデータの読み方も表にし、分割リグの 3 形式・動画・骨格つきモデルの読み手を行として持つ。種別を足すときは、`AssetKind` と名前の表、検査が要るなら読み手の表に書く。
+  - 読み手の無い種別の `metadata` と、種別に依らない `provenance`（出所・ライセンスの欄）を、JSON の文のまま参照に保持する。AssetCook が既存のマニフェストへ書き足すとき、`SerializeCookedManifestReferences` がそのまま書き戻す。マニフェストの version は 1 のまま。
+  - 既存のマニフェストは UTF-8 として読む。保持した文の ASCII 以外の文字は `\uXXXX` で書く。
+  - `Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1` を足した。合成したデータ（既定 2000 資産・200 パック）で、登録・解決・資産の読み込み・起動の時間を旧と新の経路で測り、JSON に書く。旧と新の結果が違えば失敗で終わる。`-Quick` は 50 資産。
+- Done: 完了条件の (1)・(2)・(3) と、(5) の計測の口。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U4-verify-G12-GR111-MANIFEST-INDEX.txt`: 4 つの単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick.json`: RelWithDebInfo の PackageBenchmark を wine で 50 資産・5 パック・500 参照だけ動かした結果。exit=0。索引と線形の走査が同じ参照を返し、旧と新で読んだ中身も一致した。1 件を引くときに見る枠は、500 参照で平均 1.376・最大 7。読んだバイト数は旧 20,308,960、新 2,030,896。
+- まだ確かめていないこと:
+  - 既定の規模（2000 資産・10000 参照）では動かしていない。速さの記録は G12-GR111-PACK-BENCH-CHECK の範囲。
+  - `metadata` と `provenance` の書き戻しは、コードを読んで確かめただけで動かしていない。
+  - 保持する `metadata`・`provenance` に絶対値が 2^53 以上の整数があると、JSON の読み手が double で持つため元の値を復元できない。読み込みは成功させ、書き戻しは理由を出して失敗させる。値を黙って丸めない。
+  - 欄を書き戻すのは `SerializeCookedManifestReferences` を通る経路だけ。分割リグ専用の書き出し（`RigSplitCook.cpp`）、旧テクスチャ形式の書き出し（`TextureAssetSetOutput.cpp`）、AssetCook の保存状態（`CookOwnedState.cpp`）は 2 つの欄を持たない。今の AssetCook はどちらの欄も作らない。`provenance` の型・検査と残りの書き手は G17-GR97-MANIFEST が受け持つ。
+  - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
+  - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
+- U5 保持したメタデータを元の JSON の文のまま書き戻し、同じ資産を出し直しても消さない: 着地(直し 0 回)
+- 反復 3（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの前半）:
+  - 読み手の無い種別の `metadata` と `provenance` は、解析に成功した元の JSON の文から値の範囲をそのまま持つ。数を変換しないので、2^53 以上の整数・小数・指数の書き方が変わらず、マニフェストの更新も断らない。変わるのは、文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることだけ。反復 2 の Notes の「2^53 以上の整数があると書き戻しを失敗させる」は、これで無くなった。
+  - AssetCook が既存のマニフェストの同じキー（logical_path・kind・variant）の項目を置き換えるとき、新しい参照に無い欄を引き継ぐ。`provenance` は `source_hash` が同じとき、`metadata` は形式・`source_hash`・`cooked_hash` が全部同じとき。
+  - 骨格つきモデルの `metadata` のエラーを、どの数の欄が不正かが分かる日本語にした。
+- Done: 差し戻しの指摘 1・2・5。
+- 証拠（`.harness/runs/20261228-041252/U5-verify-G12-GR111-MANIFEST-INDEX.txt`）:
+  - Debug の Game・AssetCook・ImpostorBaker と、RelWithDebInfo の AssetCook のビルドが exit=0。
+  - RelWithDebInfo の AssetCook を wine で動かし、音声の項目に `9007199254740993`・`-9223372036854775809`・重複したキー・日本語などを足して確かめた。別の資産の追加と、同じ入力での出し直しの後も、数字とエスケープが元の書き方のまま残る。別の wav に替えると 2 つの欄は消え、形式だけを変えると `provenance` だけが残る。
+- まだ確かめていないこと: 音声のほかの書き手（モデル・動画・ナビ・地形など）の引き継ぎは、同じ関数を通ることをコードで確かめただけ。
+- Next: U6（差し戻しの指摘 3・4。計測の道具の旧と新の測る範囲をそろえ、資産 1 件の内訳を 1 回の処理の中で測る）、仕上げのビルド。
+  - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
+  - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
+  - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
+- U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)
+- 反復 4（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの後半）:
+  - `Tools/PackageBenchmark` で、登録と起動の旧方式を、JSON の解析から線形の登録の終わりまで通す 1 つの処理にした。旧の時間に、新しい索引を作る時間は入らない。登録は同じ文の解析から、起動はファイルを読み始めてから、旧と新のどちらも同じ所までを 1 つの時計で測る。
+  - 資産の読み込みは、`lookup`・`read`・`copy`・`hash`・`parse` の 5 段を、1 件の処理の中で 1 本の時計を区切って測り、1 件あたりの平均を書く。引き算や足し算で作った値は無い。段ごとの処理が返す中身・読んだバイト数・検証したバイト数は、1 件ごとに本物の `ResolveAsset` と照らし合わせ、違えば失敗で終わる。
+  - `Scripts/RunAssetPackBenchmark.ps1` の表を新しい JSON に合わせた。
+- Done: 差し戻しの指摘 3・4。指摘 1〜5 と、完了条件の (1)・(2)・(3)・(5) がそろった。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-U6-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U6-verify-G12-GR111-MANIFEST-INDEX.txt`: 全部の単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick-U6.json`（50 資産、0.9 秒）と `asset-pack-benchmark-default-U6.json`（既定の 2000 資産・200 パック・10000 参照・3 回、31.8 秒）: RelWithDebInfo の PackageBenchmark を wine で動かした結果。どちらも exit=0 で、5 段の合計は `total_ms` と一致した。索引で 1 件を引くときに見る枠は、2000 参照で平均 1.444、10000 参照で平均 1.189。`asset-pack-benchmark-quick.json` は直す前の古い形式。
+- まだ確かめていないこと: `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個の鍵が 2 つの JSON にあることだけ照らし合わせた。
+  - 旧のパック全体の読み込みは、道具の中では旧版どおり線形の走査でマニフェストを引く。参考の `asset_system_per_asset_ms` は今の `AssetSystem` を測るので、引くのは索引になる。2 つの差にはこの違いも入る。
+  - `--repeat` が偶数のときは、中央の 2 回のうち長い方を使う。平均を取ると、実際に測った 1 回の値でなくなるため。
+  - 反復 2 の見どころ（Windows で台本を `-Quick` で回す）は同じ。表は、登録・起動・解決の旧と新、読み込みの 1 件あたりの内訳、読んだバイト数の 3 つになった。
+- U7 作り直さない資産の metadata を --asset-set の更新でも残し、規則を文書に書く: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 1）
+- Done: 統合ブランチを取り込み、`provenance` は型つきの `Provenance` だけにした。作り直したエントリへの `metadata`・`provenance` の引き継ぎは外した。`LoadFromJsonUtf8` でも `metadata` の原文を保持する。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、コードを追って確かめた）
+  - 依頼のうち cook を省略した資産は `Tools/AssetCook/CookManagedUpdate.cpp:306`、依頼に無いが残す資産は同 `311-325` で状態ファイルから取り出す。
+  - どちらも同 `329-346` で既存のマニフェストの同じキーのエントリと `SameReference` で照合し、一致したら `metadata` を補う。
+  - 作り直した資産は同 `514` で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが同 `347-355`、一部を作り直したときが同 `542-559`。書き手は v2 が `AssetCookOutput.cpp:1365-1370`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
+- 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
+- Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
+- U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 2）
+- Done: `Tools/PackageBenchmark/Main.cpp` で、資産 1 つの読み込みの 5 段（`lookup`・`read`・`copy`・`hash`・`parse`）の区切りを旧と新でそろえた。これで、判断役が直すと決めた点はすべて直した。
+  - 旧方式: パスの解決を `lookup` に移した。`read` は `AssetFileReader::Read` を使わず、解決した絶対パスを `AssetFileReader.cpp` の `ReadResolvedPath` と同じ手順（開く・大きさの取得・ゼロ埋めの確保・全体の読み）で読む。
+  - 新方式: ヘッダの検査は `parse`、ヘッダの複製は `copy`、検証済みかどうかの確認は `lookup` に入れた。
+  - 5 段の合計が全体と一致する検査と、中身・読んだバイト数・検証したバイト数が `ResolveAsset` と一致する検査は残した。JSON のキーは変えていない。
+- 証拠（`.harness/runs/20261228-055908/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game）。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: verify の 2 行目（RelWithDebInfo の AssetCook・PackageBenchmark）。exit=0。
+  - `U8-verify-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の `PackageBenchmark.exe` を wine で 50 資産・5 パック・繰り返し 1 回だけ動かした記録と JSON の全文。exit=0。どの方式も 5 段の合計が `total_ms` と丸めの範囲で一致し、作業フォルダには何も残らなかった。
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個のキーがすべて JSON にあることは照らし合わせた。
+  - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
+  - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
+- U1 AssetManifest の参照の表を共有できる不変のデータにし、ハッシュの索引で重複の検出と解決をする: 着地(直し 0 回)
+- U2 TextureAssetResolver のスナップショットの作成で JSON を読み直さない: 着地(直し 0 回)
+- 反復 1（G12-GR111-MANIFEST-INDEX）:
+  - `AssetManifest` は、読み込んだ参照の配列とハッシュの索引を、書き換えない 1 つの表として持つ。複製した `AssetManifest` は同じ表を共有する。重複の検出と `Resolve` は、正規化した logical_path・kind・variant の FNV-1a64 で索引を引き、ハッシュが同じときは 3 つとも比べる。衝突したら次の枠へ進む。
+  - `AssetManifest::ComputeIndexStats` は、全参照を 1 回ずつ引いたときに見る枠の数の合計と最大を返す。呼んだときだけ集計する。
+  - `TextureAssetResolver` は JSON の文の代わりに解析済みのマニフェストを持つ。資産のルートが変わって `AssetSystem` を作り直すとき、JSON を解析し直さない。解析に失敗した状態も今までどおり引き継ぐ。
+- Done: 完了条件の (1) と (2)。
+- 証拠（`.harness/relay/`）:
+  - `G12-GR111-MANIFEST-INDEX-U1-verify.txt`: Debug の Game・AssetCook のビルド。exit=0。`AssetManifest.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクの行がある。途中の `exit=143` は、並列数を 16 に固定する `cmake` の包みを、ビルドの開始前に止めた記録。
+  - `G12-GR111-MANIFEST-INDEX-U2-verify.txt`: Debug の Core のビルド。exit=0。
+- まだ確かめていないこと: 2 つを合わせた後のビルドと、ImpostorBaker のビルド（最後の単位でまとめて回す）。索引の動きはコードを読んで確かめただけで、動かしてはいない。
+- Next: U3（種別の表、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し）、U4（計測の道具と `Scripts/RunAssetPackBenchmark.ps1`）、仕上げのビルド。
+  - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
+  - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
+- U3 種別の表と、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し: 着地(直し 1 回)
+- U4 マニフェストとパックの読みの計測の道具と、それを回す台本: 着地(直し 0 回)
+- 反復 2（G12-GR111-MANIFEST-INDEX）:
+  - 種別の名前を 1 つの表にまとめ、`TryParseAssetKind` と `GetAssetKindName` が使う。メタデータの読み方も表にし、分割リグの 3 形式・動画・骨格つきモデルの読み手を行として持つ。種別を足すときは、`AssetKind` と名前の表、検査が要るなら読み手の表に書く。
+  - 読み手の無い種別の `metadata` と、種別に依らない `provenance`（出所・ライセンスの欄）を、JSON の文のまま参照に保持する。AssetCook が既存のマニフェストへ書き足すとき、`SerializeCookedManifestReferences` がそのまま書き戻す。マニフェストの version は 1 のまま。
+  - 既存のマニフェストは UTF-8 として読む。保持した文の ASCII 以外の文字は `\uXXXX` で書く。
+  - `Tools/PackageBenchmark` と `Scripts/RunAssetPackBenchmark.ps1` を足した。合成したデータ（既定 2000 資産・200 パック）で、登録・解決・資産の読み込み・起動の時間を旧と新の経路で測り、JSON に書く。旧と新の結果が違えば失敗で終わる。`-Quick` は 50 資産。
+- Done: 完了条件の (1)・(2)・(3) と、(5) の計測の口。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U4-verify-G12-GR111-MANIFEST-INDEX.txt`: 4 つの単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick.json`: RelWithDebInfo の PackageBenchmark を wine で 50 資産・5 パック・500 参照だけ動かした結果。exit=0。索引と線形の走査が同じ参照を返し、旧と新で読んだ中身も一致した。1 件を引くときに見る枠は、500 参照で平均 1.376・最大 7。読んだバイト数は旧 20,308,960、新 2,030,896。
+- まだ確かめていないこと:
+  - 既定の規模（2000 資産・10000 参照）では動かしていない。速さの記録は G12-GR111-PACK-BENCH-CHECK の範囲。
+  - `metadata` と `provenance` の書き戻しは、コードを読んで確かめただけで動かしていない。
+  - 保持する `metadata`・`provenance` に絶対値が 2^53 以上の整数があると、JSON の読み手が double で持つため元の値を復元できない。読み込みは成功させ、書き戻しは理由を出して失敗させる。値を黙って丸めない。
+  - 欄を書き戻すのは `SerializeCookedManifestReferences` を通る経路だけ。分割リグ専用の書き出し（`RigSplitCook.cpp`）、旧テクスチャ形式の書き出し（`TextureAssetSetOutput.cpp`）、AssetCook の保存状態（`CookOwnedState.cpp`）は 2 つの欄を持たない。今の AssetCook はどちらの欄も作らない。`provenance` の型・検査と残りの書き手は G17-GR97-MANIFEST が受け持つ。
+  - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
+  - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
+- U5 保持したメタデータを元の JSON の文のまま書き戻し、同じ資産を出し直しても消さない: 着地(直し 0 回)
+- 反復 3（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの前半）:
+  - 読み手の無い種別の `metadata` と `provenance` は、解析に成功した元の JSON の文から値の範囲をそのまま持つ。数を変換しないので、2^53 以上の整数・小数・指数の書き方が変わらず、マニフェストの更新も断らない。変わるのは、文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることだけ。反復 2 の Notes の「2^53 以上の整数があると書き戻しを失敗させる」は、これで無くなった。
+  - AssetCook が既存のマニフェストの同じキー（logical_path・kind・variant）の項目を置き換えるとき、新しい参照に無い欄を引き継ぐ。`provenance` は `source_hash` が同じとき、`metadata` は形式・`source_hash`・`cooked_hash` が全部同じとき。
+  - 骨格つきモデルの `metadata` のエラーを、どの数の欄が不正かが分かる日本語にした。
+- Done: 差し戻しの指摘 1・2・5。
+- 証拠（`.harness/runs/20261228-041252/U5-verify-G12-GR111-MANIFEST-INDEX.txt`）:
+  - Debug の Game・AssetCook・ImpostorBaker と、RelWithDebInfo の AssetCook のビルドが exit=0。
+  - RelWithDebInfo の AssetCook を wine で動かし、音声の項目に `9007199254740993`・`-9223372036854775809`・重複したキー・日本語などを足して確かめた。別の資産の追加と、同じ入力での出し直しの後も、数字とエスケープが元の書き方のまま残る。別の wav に替えると 2 つの欄は消え、形式だけを変えると `provenance` だけが残る。
+- まだ確かめていないこと: 音声のほかの書き手（モデル・動画・ナビ・地形など）の引き継ぎは、同じ関数を通ることをコードで確かめただけ。
+- Next: U6（差し戻しの指摘 3・4。計測の道具の旧と新の測る範囲をそろえ、資産 1 件の内訳を 1 回の処理の中で測る）、仕上げのビルド。
+  - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
+  - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
+  - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
+- U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)
+- 反復 4（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの後半）:
+  - `Tools/PackageBenchmark` で、登録と起動の旧方式を、JSON の解析から線形の登録の終わりまで通す 1 つの処理にした。旧の時間に、新しい索引を作る時間は入らない。登録は同じ文の解析から、起動はファイルを読み始めてから、旧と新のどちらも同じ所までを 1 つの時計で測る。
+  - 資産の読み込みは、`lookup`・`read`・`copy`・`hash`・`parse` の 5 段を、1 件の処理の中で 1 本の時計を区切って測り、1 件あたりの平均を書く。引き算や足し算で作った値は無い。段ごとの処理が返す中身・読んだバイト数・検証したバイト数は、1 件ごとに本物の `ResolveAsset` と照らし合わせ、違えば失敗で終わる。
+  - `Scripts/RunAssetPackBenchmark.ps1` の表を新しい JSON に合わせた。
+- Done: 差し戻しの指摘 3・4。指摘 1〜5 と、完了条件の (1)・(2)・(3)・(5) がそろった。(4) の試験は作らない決まりなので無い。
+- 証拠（`.harness/runs/20261228-041252/`）:
+  - `verify-debug-U6-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（試験のターゲットを外した Debug の AssetCook のビルド）。exit=0。
+  - `U6-verify-G12-GR111-MANIFEST-INDEX.txt`: 全部の単位を合わせたソースで、Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、RelWithDebInfo の PackageBenchmark のビルド。どちらも exit=0。
+  - `asset-pack-benchmark-quick-U6.json`（50 資産、0.9 秒）と `asset-pack-benchmark-default-U6.json`（既定の 2000 資産・200 パック・10000 参照・3 回、31.8 秒）: RelWithDebInfo の PackageBenchmark を wine で動かした結果。どちらも exit=0 で、5 段の合計は `total_ms` と一致した。索引で 1 件を引くときに見る枠は、2000 参照で平均 1.444、10000 参照で平均 1.189。`asset-pack-benchmark-quick.json` は直す前の古い形式。
+- まだ確かめていないこと: `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個の鍵が 2 つの JSON にあることだけ照らし合わせた。
+  - 旧のパック全体の読み込みは、道具の中では旧版どおり線形の走査でマニフェストを引く。参考の `asset_system_per_asset_ms` は今の `AssetSystem` を測るので、引くのは索引になる。2 つの差にはこの違いも入る。
+  - `--repeat` が偶数のときは、中央の 2 回のうち長い方を使う。平均を取ると、実際に測った 1 回の値でなくなるため。
+  - 反復 2 の見どころ（Windows で台本を `-Quick` で回す）は同じ。表は、登録・起動・解決の旧と新、読み込みの 1 件あたりの内訳、読んだバイト数の 3 つになった。
+- U7 作り直さない資産の metadata を --asset-set の更新でも残し、規則を文書に書く: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 1）
+- Done: 統合ブランチを取り込み、`provenance` は型つきの `Provenance` だけにした。作り直したエントリへの `metadata`・`provenance` の引き継ぎは外した。`LoadFromJsonUtf8` でも `metadata` の原文を保持する。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、コードを追って確かめた）
+  - 依頼のうち cook を省略した資産は `Tools/AssetCook/CookManagedUpdate.cpp:306`、依頼に無いが残す資産は同 `311-325` で状態ファイルから取り出す。
+  - どちらも同 `329-346` で既存のマニフェストの同じキーのエントリと `SameReference` で照合し、一致したら `metadata` を補う。
+  - 作り直した資産は同 `514` で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが同 `347-355`、一部を作り直したときが同 `542-559`。書き手は v2 が `AssetCookOutput.cpp:1365-1370`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
+- 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
+- Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
+- U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 2）
+- Done: `Tools/PackageBenchmark/Main.cpp` で、資産 1 つの読み込みの 5 段（`lookup`・`read`・`copy`・`hash`・`parse`）の区切りを旧と新でそろえた。これで、判断役が直すと決めた点はすべて直した。
+  - 旧方式: パスの解決を `lookup` に移した。`read` は `AssetFileReader::Read` を使わず、解決した絶対パスを `AssetFileReader.cpp` の `ReadResolvedPath` と同じ手順（開く・大きさの取得・ゼロ埋めの確保・全体の読み）で読む。
+  - 新方式: ヘッダの検査は `parse`、ヘッダの複製は `copy`、検証済みかどうかの確認は `lookup` に入れた。
+  - 5 段の合計が全体と一致する検査と、中身・読んだバイト数・検証したバイト数が `ResolveAsset` と一致する検査は残した。JSON のキーは変えていない。
+- 証拠（`.harness/runs/20261228-055908/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game）。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: verify の 2 行目（RelWithDebInfo の AssetCook・PackageBenchmark）。exit=0。
+  - `U8-verify-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の `PackageBenchmark.exe` を wine で 50 資産・5 パック・繰り返し 1 回だけ動かした記録と JSON の全文。exit=0。どの方式も 5 段の合計が `total_ms` と丸めの範囲で一致し、作業フォルダには何も残らなかった。
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個のキーがすべて JSON にあることは照らし合わせた。
+  - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
+  - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。

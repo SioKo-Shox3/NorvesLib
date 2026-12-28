@@ -1,13 +1,17 @@
 ﻿#include "Asset/AssetManifest.h"
 
 #include "Asset/AssetPath.h"
+#include "Container/VariableArray.h"
 #include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
+#include "Text/JsonUnicodeScalar.h"
+#include "Text/UnicodeText.h"
 #include "Resource/SkeletalLimits.h"
 
 #include <algorithm>
-#include <cctype>
+#include <bit>
 #include <cstdio>
+#include <new>
 #include <string>
 #include <utility>
 
@@ -15,6 +19,26 @@ namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        struct AssetKindName
+        {
+            AssetKind Kind;
+            const char *Name;
+        };
+
+        // 種別を追加するときは AssetKind とこの表に追記し、メタデータの検査が必要なら MetadataReaders にも加える。
+        constexpr AssetKindName AssetKindNames[] = {
+            {AssetKind::Texture, "texture"},
+            {AssetKind::Model, "model"},
+            {AssetKind::Raw, "raw"},
+            {AssetKind::Audio, "audio"},
+            {AssetKind::Skeleton, "skeleton"},
+            {AssetKind::Animation, "animation"},
+            {AssetKind::World, "world"},
+            {AssetKind::Material, "material"},
+            {AssetKind::Collision, "collision"},
+            {AssetKind::Video, "video"},
+        };
+
         std::string ToStdString(Container::AnsiStringView view)
         {
             if (view.data() == nullptr || view.size() == 0)
@@ -191,6 +215,200 @@ namespace NorvesLib::Core::Asset
             return true;
         }
 
+        template <uint32_t Role>
+        const char *ReadRigMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            return ReadRigSplitMetadata(metadata, reference, Role) ? nullptr : "分離骨格v1のrole/数量metadataが不正です";
+        }
+
+        const char *ReadVideoMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            // fps と duration はフレーム数とフレームレートの分数から求め直す。
+            auto &video = reference.VideoMetadata;
+            if (!metadata.IsObject() ||
+                !TryReadUInt32Member(metadata, "frame_count", video.FrameCount) || video.FrameCount == 0 ||
+                !TryReadUInt32Member(metadata, "fps_numerator", video.FpsNumerator) || video.FpsNumerator == 0 ||
+                !TryReadUInt32Member(metadata, "fps_denominator", video.FpsDenominator) || video.FpsDenominator == 0)
+            {
+                return "動画のフレーム数またはフレームレートのmetadataが不正です";
+            }
+            reference.bHasVideoMetadata = true;
+            return nullptr;
+        }
+
+        const char *ReadSkeletalMetadata(const JsonValue &metadata, AssetCookedReference &reference)
+        {
+            if (!metadata.IsValid())
+            {
+                return nullptr;
+            }
+
+            auto &skeletal = reference.SkeletalMetadata;
+            if (!metadata.IsObject())
+            {
+                return "骨格付きモデルの metadata はオブジェクトで指定してください。";
+            }
+            if (!TryReadUInt32Member(metadata, "vertex_count", skeletal.VertexCount))
+            {
+                return "骨格付きモデルの頂点数（vertex_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "index_count", skeletal.IndexCount))
+            {
+                return "骨格付きモデルの索引数（index_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "joint_count", skeletal.JointCount))
+            {
+                return "骨格付きモデルの関節数（joint_count）が未指定か不正です。";
+            }
+            if (!TryReadUInt32Member(metadata, "clip_count", skeletal.ClipCount))
+            {
+                return "骨格付きモデルのクリップ数（clip_count）が未指定か不正です。";
+            }
+            const bool bHasSubmesh = metadata.HasMember("submesh_count");
+            const bool bHasSlots = metadata.HasMember("material_slot_count");
+            if (bHasSubmesh || bHasSlots)
+            {
+                if (!bHasSubmesh || !bHasSlots ||
+                    !TryReadUInt32Member(metadata, "submesh_count", skeletal.SubmeshCount) ||
+                    !TryReadUInt32Member(metadata, "material_slot_count", skeletal.MaterialSlotCount) ||
+                    !Skeletal::IsValidSkeletalTableMetadata(skeletal.SubmeshCount, skeletal.MaterialSlotCount, skeletal.IndexCount))
+                {
+                    return "骨格submesh/材質slotの数量metadataが不正です";
+                }
+                skeletal.bHasSubmeshCounts = true;
+            }
+            reference.bHasSkeletalMetadata = true;
+            return nullptr;
+        }
+
+        struct MetadataReader
+        {
+            const char *Format;
+            AssetKind Kind;
+            const char *(*Read)(const JsonValue &, AssetCookedReference &);
+        };
+
+        // 分割リグは種別が違う場合も専用の読み手で検査するため、形式を先に照合する。
+        constexpr MetadataReader MetadataReaders[] = {
+            {"nvskel.v1.skeleton", AssetKind::Unknown, ReadRigMetadata<1>},
+            {"nvskel.v1.skinmesh.pnujiw.u32", AssetKind::Unknown, ReadRigMetadata<2>},
+            {"nvskel.v1.clips", AssetKind::Unknown, ReadRigMetadata<3>},
+            {nullptr, AssetKind::Video, ReadVideoMetadata},
+            {nullptr, AssetKind::Model, ReadSkeletalMetadata},
+        };
+
+        const MetadataReader *FindMetadataReader(const AssetCookedReference &reference)
+        {
+            for (const auto &reader : MetadataReaders)
+            {
+                if (reader.Format ? reference.Format == reader.Format : reference.Kind == reader.Kind)
+                {
+                    return &reader;
+                }
+            }
+            return nullptr;
+        }
+
+        void AppendJsonCharacter(Container::AnsiString &json, uint32_t scalar)
+        {
+            if (scalar < 0x80)
+            {
+                json.push_back(static_cast<char>(scalar));
+                return;
+            }
+
+            constexpr char Hex[] = "0123456789abcdef";
+            const auto encoded = TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
+            for (size_t i = 0; i < encoded.Count; ++i)
+            {
+                json += "\\u";
+                for (int shift = 12; shift >= 0; shift -= 4)
+                {
+                    json.push_back(Hex[(encoded.Units[i] >> shift) & 0xf]);
+                }
+            }
+        }
+
+        // 検証済みの原文を一度だけたどる。キーは原文から復号せず、同じ位置の解析済みの名前を使う。
+        template <typename Char>
+        void PreserveMetadata(Container::Span<const Char> text, const JsonValue &root, const JsonValue &assets,
+                              Container::VariableArray<AssetCookedReference> &references)
+        {
+            size_t rootMember = 0;
+            size_t assetIndex = 0;
+            size_t memberIndex = 0;
+            size_t depth = 0;
+            bool inAssets = false;
+            bool inString = false;
+            bool escaped = false;
+            Container::AnsiString *output = nullptr;
+
+            (void)TextDetail::ForEachUnicodeScalar<Char>(
+                text, [&](uint32_t ch)
+                {
+                    // 最初の assets を読み終えたら、同名の配列が続いても参照を更新しない。
+                    if (assetIndex == references.size())
+                    {
+                        return;
+                    }
+                    if (inString)
+                    {
+                        if (!escaped && ch == '"')
+                        {
+                            inString = false;
+                        }
+                        escaped = !escaped && ch == '\\';
+                    }
+                    else if (TextDetail::IsJsonWhitespace(ch))
+                    {
+                        return;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = true;
+                    }
+                    else if (depth == 1 && ch == ':')
+                    {
+                        inAssets = root.GetMemberName(rootMember++) == TEXT("assets");
+                    }
+                    else if (inAssets && depth == 3 && ch == ':')
+                    {
+                        // 各資産の直下だけを対象にし、値の中の同名のキーや重複はそのまま残す。
+                        auto &reference = references[assetIndex];
+                        const auto &name = assets.GetArrayElement(assetIndex).GetMemberName(memberIndex++);
+                        if (name == TEXT("metadata") && reference.PreservedMetadataJson.empty() &&
+                            !FindMetadataReader(reference))
+                        {
+                            output = &reference.PreservedMetadataJson;
+                        }
+                        return;
+                    }
+                    else if (inAssets && depth == 3 && (ch == ',' || ch == '}'))
+                    {
+                        output = nullptr;
+                        if (ch == '}')
+                        {
+                            ++assetIndex;
+                            memberIndex = 0;
+                            --depth;
+                        }
+                    }
+                    else if (ch == '{' || ch == '[')
+                    {
+                        ++depth;
+                    }
+                    else if (ch == '}' || ch == ']')
+                    {
+                        --depth;
+                    }
+
+                    if (output)
+                    {
+                        AppendJsonCharacter(*output, ch);
+                    }
+                });
+        }
+
         struct IndexedProvenance
         {
             size_t Index;
@@ -235,14 +453,27 @@ namespace NorvesLib::Core::Asset
             return !outNormalized.empty();
         }
 
-        Container::AnsiString MakeDuplicateKey(const AssetCookedReference &reference)
+        uint64_t HashReferenceKey(Container::AnsiStringView logicalPath, AssetKind kind, Container::AnsiStringView variant)
         {
-            Container::AnsiString key = reference.LogicalPath;
-            key += "|";
-            key += GetAssetKindName(reference.Kind);
-            key += "|";
-            key += reference.Variant;
-            return key;
+            uint64_t hash = AssetPackageFormatV1::Fnv1a64OffsetBasis;
+            const auto mix = [&hash](uint8_t byte)
+            {
+                hash ^= byte;
+                hash *= AssetPackageFormatV1::Fnv1a64Prime;
+            };
+
+            for (char byte : logicalPath)
+            {
+                mix(static_cast<uint8_t>(byte));
+            }
+            mix(0);
+            mix(static_cast<uint8_t>(kind));
+            mix(0);
+            for (char byte : variant)
+            {
+                mix(static_cast<uint8_t>(byte));
+            }
+            return hash;
         }
 
         AssetManifestResolveResult MakeResolveResult(AssetManifestResolveStatus status)
@@ -255,60 +486,13 @@ namespace NorvesLib::Core::Asset
 
     bool TryParseAssetKind(Container::AnsiStringView text, AssetKind &outKind)
     {
-        if (text == Container::AnsiStringView("texture"))
+        for (const auto &entry : AssetKindNames)
         {
-            outKind = AssetKind::Texture;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("model"))
-        {
-            outKind = AssetKind::Model;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("audio"))
-        {
-            outKind = AssetKind::Audio;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("raw"))
-        {
-            outKind = AssetKind::Raw;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("video"))
-        {
-            outKind = AssetKind::Video;
-            return true;
-        }
-
-        if (text == Container::AnsiStringView("skeleton"))
-        {
-            outKind = AssetKind::Skeleton;
-            return true;
-        }
-        if (text == Container::AnsiStringView("animation"))
-        {
-            outKind = AssetKind::Animation;
-            return true;
-        }
-        if (text == Container::AnsiStringView("world"))
-        {
-            outKind = AssetKind::World;
-            return true;
-        }
-        if (text == Container::AnsiStringView("material"))
-        {
-            outKind = AssetKind::Material;
-            return true;
-        }
-        if (text == Container::AnsiStringView("collision"))
-        {
-            outKind = AssetKind::Collision;
-            return true;
+            if (text == Container::AnsiStringView(entry.Name))
+            {
+                outKind = entry.Kind;
+                return true;
+            }
         }
         outKind = AssetKind::Unknown;
         return false;
@@ -316,31 +500,14 @@ namespace NorvesLib::Core::Asset
 
     Container::AnsiString GetAssetKindName(AssetKind kind)
     {
-        switch (kind)
+        for (const auto &entry : AssetKindNames)
         {
-        case AssetKind::Skeleton:
-            return Container::AnsiString("skeleton");
-        case AssetKind::Animation:
-            return Container::AnsiString("animation");
-        case AssetKind::World:
-            return Container::AnsiString("world");
-        case AssetKind::Material:
-            return Container::AnsiString("material");
-        case AssetKind::Collision:
-            return Container::AnsiString("collision");
-        case AssetKind::Texture:
-            return Container::AnsiString("texture");
-        case AssetKind::Model:
-            return Container::AnsiString("model");
-        case AssetKind::Audio:
-            return Container::AnsiString("audio");
-        case AssetKind::Raw:
-            return Container::AnsiString("raw");
-        case AssetKind::Video:
-            return Container::AnsiString("video");
-        default:
-            return Container::AnsiString("unknown");
+            if (entry.Kind == kind)
+            {
+                return Container::AnsiString(entry.Name);
+            }
         }
+        return Container::AnsiString("unknown");
     }
 
     bool TryParseAssetHashHex(Container::AnsiStringView text, uint64_t &outHash)
@@ -402,25 +569,137 @@ namespace NorvesLib::Core::Asset
         return Container::AnsiString(text);
     }
 
+    struct AssetManifest::ReferenceTable
+    {
+        Container::VariableArray<AssetCookedReference> References;
+        Container::VariableArray<uint64_t> Hashes;
+        // 0 は空き枠。使用中の枠には JSON 順の参照番号に 1 を足して格納する。
+        Container::VariableArray<uint32_t> Slots;
+
+        // キーが一致する枠か、探索中に最初に見つかった空き枠を返す。
+        size_t FindSlot(uint64_t hash, Container::AnsiStringView logicalPath, AssetKind kind,
+                        Container::AnsiStringView variant) const
+        {
+            const size_t mask = Slots.size() - 1;
+            size_t slot = hash & mask;
+            while (Slots[slot] != 0)
+            {
+                const size_t index = Slots[slot] - 1;
+                if (Hashes[index] == hash)
+                {
+                    const auto& reference = References[index];
+                    if (Container::AnsiStringView(reference.LogicalPath) == logicalPath &&
+                        reference.Kind == kind && Container::AnsiStringView(reference.Variant) == variant)
+                    {
+                        break;
+                    }
+                }
+                slot = (slot + 1) & mask;
+            }
+            return slot;
+        }
+
+        void Reserve(size_t count)
+        {
+            if (count <= Slots.size() / 2)
+            {
+                return;
+            }
+            // 参照番号と、件数の 2 倍以上の枠数が表現できる範囲に限る。
+            if (count > UINT32_MAX || count > Slots.max_size() / 2)
+            {
+                throw std::bad_alloc();
+            }
+
+            References.reserve(count);
+            Hashes.reserve(count);
+            Slots.assign(std::bit_ceil(count * 2), 0);
+            for (size_t index = 0; index < References.size(); ++index)
+            {
+                const auto& reference = References[index];
+                const size_t slot = FindSlot(Hashes[index], reference.LogicalPath, reference.Kind, reference.Variant);
+                Slots[slot] = static_cast<uint32_t>(index + 1);
+            }
+        }
+
+        bool AddReference(AssetCookedReference&& reference)
+        {
+            Reserve(References.size() + 1);
+            const uint64_t hash = HashReferenceKey(reference.LogicalPath, reference.Kind, reference.Variant);
+            const size_t slot = FindSlot(hash, reference.LogicalPath, reference.Kind, reference.Variant);
+            if (Slots[slot] != 0)
+            {
+                return false;
+            }
+
+            References.push_back(std::move(reference));
+            Hashes.push_back(hash);
+            Slots[slot] = static_cast<uint32_t>(References.size());
+            return true;
+        }
+    };
+
+    size_t AssetManifest::GetReferenceCount() const noexcept
+    {
+        return m_ReferenceTable ? m_ReferenceTable->References.size() : 0;
+    }
+
+    const AssetCookedReference& AssetManifest::GetReference(size_t index) const noexcept
+    {
+        return m_ReferenceTable->References[index];
+    }
+
+#if NORVES_ENABLE_STATS
+    AssetManifestIndexStats AssetManifest::ComputeIndexStats() const
+    {
+        AssetManifestIndexStats stats;
+        if (!m_ReferenceTable || m_ReferenceTable->Slots.empty())
+        {
+            return stats;
+        }
+
+        const auto& table = *m_ReferenceTable;
+        stats.ReferenceCount = table.References.size();
+        stats.SlotCount = table.Slots.size();
+        const size_t mask = stats.SlotCount - 1;
+        for (size_t slot = 0; slot < stats.SlotCount; ++slot)
+        {
+            if (table.Slots[slot] == 0)
+            {
+                continue;
+            }
+
+            // 線形探索では開始枠から格納枠までの距離に 1 を足すと、調べる枠の数になる。
+            const size_t start = table.Hashes[table.Slots[slot] - 1] & mask;
+            const size_t probes = ((slot - start) & mask) + 1;
+            stats.TotalProbes += probes;
+            stats.MaxProbes = (std::max)(stats.MaxProbes, probes);
+        }
+        return stats;
+    }
+#endif
+
     void AssetManifest::Reset()
     {
         m_ParseStatus = AssetManifestParseStatus::ParseError;
         m_ParseError.clear();
         m_bLoadAttempted = false;
         m_bLoaded = false;
-        m_References.clear();
+        m_ReferenceTable.reset();
     }
 
     bool AssetManifest::LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName)
     {
         JsonDocument document;
-        return LoadFromDocument(JsonDocument::TryParse(jsonText, document) ? &document : nullptr, sourceName);
+        return LoadFromDocument<Container::String::value_type>(
+            JsonDocument::TryParse(jsonText, document) ? &document : nullptr, sourceName,
+            {jsonText.data(), jsonText.size()});
     }
 
     bool AssetManifest::LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName)
     {
         JsonDocument document;
-        return LoadFromDocument(JsonDocument::TryParseUtf8(bytes, document) ? &document : nullptr, sourceName);
+        return LoadFromDocument(JsonDocument::TryParseUtf8(bytes, document) ? &document : nullptr, sourceName, bytes);
     }
 
     AssetManifestResolveResult AssetManifest::Resolve(Container::AnsiStringView logicalPath,
@@ -448,15 +727,16 @@ namespace NorvesLib::Core::Asset
             return MakeManifestMissingFallback(normalizedLogicalPath, kind, variant);
         }
 
-        for (const AssetCookedReference &reference : m_References)
+        if (m_ReferenceTable && !m_ReferenceTable->Slots.empty())
         {
-            if (reference.LogicalPath == normalizedLogicalPath &&
-                reference.Kind == kind &&
-                Container::AnsiStringView(reference.Variant) == variant)
+            const auto& table = *m_ReferenceTable;
+            const uint64_t hash = HashReferenceKey(normalizedLogicalPath, kind, variant);
+            const size_t slot = table.FindSlot(hash, normalizedLogicalPath, kind, variant);
+            if (table.Slots[slot] != 0)
             {
                 AssetManifestResolveResult result;
                 result.Status = AssetManifestResolveStatus::CookedReferenceFound;
-                result.Reference = reference;
+                result.Reference = table.References[table.Slots[slot] - 1];
                 return result;
             }
         }
@@ -495,10 +775,12 @@ namespace NorvesLib::Core::Asset
         return decision;
     }
 
-    bool AssetManifest::LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName)
+    template <typename Char>
+    bool AssetManifest::LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName,
+                                         Container::Span<const Char> jsonText)
     {
-        Reset();
-        m_bLoadAttempted = true;
+        // jsonText や sourceName が前の参照表やエラー文を指すことがある。
+        // 入力を読み終えてから、成功時は末尾で、失敗時は SetParseFailure で状態を更新する。
         if (!document)
         {
             Container::AnsiString message("JSON の解析に失敗しました。");
@@ -566,6 +848,9 @@ namespace NorvesLib::Core::Asset
         }
 
         size_t nextRecord = 0;
+        auto table = Container::MakeShared<ReferenceTable>();
+        table->Reserve(assetsValue.GetArraySize());
+        bool hasPreservedMetadata = false;
         for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
         {
             const JsonValue assetValue = assetsValue.GetArrayElement(index);
@@ -631,65 +916,16 @@ namespace NorvesLib::Core::Asset
                 return false;
             }
 
-            const JsonValue metadata = assetValue.FindMember("metadata");
-            const uint32_t splitRole = reference.Format == "nvskel.v1.skeleton"              ? 1
-                                       : reference.Format == "nvskel.v1.skinmesh.pnujiw.u32" ? 2
-                                       : reference.Format == "nvskel.v1.clips"               ? 3
-                                                                                             : 0;
-            if (splitRole)
+            const auto *reader = FindMetadataReader(reference);
+            if (reader)
             {
-                if (!ReadRigSplitMetadata(metadata, reference, splitRole))
+                if (const char *error = reader->Read(assetValue.FindMember("metadata"), reference))
                 {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("分離骨格v1のrole/数量metadataが不正です"));
+                    SetParseFailure(AssetManifestParseStatus::InvalidField, error);
                     return false;
                 }
             }
-            else if (reference.Kind == AssetKind::Video)
-            {
-                // fps と duration は人や外部ツール向けの値なので、読み込まずにフレーム数と分数から求め直す。
-                auto &video = reference.VideoMetadata;
-                if (!metadata.IsObject() ||
-                    !TryReadUInt32Member(metadata, "frame_count", video.FrameCount) || video.FrameCount == 0 ||
-                    !TryReadUInt32Member(metadata, "fps_numerator", video.FpsNumerator) || video.FpsNumerator == 0 ||
-                    !TryReadUInt32Member(metadata, "fps_denominator", video.FpsDenominator) || video.FpsDenominator == 0)
-                {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("動画のフレーム数またはフレームレートのmetadataが不正です"));
-                    return false;
-                }
-                reference.bHasVideoMetadata = true;
-            }
-            else if (reference.Kind == AssetKind::Model && metadata.IsValid())
-            {
-                if (!metadata.IsObject() ||
-                    !TryReadUInt32Member(metadata, "vertex_count", reference.SkeletalMetadata.VertexCount) ||
-                    !TryReadUInt32Member(metadata, "index_count", reference.SkeletalMetadata.IndexCount) ||
-                    !TryReadUInt32Member(metadata, "joint_count", reference.SkeletalMetadata.JointCount) ||
-                    !TryReadUInt32Member(metadata, "clip_count", reference.SkeletalMetadata.ClipCount))
-                {
-                    SetParseFailure(AssetManifestParseStatus::InvalidField,
-                                    Container::AnsiStringView("skeletal metadata is incomplete or invalid"));
-                    return false;
-                }
-                const bool bHasSubmesh = metadata.FindMember("submesh_count").IsValid();
-                const bool bHasSlots = metadata.FindMember("material_slot_count").IsValid();
-                if (bHasSubmesh || bHasSlots)
-                {
-                    if (!bHasSubmesh || !bHasSlots ||
-                        !TryReadUInt32Member(metadata, "submesh_count", reference.SkeletalMetadata.SubmeshCount) ||
-                        !TryReadUInt32Member(metadata, "material_slot_count", reference.SkeletalMetadata.MaterialSlotCount) ||
-                        !Skeletal::IsValidSkeletalTableMetadata(reference.SkeletalMetadata.SubmeshCount,
-                            reference.SkeletalMetadata.MaterialSlotCount, reference.SkeletalMetadata.IndexCount))
-                    {
-                        SetParseFailure(AssetManifestParseStatus::InvalidField,
-                            Container::AnsiStringView("骨格submesh/材質slotの数量metadataが不正です"));
-                        return false;
-                    }
-                    reference.SkeletalMetadata.bHasSubmeshCounts = true;
-                }
-                reference.bHasSkeletalMetadata = true;
-            }
+            hasPreservedMetadata = hasPreservedMetadata || (!reader && assetValue.HasMember("metadata"));
 
             if (nextRecord < records.size() && records[nextRecord].Index == index)
             {
@@ -701,32 +937,22 @@ namespace NorvesLib::Core::Asset
             reference.SourceHashHex = sourceHashText;
             reference.CookedHashHex = cookedHashText;
 
-            if (!AddReference(reference))
+            if (!table->AddReference(std::move(reference)))
             {
                 SetParseFailure(AssetManifestParseStatus::DuplicateAsset, Container::AnsiStringView("asset entry duplicates logical_path, kind, and variant"));
                 return false;
             }
         }
 
+        if (hasPreservedMetadata)
+        {
+            PreserveMetadata(jsonText, root, assetsValue, table->References);
+        }
+        m_ReferenceTable = std::move(table);
         m_ParseStatus = AssetManifestParseStatus::Success;
         m_ParseError.clear();
         m_bLoadAttempted = true;
         m_bLoaded = true;
-        return true;
-    }
-
-    bool AssetManifest::AddReference(const AssetCookedReference &reference)
-    {
-        const Container::AnsiString newKey = MakeDuplicateKey(reference);
-        for (const AssetCookedReference &existing : m_References)
-        {
-            if (MakeDuplicateKey(existing) == newKey)
-            {
-                return false;
-            }
-        }
-
-        m_References.push_back(reference);
         return true;
     }
 
@@ -736,6 +962,6 @@ namespace NorvesLib::Core::Asset
         m_ParseError = ToAnsiString(message);
         m_bLoadAttempted = true;
         m_bLoaded = false;
-        m_References.clear();
+        m_ReferenceTable.reset();
     }
 }

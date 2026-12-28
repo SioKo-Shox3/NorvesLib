@@ -108,8 +108,7 @@ namespace NorvesLib::Core::Rendering
                                                                         const Container::AnsiString &logicalPath);
 
         Container::AnsiString m_AssetRoot;
-        Container::String m_ManifestJson;
-        Container::String m_ManifestSourceName;
+        Asset::AssetManifest m_Manifest;
         bool m_bManifestLoadAttempted = false;
         Asset::AssetFallbackMode m_FallbackMode = Asset::AssetFallbackMode::FailOnCookedFailure;
         uint64_t m_Generation = 1;
