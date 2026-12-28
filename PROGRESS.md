@@ -21697,3 +21697,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 天候と時刻を使う場面: `--clock --rain=0.2 --imgui` で起動し、「天候を固定する」を入れて雨の強さを 0.8 にして保存する。同じ引数で起動し直しても、雨は 0.8 の強さで降る。
   - Grassland: `GrassSpecies.json` の `wet_grass` にだけ `"dryness": { "heightScale": 0.4 }` を書いて起動し、「草の枯れ方」の草丈の倍率を動かすと、`wet_grass` は変わらず、ほかの種別だけ変わる。
 - U18 名前や型で探す配列の要素が無いときも、キーが無いのと同じに扱う: 着地(直し 0 回)
+- U19 雨の設定の保存で、画面に出していない欄も照合する: 着地(直し 0 回)

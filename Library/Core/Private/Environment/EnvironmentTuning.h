@@ -154,6 +154,19 @@ namespace NorvesLib::Core::Environment
                 "fog", "boostExponent"});
         };
 
+        // 保存時だけ、画面に出していない近距離の雨の設定も照合する。
+        constexpr auto BindRainValuesForSave = [](Rendering::RainTuning& rain, const auto& bind)
+        {
+            BindRainValues(rain, bind);
+            bind({.Value = rain.NearFadeZeroMeters, .Section = "near", .Key = "fadeZeroMeters"});
+            bind({.Value = rain.NearFadeFullMeters, .Section = "near", .Key = "fadeFullMeters"});
+            bind({.Value = rain.NearFallSpeedVariation, .Section = "near", .Key = "fallSpeedVariation"});
+            for (uint32_t i = 0; i < Rendering::RainCurtainLayerCount; ++i)
+            {
+                bind({.Value = rain.NearColorScale[i], .Section = "near", .Key = "colorScale", .Layer = i});
+            }
+        };
+
         constexpr auto BindSplashValues = [](RainSplashBudgetSettings& splash, const auto& bind)
         {
             bind({"maxSplashesPerSecond", splash.MaxSplashesPerSecond, 0.0f, 16000.0f, "組/秒", "しぶきの発生数の上限"});
@@ -164,7 +177,7 @@ namespace NorvesLib::Core::Environment
             bind({"canopyDripsPerSecondAtFullRain", splash.CanopyDripsPerSecondAtFullRain, 0.0f, 120.0f, "滴/秒", "樹冠からの滴り（最大雨量時）"});
         };
 
-        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。候補に記載された登録欄だけを読み込み結果と比べる。
+        // 読み込みに成功しても、不正な値の組はまとめて既定値に戻る。保存候補にある欄を読み込み結果と比べる。
         template<typename Settings>
         bool ValidateTuning(Container::Span<const uint8_t> bytes, bool (*parse)(const Container::String&, Settings&),
             const auto& bind)
@@ -273,7 +286,7 @@ namespace NorvesLib::Core::Environment
             Rendering::DefaultRainTuningPath,
             [](Container::Span<const uint8_t> bytes)
             {
-                return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText, BindRainValues);
+                return ValidateTuning(bytes, Rendering::TryLoadRainTuningFromJsonText, BindRainValuesForSave);
             },
             [this]
             {
