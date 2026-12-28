@@ -20,6 +20,8 @@ python -B Scripts/ExportAiDisclosure.py Cooked/manifest.json --check --out-dir D
 | 1 | `--check` で問題が見つかった、出力がスキーマに合わない、入力の形式が正しくない、またはファイルを読み書きできない。 |
 | 2 | 引数に誤りがある。マニフェストを 1 つ以上指定し、`--check` と `--out-dir` の一方か両方を付ける。 |
 
+[配布物の組み立て](../../Docs/Architecture/Distribution.md#組み立ての各段と中間ファイル)の段 9 でも、配布フォルダの `Assets/manifest.json` に対して同じ `--check` を実行する。手元で動かすだけのときは `BuildDistribution.ps1` に `-SkipAiDisclosure` を付けて申告の検査を省ける。この指定で作った配布物は頒布しない。
+
 ## 検査で止まったとき
 
 `--check` で問題が見つかると書き出しを中止し、前の出力はそのまま残す。標準エラーの `logical` で資産を、`field` で直す欄を確認する。生成元の記録を直したら、もう一度 cook する。モデルの公式ページがない場合は警告だけで処理を続ける。

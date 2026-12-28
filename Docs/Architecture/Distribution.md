@@ -9,6 +9,7 @@ Windows で次のものを用意します。コマンドはリポジトリの一
 
 - Visual Studio 2022 の「C++ によるデスクトップ開発」、C++23 に対応する MSVC x64/x86 ビルドツール、Windows SDK
 - Windows PowerShell 5.1、Git、CMake 3.28 以上と付属の CPack（ZIP を作るツール）。`git` と `cmake` を実行できるようにします。
+- Python 3.10 以上。段 9 で生成 AI の使用申告を検査するときに使います。
 - `shaderc_combined` を含む Vulkan SDK。環境変数 `VULKAN_SDK` が SDK のフォルダを指していることを確かめます。
 
 最初のコマンドで Git のサブモジュールとして管理している FreeType を指定のバージョンで取得します。
@@ -24,6 +25,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/FetchPolyHavenModels
 組み立てのスクリプトは元のファイルを自動では取得しません。
 
 ## フォルダと ZIP の作成
+
+配布フォルダの `Assets/manifest.json` に生成元の記録がない資産が 1 つでも残っていると、既定の設定では段 9 で組み立てが止まります。人が作った資産にも記録が必要です。
 
 出力先に同じ製品名とバージョンの配布フォルダがあると、組み立ての段 7 で中身ごと作り直します。残しておきたい場合は別の出力先を指定してください。
 
@@ -44,6 +47,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 | `-Zip` | フォルダに加えて ZIP も作ります。省くと段 9 で終わります。 |
 | `-ListPath` | 配布一覧の JSON。既定は `Assets/Config/distribution.json` です。別の一覧を使うときは検査にも同じ `-ListPath` を渡します。 |
 | `-AssetCook` | 資産の変換や検査に使う実行ファイル。既定は `build/Distribution/cmake/Tools/AssetCook/<構成>/AssetCook.exe` です。指定しても段 2 のビルドは行います。 |
+| `-Python` | 生成 AI の使用申告の検査に使う Python の実行ファイル名かパス。既定は `python` です。 |
+| `-SkipAiDisclosure` | 申告の検査だけを省きます。パックは検査します。手元で動かすだけのときに使い、この指定で作った配布物は頒布しないでください。 |
 
 ### 配布フォルダの中身
 
@@ -75,8 +80,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 | 6 | `build_info.json` を作ります。未コミットの変更があると `dirty` が `true` になり、警告が出ます。 |
 | 7 | `cmake --install` で [Game/CMakeLists.txt](../../Game/CMakeLists.txt) の `NorvesDistribution` に属するファイルを出力先に配置します。 |
 | 8 | `Game.exe` 内で見つけた MSVC の再頒布用 DLL が実行ファイルの隣にあるかを調べます。 |
-| 9 | `Scripts/VerifyDistribution.ps1` が AssetCook の `--verify-pack` で配置後のパックとマニフェストを検査します。 |
+| 9 | [VerifyDistribution.ps1](../../Scripts/VerifyDistribution.ps1) が `AssetCook --verify-pack` で配置後のパックとマニフェストを検査します。続いて `ExportAiDisclosure.py` に `--check` を付けて生成 AI の使用申告を検査し、`Assets/manifest.json` で生成元の記録に抜けがないか、許可されていないライセンスがないかを調べます。 |
 | 10 | `-Zip` を付けたときだけ、CPack が同じ `NorvesDistribution` の指定で ZIP を作り、スクリプトが出力先に移します。 |
+
+段 9 ではパックの検査に失敗しても申告の検査を続け、最後に両方の結果を表示します。どちらかが失敗すると配布フォルダを残して組み立てを止めます。`-Zip` を付けていても新しい ZIP は作りません。
 
 `build/Distribution/` の下には次の作業用フォルダが残ります。
 
@@ -97,6 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 | 4 で「変換後のマニフェストに次の項目がありません」と出る | 段 3 で元画像やモデルがなくて飛ばした項目など、登録が足りないものをまとめて表示します。各行は `論理パス\|種別\|バリアント` の順です。段 3 の `COOK_ASSETS missing=` とセットの定義から元ファイルの場所を調べ、足りないものを取得します。 |
 | 7 で既存のフォルダを削除できない | 同名のフォルダにある `build_info.json` から同じ製品名だと確認できなければ、スクリプトはそのフォルダを消しません。中身を確認し、別の `-OutDir` を指定します。 |
 | 8 で再頒布用 DLL が見つからない | 表示された DLL 名を確認します。Visual Studio Installer で「C++ によるデスクトップ開発」と対象の MSVC x64/x86 ビルドツールを追加し、組み立て直します。 |
+| 9 で生成 AI の使用申告の検査に失敗する | `AI_DISCLOSURE_` で始まるコードが出たら、[検査で止まったとき](../../Scripts/AiDisclosure/README.md#検査で止まったとき)を参照して記録を直し、組み立て直します。ファイルが見つからない場合は、表示されたパスや `-Python` の指定を確認します。 |
 
 段 7 では同じ製品だと確認した既存の配布フォルダを丸ごと削除してから配置します。配置の途中や段 8 以降で止まると、その時点のフォルダが残り、前の状態には戻りません。原因を直して再実行する際も、同じ製品名を確認できるかどうかで削除の可否が決まります。
 
@@ -109,8 +117,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 - 実行ファイル、ビルド情報、マニフェスト、シェーダー、ライセンス表記、必要な原文の有無を調べます。表記に対象の製品名が 1 行ずつあるかも確認します。
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
-- マニフェストの各行の `logical_path` には空でない文字列が必要です。欄がない行や書き方に誤りがある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
-  - 欄の名前は大文字と小文字まで `logical_path` と一致する必要があります。値に使えるのは印字できる ASCII 文字（半角の空白から `~` までの 0x20〜0x7E）だけです。
+- マニフェストの必須欄の名前を大文字と小文字まで照合し、不足している欄をすべて示します。
+  - ルートには `version` と `assets` が必要です。
+  - `assets` の各行には `logical_path`、`kind`、`source_hash`、`variant`、`format`、`cooked_package`、`entry_name`、`entry_type`、`cooked_hash`、`cooked_version` が必要です。
+- `logical_path` には空でない文字列が必要です。問題のある行はすべて `assets[番号].logical_path` で示し、値があれば併せて表示します。
+  - 値に使えるのは印字できる ASCII 文字（半角の空白から `~` までの 0x20〜0x7E）だけです。
   - 区切りには `/` を使います。`\` は使えません。`/` で区切った部分が空、`.`、`..` のいずれかになる書き方も認めません。先頭や末尾の `/`、途中の `//` も該当します。
   - 最初の部分に `Assets` は使えません。大文字と小文字は区別せず、`Assets` だけの指定も認めません。`C:` などのドライブ名で始まるパスも使えません。
 - マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
@@ -121,7 +132,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 - 各ファイルの中から検査を実行したリポジトリの絶対パスを探します。UTF-8 と UTF-16LE で、区切り文字や大文字と小文字の違いも調べます。別の場所でビルドした場合、その場所のパスは検出できないことがあります。
 
 問題があれば一覧を出して終了コード 1、なければファイル数と合計バイト数を出して 0 で終わります。
-パックの中身を調べるのは組み立ての段 9 です。`-ContentOnly` では DLL の動作やゲームの起動は確認できません。
+パックの中身と生成 AI の使用申告は組み立ての段 9 で検査します。`-ContentOnly` ではこの 2 つを検査しません。DLL の動作やゲームの起動も確認できません。
 
 ## 配布するシーンの追加
 
@@ -249,7 +260,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 
 - 段 1 では資産セットの各項目に直接書いたパスだけを `test_only` と照合します。元ファイルの中にある参照はたどりません。セットを追加するときは元ファイルを開き、glTF が読み込む画像や `.bin`、材質や地形の定義が指す画像などに試験用のファイルがないか確認してください。
 - ランチャーには `scenes` に書いていないシーンも並びます。配布の構成では、シーンが必要とするモデル（`.gltf`、`.glb`）と画像（`.png`、`.jpg`）について、論理パス、種別、既定のバリアント（`default`）の組を `Assets/manifest.json` で探します。登録がないかマニフェストを読めなければ「資産が足りません」と表示します。この判定では元のモデルや画像の有無もパックの中身も調べません。それ以外の必要な資産は元のファイルの有無で判定します。
-- 場所や天候に応じた画面の後処理の設定（`Assets/PostProcess/`）は同梱しますが、配布の構成では読み込まれない見込みです。`PostProcessLayers` のコンストラクタは `AssetFileReader::GetCompiledDefaultAssetRoot()` から読み込み元を取得します。配布時は `NORVES_ASSET_DIR` を定義しないので、呼び出し先の `RuntimePaths::GetDevelopmentAssetDirectory()` は空の文字列を返します。`Game` と `Library` に `PostProcessLayers::SetAssetRoot` を呼んで設定し直す箇所はありません。
 - 反射の計算に使う重み `Assets/Data/disney.ns.bin` は既定の配布一覧に含めていません。`--raster-direct-brdf=neural` を指定したときだけ `Data/disney.ns.bin` を読み、読めなければ数式による計算に切り替えます。
 - Slang SDK を使えない環境では、シェーダーの変換時に警告が出て `neural_material_decode.slang` が `Shaders/shaders.nvspv` に入りません。
 

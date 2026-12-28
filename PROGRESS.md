@@ -24307,25 +24307,88 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 で `CollectThirdPartyLicenses.ps1 -CheckOnly`、`BuildDistribution.ps1 -Configuration Release -Zip`、`TestDistribution.ps1 -ContentOnly` を 1 回ずつ通すこと。`cl` でのビルド、再頒布の DLL の収集、できた配布物の起動。
 
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
-- U1 環境の資産の種別・メタデータ・読み込み: 着地(直し 0 回)
-- U2 浮動小数の画像の復号と NVTEX の書き出しを、ほかの cook から使える関数にする: 着地(直し 0 回)
-- U3 照明のパスが cook 済みの環境を先に使う: 着地(直し 0 回)
-- U4 AssetCook に環境の cook を足す: 着地(直し 1 回)
-- U5 `CookAssets.ps1 -IncludeEnvironment` と手順の文書、仕上げの確かめ: 着地(直し 0 回)
 
-## G19-GR117-ENV-COOK 完了(2026-12-28、run 20261228-143629)
+- U1 保存済みの固定の反映を登録の最後に回し、途中で無効化・再有効化されたら残りを止める: 着地(直し 0 回)
 
-- Done: U1〜U5(U4 だけ直し 1 回)。環境マップを焼いておき、起動時の HDR の復号と CPU の畳み込みを省けるようにした。
-  - `AssetCook --kind environment --format nvenv.v0.equirect --entry-type Tex0` が、原画(BC6H)・拡散照度 64×32・鏡面のプリフィルタ 9 ミップ(どちらも RGBA16F)を 1 つのパッケージの 3 つのエントリに書く。マニフェストには `AssetKind::Environment = 13` の 3 行(元の論理パス、`.diffuse`、`.prefilter`)を載せる。拡散照度とプリフィルタは、圧縮する前の浮動小数の原画から `IblGeneration` の関数で作る。
-  - `LightingPass::LoadEnvironmentMap` は、最初にマニフェストを引く。焼いた環境があれば 3 枚を転送し、HDR の復号と畳み込みをしない。登録が無ければ今までどおり。エントリの欠け・輝度倍率か計算の版の違い・転送の失敗では、理由を警告に出して今までの経路で読む。
-  - `Scripts/CookAssets.ps1 -IncludeEnvironment` で起動画面の環境を焼く。付けない実行のマニフェストは変わらない。手順は `Docs/Architecture/AssetCookWorkflow.md`。
-- 確かめ:
-  - `cmake --build build --config Debug --target Game AssetCook -- /m:1` は exit=0(`.harness/relay/G19-GR117-ENV-COOK.verify/verify-1.txt`)。
-  - RelWithDebInfo の AssetCook を wine で動かし、実物の `grasslands_sunset_4k.hdr`(4096×2048)を焼いて exit=0。3 エントリ・3 行。239.76 秒(`.harness/relay/G19-GR117-ENV-COOK-U5-verify.txt`)。
-  - AssetCook は書いた後にパッケージを読み戻し、拡散照度とプリフィルタの half が計算結果と全バイト一致しなければ失敗にする。上の焼きもこの検査を通っている。
-  - 台本は、AssetCook の代わりに決まったマニフェストを書く置き換えで確かめた(PowerShell 7.7.1)。付けない実行のマニフェストは変更前の台本と `cmp` で一致。2 回目は飛ばす。行の欠け・余分・重複では止まる。対象を絞った実行は環境の 3 行を引き継ぐ。
-- 試験(`AssetCookEnvironmentSmoke`・`CookedEnvironmentLoadTest`)と基準画像の比較は、作らない・回さない決まりなので無い。原画の BC6H を戻した値と入力との誤差は測っていない。同じ入力の `--kind texture --usage hdr` の出力と全バイト一致することだけを確かめた。
-- Next: 人が見るときの見どころ。`CookAssets.ps1 -IncludeEnvironment` で焼いた後、Rendering3DTest を `--night` で起動し、ログに「cook 済みの環境を使用しました。」が出ることと、背景の空・球の映り込みが焼く前と変わらないことを見る。
-- Notes: 配布物の組み立て(`BuildDistribution.ps1`)は `-IncludeEnvironment` を渡さないので、今の配布物は起動時に HDR を復号して畳み込む。
-- Notes: 地形の焼き直しを決める印は `SingleAssetCook.cpp`・`AssetCookOutput.cpp` などの内容を含む。この変更で印が変わるので、次に `CookAssets.ps1` を全体で回すと地形も焼き直しになる。
-- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での `CookAssets.ps1 -IncludeEnvironment`、`cl` でのビルド、GPU での転送と表示。
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1-P1（run 20261228-143019 の反復 1）
+- Done（U1）: `RegisterTuning` は `environment`・`rain`・`rain_splash` の登録と項目の設定をすべて済ませ、最後に `environment` の変更時の処理を設定する。保存済みの固定の反映と通知はこの時点で起きる。通し番号（`m_TuningRegistrationSerial` に改名）を `Disable` でも進め、`ApplyEnvironmentTuning` は固定の操作から戻るたびに番号を比べ、変わっていれば残りを行わず true を返す。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-P1-P1.verify/verify-1.txt`・`verify-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) 通知が届く時点で 3 つとも登録済みで、ポインタも `m_Tuning` にある。通知の中の `Disable` は `UnregisterTuning` で 3 つとも外す。`RegisterTuning` は変更時の処理の設定が最後の文なので、戻った後に登録されるものは無い。
+  - (2) 通知の中の `Enable` は、先に外側の 3 つを外し、番号を進めて 3 つを登録し直す。外側に登録の処理は残っていないので、内側のグループとポインタがそのまま残る。その後の `Disable` で 3 つとも外れ、名前が空くので次の `Enable` で登録できる。
+  - (3) 時刻の固定の通知で番号が変われば、`m_Tuning` に触らず、天候の固定へ進まずに true を返す。時計が動かない設定では `HoldClock` が通知を出さずに false を返して天候の固定へ進むが、その通知で `Disable` が呼ばれれば番号が変わるので true を返す。`NotifyChanged` が `m_LastResult` に書くのは false のときだけなので、解除済みのグループには書かない。`ReleaseClock` と `PopOverride` の後も同じ。
+  - (4) グループを登録する順番・見出し・項目・保存先は変えていない。`rain` と `rain_splash` は専用の保存先を持つので、登録中に変更の通知を出さない。登録は今までどおり `Enabled` の通知の後。その通知の中で `Enable` を呼ぶと番号の違いで外側は登録しない。`Disable` だけを呼んだときも、今までどおり登録しない。変更はすべて `NORVES_BUILD_DEVELOPMENT` の中なので、Release の動きは同じ。
+- Next: このタスクに残りは無い。
+
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで「天候を固定する」をオンにして保存し、「再読込」で届く `OverridePushed` の通知中に `Disable` を呼ぶと、`TuningRegistry.cpp:903–907` が解除済みのグループから `m_pRegistry` を読みます。
+- G18-GR99-TUNING-GROUPS-P1-P1 要起票: 開発ビルドで天候を固定し、「既定へ戻す」で届く `OverridePopped` の通知中に `Disable` を呼ぶと、`TuningImGuiView.cpp:193–201` が解除済みのグループで `CanReload()` を呼びます。
+
+- U1 配布の確かめから生成 AI の申告の検査を呼ぶ: 着地(直し 0 回)
+
+## G19-GR122-DISCLOSURE-GATE 完了(2026-12-28、run 20261228-143635、1 回目)
+- Done: 配布の確かめ(`Scripts/VerifyDistribution.ps1`)で、パックの検査に続けて生成 AI の使用申告の検査(`ExportAiDisclosure.py --check`)も走るようにした。片方が失敗してももう片方を走らせ、両方の結果を出し、どちらかが失敗なら 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` が見つからないときも、理由を出して 1 で終わる。
+  - `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らずに 1 で終わる。`-SkipAiDisclosure` を付けたときだけ申告の検査を省き、頒布には使えないという警告を出す。文書 2 つにも書いた。
+- 確かめ: 一時フォルダの小さなマニフェスト 2 つに `python3 -B Scripts/ExportAiDisclosure.py <マニフェスト> --check` を回した。AI 由来の資産の記録がそろったものは終了コード 0、元の記録への参照(`records`)が欠けたものは 1(`AI_DISCLOSURE_RECORD_MISSING`)。
+  - PowerShell 7.7.1(Linux)で `VerifyDistribution.ps1` を両方のマニフェストで回し、0 と 1 になった。パックの検査の失敗との組み合わせ、`-SkipAiDisclosure`、マニフェスト・Python・台本・AssetCook が無い場合、空白と日本語を含むパスも、決めたとおりの終了コードだった。AssetCook は 0 か 1 を返すだけの代役を使った。
+  - `BuildDistribution.ps1` は、段 9 から末尾までを抜き出した写しで動かした(ZIP を作る関数も代役)。確かめが失敗すると ZIP はできず 1、`-SkipAiDisclosure` を付けると ZIP まで進んで 0。組み立て全体は通していない。
+  - verify の 2 行(Debug の AssetCook のビルド、`--help`)は exit=0。変えた 4 ファイルの numstat は 2 通りとも一致。
+  - 証拠: `.harness/runs/20261228-143635/G19-GR122-DISCLOSURE-GATE-U1.txt`、`.harness/relay/G19-GR122-DISCLOSURE-GATE.verify/verify-1.txt`・`verify-2.txt`。
+- Next: 資産への生成元の記録の追加と、許可するライセンスの決定(作者が決める)。記録の無い資産が残っている間、既定の組み立ては段 9 で止まる。
+- Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
+
+- U1 マニフェストの必須の欄の名前を大文字と小文字まで調べる: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE-P2 完了(2026-12-28、run 20261228-144609、1 回目)
+- Done: 配布フォルダの検査(`Scripts/TestDistribution.ps1 -ContentOnly`)が、`Assets/manifest.json` の必須の欄の名前を大文字と小文字まで調べるようにした。根の `version`・`assets` と、各行の 10 個の欄が対象。足りない欄は 1 行に複数あっても全部示し、終了コード 1 で終わる。`Docs/Architecture/Distribution.md` の「フォルダの検査範囲」にも書いた。
+- 確かめ: 一時フォルダの仮の配布フォルダ(マニフェスト 2 行)を、直す前と後の台本で 49 通り調べた(PowerShell 7.7.1、Linux)。
+
+  | マニフェスト | 直す前 | 直した後 |
+  |---|---|---|
+  | 正しいもの | 0「68 ファイル、合計 951 バイトを確認しました。」 | 0、同じ表示 |
+  | `COOKED_PACKAGE` | 0、同じ表示 | 1「assets[0].cooked_package にパックのパスがありません。」 |
+  | `kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version` を 1 つずつ大文字 | どれも 0、同じ表示 | どれも 1「assets[0].<欄の名前> がありません。」 |
+  | 根の `version` を大文字 | 0、同じ表示 | 1「version がありません。」 |
+  | 根の `assets` を大文字 | 0、同じ表示 | 1「assets がありません。」と、パックが許可されていないという報告 |
+  | 1 行で `cooked_package`・`kind`・`logical_path`・`cooked_version` を大文字 | 1、`logical_path` だけ | 1、4 つとも |
+
+  - `cooked_package` の値の誤り 4 通りと `logical_path` の値の誤り 8 通りは、前後で終了コードも表示も同じ。
+  - verify(Debug の AssetCook のビルド)は exit=0。変えたファイルの numstat は 2 通りとも一致。C++ は変えていないので Game はビルドしていない。
+  - 証拠: `.harness/runs/20261228-144609/G19-GR110-DIST-PACKAGE-P2-U1.txt`、`.harness/relay/G19-GR110-DIST-PACKAGE-P2.verify/verify-1.txt`。
+- Next: なし。
+- Notes: 採った判断。根がオブジェクトでないマニフェストもエラーにした。直す前は、正しいマニフェストを配列で包んだものが検査に通っていた。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での動作。5.1 で使える構文だけで書いた。
+
+- U1 後処理の設定を起動時に決めた資産のフォルダから読む: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR110-DIST-PACKAGE-P1（run 20261228-144244 の反復 1）
+- Done: `PostProcessLayers` のコンストラクタが、資産のフォルダを `GEngine.GetRuntimePaths().GetAssetRoot()` から取るようにした。`Docs/Architecture/Distribution.md` の「既知の制限」から、後処理の設定が配布の構成で読み込まれない見込みだと書いた 1 項目を消した。
+- 確かめ: verify の 3 行（Debug の Game のビルド・配布の構成の設定・配布の構成の Release の Game のビルド）がすべて exit=0。出力は `.harness/relay/G19-GR110-DIST-PACKAGE-P1.verify/`。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) コンストラクタが受け取ったフォルダを `m_AssetRoot` に入れる。`ResetLocationTracker` は `PostProcess/locations.pplocations.json`、`ResetWeatherMapSource` は `PostProcess/weather.ppmap.json`、名前付きのプロファイルの読み込みは `PostProcess/<名前>.ppprofile.json` を、どれも `m_AssetRoot` の下から読む。フォルダは `AppLauncher.cpp:454` で決まり、Cinematic のモジュールの登録はその後なので、作られる時点で決まっている。
+  - (2) `grep -rn GetCompiledDefaultAssetRoot Library/Modules Game` の結果は 0 件（grep の終了コード 1）。
+  - (3) 引数・環境変数・実行ファイルの隣の `Assets` がどれも無いとき、`RuntimePaths.cpp:195` は開発用の定義 `NORVES_ASSET_DIR`（`<ソース>/Assets`）を選ぶ。変更前の関数が返していた値と同じなので、読む場所は `<ソース>/Assets/PostProcess` のまま。レイヤーの重ね方・遷移・ホットリロード・`SetAssetRoot` のコードは変えていない。
+- 人が見るところ: 配布物を RelWithDebInfo で組み立てて起動し、ログに `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
+- Next: このタスクに残りは無い。
+
+- U1 変更の通知の中で解除された調整グループに触らないようにする: 着地(直し 0 回)
+
+## 2026-12-28 G18-GR99-TUNING-GROUPS-P1-P1-P1（run 20261228-150021 の反復 1）
+- Done（U1）: 調整値の変更の通知の中でグループが解除されても、通知から戻った後にそのグループを読み書きしないようにした。
+  - `TuningRegistry` に、グループの登録と解除のたびに進む通し番号（`GetGroupListRevision`）を足した。
+  - `TuningGroup::Reload` は、読み込みの前に登録簿のポインタを控える。
+  - `RefreshWatchBaseline` の照合は、読み込みの後に番号が変わっていたら先頭からやり直す。
+  - 「調整値」の画面は、ボタンの操作をグループの項目を描き終えた後に行う。番号が変わったら、そのフレームでは残りのグループを描かない。
+- 確かめ: 取り込んだ後の作業ツリーで、Debug と Release の Game がどちらも Game.exe のリンクまで終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-P1-P1-P1.verify/verify-1.txt`・`verify-2.txt`）。変えた 3 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致。試験は作らず回していない。アプリの起動の確かめは回さない決まり。
+- 完了条件をコードの流れで追った結果（起動はしていない）:
+  - (1) 「再読込」の通知の中で `Disable` が呼ばれると、`Load` は通知の後に何も読まずに true を返す。`Reload` は控えたポインタで監視の基準を更新し、メンバを読まずに戻る。`Load` が false を返すときは通知が出ていないので、ハッシュの比較で読むグループは残っている。`DrawGroup` は `Reload` の後にグループを触らない。
+  - (2) 「既定へ戻す」と「保存」も、同じく操作の後にグループを触らない。項目の値を変えたときは、通知の前後で番号を比べ、変わっていれば同じフレームに押されたボタンの操作もせずに戻る。操作は `BeginDisabled`・`EndDisabled` と項目ごとの `PushID`・`PopID` を閉じた後に行い、グループの `PopID` と窓の `End` は必ず通る。
+  - (3) 照合は添字で回し、`Load` の後は番号だけを見る。番号が変われば先頭からやり直すので、変わった後の並びの全部を照合して終わる。中身が同じファイルは読み直さないので、二重に通知しない。
+  - (4) 通知の中の `Enable` は、古い 3 つを外して新しい 3 つを登録する。外側は新しいグループにも古いグループにも触らず、登録や解除もしないので、内側の 3 つがそのまま残る。画面は、登録し直されたグループを同じフレームで二度描かない。
+  - (5) 画面の並び・文言・項目・保存先・保存と再読込の処理は変えていない。操作の結果は次のフレームから画面に出る。画面のコードは開発ビルドだけのもの。Release に入る登録簿の変更は、番号を進めることと照合の回し方だけで、グループの解除が重ならなければ結果は同じ。
+- Next: このタスクに残りは無い。
+- Notes: 採った判断。値の変更とボタンの操作が同じフレームに重なり、その通知で別のグループだけが登録・解除された場合も、ボタンの操作は行わない（もう一度押せばよい）。
+- Notes: グループが解除されたフレームだけ、後ろに並ぶグループが 1 フレーム描かれない。
+- 人が見るときの見どころ: 開発ビルドの「調整値」の窓で、「既定へ戻す」「保存」「再読込」が今までどおり働き、結果の文が出ること。
+
+- G18-GR99-TUNING-GROUPS-P1-P1-P1 要起票: 環境以外のグループで、`SetChangedHandler` に自身を解除して `false` を返す処理を登録し、`NotifyChanged()` を呼ぶと、`TuningRegistry.cpp:794` で破棄済みの `m_LastResult` に書き込む。変更前からある不具合です。

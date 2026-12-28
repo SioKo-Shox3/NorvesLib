@@ -163,6 +163,8 @@ namespace NorvesLib::Debug
         TuningGroup* RegisterGroup(const Core::Container::String& name, TuningSource source);
         TuningGroup* FindGroup(const Core::Container::String& name);
         void UnregisterGroup(TuningGroup* group);
+        // グループを登録または解除するたびに進む通し番号。
+        uint64_t GetGroupListRevision() const { return m_GroupListRevision; }
         size_t GetGroupCount() const { return m_Groups.size(); }
         TuningGroup* GetGroup(size_t index) { return m_Groups[index].get(); }
         const TuningGroup* GetGroup(size_t index) const { return m_Groups[index].get(); }
@@ -177,6 +179,7 @@ namespace NorvesLib::Debug
 
         Core::Container::String m_Directory;
         Core::Container::VariableArray<Core::Container::TUniquePtr<TuningGroup>> m_Groups;
+        uint64_t m_GroupListRevision = 0;
         Core::Container::TUniquePtr<Core::Asset::FileChangeWatcher> m_Watcher;
     };
 } // 名前空間 NorvesLib::Debug

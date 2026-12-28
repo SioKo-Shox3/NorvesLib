@@ -8,7 +8,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutDir,
     [string]$ListPath = '',
-    [string]$AssetCook = ''
+    [string]$AssetCook = '',
+    [switch]$SkipAiDisclosure,
+    [string]$Python = 'python'
 )
 
 Set-StrictMode -Version Latest
@@ -555,9 +557,12 @@ try {
     Write-Host '[8/10] MSVC のランタイムを確認します。'
     Assert-RuntimeLibraries $destination
 
-    Write-Host '[9/10] 配布フォルダのパックを検査します。'
-    & (Join-Path $PSScriptRoot 'VerifyDistribution.ps1') -DistributionRoot $destination -AssetCook $AssetCook
-    if ($LASTEXITCODE -ne 0) { throw '配布フォルダのパック検査に失敗しました。' }
+    $checks = 'パックと生成 AI の使用申告'
+    if ($SkipAiDisclosure) { $checks = 'パック' }
+    Write-Host "[9/10] 配布フォルダの${checks}を検査します。"
+    & (Join-Path $PSScriptRoot 'VerifyDistribution.ps1') -DistributionRoot $destination -AssetCook $AssetCook `
+        -Python $Python -SkipAiDisclosure:$SkipAiDisclosure
+    if ($LASTEXITCODE -ne 0) { throw "配布フォルダの検査（$checks）に失敗しました。" }
 
     if ($Zip) {
         Write-Host '[10/10] 配布用の ZIP を作ります。'

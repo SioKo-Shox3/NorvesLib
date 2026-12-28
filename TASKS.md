@@ -12245,7 +12245,7 @@ TASK にした理由（判断の根拠）:
   - `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR122-DISCLOSURE-GATE: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）で生成 AI の申告の検査も走らせ、記録の欠けや許可の無いライセンスがあれば配布物の組み立てを止める
-- status: todo
+- status: done
 - after: G19-GR122-AI-DISCLOSURE, G19-GR110-DIST-PACKAGE
 - gr: GR122
 - done-when: (1) `Scripts/VerifyDistribution.ps1` が、今の `AssetCook --verify-pack` に続けて `python -B Scripts/ExportAiDisclosure.py <配布フォルダ>/Assets/manifest.json --check` を走らせる。片方が失敗してももう片方を走らせて両方の結果を表示し、どちらかが失敗なら終了コード 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` のどれかが見つからないときは、検査を省かず、理由を出して終了コード 1 で終わる。Python は `-Python`（既定は `python`）で指定できる。
@@ -12329,7 +12329,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
 
 ## G19-GR110-DIST-PACKAGE-P1: 画面の後処理の設定（`Assets/PostProcess` の JSON）を、開発機のソースの場所ではなく、起動時に決めた資産のフォルダから読む
-- status: todo
+- status: done
 - after: G19-GR110-DIST-PACKAGE
 - gr: GR110
 - done-when: (1) `PostProcessLayers` のコンストラクタが、資産の根を `GEngine.GetRuntimePaths().GetAssetRoot()` から取る。場所の表（`locations.pplocations.json`）・天候の表（`weather.ppmap.json`）・名前付きのプロファイル（`<名前>.ppprofile.json`）の 3 種類が、どれもこの根の下の `PostProcess/` から読まれる。
@@ -12380,7 +12380,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードで確かめた不具合（起動はしていない）。`GrassTuning.cpp:236` が `grass_dryness` を先に登録し、251 行が種別を `"grass_" + 種別名` で登録する。登録簿の `RegisterGroupImpl` は登録済みの名前を断るので、種別名が `dryness` だとその種別の項目が出ない。`trample` も、先に登録される 74 行の `grass_trample` と重なる。直し方の案は、種別の接頭辞を同じ長さの `grass-` に変えること。長さの上限が変わらず、共通の 2 つの名前とも重ならない。種別のグループの保存先は種別表のファイルなので、グループ名を変えても保存済みの値は失われない。`grass_trample` はグループ名が `Assets/Tuning` のファイル名になるので変えない。種別どうしの名前が大文字と小文字の違いだけのときと、英数字・`_`・`-` 以外を含む種別名の扱いは、このタスクでは変えない。
 
 ## G18-GR99-TUNING-GROUPS-P1-P1: 保存済みの「時刻を止める」「天候を固定する」を反映する通知の中で環境を無効にしたり有効にし直したりしても、雨としぶきの調整項目を登録簿に残さない
-- status: todo
+- status: done
 - done-when: (1) 開発ビルドで「時刻を止める」か「天候を固定する」をオンにして保存した状態で `EnvironmentSystem::Enable` を呼び、調整項目の登録から届く `OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`Enable` から戻ったときに `environment`・`rain`・`rain_splash` のどれも登録簿に残らない。
   (2) 同じ通知の中で `Enable` を一度だけ呼び直すと、内側の `Enable` が登録した 3 つがそのまま残り、外側の `Enable` は登録し直さず、`m_Tuning` のポインタも上書きしない。その後の `Disable` で 3 つとも登録簿から外れ、次の `Enable` で 3 つとも登録できる。
   (3) (1) と (2) のどちらでも、通知から戻った後の外側の処理は、解除済みの `TuningGroup` を読み書きせず、時刻と天候の固定をもう一度反映しない。時計が動かない設定で両方の固定をオンにして保存し、天候の固定の通知の中で `Disable` を呼んだ場合も同じ。
@@ -12397,3 +12397,47 @@ TASK にした理由（判断の根拠）:
   - (3) の理由: 時計が動かない設定では `HoldClock` が false を返し、`ApplyEnvironmentTuning` の戻り値も false になる。天候の固定の通知の中で `Disable` が呼ばれると、`NotifyChanged` が解除済みのグループの `m_LastResult` に書き込む。案は、`m_EnableSerial` を `Disable` でも進め、`ApplyEnvironmentTuning` が `HoldClock`・`ReleaseClock`・`PushOverride` から戻るたびに番号を比べ、変わっていれば残りを行わず true を返すこと。グループのポインタの比較は、同じ番地が使い回されると見分けられないので使わない。
   - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - やらないこと: `TuningRegistry` の変更、画面の「再読込」やファイルの監視による再読込の途中でグループが解除される場合の扱い、通知のたびに `Enable` を呼び続ける購読者への対策、試験の追加、Game の起動。
+
+## G19-GR110-DIST-PACKAGE-P2: 配布フォルダの検査で、マニフェストの必須の欄の名前が大文字と小文字まで合わないときにエラーにする
+- status: done
+- after: G19-GR110-DIST-PACKAGE
+- gr: GR110
+- done-when: (1) `Scripts/TestDistribution.ps1 -ContentOnly` が、`Assets/manifest.json` の `cooked_package` の名前が大文字と小文字まで一致しない行（例 `COOKED_PACKAGE`）を、欄が無い行として `assets[番号].cooked_package` の形で報告し、終了コード 1 になる。
+  (2) エンジンが各行で必須とする残りの欄（`kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version`）と、根の `version`・`assets` も、欄が無いか名前の大文字と小文字が違えば、欄の名前を示して報告し、終了コード 1 になる。1 行に問題が複数あれば全部を報告する。
+  (3) `logical_path` の検査と、`cooked_package` の値の検査（`Cooked/` 以下の `.nvpkg` を指すか、そのファイルがあるか）の結果は今と変わらない。名前が正しいマニフェストは今と同じく終了コード 0 になる。
+  (4) 一時フォルダに作った仮の配布フォルダで、正しいマニフェスト、`COOKED_PACKAGE` にしたもの、(2) の欄を 1 つずつ大文字にしたものを手で検査し、直す前と後の終了コードと表示を `PROGRESS.md` に書く。
+  (5) `Docs/Architecture/Distribution.md` の「フォルダの検査範囲」に、必須の欄の名前を大文字と小文字まで調べることを書く。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/TestDistribution.ps1, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-DIST-PACKAGE
+- notes: 統合ブランチの 87d60960f のコードを読んで確かめた。配布フォルダを使った再現はまだしていない。
+  - 原因: `TestDistribution.ps1` の `Read-Packages` は `$asset.PSObject.Properties['cooked_package']` と `$asset.cooked_package` で欄を引く。PowerShell のこの引き方は大文字と小文字を区別しない。PowerShell 7 で `COOKED_PACKAGE` と書いた JSON を読ませると、どちらの引き方でも値が取れた。根の `ASSETS` も `$manifest.assets` で配列として取れた。
+  - 影響: エンジンの `AssetManifest::LoadFromDocument`（`Library/Core/Private/Asset/AssetManifest.cpp` の 876〜889 行）は、必須の欄が 1 つでも無いとマニフェスト全体の読み込みを失敗にする。検査に通った配布物で、クック済みの資産が 1 つも引けなくなる。
+  - 起きる条件: AssetCook は小文字で書くので、手で書き換えたマニフェストに限られる。
+  - 直し方: 同じ関数の `logical_path` の検査が、見つけた欄の `Name` を `-ceq` で比べている。この比べ方を小さな関数にまとめ、ほかの欄にも使う。ほかの必須の欄は今まったく調べていないので、同じ指摘を繰り返さないよう一度に直す。
+  - 範囲の外: ハッシュ・種別・形式などの値の検査（組み立ての段 9 の `AssetCook --verify-pack` が調べる）、`BuildDistribution.ps1` のマニフェストの読み取り、エンジンと AssetCook の変更、試験の追加、Game の起動。
+  - `TestDistribution.ps1` は UTF-8（BOM 付き）・CRLF、`Distribution.md` は LF なので、行末を変えない。Windows PowerShell 5.1 でも動く書き方にする。
+
+## G18-GR99-TUNING-GROUPS-P1-P1-P1: 調整値の「再読込」「既定へ戻す」で届く通知の中で環境を無効にしても、解除済みの調整項目のグループを読み書きしない
+- status: done
+- done-when: (1) 開発ビルドで「天候を固定する」をオンにして保存し、「調整値」の画面の「再読込」で届く `OnChanged` の `OverridePushed` の通知の中で `EnvironmentSystem::Disable` を呼んでも、`TuningGroup::Reload` と `TuningImGuiView.cpp` の `DrawGroup` は、通知から戻った後に解除済みの `TuningGroup` を読み書きしない。監視の基準の更新（`RefreshWatchBaseline`）は、今と同じく再読込の後に行われる。
+  (2) 天候を固定した状態で「既定へ戻す」を押し、届いた `OverridePopped` の通知の中で `Disable` を呼んだ場合も、`DrawGroup` は解除済みのグループを読み書きしない。「保存」と、項目の値を変えたときの通知の後も同じ。どの場合も ImGui の `PushID`・`PopID` と `BeginDisabled`・`EndDisabled` の対は崩れない。
+  (3) `TuningRegistry::RefreshWatchBaseline` が全グループのファイルを照合している途中で、読み込みの通知からグループが解除されたり登録し直されたりしても、変わった後の `m_Groups` を古い反復子や参照でたどらない。照合は、残っているグループの全部に対して終わる。
+  (4) (1)〜(3) の通知の中で `Disable` の代わりに `Enable` を一度だけ呼び直した場合も、解除済みのグループを読み書きせず、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` がそのまま残る。
+  (5) 通知の中でグループを解除しない普通の使い方では、画面の並び・ボタン・項目・保存先・保存と再読込の結果を変えない。ただし、ボタンの操作の結果が画面に出るのは次のフレームからでよい。Release の動きも変えない。
+  (6) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/Public/Debug/TuningRegistry.h, Game/Debug/TuningImGuiView.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS-P1-P1
+- notes: 統合ブランチの bb9f31082 のコードを追って確かめた不具合（起動はしていない）。今のリポジトリに `EnvironmentSystem::OnChanged` の購読者は無く、公開の口を使う側が通知の中で `Disable`・`Enable` を呼ぶと起きる。元のタスクは `TuningRegistry` の変更と、再読込の途中での解除を範囲の外にしていた。
+  - 共通の原因: `Disable` は `UnregisterTuning` から `TuningRegistry::UnregisterGroup` を呼び、`m_Groups.erase` がその場でグループを破棄する。
+  - P1 の原因: `TuningGroup::Reload`（`TuningRegistry.cpp:902–909`）は、`Load` の中の `NotifyChanged`（973 行）から戻った後に、メンバの `m_pRegistry` を読む。直し方の案は、`Load` を呼ぶ前に `m_pRegistry` をローカル変数へ写すこと。`Load` が false を返す経路は通知を出さないので、`m_ContentHash` の比較は今のままでよい。
+  - P2 の原因: `DrawGroup`（`TuningImGuiView.cpp:187–227`）は、`ResetToDefaults` の後に `CanReload()`・`GetLastResult()`・項目の描画でグループを読む。`Reload` の後も `GetLastResult()` 以降で同じことが起きるので、P1 だけを直しても画面の側に残る。直し方の案は、押されたボタンを覚えておき、すべて描き終えた後に操作を行い、その後はグループに触らないこと。値の変更の通知とボタンの操作が同じフレームに重なる場合も、先の通知で解除されたグループに後の操作をしない。
+  - (3) の原因: `RefreshWatchBaseline`（1386–1392 行）は `m_Groups` を範囲 for で回しながら `Load` を呼ぶ。監視の間隔より前に `environment.tuning.json` が書き換えられ、その間に別のグループの保存・再読込・解除が重なると、ここで `environment` の通知が届き、`Disable` が回している最中の `m_Groups` から要素を消す。直し方の案は、登録と解除のたびに進む通し番号を持ち、`Load` の後に番号が変わっていたら先頭からやり直すこと。`Load(true, true)` は中身のハッシュが同じなら何もしないので、やり直しても二重に通知しない。`Poll`（1405–1412 行）は `Load` の直後に `break` するので、今のままでよい。
+  - グループの生死をポインタの比較で見分けない。登録し直したグループが同じ番地を使うと区別できない。
+  - `NotifyChanged` で変更時の処理の写しを取って呼ぶ形にしない。`FurDebugScene.cpp:324` の処理は前の値を自分の中に持つので、写しを呼ぶと更新が失われる。
+  - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `EnvironmentSystem` と `EnvironmentTuning.h` の変更、通知のたびに `Enable` を呼び続ける購読者への対策、専用の JSON を持つグループの再読込の処理（`TuningSource::Reload`）の変更、試験の追加、Game の起動。
