@@ -23261,3 +23261,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `Skip` の次の Tick と `Close` は、復号中の 1 フレームと読み込み中の 1 フレームが終わるまでゲームスレッドで待つ。
   - `repeated` は、フォーカスの喪失や最小化で時計を止めている間の Tick も数える。`VIDEO_PROFILE` で反復を調べるときは、その間を除いて読む。
 - U8 音声の時計への切り替え・ボイスの破棄の再試行・記録の数え方を直す: 着地(直し 0 回)
+
+### G14-GR127-VIDEO-RUNTIME 評価の指摘の直し（run 20261228-084115 の反復 5、完了）
+- Done:
+  - 音声を鳴らし始めた更新から、音声の位置（音声の開始時刻 + 再生した標本数）でフレームを選ぶ。更新が遅れて音声の開始時刻を大きくまたいでも、映像が音声より先に進まない。音声の位置を取れなければ、使っていた `FrameClock` のまま続ける。
+  - 停止に失敗したボイスのハンドルを保持し、動画モジュールの Tick のたびに破棄をやり直す。隔離されたボイスと無効になったハンドルは、これまでどおり手放す。動画モジュールの終了時に残っていれば、後から終了する音声モジュールに破棄を任せる。
+  - `VIDEO_PROFILE` の `samples` は、フレームを選んだ時刻の計算に使った標本数をそのまま出す。
+  - `repeated` は、再生中に直前の表示を保った更新だけを数える。フォーカスの喪失や最小化の間と、最初の表示の前は数えない（反復 3・4 の Notes にある `repeated` の注意は、もう当てはまらない）。
+- 証拠:
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME.verify/verify-1.txt`: 取り込み後の Debug の Game のビルド。exit=0。
+  - `.harness/runs/20261228-084115/G14-GR127-VIDEO-RUNTIME-iter5-build.txt`: 取り込み後の Debug の `NorvesModule_Video` と Game のビルド。exit=0。
+  - `.harness/relay/G14-GR127-VIDEO-RUNTIME-U8-verify.txt`: 変えた 5 つの .cpp の Release の構文検査が exit=0。Release の前処理の結果に `VIDEO_PROFILE` と計測用の変数は 0 件。指摘された 4 つの場面の動きを、コードの行で追った記録もある。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動、Release の全体のビルド。音と映像のずれと、停止に失敗したときのやり直しは、動かして確かめていない。
+- Next: G14-GR127-DAV1D（実際のデコーダ）と G14-GR127-VIDEO-OVERLAY（描画の口）。
+- Notes:
+  - 前の動画のボイスを破棄できないまま次の動画の準備が終わると、次の動画は音声なしで再生する。
