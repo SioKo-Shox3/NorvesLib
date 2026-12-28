@@ -66,6 +66,11 @@ namespace NorvesLib::Tools::AssetCook
             error = "CookMeshOptimizer: 固定フラグの大きさが頂点数と合いません";
             return false;
         }
+        if (!params.VertexProtect.empty() && params.VertexProtect.size() != vertexCount)
+        {
+            error = "CookMeshOptimizer: 継ぎ目の保護フラグの大きさが頂点数と合いません";
+            return false;
+        }
         if (params.AttributeCount > 32 || params.Attributes.size() != vertexCount * params.AttributeCount ||
             params.AttributeWeights.size() != params.AttributeCount)
         {
@@ -74,15 +79,22 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         outResult.Indices.assign(indexCount, 0u);
-        // 上流は flag & 1 で固定を判定するので、0 でない値は meshopt_SimplifyVertex_Lock へ正規化して渡す。
+        // 固定と継ぎ目の保護は、どちらも 0 以外の値を対応するビットに変換して渡す。
         Core::Container::VariableArray<unsigned char> lockFlags;
         const unsigned char* lock = nullptr;
-        if (!params.VertexLock.empty())
+        if (!params.VertexLock.empty() || !params.VertexProtect.empty())
         {
             lockFlags.resize(vertexCount);
             for (size_t v = 0; v < vertexCount; ++v)
             {
-                lockFlags[v] = params.VertexLock[v] != 0 ? static_cast<unsigned char>(meshopt_SimplifyVertex_Lock) : 0;
+                if (!params.VertexLock.empty() && params.VertexLock[v] != 0)
+                {
+                    lockFlags[v] |= meshopt_SimplifyVertex_Lock;
+                }
+                if (!params.VertexProtect.empty() && params.VertexProtect[v] != 0)
+                {
+                    lockFlags[v] |= meshopt_SimplifyVertex_Protect;
+                }
             }
             lock = lockFlags.data();
         }
@@ -141,6 +153,41 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
         meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), vertexCount);
+        error.clear();
+        return true;
+    }
+
+    bool OptimizeVertexFetchRemap(Core::Container::VariableArray<uint32_t>& indices,
+                                  size_t vertexCount,
+                                  Core::Container::VariableArray<uint32_t>& vertexSources,
+                                  Core::Container::AnsiString& error)
+    {
+        if (vertexCount > UINT32_MAX || &indices == &vertexSources)
+        {
+            error = "頂点数を 32 ビット以内に収め、索引と頂点番号の対応表には別の配列を指定してください。";
+            return false;
+        }
+        for (uint32_t index : indices)
+        {
+            if (index >= vertexCount)
+            {
+                error = "読み出し順を最適化する索引が頂点数の範囲外です。";
+                return false;
+            }
+        }
+
+        vertexSources.clear();
+        if (!indices.empty())
+        {
+            Core::Container::VariableArray<uint32_t> remap(vertexCount);
+            const size_t used = meshopt_optimizeVertexFetchRemap(remap.data(), indices.data(), indices.size(), vertexCount);
+            vertexSources.resize(used);
+            for (auto& index : indices)
+            {
+                vertexSources[remap[index]] = index;
+                index = remap[index];
+            }
+        }
         error.clear();
         return true;
     }

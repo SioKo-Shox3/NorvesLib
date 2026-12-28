@@ -124,7 +124,7 @@ namespace Game::GameModes
 
         const char* LoadModelFromAttempt(Rendering::RenderResources& resources, const String& attemptDirectory,
                                          const String& manifestPath, const String& logicalPath,
-                                         AssetPreviewReloadModelResult& out)
+                                         bool bUseMaterialVirtualTexture, AssetPreviewReloadModelResult& out)
         {
             const auto assets = MakeShared<Asset::AssetSystem>(AnsiString(attemptDirectory.c_str()));
             if (const char* reason = ReloadTexture::ReadManifest(*assets, manifestPath))
@@ -143,7 +143,8 @@ namespace Game::GameModes
 
             auto& mega = resources.MegaGeometry();
             const Rendering::ModelLoadResourceContext context{resources.Textures(), mega};
-            const auto model = Staging::FinalizeModelStaging(staging, context, "asset_viewer_reload", 0);
+            const auto model = Staging::FinalizeModelStaging(
+                staging, context, "asset_viewer_reload", 0, bUseMaterialVirtualTexture);
             if (!model.IsValid())
             {
                 return "model_finalize_failed";
@@ -177,9 +178,11 @@ namespace Game::GameModes
                                      const NorvesLib::Core::Container::String& logicalPath,
                                      AssetPreviewReloadModelResult& out)
     {
+        const bool bUseMaterialVirtualTexture = resources.Textures().IsMaterialVirtualTextureEnabled();
         const auto start = std::chrono::steady_clock::now();
         out = {};
-        const char* reason = LoadModelFromAttempt(resources, attemptDirectory, manifestPath, logicalPath, out);
+        const char* reason = LoadModelFromAttempt(
+            resources, attemptDirectory, manifestPath, logicalPath, bUseMaterialVirtualTexture, out);
         if (reason)
         {
             out.Reason = reason;

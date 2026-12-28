@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Containers.h"
+#include "Delegate/Delegate.h"
 #include "Rendering/RenderTypes.h"
 #include "Text/IdentityPool.h"
 #include "Thread/Mutex.h"
@@ -24,6 +25,7 @@ namespace NorvesLib::Core::ResourceIO
     {
         bool bManaged = false;
         Rendering::ModelHandle HandleToRelease = Rendering::ModelHandle::Invalid();
+        bool bLastCurrentLeaseReleased = false;
     };
 
     struct ModelCacheHandleBatch
@@ -40,6 +42,8 @@ namespace NorvesLib::Core::ResourceIO
                                                  uint32_t externalLeaseCount);
         ModelCacheHandleBatch RetireCurrent();
         ModelCacheReleaseResult ReleaseLease(Rendering::ModelHandle handle);
+        // 現行世代で参照がない間だけ、ロック内で解放待ちへの登録を試みる。登録先からキャッシュを呼び戻さないこと。
+        void DetachUnusedCurrentIf(Rendering::ModelHandle handle, const Delegate<bool>& tryQueueRelease);
         ModelCacheHandleBatch DrainAll();
 
     private:

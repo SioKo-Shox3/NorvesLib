@@ -4,10 +4,56 @@
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
+#include <format>
+#include <iterator>
 #include <utility>
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture)
+    {
+        const auto mimeName = [](Core::Gltf::DataUriMime mime)
+        {
+            return mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
+        };
+        Core::Container::AnsiString formats, sizes, roles;
+        if (image.SourceImages.empty() && image.Payload == MeshImagePayload::RawRgba8)
+        {
+            formats = "none";
+            sizes = "0x0";
+        }
+        else if (image.SourceImages.empty())
+        {
+            formats = mimeName(Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes()));
+            std::format_to(std::back_inserter(sizes), "{}x{}", texture.Width, texture.Height);
+        }
+        else
+        {
+            roles = " source_role=";
+            for (const auto& source : image.SourceImages)
+            {
+                if (!formats.empty())
+                {
+                    formats += "+";
+                    sizes += "+";
+                    roles += "+";
+                }
+                formats += mimeName(source.Mime);
+                std::format_to(std::back_inserter(sizes), "{}x{}", source.Width, source.Height);
+                roles += source.Role == MeshImageSourceRole::BaseColor ? "baseColor" :
+                         source.Role == MeshImageSourceRole::Occlusion ? "occlusion" : "metallicRoughness";
+            }
+        }
+
+        // 並列処理で報告が混ざらないように、改行を含めて一度に書き出す。
+        Core::Container::AnsiString line;
+        std::format_to(std::back_inserter(line),
+                       "AssetCook model texture logical=\"{}\" source={} source_size={}{} size={}x{} format={} cooked_bytes={}\n",
+                       image.LogicalPath.c_str(), formats.c_str(), sizes.c_str(), roles.c_str(), texture.Width, texture.Height,
+                       image.Format.c_str(), texture.NvtexBytes.size());
+        std::cout.write(line.data(), static_cast<std::streamsize>(line.size()));
+    }
+
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators)
     {
         NorvesLib::Core::Container::AnsiString text;
@@ -757,8 +803,19 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
 
         outPath = NorvesLib::Core::Container::AnsiString(relativePath.generic_string().c_str());
-        if (!NormalizeSkeletalManifestPath(outPath, outPath, error))
+        Core::Container::AnsiString normalizedCookedPackage;
+        if (!NormalizeSkeletalManifestPath(outPath, normalizedCookedPackage, error))
         {
+            return false;
+        }
+
+        if (normalizedCookedPackage != outPath)
+        {
+            error = Utf8Text(u8"--out に指定した相対パス「");
+            error += outPath.c_str();
+            error += Utf8Text(u8"」は、マニフェストには「");
+            error += normalizedCookedPackage.c_str();
+            error += Utf8Text(u8"」として記録されます。マニフェストのフォルダ直下の Assets/ を避けて、--out に別のパスを指定してください。");
             return false;
         }
 
@@ -1036,15 +1093,110 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
 
+    namespace
+    {
+        bool IsReplacedManifestReference(
+            const Core::Asset::AssetCookedReference& reference,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming)
+        {
+            return std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
+            {
+                return HasSameManifestKey(reference, replacement);
+            });
+        }
+
+        bool SameManifestPackageFile(const std::filesystem::path& left, const std::filesystem::path& right)
+        {
+#if defined(_WIN32)
+            const bool bSamePath = CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+            const bool bSamePath = left == right;
+#endif
+            if (bSamePath)
+            {
+                return true;
+            }
+
+            // パスが違ってもハードリンクなら同じファイル。未作成などで比較できない場合は除く。
+            std::error_code ec;
+            return std::filesystem::equivalent(left, right, ec) && !ec;
+        }
+
+        bool CheckRetainedManifestPackages(
+            const std::filesystem::path& parent,
+            const Core::Asset::AssetManifest& manifest,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+            std::string& error)
+        {
+            if (manifest.GetReferenceCount() == 0)
+            {
+                return true;
+            }
+
+            const auto resolve = [&](const Core::Container::AnsiString& package, std::filesystem::path& canonical)
+            {
+                // マニフェスト内の相対パスは ASCII。親フォルダは OS のパスのまま扱う。
+                const auto path = parent / std::filesystem::path(package.begin(), package.end());
+                std::error_code ec;
+                canonical = std::filesystem::weakly_canonical(path, ec);
+                if (ec)
+                {
+                    error = Utf8Text(u8"パッケージ「");
+                    error += package.c_str();
+                    error += Utf8Text(u8"」のパスを確認できませんでした。");
+                    return false;
+                }
+                return true;
+            };
+
+            Core::Container::VariableArray<std::filesystem::path> outputs(incoming.size());
+            for (size_t index = 0; index < incoming.size(); ++index)
+            {
+                if (!resolve(incoming[index].CookedPackage, outputs[index]))
+                {
+                    return false;
+                }
+            }
+
+            for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
+            {
+                const auto& retained = manifest.GetReference(index);
+                if (IsReplacedManifestReference(retained, incoming))
+                {
+                    continue;
+                }
+                std::filesystem::path retainedPath;
+                if (!resolve(retained.CookedPackage, retainedPath))
+                {
+                    return false;
+                }
+                for (const auto& output : outputs)
+                {
+                    if (SameManifestPackageFile(output, retainedPath))
+                    {
+                        error = Utf8Text(u8"パッケージ「");
+                        error += retained.CookedPackage.c_str();
+                        error += Utf8Text(u8"」は既存のアセット「");
+                        error += retained.LogicalPath.c_str();
+                        error += Utf8Text(u8"」が使っています。--out に別のパスを指定してください。");
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
-        if (incoming.empty() || incoming.data() == nullptr)
+        if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
-            error = "manifest update requires asset references";
+            error = "マニフェストの更新には追加する資産か削除するキーが必要です。";
             return false;
         }
         for (size_t index = 0; index < incoming.size(); ++index)
@@ -1059,18 +1211,20 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
         }
         Core::Asset::AssetManifest manifest;
-        if (!LoadExistingManifest(manifestPath, manifest, error))
+        if (!LoadExistingManifest(manifestPath, manifest, error) ||
+            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, error))
         {
             return false;
         }
-        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
     }
 
     bool MergeValidatedManifestReferences(
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
         if (manifest.IsLoaded())
@@ -1084,11 +1238,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
             {
                 const auto& reference = manifest.GetReference(index);
-                const bool bReplaced = std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
-                {
-                    return HasSameManifestKey(reference, replacement);
-                });
-                if (!bReplaced)
+                if (!IsReplacedManifestReference(reference, incoming) &&
+                    !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
                 }

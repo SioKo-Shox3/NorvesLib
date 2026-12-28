@@ -391,10 +391,10 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
-                                                uint32_t forcedClipIndex, uint32_t& outStealIndex)
+                                                uint32_t forcedClipIndex, uint32_t& outStealIndex, uint32_t& outClipIndex)
     {
         outStealIndex = SoundInstanceHandle::InvalidIndex;
-        DefinitionState& state = m_DefinitionStates.at(definition.Id);
+        const DefinitionState& state = m_DefinitionStates.at(definition.Id);
         if (state.bHasPlayed &&
             (m_TimeSeconds - state.LastPlayedSeconds) * 1000.0 < definition.CooldownMs)
         {
@@ -494,7 +494,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
             outStealIndex = lowestIndex;
         }
-        state.LastClipIndex = clipIndex;
+        outClipIndex = clipIndex;
         return AudioResult::Success;
     }
 
@@ -528,9 +528,10 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Success;
     }
 
-    void SoundSystem::RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal)
+    void SoundSystem::RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal, uint32_t clipIndex)
     {
         DefinitionState& state = m_DefinitionStates.at(id);
+        state.LastClipIndex = clipIndex;
         state.bHasPlayed = true;
         state.LastPlayedSeconds = m_TimeSeconds;
         state.RecentPlays[state.NextRecentPlay] = RecentPlay{m_TimeSeconds, m_Frame, position, bGlobal};
@@ -631,7 +632,8 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::Rejected;
         }
         uint32_t stealIndex;
-        const AudioResult admission = CheckPlayAdmission(definition, instance, forcedClipIndex, stealIndex);
+        uint32_t clipIndex;
+        const AudioResult admission = CheckPlayAdmission(definition, instance, forcedClipIndex, stealIndex, clipIndex);
         if (admission != AudioResult::Success)
         {
             return admission;
@@ -642,8 +644,11 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::InvalidState;
         }
         // 休眠で始める場合も、ほかのボイスを奪う場合も、先に再生できるか確かめる。
+        // 使えないクリップの番号も記録する。2 本のうち片方だけが使える場合、
+        // その 1 本が鳴った後に使えない方だけを選び続けるのを防ぐ。
         if (!instance.Clip.IsValid())
         {
+            m_DefinitionStates.at(id).LastClipIndex = clipIndex;
             return AudioResult::InvalidState;
         }
         ResolveVoiceLoop(definition, instance.Clip, instance.VoiceDesc);
@@ -672,10 +677,12 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (!IsPlayableVoiceDesc(instance.FrameCount, pcmBytes, instance.VoiceDesc))
         {
+            m_DefinitionStates.at(id).LastClipIndex = clipIndex;
             return AudioResult::InvalidState;
         }
         if (instance.bSpatial && instance.Format.ChannelCount == 2)
         {
+            m_DefinitionStates.at(id).LastClipIndex = clipIndex;
             return AudioResult::Rejected;
         }
         instance.FadeSeconds = ResolveFadeSeconds(params.FadeIn, definition.FadeInMs, false);
@@ -715,7 +722,7 @@ namespace NorvesLib::Modules::Audio::Private
             ++m_Diagnostics.Voice.VirtualVoiceCount;
         }
         outHandle = SoundInstanceHandle{index, m_Instances[index].Generation};
-        RecordPlay(id, position, bGlobal);
+        RecordPlay(id, position, bGlobal, clipIndex);
         return AudioResult::Success;
     }
 

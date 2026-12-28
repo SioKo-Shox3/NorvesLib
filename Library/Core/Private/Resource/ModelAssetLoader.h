@@ -20,6 +20,7 @@ namespace NorvesLib::Core::ResourceIO
         Container::AnsiString NormalizedLogicalPath;
         Container::String CacheKey;
         uint64_t Generation = 0;
+        bool bUseMaterialVirtualTexture = false;
     };
 
     struct CookedModelCpuLoadResult

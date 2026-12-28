@@ -27,6 +27,7 @@
     "aoRoot": 0.5,
     "aoExponent": 1,
     "tilt": 0.3,
+    "windResponse": 0.15,
     "lodLevels": [],
     "wetDarken": 0.38,
     "wetDesaturate": 0.3,

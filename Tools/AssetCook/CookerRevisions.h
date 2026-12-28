@@ -8,10 +8,10 @@
 namespace NorvesLib::Tools::AssetCook::CookerRevisions
 {
     inline constexpr uint64_t Texture = 3;
-    inline constexpr uint64_t Model = 7;
-    inline constexpr uint64_t Skeletal = 4;
+    inline constexpr uint64_t Model = 9;
+    inline constexpr uint64_t Skeletal = 5;
     inline constexpr uint64_t Animation = 3;
-    inline constexpr uint64_t Audio = 6;
+    inline constexpr uint64_t Audio = 7;
     inline constexpr uint64_t Material = 3;
     inline constexpr uint64_t Video = 4;
     inline constexpr uint64_t Raw = 3;

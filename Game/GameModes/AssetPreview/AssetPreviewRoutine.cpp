@@ -583,6 +583,8 @@ namespace Game::GameModes
         }
 #endif
 
+        // 板で材質の画像全体を確認できるよう、モデルの読み込みと再読み込みでは全体を常駐させる。
+        ctx.RenderResourcesRef.Textures().SetMaterialVirtualTextureEnabled(false);
         data.m_MaterialBuilder = MakeShared<ResourceIO::SkinnedMaterialBuilder>(
             ctx.RenderResourcesRef, NorvesLib::Thread::Thread::GetCurrentThreadId());
         data.m_ModelLoads.clear();
@@ -767,6 +769,7 @@ namespace Game::GameModes
             data.m_MaterialBuilder->Clear();
             data.m_MaterialBuilder.reset();
         }
+        ctx.RenderResourcesRef.Textures().SetMaterialVirtualTextureEnabled(true);
         ResetEnvironment(ctx);
         LOG_INFO("asset-preview を終了します");
     }

@@ -14,7 +14,10 @@
 #include "Asset/AssetPackageFormat.h"
 #include "Asset/FurMaterialJson.h"
 #include "Text/JsonDocument.h"
+#include "Text/UnicodeText.h"
 #include <algorithm>
+#include <charconv>
+#include <cstring>
 #include <fstream>
 #include <exception>
 #include <utility>
@@ -26,9 +29,17 @@ namespace NorvesLib::Tools::AssetCook
         using Bytes = Core::Container::VariableArray<uint8_t>;
         using Result = TextureAssetSetCookResult;
         namespace Paths = Detail::CookOutputPaths;
+        constexpr char ErrorPrefix[] = "texture_asset_set: ";
+
+        Text WithoutErrorPrefix(const Text& reason)
+        {
+            constexpr size_t length = sizeof(ErrorPrefix) - 1;
+            return std::strncmp(reason.c_str(), ErrorPrefix, length) == 0 ? reason.substr(length) : reason;
+        }
+
         Result Fail(Text& error, const char* code)
         {
-            error = "texture_asset_set: ";
+            error = ErrorPrefix;
             error.append(code);
             return Result::Error;
         }
@@ -62,6 +73,7 @@ namespace NorvesLib::Tools::AssetCook
         struct CookReportSource
         {
             uint64_t Size = 0, ContentHash = 0;
+            Core::Container::VariableArray<uint32_t> CookedImages;
         };
         struct CookReportContext
         {
@@ -90,7 +102,7 @@ namespace NorvesLib::Tools::AssetCook
                     const auto& files = plans[i].Context.Dependencies.Files;
                     if (!files.empty() && files[0].Role == CookDependencyRole::Source && files[0].bPresent)
                     {
-                        context.Sources[i] = {files[0].Size, files[0].ContentHash};
+                        context.Sources[i] = {files[0].Size, files[0].ContentHash, plans[i].CookedImages};
                     }
                     for (const auto& output : plans[i].Outputs)
                     {
@@ -165,7 +177,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         Text error;
                         anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
-                            bytes, row.LogicalPath, anomalies.ReferencedTextures, error);
+                            bytes, row.LogicalPath, context.Sources[i].CookedImages, anomalies.ReferencedTextures, error);
                     }
                     if (!anomalies.bTextureReferencesKnown)
                     {
@@ -237,12 +249,119 @@ namespace NorvesLib::Tools::AssetCook
                 if (!ResolveEntrySource(*found, sourceRoot, input.SourcePath, reason))
                 {
                     error = "元画像のパスが不正です。材質=" + single.LogicalPath +
-                            " 参照先=" + reference.LogicalPath + " " + reason;
+                            " 参照先=" + reference.LogicalPath + " " + WithoutErrorPrefix(reason);
                     return false;
                 }
                 single.MaterialTextures.push_back(std::move(input));
             }
             return true;
+        }
+
+        Result InvalidSpecField(const TextureAssetSetResult& parsed, Text& error)
+        {
+            error = ErrorPrefix;
+            error.append("invalid spec field ");
+            error.append(parsed.Field);
+            if (!parsed.UnknownKeyPath.empty())
+            {
+                error.push_back(' ');
+                error.append(parsed.UnknownKeyPath);
+            }
+            if (parsed.TextureIndex != SIZE_MAX)
+            {
+                char digits[32];
+                const auto converted = std::to_chars(digits, digits + sizeof(digits), parsed.TextureIndex);
+                error.append(" index=");
+                error.append(digits, static_cast<size_t>(converted.ptr - digits));
+            }
+            return Result::Error;
+        }
+
+        bool ReplaceOutOfRangeNumbers(Bytes& bytes, size_t cursor)
+        {
+            using Core::TextDetail::IsJsonDigit;
+            bool replaced = false;
+            while (cursor < bytes.size())
+            {
+                const auto ch = bytes[cursor++];
+                if (ch == '"')
+                {
+                    while (cursor < bytes.size())
+                    {
+                        const auto unit = bytes[cursor++];
+                        if (unit == '"')
+                        {
+                            break;
+                        }
+                        if (unit == '\\' && cursor < bytes.size())
+                        {
+                            ++cursor;
+                        }
+                    }
+                    continue;
+                }
+                if (ch != '-' && !IsJsonDigit(ch))
+                {
+                    continue;
+                }
+
+                const size_t start = cursor - 1;
+                const size_t integer = ch == '-' ? cursor : start;
+                // from_chars が受け付ける先頭の余分な 0 や小数部のない小数点は JSON では不正。
+                if (integer == bytes.size() || !IsJsonDigit(bytes[integer]) ||
+                    (bytes[integer] == '0' && integer + 1 < bytes.size() && IsJsonDigit(bytes[integer + 1])))
+                {
+                    return false;
+                }
+                while (cursor < bytes.size())
+                {
+                    const auto unit = bytes[cursor];
+                    if (unit == '.' && (cursor + 1 == bytes.size() || !IsJsonDigit(bytes[cursor + 1])))
+                    {
+                        return false;
+                    }
+                    if (!IsJsonDigit(unit) && unit != '.' && unit != 'e' && unit != 'E' && unit != '+' && unit != '-')
+                    {
+                        break;
+                    }
+                    ++cursor;
+                }
+                const auto* begin = reinterpret_cast<const char*>(bytes.data() + start);
+                const auto* end = begin + (cursor - start);
+                double value = 0;
+                const auto parsed = std::from_chars(begin, end, value, std::chars_format::general);
+                if (parsed.ec == std::errc::result_out_of_range && parsed.ptr == end && cursor - start >= 2)
+                {
+                    // 割合の検査で必ず拒否される値にし、後続の文字の位置を保つ。
+                    bytes[start] = '-';
+                    bytes[start + 1] = '2';
+                    std::fill(bytes.data() + start + 2, bytes.data() + cursor, ' ');
+                    replaced = true;
+                }
+            }
+            return replaced;
+        }
+
+        Result DiagnoseInvalidSpecJson(const Bytes& bytes, size_t bom, Text& error)
+        {
+            // 写しは診断だけに使う。読み直せても元の spec は必ず拒否する。
+            Bytes copy = bytes;
+            Core::JsonDocument document;
+            if (ReplaceOutOfRangeNumbers(copy, bom) &&
+                Core::JsonDocument::TryParseUtf8({copy.data() + bom, copy.size() - bom}, document))
+            {
+                TextureAssetSetSpec discarded;
+                const auto parsed = ParseTextureAssetSetSpec(document.GetRoot(), discarded, true);
+                // settings 以外の欄での桁あふれは従来どおり JSON のエラーとして扱う。
+                const Core::Container::AnsiStringView field = parsed.Field;
+                const bool settings = field.compare("settings") == 0 || field.find("settings.") == 0 ||
+                                      !parsed.UnknownKeyPath.empty();
+                if (!parsed.Succeeded() && settings)
+                {
+                    return InvalidSpecField(parsed, error);
+                }
+            }
+            return Fail(error, "invalid_spec_json");
         }
 
         Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error,
@@ -297,15 +416,13 @@ namespace NorvesLib::Tools::AssetCook
             Core::JsonDocument document;
             if (!Core::JsonDocument::TryParseUtf8({bytes.data() + bom, bytes.size() - bom}, document))
             {
-                return Fail(error, "invalid_spec_json");
+                return DiagnoseInvalidSpecJson(bytes, bom, error);
             }
             TextureAssetSetSpec spec;
             const auto parsed = ParseTextureAssetSetSpec(document.GetRoot(), spec, true);
             if (!parsed.Succeeded())
             {
-                error = "texture_asset_set: invalid spec field ";
-                error.append(parsed.Field);
-                return Result::Error;
+                return InvalidSpecField(parsed, error);
             }
             if (spec.Version == 1 && request.bWarnBudget)
             {
@@ -366,8 +483,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (!succeeded)
                 {
-                    error = "texture_asset_set: ";
-                    error.append(runError);
+                    error = ErrorPrefix;
+                    error.append(WithoutErrorPrefix(runError));
                     return Result::Error;
                 }
                 records = std::move(ran.Records);
@@ -410,6 +527,7 @@ namespace NorvesLib::Tools::AssetCook
                     return Result::Error;
                 }
                 single.Video = entry.Video;
+                single.SkeletalDecode = entry.SkeletalDecode;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())
                 {

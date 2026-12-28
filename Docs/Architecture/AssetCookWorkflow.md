@@ -47,7 +47,7 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 - `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
 - `weight_sum_off` は重みの合計と 1 の差が許容差を超える頂点と、非有限の重みを含む頂点を数える。`zero_influence` は正の重みがない頂点を数える。両者は独立に判定するため、正の重みがない頂点は両方に含まれる。影響データがないときは両方 `null`。
 - `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
-- `lost_weight_sum` と `lost_weight_max` は影響の縮約で失った重みの合計と、1 頂点あたりの最大値を示す。骨格 v0・v1 の `cooked` の行には、実際の cook で入力をデコードした結果を記録する。予算超過で終わっても値は残る。asset-set の spec には縮約の方針を指定する欄がなく、現在は常に `Strict` で 5 本目以降の影響を持つ入力を拒否する。このため、骨格を cook した行では両方とも 0 になる。`skipped` の行や nvmesh の行では両方 `null`。
+- `lost_weight_sum` と `lost_weight_max` は縮約で失った重みの割合を頂点ごとに求めたときの合計と最大値を示す。骨格 v0・v1 の `cooked` の行に記録する値は、spec v2 の [`settings.skin.influences`](TextureAssetSetSpec.md#spec-v2-の-assetssettings) で決まる。`"reduce"` では実際の cook で求めた値が入り、既定の `"strict"`（`Strict`）では両方とも 0 になる。予算超過で終わっても値は残る。`skipped` の行と nvmesh の行では両方とも `null`。`animation` の行ではリターゲットで頂点を読んだ場合も `anomalies` 自体が `null` になる。
 
 `cook_report.json` の各行には `repair` 欄があり、今回の cook で静的メッシュを修復した結果を記録する。`skipped` の行、修復を指定していない行、対象外の種別では `null` になる。
 
@@ -69,13 +69,36 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 | `removed_components` | 除去した小さな成分の数 |
 | `removed_component_triangles`、`removed_component_area` | 除去した成分に含まれる三角形の総数と合計面積 |
 
-各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+`cook_report.json` の各行の `simplify` 欄には今回の cook で静的メッシュを[簡略化した結果](#静的メッシュを簡略化してから焼く)を記録する。`skipped` の行、簡略化を行わなかった行、モデル以外の行では `null` になる。
+
+| `simplify` 直下の項目 | 意味 |
+|---|---|
+| `input`、`output` | 簡略化の前後の値。各項目は上の `repair` の `input` と `output` の表を参照 |
+| `target_triangles`、`reached_target` | 目標の三角形数と、`output.triangles` が目標以下になったかどうか |
+| `error_absolute`、`error_relative` | 頂点座標と同じ単位で表した簡略化の誤差と、入力の境界ボックスの対角の長さに対する比 |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `crack` | 同じ位置の頂点を溶接して数えた境界辺が増えたかどうか |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
+`cook_report.json` の `collision` 欄には今回の cook で[モデルに衝突形状を当てはめた結果](#モデルから衝突形状の資産を作る)を記録する。`skipped` の行、衝突形状を作らなかった行、モデル以外の行では `null` になる。
+
+| `collision` 直下の項目 | 意味 |
+|---|---|
+| `mode`、`shape_count` | 指定した形状の種類と、実際に作った形の数 |
+| `shapes` | 形ごとの種類（`kind`）、[3 成分の寸法](NVCOLv0.md#座標と寸法)（`dimensions`）、凸包の頂点数（`convex_vertices`）と平面数（`convex_planes`）、関節名（`joint`、関節がなければ空文字列）を並べた配列 |
+| `solid_volume`、`shape_volume`、`volume_ratio`、`hull_volume_retained`、`milliseconds` | ログ `COLLISION_FIT` と同じ体積、比率、処理時間 |
+
+`cook_report.md` でも形状の種類、数、寸法、凸包の頂点数と平面数、体積、比率、処理時間を確認できる。骨ごとの形に付いた関節名は JSON の `shapes` で確認する。
+
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの cook で出力する texture（埋め込み画像や外部画像から作るもの、合成した ORM を含む）、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
 
 計画時と一致した行では、材質の参照を集める。nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも照合で読んだ入力の glTF から、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。どちらの v0 でも、参照は照合で読んだ glTF/GLB 本体だけから求め、外部の `.bin` は読み直さない。そのため、cook の計画を立てた後に `.bin` だけが短くなったり、なくなったり、中身が変わったりしても、一覧は `.bin` が変わらないときと同じになる。参照を読めない場合も、その行だけ `null` になる。
 
-nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み画像から texture を作らない。骨格 v0 の cook はどの埋め込み画像からも texture を作らない。これらの画像も、同じ論理パスの texture が spec にも公開済みの manifest にもなければ、欠落として並ぶ。
+nvmesh v0 では出力に使った画像を glTF の画像番号で判別し、欠落に数えない。外部画像、1 枚の ORM にまとめた AO と金属度・粗さの画像、用途ごとに名前を分けて出力した画像も含む。
+
+nvmesh v0 の cook は発光（emissive）だけに使う埋め込み画像や外部画像からは texture を作らない。骨格 v0 ではどの画像からも texture を作らない。出力に使わなかった画像は論理パスで照合する。外部画像はモデルの論理パスのフォルダに URI をつなぎ、埋め込み画像はモデルの論理パスに `.img<画像番号>.png` または `.img<画像番号>.jpg` を付ける。一致する texture がなければ欠落として並ぶ。
 
 予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
 
@@ -278,7 +301,16 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 
 `CookedTextureFormatV0`（`Library/Core/Public/Asset/CookedTextureFormat.h`）の VersionMinor 1 は、v0.0 の上位互換で PixelFormat を足した版。
 ヘッダ・ミップ表のレイアウトと、ミップを全段（フルチェーン）必須とする規則は v0.0 と同じ。ローダーは v0.0 と v0.1 のどちらも読む。
-`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16・RGBA16F・RG16）は v0.2（下記）で書く。
+
+テクスチャのクックで `--usage` を付けずに `--format` だけを指定すると、形式名によって NVTEX の出力バージョンが決まる。
+`--asset-set` の spec で画像の `format` に指定した形式名も同じように扱う。
+
+| NVTEX の出力バージョン | 指定できる形式名 |
+| --- | --- |
+| v0.0（非圧縮の 4 形式） | `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` |
+| v0.2（BC と R16 の 5 形式） | `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` |
+
+`--usage` を指定すると、どの用途でも v0.2 で書く。
 
 | PixelFormat | 値 | 1 ブロック | ColorSpace |
 | --- | --- | --- | --- |
@@ -290,22 +322,34 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | R16UNorm | 8 | 1x1 画素・2 バイト | Linear のみ |
 | RGBA16F | 9 | 1x1 画素・8 バイト | Linear のみ（v0.1 以降） |
 | RG16UNorm | 10 | 1x1 画素・4 バイト | Linear のみ（v0.1 以降） |
+| BC3 | 11 | 4x4 画素・16 バイト | Linear / sRGB（v0.2 以降） |
+| BC6H | 12 | 4x4 画素・16 バイト | Linear のみ（v0.2 以降） |
 
 - BC1/BC4/BC5/BC7/R16UNorm/RGBA16F/RG16UNorm は VersionMinor 1 以降で有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
+- BC3 と BC6H は VersionMinor 2 以降でのみ有効。v0.0・v0.1 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
 - BC 形式のミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
-- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
+- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC3_UNORM`/`BC3_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC6H_UFLOAT`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
-- glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は RGBA8 のときだけ通す。BC は理由（`unsupported pixel format`）を返して失敗する。
+- nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
+  BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
+  1 層の RGBA8 は設定を適用した後の色空間が Linear なら、mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。読み替えが有効なら RGBA8 sRGB も分割できる。
+- 分割に失敗したときに `DebugAllowLooseFallback` が有効なら、どちらの経路でも元画像を読み、3 枚の R8 に分ける。nvmesh v0 は論理パスしか持たないため、ばらのファイルのルートを基準に元画像の場所を決める。
+  元画像がないか、読めないときはモデルの読み込みに失敗する。代用が無効なら分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+- v1 の clustered と骨格モデルは設定を適用した後の色空間で判定し、1 層の RGBA8 Linear か BC7 Linear だけを ORM として受け付ける。読み替えが有効なら BC7 sRGB も受け付ける。条件に合わない場合は `texture_profile` で読み込みに失敗し、元画像で代用しない。
 
 ## NVTEX v0.2（タイル配置）
 
 VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイル（64 KiB）ずつをファイルの範囲読みで取り出せるように、
 段のデータを標準ブロック形状のタイル単位に並べ、タイルの表を持つ。v0.0・v0.1 も引き続き読む。
-`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。
+`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。前節の BC と R16 の 5 形式を `--format` だけで指定した場合も v0.2 で書く。
 用途は `albedo`・`normal`・`orm`・`single`・`height16`・`hdr`・`rg16` を指定できる。
 
-- `--usage hdr`: EXR・HDR の浮動小数の入力を `nvtex.v0.2.rgba16f.linear` へ焼く。無圧縮で全ミップを持ち、ミップは線形の平均で作る。
+- `--usage albedo` に `--format bc3` を付けると `nvtex.v0.2.bc3.srgb` へ焼く。
+- `--usage orm` に `--format bc3` を付けると `nvtex.v0.2.bc3.linear` へ焼く。
+- `--usage hdr` は既定で EXR・HDR の浮動小数点データを BC6H（`nvtex.v0.2.bc6h.linear`）に圧縮する。
+  BC6H では入力に負の値が含まれるとクックに失敗する。RGB だけを保存するため、アルファは残らない。
+  `--format rgba16f` を付けたときだけ、無圧縮の `nvtex.v0.2.rgba16f.linear` へ焼く。どちらの形式でも全ミップを出力し、各ミップは線形空間で平均を取って作る。
 - `--usage rg16`: R・G を 16bit で保ち、`nvtex.v0.2.rg16.linear` へ焼く。
 - `--usage height16`: `nvtex.v0.2.r16.linear` へ焼く。浮動小数の入力には `--height-range <min>,<max>` が必須。
   2 数は有限で `min < max` とし、この範囲を 0..65535 へ正規化する。範囲外の入力は失敗する。
@@ -324,7 +368,7 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   | 4 | 128x128 | RGBA8 / RG16 | 128x128 |
   | 8 | 128x64 | BC1 / BC4 | 512x256 |
   | 8 | 128x64 | RGBA16F | 128x64 |
-  | 16 | 64x64 | BC5 / BC7 | 256x256 |
+  | 16 | 64x64 | BC3 / BC5 / BC6H / BC7 | 256x256 |
 
   どれも 64 KiB。デバイスが標準ブロック形状でないタイルを返す形式は、結び付けの側が VT を使わず全常駐で描く
   （`DeviceCapabilities` の `bStandardBlockShape`）。クックの形状を実行時に変える必要はない。
@@ -379,13 +423,13 @@ Prepared cooked loads must not produce `gltf_image_read`, `gltf_image_decode`, o
 
 ## Cooked Model Opt-In And Four-Entry Fixture
 
-`Scripts/RunCookedModelGameProfile.ps1` turns the model-local Silver fixture into one
-runtime root. It first uses `CookTextureAssetSet.ps1` for the three texture packages,
-then invokes `AssetCook` for the glTF model and aggregates the model fragment with the
-texture manifest. Before Game starts, the runner checks schema version `1` as a
-mathematical integer, exactly four entries, unique `logical_path|kind|variant` keys,
-normalized non-traversing package paths contained under the runtime root, package
-existence, exact model fields, and the exact three glTF image URI/logical-path matches.
+`Scripts/RunCookedModelGameProfile.ps1` は Silver のモデルと付属の画像を実行時に使う 1 つのルートディレクトリにまとめる。
+まず `CookTextureAssetSet.ps1` で画像 3 枚をそれぞれパッケージに焼く。次に `AssetCook` に `--model-external-images=reference` を付けて glTF モデルを焼く。
+この指定により、モデルのマニフェストにはモデル 1 件だけが入り、材質は先に焼いた 3 枚の論理パス（`Models/Rendering3DTestSilverGltf/textures/silver_*.png`）をそのまま参照する。
+画像のマニフェストにモデルの 1 件を加えると、合計 4 件になる。
+Game の起動前に、スクリプトはスキーマのバージョンが数値として整数の `1` で、項目がちょうど 4 件あり、`logical_path|kind|variant` の組み合わせに重複がないことを確認する。
+各パッケージのパスを正規化し、`..` を含まず実行時のルート内に収まることと、ファイルが存在することを確かめる。
+モデルの各項目が所定の値と一致し、glTF の画像 URI から求めた 3 つの論理パスがマニフェストの画像の論理パスと過不足なく一致することも確認する。
 
 Cooked model loading is deliberately opt-in:
 
@@ -466,6 +510,12 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 元のmesh-local形状、画像の8/16bit整数統計、材質係数を表示し、sourceや設定fileを変更しません。
 単一mesh/primitiveの現行static profileが対象です。表示されるforward候補の符号と実寸は手動で決めてください。
 
+### モデルを単体で焼くときの出力先
+
+元のモデルや、そこから参照する外部のバッファ・画像と同じファイルを出力先に指定すると、何も書き出さずに失敗します。
+親フォルダを指す `..` を含むなど、glTF の読み込み側が受け付けない URI の参照先は調べません。
+モデル・埋め込み画像・衝突形状のパッケージの出力先が重なる場合は `--out` に、マニフェストの出力先が重なる場合は `--manifest` に別のパスを指定してください。
+
 ### 高密度の静的メッシュを修復してから焼く
 
 モデルの隣に `<source>.import.json` を置き、次のように書くと既定の設定で修復できます。
@@ -483,7 +533,7 @@ AssetCook は次の順で処理します。
 3. `dropSmallComponents` を指定した場合は条件に合う成分をすべて除きます。三角形が 1 枚も残らなければ cook は失敗します。
 4. `weld` が `true` なら、全属性が一致する頂点を溶接します。作り直す法線も元の値で比べます。その後、残った三角形が使う頂点だけを詰め直します。
 5. 無効な法線を作り直します。継ぎ目の両側で同じ位置の法線を作り直すときは、両側の面を使って向きを求めます。
-6. `clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
+6. `lod` で目標を指定した場合は簡略化します。その後、`clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
 
 静的モデルをソースから直接読み込む場合（loose）は修復しません。`repair` にキーがあると、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` と 1 回警告します。骨格モデルの cook では中身のある `repair` を指定するとエラーになります。
 
@@ -495,3 +545,101 @@ AssetCook は次の順で処理します。
 - `removed_components` は除去した小さな成分の数です。その成分に含まれる三角形の総数が `removed_component_triangles`、合計面積が `removed_component_area` です。
 
 [一括 cook のレポート](#一括-cook-のレポート)では修復前後の値を `input` と `output` に分け、`removed_degenerate` と `removed_duplicate` の末尾に `_triangles` を付けます。
+
+### 静的メッシュを簡略化してから焼く
+
+モデルの隣に `<source>.import.json` を置き、次のように書くと、簡略化前の三角形数の 15% を目標にします。
+
+```json
+{"version":1,"lod":{"targetRatio":0.15}}
+```
+
+枚数で指定する場合は `targetRatio` の代わりに `targetTriangles` を使います。`lod` を省略するか `"lod": {}` と書くと簡略化しません。各キーの範囲と既定値は [ImportSettings.md の「lod 節」](ImportSettings.md#lod-節) を参照してください。
+
+AssetCook は取り込み時の変換を適用し、`repair` の指定があれば修復してから簡略化します。この場合、`targetRatio` の基準は修復後の三角形数です。`clustered` では簡略化したメッシュをクラスタに分けます。`lodgraph` では簡略化したメッシュを最も細かい段として LOD の階層を焼き込みます。
+
+数十万枚の三角形を持つ高密度のメッシュには `--format nvmesh.v1.mesh3d.pnt.u32.lodgraph` を使います。読み込み時に、焼き込んだ階層のうち常駐するフォールバックの段を最も粗い段として追加します。影とレイトレーシングにはこの段の索引範囲を使うので、影専用のメッシュを別に用意する必要はありません。
+
+中身のある `lod` を指定すると、骨格モデルの cook と実行時の読み込みはエラーになります。静的モデルをソースから直接読み込む場合（loose）は、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=lod path=<設定ファイルのパス>` と 1 回警告し、簡略化しません。
+
+誤差の上限などで三角形数が目標まで減らなくても cook は成功します。閉じた形のメッシュにごく小さい目標を指定した場合など、簡略化で三角形がすべて消えるときは、1 枚以上残るまで目標の枚数を増やしてやり直します。標準エラー出力の `MESH_SIMPLIFY` の行で、実際に残った三角形数と誤差を確認できます。項目名が `_in` で終わる値は簡略化前、`_out` で終わる値は簡略化後のものです。
+
+| 項目 | 意味 |
+|---|---|
+| `asset` | モデルの論理パス |
+| `target`、`reached` | 目標の三角形数。`triangles_out` が目標以下なら `reached=1`、超えていれば `reached=0` |
+| `triangles_in`、`triangles_out` | 三角形数 |
+| `vertices_in`、`vertices_out` | 頂点数 |
+| `components_in`、`components_out` | 頂点を共有してつながる成分の数 |
+| `boundary_edges_in`、`boundary_edges_out` | 三角形が 1 枚だけ接する境界辺の数 |
+| `non_manifold_edges_in`、`non_manifold_edges_out` | 三角形が 3 枚以上接する非多様体辺の数 |
+| `error_absolute` | meshoptimizer が返す誤差。法線や UV の重みを反映し、頂点座標と同じ単位で表す。元の頂点から簡略化後の面までの最大距離とは異なる |
+| `error_relative` | `error_absolute` を境界ボックスの対角の長さで割った値。簡略化前の三角形が使う頂点から境界ボックスを求め、対角の長さが 0 なら 0 とする |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
+簡略化前の三角形が使う各頂点から簡略化後の各面への最近点を求め、最短距離との差が `error_absolute` ＋ 対角の長さ × `1e-6` 以内の面で、最近点の法線と UV0 を重心座標で補間します。頂点ごとに元の法線との角度と元の UV0 からの距離を別々に最小化し、それぞれ全頂点での最大値を報告します（元の法線がゼロなら角度の集計から除き、補間後の法線がゼロなら 180 度とします）。
+
+成分と辺を数えるときは、UV の継ぎ目でも同じ位置の頂点を溶接して扱います。境界辺が増えると、亀裂が生じた可能性を示す警告 `MESH_SIMPLIFY_CRACK` に `asset`、`boundary_edges_in`、`boundary_edges_out` が出ます。この警告だけで cook が失敗することはありません。
+
+### モデルから衝突形状の資産を作る
+
+たとえば `model.glb` に箱を当てはめるには、モデルの隣に取り込み設定ファイル（sidecar）`model.glb.import.json` を置きます。次の設定を書いてモデルを cook してください。
+
+```json
+{"version": 1, "collision": {"mode": "box", "box": {"yawOnly": true}}}
+```
+
+この例では箱の回転を上下方向の軸の周りに限ります。形状の種類と設定値は [ImportSettings.md の「collision 節」](ImportSettings.md#collision-節) を参照してください。`collision` を省くか、空のオブジェクトにするか、`mode` を `none` にすると衝突形状を作りません。実行時にソースを直接読み込む場合も作りません。
+
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめます。骨格つきのモデルでは、メッシュを骨格に結び付けたときの姿勢（バインド姿勢）で、LOD を追加する前に形を当てはめます。
+
+#### 出力先とマニフェスト
+
+衝突形状はモデルとは別のパッケージに保存します。一括 cook では出力 1 件につきパッケージを 1 個ずつ管理します。パッケージを分けておくと、単体の増分 cook では衝突形状だけを更新するときにモデルのパッケージを書き換えずに済みます。
+
+| cook の方法 | 衝突形状のパッケージ | エントリ名（`entry_name`） |
+|---|---|---|
+| 静的モデル（単体・`--asset-set`） | `<モデルのパッケージ>.collision.nvpkg` | `__collision__` |
+| `--asset-set` の骨格つきモデル（`nvskel.v1.skinmesh.pnujiw.u32`） | `<メッシュのパッケージ>.collision.nvpk` | `__collision__` |
+| `--rig-split` | 骨格・メッシュ・クリップと同じ `Cooked/Rigs/` に `<source_hash>-<cooked_hash>-4.nvpk` | `<--logical の値>.skinmesh.collision` |
+
+静的モデルと `--asset-set` の骨格つきモデルでは、拡張子を含むパッケージ名の末尾に表の接尾辞を付けます。マニフェストにはメッシュの論理パスに `.collision` を付けた行が加わります。次はその行から種類と形式を示す 3 項目を抜き出した例です。
+
+```json
+{"kind": "collision", "format": "nvcol.v0.shapes", "entry_type": "Col0"}
+```
+
+`Scripts/CookAssets.ps1` が読む一覧（`textures`・`models`・`worlds`）では、`package_name` の末尾に `.collision.nvpkg` と `.img<番号>.nvpkg` は使えません。
+これらはモデルから自動で作る衝突形状と埋め込み画像のパッケージに使うため、`collision` 節の有無にかかわらず、その項目を焼く前に処理が止まります。
+
+#### 設定を変えて再度 cook する
+
+静的モデルの単体 cook で `--skip-if-unchanged` を付けると、モデルと衝突形状を別々に判定します。既存の sidecar で `collision` だけを変更した場合は衝突形状だけを作り直します。衝突形状を無効にすると、マニフェストから古い行を取り除きます。パッケージのファイルは残ります。
+
+静的モデルに初めて sidecar を追加するときは、衝突形状だけを指定してもモデルの `source_hash` が一度変わります。設定ファイルの有無も判定に使うためです。
+
+`--asset-set` は入力一覧の行ごとに変更を判定します。既存の `collision` 節の値だけを変更しても、その行の出力をすべて作り直します。モデルの中身と `source_hash` は変わりません。骨格つきのモデルで節を空にする場合の扱いは [collision 節](ImportSettings.md#collision-節) を参照してください。
+
+`--asset-set` で `collision` 節を外して cook すると、マニフェストと cook の記録から衝突形状の行が消えますが、パッケージのファイルは残ります。そのまま節を書き戻すと、`new_output_requires_absence` で cook が止まります。[CookManagedUpdate.cpp](../../Tools/AssetCook/CookManagedUpdate.cpp) で記録にないファイルの上書きを防いでいるためです。上の表で出力先を確認し、**残っている衝突形状のパッケージだけを削除してから、もう一度 cook してください。**
+
+#### 当てはめの結果とエラー
+
+当てはめに成功すると、標準エラー出力に `COLLISION_FIT` が 1 行出ます。一括 cook では[レポート](#一括-cook-のレポート)にも結果が残ります。該当するモデルの行で `collision` 欄を確認してください。
+
+| 項目 | 意味 |
+|---|---|
+| `asset`、`mode`、`shapes` | 衝突形状の論理パス、指定した種類、実際に作った形の数 |
+| `dimensions` | 形ごとに `;` で区切った値。`box` は X・Y・Z 各辺の長さの半分、`sphere` は半径、`capsule` は半径と両端の半球の中心間距離の半分、`convex` は頂点数と平面数 |
+| `solid_volume` | メッシュを小さな立方体に区切って見積もった中身の体積 |
+| `shape_volume` | 当てはめた形の体積の合計。重なった部分も形ごとに数える |
+| `volume_ratio` | `solid_volume` を `shape_volume` で割った値。分母が 0 なら 0 |
+| `hull_volume_retained` | 凸包の頂点を減らした後の体積を減らす前の体積で割った値。上限は 1。凸包以外では 1 |
+| `milliseconds` | 形の当てはめから [NVCOL v0](NVCOLv0.md) の書き出しと読み戻しの確認までにかかった時間（ミリ秒） |
+
+次の場合は cook が失敗します。
+
+- 静的モデルに `per_bone_capsules` を指定した場合は、骨格を使わない形状を選んでください。
+- 旧 NVSKEL（v0）で衝突形状を指定した場合は、`--rig-split` または `--asset-set` の骨格つきモデル（v1）を使ってください。
+- 平らなメッシュで凸包がつぶれる場合は、`convex` から `box` などに変えてください。
+- 骨ごとの形が一つも作れない場合は、`perBone.minWeight` を下げてください。

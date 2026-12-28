@@ -9,6 +9,7 @@
 #include "CookOutputPaths.h"
 #include "AssetCookLegacyOptions.h"
 #include "MeshCooker.h"
+#include "ModelCookCache.h"
 #include "VideoCooker.h"
 #include "Asset/AssetPath.h"
 #include "Asset/CookedAudioFormat.h"
@@ -74,6 +75,7 @@ namespace NorvesLib::Tools::AssetCook
             CookDecisionContext Context;
             VariableArray<AssetCookedReference> Expected;
             VariableArray<std::filesystem::path> Packages;
+            VariableArray<uint32_t> CookedImages;
         };
         bool NoNul(const std::filesystem::path& path)
         {
@@ -229,6 +231,8 @@ namespace NorvesLib::Tools::AssetCook
                 settings.bDisabled = r.bNoSidecar;
                 settings.AssetSetEmission = r.AssetSetEmission;
                 settings.bRequired = r.bRequireSidecar;
+                settings.bUncompressedModelTextures = r.bUncompressedModelTextures;
+                settings.bReferenceExternalModelImages = r.bReferenceExternalModelImages;
                 const auto* decode = IsSupportedSkeletalCookFormat(r.Format) ? &r.SkeletalDecode : nullptr;
                 const bool bFingerprint = HasSkeletalRoleFileRequest(r.RoleProfile)
                     ? FingerprintSkeletalRoleFileSource(bytes.data(), bytes.size(), r, fingerprint, error)
@@ -238,6 +242,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
+                plan.CookedImages = std::move(fingerprint.CookedImages);
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
             }
@@ -312,6 +317,12 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return false;
                     }
+                }
+                if (fingerprint.bHasCollision &&
+                    !AddExpected(plan, MakeModelCollisionReference(r.LogicalPath, r.Variant, fingerprint.CollisionSourceHash),
+                                 MakeModelCollisionPackagePath(r.PackagePath), error))
+                {
+                    return false;
                 }
             }
             return true;
@@ -662,6 +673,7 @@ namespace NorvesLib::Tools::AssetCook
             CookPreparedPlan out;
             out.Context = current.Context;
             out.Context.Reason = CookDecisionReason::Forced;
+            out.CookedImages = current.CookedImages;
             out.Outputs.reserve(current.Expected.size());
             for (size_t i = 0; i < current.Expected.size(); ++i)
             {
@@ -776,7 +788,10 @@ namespace NorvesLib::Tools::AssetCook
                 !Equal(a.LogicalPath, b.LogicalPath) || !Equal(a.Kind, b.Kind) || !Equal(a.Format, b.Format) ||
                 !Equal(a.EntryName, b.EntryName) || !Equal(a.EntryTypeText, b.EntryTypeText) ||
                 !Equal(a.Variant, b.Variant) || a.bNoSidecar != b.bNoSidecar ||
-                a.bRequireSidecar != b.bRequireSidecar || a.ManifestPath.filename() != b.ManifestPath.filename() ||
+                a.bRequireSidecar != b.bRequireSidecar ||
+                a.bUncompressedModelTextures != b.bUncompressedModelTextures ||
+                a.bReferenceExternalModelImages != b.bReferenceExternalModelImages ||
+                a.ManifestPath.filename() != b.ManifestPath.filename() ||
                 finalPlan.Expected.size() != stagePlan.Expected.size() ||
                 !DisjointRoots(a.ManifestPath.parent_path(), stageRoot, error))
             {

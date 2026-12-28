@@ -78,6 +78,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint32_t MaterialSlotCount = 0;
     };
 
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture);
+
     inline const char* Utf8Text(const char8_t* text) noexcept
     {
         return reinterpret_cast<const char*>(text);
@@ -202,13 +204,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error);
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey = nullptr);
 
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error);
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey = nullptr);
 
     bool CompareSkeletalBytes(
         const uint8_t* actualData,

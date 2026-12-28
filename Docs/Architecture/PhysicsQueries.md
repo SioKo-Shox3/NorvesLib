@@ -109,3 +109,20 @@ Entity を持たない静的コライダーでは、物理モジュールが `St
 
 接触イベントの `Hit` と `OverlapBegin` は今のステップの proxy の表面を返す。`OverlapEnd` は、今のステップに proxy がある側は現在の表面、取り除かれた側は最後に重なっていたときの表面を返す。
 名前の保存と再解決、明示なしと `Default` の扱いは[表面の語彙と照会の契約](SurfaceContract.md)に従う。
+
+## 衝突形状の資産を載せる(GR81)
+
+`LoadCollisionAsset` で読み込んだ `CollisionAssetResource` を、ゲームスレッドで `ColliderSetBuilder::Apply(root, asset, options)` に渡す。取り込み時の拡大は形に含まれているので、`Entity` に同じ拡大をもう一度かけない。
+
+`GetShapes()` の 0 番は `root` 自身の `ColliderComponent` に載せ、残りは形ごとに子の `Entity` を作る。子の局所変換は単位変換のままにして、形の位置と回転はコライダーの局所姿勢に設定する。これで `root` の拡大率が軸ごとに違っても、すべての形に同じ計算を適用できる。子は `root` のコライダーから表面の名前と番号を引き継ぐ。
+
+`ColliderSetOptions` の `Layer`、`Mask`、`UserData` は全コライダーに共通で、既定値は順に `DefaultPhysicsLayer`、`AllPhysicsLayers`、`0`。問い合わせで子に当たると、結果の `Entity` はその子になる。持ち主は `UserData` か子の親で見分ける。
+
+剛体の種類は `Apply` の前に決め、変更したら `Apply` し直す。動的な剛体に載せられる形は 1 つだけ。`root` の剛体がキネマティックなら、子にもキネマティックの剛体を付ける。静的な剛体の場合と剛体がない場合は子に剛体を付けない。
+`CharacterBodyComponent` などで自分を動かすキネマティックの `Entity` に複数の形を載せるときは、マスクから自分のレイヤーを外す。移動時の問い合わせで自分のコライダーと剛体を除外しても、子は除外されない。
+
+凸包には全頂点を包む箱を使う。箱は形の局所軸に沿うため、軸に対して斜めに長い形では箱が大きくなる。箱に置き換えた凸包の数は戻り値の `ConvexFallbackCount` で確認できる。骨ごとの形は載せず、骨ごとの形しかない資産では `NoShapes` を返す。
+
+`Apply` が失敗した場合は元の当たりを保つ。もう一度呼んで成功すると、`root` のコライダーを再利用し、前回の子を取り除いて形を載せ替える。子はシーンに保存されないため、シーンを読み込むたびに `Apply` を呼ぶ。
+
+`ColliderSetBuilder::Remove(root)` もゲームスレッドで呼ぶ。生成した子を削除し、`root` のコライダーを無効にする。**一度も `Apply` していない `Entity` でも、手動で付けたコライダーが無効になる。**

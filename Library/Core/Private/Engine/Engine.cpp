@@ -5,6 +5,7 @@
 #include "Application/IApplicationHandler.h"
 #include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
+#include "Component/FurCoatComponent.h"
 #include "Component/HighlightComponent.h"
 #include "Diagnostics/CrashHandlers.h"
 #include "Logging/LogMacros.h"
@@ -61,6 +62,7 @@ namespace NorvesLib::Core::Engine
         (void)Component::WorldFieldInteractorComponent::StaticClass();
         // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
         (void)Component::GroundContactComponent::StaticClass();
+        (void)Component::FurCoatComponent::StaticClass();
         (void)Component::GhostPoseComponent::StaticClass();
         (void)Component::HighlightComponent::StaticClass();
         m_ScatterSystem.SetRenderWorld(&m_RenderWorld);

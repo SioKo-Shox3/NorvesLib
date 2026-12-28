@@ -48,17 +48,30 @@ worker/handlerがSubmit返答より前に完了しても、受理確定後の公
 
 `Build` は slot ごとに、record と 4 つの論理パスを受ける skin 用の `BuildImportedMaterialStaging` の多重定義を使い、静的と同じ `ValidateImportedOpaqueMaterial` で検査する。続いてスキンで表せない Mask・両面・AO texture を使う場合の恒等でない `occlusionStrength` を拒否する。
 
-次に cooked の texture を解決して検査する。アルベドは sRGB で全 mip の alpha が不透明、normal と ARM は linear を要求し、単層 RGBA8 と完全な mip 列も検査する。ARM は使う channel だけを R8 に分ける。全 CPU 検査と texture の世代の再確認を終えてから GPU の texture を作り、`MaterialCreateData` に handle と材質値を揃えて `Materials().Create` に渡す。正の nits の発光画像は検査で拒否し、0 nits の発光画像は読み込まない。
+次に cooked の texture を解決して検査する。基本色と発光は RGBA8 か BC7 を受け付ける。設定によって sRGB を Linear に読み替えるため、どちらの色空間も通す。法線は Linear の RGBA8 か BC5、ARM は Linear の RGBA8 か BC7 に限る。いずれも 1 層で、1×1 までの mip が揃い、各 mip の寸法とブロック単位で求めたバイト数が合うことを確かめる。
+不透明な材質の基本色は RGBA8 のときだけ全 mip の全画素で alpha が 255 かを調べる。BC7 では cook 時に圧縮前の alpha を 255 に揃える。骨格モデルの cook は基本色と発光に BC7 sRGB、法線に BC5 Linear、ARM に BC7 Linear を使う。静的モデル用の `--model-textures=rgba8` は指定できない。
 
-失敗はその slot の状態と理由で返し、ほかの slot の作成を続ける。slot の状態は `Created`・`InvalidMaterial`・`Unsupported`・`TextureFailed`・`CreateFailed` で、1 つでも失敗すれば全体は `PartialFailure` になる。slot 0 の既定の材質には落とさない。
+ARM が RGBA8 なら使う成分だけを R8 に分ける。BC7 なら定数の成分も焼き込んだ 1 枚をそのまま `ORMTexture` に入れる。発光画像は nits が正でパスがあるときに読み込み、handle を `EmissiveTexture` に入れる。0 nits では読み込まない。
 
-理由は `imported_opaque: ` に名前を続ける。静的と共通の材質検査には `layout`・`shading_model`・`invalid_material_values`・`logical_path`・`alphaMode_blend_unsupported`・`normalScale_requires_shader_support`・`emissiveTexture_requires_shader_support` がある。texture の解決・検査には `cooked_texture_required role=albedo|normal|arm`、`texture_profile`・`texture_mip_count`・`texture_mip_dimensions`・`texture_mip_bytes`・`texture_incomplete_mip_chain`・`opaque_albedo_alpha_requires_shader_support` などがあり、texture 検査の理由には ` role=albedo|normal|arm` が付く（`|` は候補の区切り）。
+`Build` は材質を作り始める前に `IsMaterialVirtualTextureEnabled()` を 1 回読む。基本色・法線・ORM・発光の各画像について、CPU での検査と世代の再確認を終えてから読み込み方を決める。設定が有効で、画像がタイル配置（NVTEX v0.2）かつブロック圧縮なら、共通の `LoadMaterialTextureAsync` に読み込みを任せる。装置が対応していれば、必要なタイルだけを GPU に載せる仮想テクスチャ（VT）を使う。設定が無効か、画像が条件を満たさない場合は、材質を作る前に画像全体を GPU に載せる（全常駐）。資産プレビューのシーンは設定を切っているので全常駐になる。
 
-スキン側で追加する理由は `alphaMode_mask_unsupported`・`doubleSided_unsupported`・`occlusionStrength_requires_shader_support`・`texture_exception`・`material_create`。texture の作成時には `texture_generation_changed`・`texture_finalize role=albedo|normal`・`arm_channel_finalize`・`arm_channel_owner`・`arm_channel_pointer` も返す。
+VT を要求する枠の handle は無効のまま `Materials().Create` に渡し、画像を待つ間は描画側の既定のテクスチャを使う。発光画像を待つ間は材質全体が一様に光らないように、発光色と nits をともに 0 にする。`SkinnedMaterialSlotResult::CreateData` は作成時の値を保つ。
 
-builder の項目は mesh の弱参照と世代、作った材質と ARM の R8 texture の所有を持つ。同じ mesh・同じ世代の 2 回目の `Build` は以前の結果を返し、作り直さない。アルベドと normal は texture のキャッシュの handle であり、builder は所有しない。
+全 slot の作成を終えてから、作成に成功した材質に限って VT を要求する。同じ論理パスの画像は 1 回の `Build` につき 1 回だけ要求する。同じ slot 内でも別の slot でも、その画像を使う枠は 1 つの handle を共有する。別の mesh の `Build` とは要求も VT も共有しない。
 
-`Collect` は mesh が破棄された・読み込み済みでない・世代が変わった項目を離す。項目は材質を先に解放してから texture の所有を離す。`Clear` と builder の破棄では全項目を離す。
+画像が届くと、builder はその画像を使う各材質の `MaterialCreateData` の写しに handle を入れる。発光画像なら発光色と nits を元に戻す。法線は作成時も差し替え時も RHI 形式が `BC5_UNORM` のときに `bNormalTwoChannel` を立てる。`Materials().Update` で同じ `MaterialHandle` のまま材質を更新するので、`Bind` のやり直しは要らない。
+
+装置が VT に対応しない、VT を作れない、またはミップテイル（最も粗い mip のまとまり）が常駐しないときは、共通処理が `VT_FALLBACK` の警告を出して全常駐で読み直す。全常駐でも読めなければ論理パスを添えてエラーを 1 回記録し、slot の状態は `Created` のまま既定のテクスチャを使い続ける。発光画像が届かなければ発光は 0 のままになる。
+
+材質の作成に失敗したときはその slot の状態と理由を返し、ほかの slot の作成を続ける。slot の状態は `Created`・`InvalidMaterial`・`Unsupported`・`TextureFailed`・`CreateFailed` で、1 つでも失敗すれば全体は `PartialFailure` になる。slot 0 の既定の材質には落とさない。
+
+理由は `imported_opaque: ` に名前を続ける。静的と共通の材質検査には `layout`・`shading_model`・`invalid_material_values`・`logical_path`・`alphaMode_blend_unsupported` がある。texture の解決・検査には `cooked_texture_required`、`texture_profile`・`texture_mip_count`・`texture_mip_dimensions`・`texture_mip_bytes`・`texture_incomplete_mip_chain`・`opaque_albedo_alpha_requires_shader_support` などがあり、理由には ` role=albedo|normal|arm|emissive` が付く（`|` は候補の区切り）。
+
+スキン側で追加する理由は `alphaMode_mask_unsupported`・`doubleSided_unsupported`・`occlusionStrength_requires_shader_support`・`texture_exception`・`material_create`。texture の作成時には `texture_generation_changed`・`texture_finalize role=albedo|normal|arm|emissive` も返す。`texture_finalize` の `arm` は BC7 の場合に限る。RGBA8 の ARM を R8 に分けて作るときだけ `arm_channel_finalize`・`arm_channel_owner`・`arm_channel_pointer` を返す。
+
+builder の項目は mesh の弱参照と世代を保持し、作った材質、受け取った VT、RGBA8 の ARM から分けた R8 texture を所有する。同じ mesh・同じ世代の 2 回目の `Build` は以前の結果を返し、作り直さない。基本色・法線・発光と BC7 の ORM が全常駐の場合は texture のキャッシュが handle を所有する。
+
+`Collect` は mesh が破棄された・読み込み済みでない・世代が変わった項目を離す。`Clear` と builder の破棄では全項目を離す。各項目は材質を全て解放し、所有する VT を 1 枚ずつ `Textures().ReleaseTexture` で返し、R8 の所有を離してから材質の更新に使う状態を手放す。通知側はこの状態への弱参照だけを持つ。画像を待つ間に項目を離すと、共通処理が要求を取り消して届いた VT を返し、材質は更新しない。
 
 `Bind` は component の mesh と結果の資産 ID・世代を照合し、作れた slot だけ `SkinnedMeshComponent::SetSlotMaterial` する。split の mesh は `Load` で描画 lease を出す。`SetSlotMaterial` はその handle で slot 材質を結ぶので split の mesh でも成功し、`Bind` は作れた slot を `Bound` にする。`BuildSkinnedMeshProxy` は MATS の slot 数の材質で proxy を作れる。`Unload` と `SetSplitMesh` による差し替えでは `ReleaseAssetLease` で lease を離し、component は古い handle の slot 材質を返さない。slot 0 を含む上書きは描画 lease の handle に結び付き、共通材質はそのまま保持される。世代が変わった場合や資産を差し替えた場合は、`SetMaterial` か `MaterialTexture` で決めた共通材質を使う。`RigSplitAssetAccess::Matches` は mesh が lease を持ち、その handle の ID が mesh の `ResourceId` と一致することをキャッシュヒットの条件にする。
 
@@ -196,7 +209,7 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 
 | 入力 | 出力名 | 論理パス | 種類と形式の引数 |
 | --- | --- | --- | --- |
-| 静的モデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvmesh --entry-type Msh0 --format nvmesh.v0.mesh3d.pnt.u32.clustered` |
+| 静的モデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvmesh --entry-type Msh0 --format nvmesh.v0.mesh3d.pnt.u32.clustered --model-textures=rgba8` |
 | 骨格つきのモデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvskel --entry-type Skl0 --format nvskel.v0.skinned.pnujiw.u32` |
 | 静的モデルと骨格つきのモデルの外部画像 | `image<k>.nvpkg` | `viewer/<画像の相対パス>` | `--kind texture --entry image.nvtex --entry-type Tex0` に、基本色なら `--format nvtex.v0.rgba8.srgb`、法線や金属度・粗さなら `--format nvtex.v0.rgba8.linear` を付ける。兼用なら基本色を優先する。 |
 

@@ -44,6 +44,8 @@ set_target_properties(AssetCookTextureCooker PROPERTIES FOLDER "Tools")
 
 # CLIと直接リンクする試験で同じcooker実装を共有する。
 add_library(AssetCookLib STATIC
+    CollisionCook.cpp
+    CollisionCook.h
     CollisionFitter.cpp
     CollisionFitter.h
     CookStateFile.cpp
@@ -134,6 +136,7 @@ add_library(AssetCookLib STATIC
     VideoCooker.h
     MeshCooker.cpp
     MeshProcessing.cpp
+    MeshSurfaceDeviation.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
     GrassFieldCooker.cpp
@@ -182,6 +185,7 @@ add_library(AssetCookLib STATIC
     MeshMaterialV1Plan.h
     MeshCooker.h
     MeshProcessing.h
+    MeshSurfaceDeviation.h
     MaterialImport.cpp
     MaterialImport.h
     SkeletalImportReport.cpp

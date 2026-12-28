@@ -1,6 +1,7 @@
 ﻿#pragma once
 // cook済みpackageから得る統計。予算はcook形式のハード上限とは別に扱う。
 #include "AudioMeasure.h"
+#include "CollisionCook.h"
 #include "MeshProcessing.h"
 #include "ModelAnalysis.h"
 #include "Container/String.h"
@@ -13,7 +14,8 @@ namespace NorvesLib::Tools::AssetCook
     {
         bool bAnalyzed = false; // model・skeletal の payload を解析した。
         ModelAnalysisResult Geometry;
-        // 材質が参照するテクスチャの論理パス。重複なし・辞書順。
+        // 材質が参照するテクスチャのうち、欠落を調べるものの論理パス（重複なし・辞書順）。
+        // nvmesh v0 では出力に使った画像を除く。
         Core::Container::VariableArray<Core::Container::AnsiString> ReferencedTextures;
         bool bTextureReferencesKnown = false; // 参照が 0 件の場合と、参照を取得できなかった場合を区別する。
     };
@@ -46,6 +48,10 @@ namespace NorvesLib::Tools::AssetCook
         double LostWeightSum = 0, LostWeightMax = 0;
         bool bHasMeshRepair = false; // cook 時だけ分かる。skipped の行と修復を頼んでいない行は不明。
         MeshRepairReport MeshRepair;
+        bool bHasMeshSimplify = false;
+        MeshSimplifyReport MeshSimplify;
+        bool bHasCollision = false;
+        CollisionCookReport Collision;
         bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
         uint64_t ClippedSamples = 0, TrimmedFrames = 0;
     };

@@ -320,6 +320,7 @@ namespace NorvesLib::Core::Scatter
             }
             species.ResidencyDistance = binding->ResidencyDistance;
             species.Priority = binding->Priority;
+            species.bCastShadow = binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0;
             species.Chunks.resize(scatter.Data->Chunks.size());
             auto& occluder = species.SkyOccluderDesc;
             occluder.bEnabled = source.SkyOccluderShape == 1u || source.SkyOccluderShape == 2u;
@@ -336,7 +337,6 @@ namespace NorvesLib::Core::Scatter
                 species.FoliageTemplate = binding->FoliageTemplate;
                 species.FoliageTemplate.Instances.reset();
                 species.FoliageTemplate.Cells.reset();
-                species.bCastShadow = binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0;
                 uint64_t speciesInstances = 0;
                 for (uint32_t chunkIndex = 0; chunkIndex < species.Chunks.size(); ++chunkIndex)
                 {
@@ -429,7 +429,7 @@ namespace NorvesLib::Core::Scatter
                 }
             }
             component->SetMegaMeshHandle(binding->MegaMesh);
-            component->SetCastShadow(binding->bCastShadow && (source.Flags & Asset::ScatterSpeciesFlagNoCastShadow) == 0);
+            component->SetCastShadow(species.bCastShadow);
             // 樹冠の種は空の遮蔽のマップの樹冠だけの組が RTGI・DDGI の拡散を補うので、TLAS では影と PT にだけ当てる。
             // TLAS に入れない種は樹冠の組にも入れない。
             component->SetSkyMapProxy(occluder.bEnabled && occluder.Class == Rendering::SkyOccluderClass::Canopy &&
@@ -1283,6 +1283,13 @@ namespace NorvesLib::Core::Scatter
             return true;
         }
         state.bDormant = bDormant;
+        const auto& chunks = scatter->SkyOccluderChunks;
+        if (!m_bSkyOccludersDirty && std::any_of(chunks.begin(), chunks.end(),
+            [chunk](const SkyOccluderChunk& entry) { return entry.ChunkIndex == chunk; }))
+        {
+            // 休眠で変わるのは雨の印だけなので、空の遮蔽の版番号は進めずに再公開する。
+            m_bSkyOccludersDirty = true;
+        }
         bool bFoliageChanged = false;
         for (auto& species : scatter->Species)
         {
@@ -1527,6 +1534,8 @@ namespace NorvesLib::Core::Scatter
             const auto& source = scatter.Data->Species[speciesIndex];
             const auto bytes = scatter.Data->GetInstances(chunkIndex, speciesIndex);
             const size_t count = bytes.size() / sizeof(Asset::InstanceRecord16);
+            // 読み込み時の設定で影を落とす MegaGeometry の種だけに、雨を遮る印を付ける。
+            const bool bBlocksRain = species.RenderPath == Asset::ScatterRenderPath::Mega && species.bCastShadow;
             // 隠した個体は描画と同じく遮蔽物にも入れない。
             const uint64_t firstIndex = SpeciesInstanceOffset(*scatter.Data, chunkIndex, speciesIndex);
             const auto& hidden = scatter.HiddenInstances[chunkIndex];
@@ -1550,6 +1559,7 @@ namespace NorvesLib::Core::Scatter
                     static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                     static_cast<float>(value.PositionZ), value.YawRadians, value.Scale, proxy))
                 {
+                    Rendering::SetSkyOccluderBlocksRain(proxy, bBlocksRain);
                     rebuilt.Occluders.push_back(proxy);
                 }
             }
@@ -1594,7 +1604,12 @@ namespace NorvesLib::Core::Scatter
         }
         // 不正な配列は出さず、次に内容が変わるまで再公開を試みない。
         m_bSkyOccludersDirty = false;
-        Container::VariableArray<const SkyOccluderChunk*> chunks;
+        struct ChunkToPublish
+        {
+            const SkyOccluderChunk* Chunk;
+            bool bDormant;
+        };
+        Container::VariableArray<ChunkToPublish> chunks;
         size_t totalCount = 0;
         for (const auto& scatter : m_Scatters)
         {
@@ -1606,7 +1621,7 @@ namespace NorvesLib::Core::Scatter
                     return;
                 }
                 totalCount += chunk.Occluders.size();
-                chunks.push_back(&chunk);
+                chunks.push_back({&chunk, scatter.Chunks[chunk.ChunkIndex].bDormant});
             }
         }
         if (totalCount == 0)
@@ -1615,9 +1630,9 @@ namespace NorvesLib::Core::Scatter
             m_RenderWorld->RemoveExtensionData(Rendering::kSkyOcclusionChunkOccludersKey.Name);
             return;
         }
-        std::sort(chunks.begin(), chunks.end(), [](const SkyOccluderChunk* a, const SkyOccluderChunk* b)
+        std::sort(chunks.begin(), chunks.end(), [](const ChunkToPublish& a, const ChunkToPublish& b)
         {
-            return a->Key < b->Key;
+            return a.Chunk->Key < b.Chunk->Key;
         });
         Container::VariableArray<Rendering::SkyOccluderChunkRange> ranges;
         Container::VariableArray<Rendering::SkyOccluderProxy> occluders;
@@ -1633,8 +1648,9 @@ namespace NorvesLib::Core::Scatter
             }
             return rounded;
         };
-        for (const auto* chunk : chunks)
+        for (const auto& entry : chunks)
         {
+            const auto* chunk = entry.Chunk;
             Rendering::SkyOccluderChunkRange range;
             range.ChunkKey = chunk->Key;
             range.Revision = chunk->Revision;
@@ -1659,6 +1675,13 @@ namespace NorvesLib::Core::Scatter
             range.MaxZ = roundOutward(maxZ, true);
             ranges.push_back(range);
             occluders.insert(occluders.end(), chunk->Occluders.begin(), chunk->Occluders.end());
+            if (entry.bDormant)
+            {
+                for (size_t index = range.Offset; index < occluders.size(); ++index)
+                {
+                    Rendering::SetSkyOccluderBlocksRain(occluders[index], false);
+                }
+            }
         }
         if (!Rendering::IsValidSkyOccluderChunkRanges({ranges.data(), ranges.size()}, occluders.size()))
         {

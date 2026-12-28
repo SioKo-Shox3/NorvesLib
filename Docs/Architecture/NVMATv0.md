@@ -92,7 +92,8 @@ NVMAT v0 は cook 済みのファーの材質を 1 件格納する。材質全�
 | 120 | `f32` | `WetThicken` | 半径の増加分 |
 | 124 | `f32` | `WetClump` | 束の強さに足す量 |
 | 128 | `f32` | `WetSag` | 重力による垂れ |
-| 132 | `u8[28]` | `Reserved` | すべて 0 |
+| 132 | `f32` | `WindResponse` | 風の応答の係数（0〜1） |
+| 136 | `u8[24]` | `Reserved` | すべて 0 |
 
 ### 距離段（1 段 8 バイト）
 
@@ -248,6 +249,7 @@ UTF-8 で保存する。先頭に BOM があってもよい。必須のキーは
 | `undercoatAlbedoMix`、`aoRoot` | 各 `0.5` |
 | `aoExponent` | `1` |
 | `tilt` | `0.3` |
+| `windResponse` | `0`（風で動かない） |
 | `lodLevels` | `[]`（既定の距離段を使い、殻数を `fur.layerCount` 以下に抑える） |
 | `wetDarken`、`wetDesaturate`、`wetRoughness`、`wetGloss` | 各 `0` |
 | `wetLengthCollapse`、`wetThicken`、`wetClump`、`wetSag` | 各 `0` |
@@ -396,6 +398,7 @@ ImGui を有効にした開発ビルドで `Game.exe --scene=rendering3dtest --i
    選んだインスタンスの `P0` に、`SetShadingParams(0, wetness)` で濡れ度を書き込む。
    「材質の値に戻す」で上書きを解除できる。濡れ度は JSON に保存されない。
 5. 「保存」を押すと保存先または失敗の理由が表示される。
+   Release では「保存」ボタンは表示されない。
 
 シーンを離れて編集画面を閉じると、一時的な割り当てと濡れ度は元に戻る。
 

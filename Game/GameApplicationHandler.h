@@ -2,12 +2,16 @@
 
 #include "CameraLateUpdate.h"
 #include "Input/GameInputSettings.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Scene/PhysicsLayerTable.h"
 #include <cstdint>
 
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/ISoundSystem.h"
 #include "Gameplay/Audio/GameAudioInputs.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Gameplay/Audio/AudioSmokeScenario.h"
+#endif
 #endif
 
 #include "Core/Public/Application/ApplicationHandlerBase.h"
@@ -250,6 +254,10 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
         NorvesLib::Modules::Audio::SoundInstanceHandle m_AudioSmokeRain;
         Game::Gameplay::Audio::GameAudioInputs m_AudioInputs;
+#if NORVES_BUILD_DEVELOPMENT
+        Game::Gameplay::Audio::AudioSmokeOptions m_AudioSmokeOptions;
+        Game::Gameplay::Audio::AudioSmokeScenarioPtr m_AudioSmokeScenario;
+#endif
 #endif
         int64_t m_AudioSmokeNextFootstepNs = 0;
         int64_t m_AudioSmokeDrainStartNs = 0;
@@ -370,6 +378,12 @@ namespace Game
         Game::Bridge::BridgeRuntimeState m_BridgeRuntimeState = Game::Bridge::BridgeRuntimeState::Edit;
 
         bool m_bAnimationDebugRequested = false;
+        bool m_bFurDebugRequested = false;
+        uint32_t m_FurDebugShellCount = 0;
+        float m_FurDebugWetness = -1.0f;
+#if NORVES_BUILD_DEVELOPMENT
+        float m_CoatShakeAtSeconds = -1.0f;
+#endif
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;

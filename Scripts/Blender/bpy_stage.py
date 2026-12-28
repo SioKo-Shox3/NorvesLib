@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import sys
 import traceback
 from typing import NoReturn
@@ -77,6 +78,18 @@ def run_stage(
 
 def reset_empty_scene() -> None:
     _require_finished(bpy.ops.wm.read_factory_settings(use_empty=True), "空のシーンへの初期化")
+
+
+def check_blend_paths(outputs: Iterable[Path]) -> list[Path]:
+    """読み込んだ外部ファイルと出力先の重複を調べ、記録用に参照先を返す。"""
+    # Blender 5.2 では packed の既定値 False で梱包済みのデータを除く。
+    files = [Path(path) for path in bpy.utils.blend_paths(absolute=True) if os.path.isfile(path)]
+    for output in outputs:
+        if output.exists():
+            for source in files:
+                if output.samefile(source):
+                    raise StageError(f"出力先 {output} が参照先 {source} と同じファイルです。")
+    return files
 
 
 def open_blend(path: str) -> None:
@@ -203,6 +216,47 @@ def join_meshes(objects: Iterable[bpy.types.Object]) -> bpy.types.Object:
     ):
         _require_finished(bpy.ops.object.join(), "メッシュの結合")
     return active
+
+
+def load_single_mesh(path: str, name: str | None, label: str) -> bpy.types.Object:
+    """名前で選んだメッシュか、取り込んだ全メッシュの結合結果だけを残す。"""
+    imported = import_model(path)
+    candidates = meshes(imported)
+    selected = candidates if name is None else [pick_one(candidates, name, label)]
+    kept = {obj.as_pointer() for obj in selected}
+    discarded = [obj for obj in imported if obj.as_pointer() not in kept]
+
+    # 結合で親も消える場合があるので、先に全メッシュのワールド変換を退避する。
+    bpy.context.view_layer.update()
+    transforms = [obj.matrix_world.copy() for obj in selected]
+    for obj, world in zip(selected, transforms):
+        obj.parent = None
+        obj.matrix_world = world
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+    remove_objects(discarded)
+    bpy.context.view_layer.update()
+    return join_meshes(selected)
+
+
+def triangulate(obj: bpy.types.Object) -> None:
+    """接線の計算、焼き、書き出しで使う三角形を確定する。"""
+    modifier = obj.modifiers.new(name="NorvesTriangulate", type="TRIANGULATE")
+    apply_modifier(obj, modifier)
+
+
+def decimate(obj: bpy.types.Object, target_triangles: int) -> int:
+    """目標を超えたメッシュを三角形に分けて間引き、処理後の三角形数を返す。"""
+    count = mesh_counts(obj)["triangles"]
+    if count <= target_triangles:
+        return count
+    triangulate(obj)
+    modifier = obj.modifiers.new(name="NorvesDecimate", type="DECIMATE")
+    modifier.decimate_type = "COLLAPSE"
+    modifier.ratio = target_triangles / count
+    modifier.use_collapse_triangulate = True
+    apply_modifier(obj, modifier)
+    return mesh_counts(obj)["triangles"]
 
 
 def world_vertices(obj: bpy.types.Object) -> list[tuple[float, float, float]]:

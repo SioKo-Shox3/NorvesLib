@@ -114,6 +114,28 @@ namespace NorvesLib::Tools::AssetCook
     namespace
     {
         using namespace Detail;
+        constexpr char ModelTexturesSkeletalError[] =
+            "--model-textures=rgba8 は静的モデル（nvmesh）の cook だけで使えます";
+        constexpr char ExternalImagesFormatError[] =
+            "--model-external-images=reference は nvmesh v0 と lodgraph の静的モデルだけで使えます";
+        constexpr char MeshV0Format[] = "nvmesh.v0.mesh3d.pnt.u32.clustered";
+        constexpr char LodGraphFormat[] = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+
+        bool CanReferenceExternalModelImages(Core::Container::AnsiStringView format,
+                                             const SkeletalRoleFileRequest& role)
+        {
+            return (format == Core::Container::AnsiStringView(MeshV0Format) ||
+                    format == Core::Container::AnsiStringView(LodGraphFormat)) &&
+                   !HasSkeletalRoleFileRequest(role);
+        }
+
+        bool HasUnsupportedModelTextureTarget(Core::Container::AnsiStringView format,
+                                              const SkeletalRoleFileRequest& role)
+        {
+            return IsSupportedSkeletalCookFormat(format) || IsRigSingleFormat(format) ||
+                   HasSkeletalRoleFileRequest(role);
+        }
+
         bool CookRawAsset(const CookOptions &options, std::string &error)
         {
             std::filesystem::path inputPath;
@@ -452,29 +474,22 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookEmbeddedModelAssets(const CookOptions& options,
-                                     const std::filesystem::path& inputPath,
-                                     const std::filesystem::path& packagePath,
-                                     const std::filesystem::path& manifestPath,
-                                     NorvesLib::Core::Container::AnsiStringView logicalPath,
-                                     NorvesLib::Core::Container::AnsiStringView entryName,
-                                     const NorvesLib::Tools::AssetCook::MeshCookResult& mesh,
-                                     std::string& error)
+        struct ModelPackage
         {
-            using NorvesLib::Core::Container::AnsiString;
-            using NorvesLib::Core::Container::VariableArray;
-            using NorvesLib::Core::Asset::AssetCookedReference;
-            struct PendingPackage
-            {
-                std::filesystem::path Path;
-                std::filesystem::path CanonicalPath;
-                AssetCookedReference Reference;
-                VariableArray<uint8_t> Payload;
-                VariableArray<uint8_t> PackageBytes;
-            };
-            VariableArray<PendingPackage> pending;
-            pending.reserve(mesh.EmbeddedImages.size() + 1);
-            PendingPackage model;
+            std::filesystem::path Path;
+            Core::Asset::AssetCookedReference Reference;
+            Core::Container::VariableArray<uint8_t> Payload;
+            Core::Container::VariableArray<uint8_t> PackageBytes;
+        };
+
+        bool PrepareModelPackages(const CookOptions& options, const std::filesystem::path& packagePath,
+                                  Core::Container::AnsiStringView logicalPath, Core::Container::AnsiStringView entryName,
+                                  const MeshCookResult& mesh, Core::Container::VariableArray<ModelPackage>& pending,
+                                  std::string& error)
+        {
+            using Core::Container::AnsiString;
+            pending.reserve(mesh.EmbeddedImages.size() + 1 + mesh.Collision.bRequested);
+            ModelPackage model;
             model.Path = packagePath;
             model.Payload = mesh.NvmeshBytes;
             model.Reference.LogicalPath = AnsiString(logicalPath);
@@ -508,7 +523,7 @@ namespace NorvesLib::Tools::AssetCook
                         (mime != NorvesLib::Core::Gltf::DataUriMime::Png &&
                          mime != NorvesLib::Core::Gltf::DataUriMime::Jpeg))
                     {
-                        error = "embedded image must contain PNG or JPEG bytes";
+                        error = "内包画像には PNG または JPEG が必要です。";
                         return false;
                     }
                     if (!NorvesLib::Tools::AssetCook::CookTextureToNvtex(bytes.data(), bytes.size(),
@@ -518,12 +533,13 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
-                PendingPackage item;
+                Detail::PrintModelTextureReport(image, texture);
+                ModelPackage item;
                 char indexText[32] = {};
                 const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
                 if (converted.ec != std::errc{})
                 {
-                    error = "embedded image index formatting failed";
+                    error = "内包画像の番号を文字列に変換できません。";
                     return false;
                 }
                 AnsiString filename(packagePath.filename().generic_string().c_str());
@@ -543,51 +559,139 @@ namespace NorvesLib::Tools::AssetCook
                 pending.push_back(std::move(item));
             }
 
-            // 安定したfilesystemを前提に、既存symlinkと未作成fileのWindows case aliasも検査する。
-            std::error_code pathError;
-            const auto canonicalInput = std::filesystem::weakly_canonical(inputPath, pathError);
-            if (pathError)
+            return true;
+        }
+
+        bool ValidateModelAssetPayload(AssetKind kind, const AssetBlob& blob)
+        {
+            switch (kind)
             {
-                error = "failed to canonicalize embedded model input";
+            case AssetKind::Model: return ParseCookedMesh(blob).Succeeded();
+            case AssetKind::Texture: return ParseCookedTexture(blob).Succeeded();
+            case AssetKind::Collision: return Core::Asset::ParseCookedCollision(blob.GetSpan()).Succeeded();
+            default: return false;
+            }
+        }
+
+        bool SameModelFile(const std::filesystem::path& canonicalLeft, const std::filesystem::path& canonicalRight)
+        {
+            std::error_code ec;
+            return SameCookOutputPath(canonicalLeft, canonicalRight) ||
+                   (std::filesystem::equivalent(canonicalLeft, canonicalRight, ec) && !ec);
+        }
+
+        struct ModelOutputPaths
+        {
+            std::filesystem::path Manifest;
+            Core::Container::VariableArray<std::filesystem::path> Packages;
+        };
+
+        // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
+        bool NormalizeAndGuardModelOutputs(const std::filesystem::path& inputPath, Core::Container::Span<const uint8_t> source,
+                                           ModelOutputPaths& outputs, std::string& error, bool bGenerated = false)
+        {
+            std::error_code ec;
+            auto input = std::filesystem::weakly_canonical(inputPath, ec);
+            if (ec)
+            {
+                error = "モデルの入力パスを正規化できません。";
                 return false;
             }
-            const auto canonicalManifest = std::filesystem::weakly_canonical(manifestPath, pathError);
-            if (pathError)
+            Core::Container::VariableArray<std::filesystem::path> inputs;
+            Core::Container::AnsiString reason;
+            if (!bGenerated && !CollectGltfExternalFilePaths(source, inputPath, inputs, reason))
             {
-                error = "failed to canonicalize embedded model manifest";
+                error.assign(reason.data(), reason.size());
+                return false;
+            }
+            inputs.push_back(std::move(input));
+
+            const auto guard = [&](std::filesystem::path& output, bool bManifest)
+            {
+                output = std::filesystem::weakly_canonical(output, ec);
+                if (ec)
+                {
+                    error = "モデルに関連する出力パスを正規化できません。";
+                    return false;
+                }
+                if (bGenerated && bManifest)
+                {
+                    return true;
+                }
+                for (const auto& path : inputs)
+                {
+                    if (SameModelFile(output, path))
+                    {
+                        error = Utf8Text(u8"出力先がモデルの入力ファイル「");
+                        error += DescribeCookPath(path);
+                        error += bManifest ? Utf8Text(u8"」と重なっています。--manifest に別のパスを指定してください。")
+                                           : Utf8Text(u8"」と重なっています。--out に別のパスを指定してください。");
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!guard(outputs.Manifest, true))
+            {
+                return false;
+            }
+            for (auto& package : outputs.Packages)
+            {
+                if (!guard(package, false))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
+        bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
+                                const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
+                                Core::Container::VariableArray<ModelPackage>& pending,
+                                const Core::Asset::AssetCookedReference& collisionReference,
+                                const CollisionCookResult& collision, Core::Container::Span<const uint8_t> source,
+                                bool bGenerated, std::string& error)
+        {
+            using Core::Container::AnsiString;
+            using Core::Container::VariableArray;
+            using Core::Asset::AssetCookedReference;
+            if (collision.bRequested)
+            {
+                ModelPackage item;
+                item.Path = MakeModelCollisionPackagePath(packagePath);
+                item.Reference = collisionReference;
+                item.Payload = collision.Payload;
+                pending.push_back(std::move(item));
+            }
+
+            ModelOutputPaths outputs{manifestPath, {}};
+            outputs.Packages.reserve(pending.size());
+            for (const auto& item : pending)
+            {
+                outputs.Packages.push_back(item.Path);
+            }
+            if (!NormalizeAndGuardModelOutputs(inputPath, source, outputs, error, bGenerated))
+            {
                 return false;
             }
             for (size_t index = 0; index < pending.size(); ++index)
             {
-                auto& item = pending[index];
-                if (mesh.bHasImportSettings && !GuardImportSettingsOutput(item.Path,
-                        mesh.ImportSettingsPath, error))
+                if (sidecar && !GuardImportSettingsOutput(pending[index].Path, *sidecar, error))
                 {
                     return false;
                 }
-                item.CanonicalPath = std::filesystem::weakly_canonical(item.Path, pathError);
-                if (pathError)
+                const auto& path = outputs.Packages[index];
+                if (SameModelFile(path, outputs.Manifest))
                 {
-                    error = "failed to canonicalize model/texture output";
-                    return false;
-                }
-                std::error_code inputError;
-                std::error_code manifestError;
-                const bool bSameInput = std::filesystem::equivalent(item.Path, inputPath, inputError);
-                const bool bSameManifest = std::filesystem::equivalent(item.Path, manifestPath, manifestError);
-                if (SameCookOutputPath(item.CanonicalPath, canonicalInput) || SameCookOutputPath(item.CanonicalPath, canonicalManifest) ||
-                    (!inputError && bSameInput) || (!manifestError && bSameManifest))
-                {
-                    error = "model/texture output must not alias source or manifest";
+                    error = "パッケージの出力先がマニフェストと重なっています。";
                     return false;
                 }
                 for (size_t previous = 0; previous < index; ++previous)
                 {
-                    std::error_code equivalentError;
-                    const bool bSameFile = std::filesystem::equivalent(pending[previous].Path, item.Path, equivalentError);
-                    if (SameCookOutputPath(pending[previous].CanonicalPath, item.CanonicalPath) || (!equivalentError && bSameFile))
+                    if (SameModelFile(outputs.Packages[previous], path))
                     {
-                        error = "model/texture output paths must be unique";
+                        error = "複数のパッケージの出力先が重なっています。";
                         return false;
                     }
                 }
@@ -611,20 +715,21 @@ namespace NorvesLib::Tools::AssetCook
                 if (!package.LoadFromMemory({item.PackageBytes.data(), item.PackageBytes.size()}) ||
                     !package.FindEntry(reference.EntryName, reference.EntryType, entry) || entry.PayloadHash != reference.CookedHash)
                 {
-                    error = "self-validation failed: generated model/texture package is invalid";
+                    error = "生成したパッケージの検証に失敗しました。";
                     return false;
                 }
                 const auto blob = package.OpenEntry(entry);
                 if (!blob.IsValid() || !CompareSkeletalBytes(blob.GetData(), blob.GetSize(), item.Payload) ||
-                    (reference.Kind == AssetKind::Model ? !ParseCookedMesh(blob).Succeeded() : !ParseCookedTexture(blob).Succeeded()))
+                    !ValidateModelAssetPayload(reference.Kind, blob))
                 {
-                    error = "self-validation failed: generated model/texture payload is invalid";
+                    error = "生成したパッケージの内容が不正です。";
                     return false;
                 }
                 references.push_back(reference);
             }
             AnsiString manifestJson;
-            if (!BuildMergedManifestJson(manifestPath, {references.data(), references.size()}, manifestJson, error))
+            if (!BuildMergedManifestJson(manifestPath, {references.data(), references.size()}, manifestJson, error,
+                                         collision.bRequested ? nullptr : &collisionReference))
             {
                 return false;
             }
@@ -632,7 +737,7 @@ namespace NorvesLib::Tools::AssetCook
             const AnsiString sourceName(manifestPath.generic_string().c_str());
             if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), sourceName))
             {
-                error = "self-validation failed: generated model/texture manifest is invalid";
+                error = "生成したマニフェストの検証に失敗しました。";
                 return false;
             }
             // 保持した別keyのbacking packageを単一entry出力で上書きしない。
@@ -649,19 +754,18 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const auto retainedPath = manifestPath.parent_path() /
                     std::filesystem::path(retained.CookedPackage.begin(), retained.CookedPackage.end());
+                std::error_code pathError;
                 const auto canonicalRetained = std::filesystem::weakly_canonical(retainedPath, pathError);
                 if (pathError)
                 {
-                    error = "failed to canonicalize retained asset package";
+                    error = "既存の資産のパッケージのパスを正規化できません。";
                     return false;
                 }
-                for (const auto& item : pending)
+                for (const auto& path : outputs.Packages)
                 {
-                    std::error_code equivalentError;
-                    const bool bSameFile = std::filesystem::equivalent(retainedPath, item.Path, equivalentError);
-                    if (SameCookOutputPath(canonicalRetained, item.CanonicalPath) || (!equivalentError && bSameFile))
+                    if (SameModelFile(canonicalRetained, path))
                     {
-                        error = "model/texture output package is referenced by another asset key";
+                        error = "パッケージの出力先を別の資産が参照しています。";
                         return false;
                     }
                 }
@@ -680,7 +784,7 @@ namespace NorvesLib::Tools::AssetCook
                 if (!resolved.Succeeded() || resolved.Status != AssetResolveStatus::SuccessCooked || !resolved.UsedCooked() ||
                     !CompareSkeletalBytes(resolved.Blob.GetData(), resolved.Blob.GetSize(), item.Payload))
                 {
-                    error = "self-validation failed: written model/texture asset could not be resolved";
+                    error = "書き出した資産をマニフェストから正しく読み込めません。";
                     return false;
                 }
             }
@@ -689,10 +793,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            std::cerr << "AssetCook wrote embedded model package=\"" << packagePath.generic_string()
-                      << "\" manifest=\"" << manifestPath.generic_string()
-                      << "\" textures=" << mesh.EmbeddedImages.size()
-                      << " vertices=" << mesh.VertexCount << " indices=" << mesh.IndexCount << "\n";
             return true;
         }
 
@@ -708,19 +808,44 @@ namespace NorvesLib::Tools::AssetCook
             else std::cerr << "\xe9\xaa\xa8\xe6\xa0\xbc\x49\x6d\x70\x6f\x72\x74\x52\x65\x70\x6f\x72\x74\xe3\x81\xae\xe6\xb8\xac\xe5\xae\x9a\xe5\x80\xa4\xe3\x81\x8c\xe4\xb8\x8d\xe6\xad\xa3\xe3\x81\xa7\xe3\x81\x99\x0a";
         }
 
+        void ReportCollisionCook(const CollisionCookResult& collision, SkeletalCookDiagnostics* diagnostics,
+                                 const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath)
+        {
+            if (diagnostics)
+            {
+                diagnostics->bHasCollision = collision.bRequested;
+                diagnostics->Collision = collision.Report;
+            }
+            if (collision.bRequested)
+            {
+                std::cerr << Utf8Text(u8"AssetCook が衝突形状を書き出しました。 package=\"")
+                          << MakeModelCollisionPackagePath(packagePath).generic_string()
+                          << "\" manifest=\"" << manifestPath.generic_string()
+                          << "\" shapes=" << collision.Report.Shapes.size() << "\n";
+            }
+        }
+
+        void ReportRemovedCollision(const Core::Asset::AssetCookedReference& reference)
+        {
+            std::cerr << Utf8Text(u8"AssetCook が古い衝突形状の登録を削除しました。 logical_path=\"")
+                      << ToStdString(reference.LogicalPath) << "\"\n";
+        }
+
         bool TrySkipModelCook(const CookOptions& options, const std::filesystem::path& inputPath,
             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
             NorvesLib::Core::Container::Span<const uint8_t> source,
             NorvesLib::Core::Container::AnsiStringView logicalPath,
-            NorvesLib::Core::Container::AnsiStringView entryName, bool& bSkipped, std::string& error)
+            NorvesLib::Core::Container::AnsiStringView entryName, ModelCookFingerprint& fingerprint,
+            bool& bSkipped, std::string& error)
         {
             bSkipped=false;
             // レポートは省略された測定値を復元できないため、指定時は必ず再調理する。
-            if (!options.bSkipIfUnchanged || (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
+            // マニフェストの照合では材質の参照先を比べないため、外部画像の参照指定時は必ず焼き直す。
+            if (!options.bSkipIfUnchanged || options.ImportSettings.bReferenceExternalModelImages ||
+                (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
             {
                 return true;
             }
-            NorvesLib::Tools::AssetCook::ModelCookFingerprint fingerprint;
             NorvesLib::Core::Container::AnsiString fingerprintError;
             if (!NorvesLib::Tools::AssetCook::FingerprintModelCookSourceNativePath(source.data(),source.size(),
                 options.Format.c_str(),inputPath,logicalPath,fingerprint,fingerprintError,&options.ImportSettings,
@@ -769,12 +894,35 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        void ReportModelCook(const MeshCookResult& meshResult, SkeletalCookDiagnostics* outDiagnostics)
+        void ReportModelCook(const MeshCookResult& meshResult, SkeletalCookDiagnostics* outDiagnostics,
+                             const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                             size_t sourceSize)
         {
+            if (meshResult.EmbeddedImages.empty())
+            {
+                std::cerr << Utf8Text(u8"AssetCook がモデルを書き出しました。 package=\"") << packagePath.generic_string()
+                          << "\" manifest=\"" << manifestPath.generic_string()
+                          << "\" source_bytes=" << sourceSize
+                          << " nvmesh_bytes=" << meshResult.NvmeshBytes.size()
+                          << " vertices=" << meshResult.VertexCount
+                          << " indices=" << meshResult.IndexCount
+                          << " clusters=" << meshResult.ClusterCount
+                          << "\n";
+            }
+            else
+            {
+                std::cerr << Utf8Text(u8"AssetCook が画像を含むモデルを書き出しました。 package=\"") << packagePath.generic_string()
+                          << "\" manifest=\"" << manifestPath.generic_string()
+                          << "\" textures=" << meshResult.EmbeddedImages.size()
+                          << " vertices=" << meshResult.VertexCount << " indices=" << meshResult.IndexCount << "\n";
+            }
+            ReportCollisionCook(meshResult.Collision, outDiagnostics, packagePath, manifestPath);
             if (outDiagnostics)
             {
                 outDiagnostics->bMeshRepaired = meshResult.bRepaired;
                 outDiagnostics->MeshRepair = meshResult.Repair;
+                outDiagnostics->bMeshSimplified = meshResult.bSimplified;
+                outDiagnostics->MeshSimplify = meshResult.Simplify;
             }
             if (meshResult.FormatMajor == 1)
             {
@@ -793,6 +941,44 @@ namespace NorvesLib::Tools::AssetCook
                           << " max_page_bytes=" << meshResult.MaxPageBytes
                           << " max_group_bytes=" << meshResult.LargestGroupBytes << "\n";
             }
+        }
+
+        // モデル全体の出力時は変換結果を、衝突だけの更新時は入力から求めたハッシュと画像一覧を照合する。
+        template<class Model>
+        bool ValidateModelPlan(const CookPreparedPlan& plan, const Model& model,
+                               const Core::Asset::AssetCookedReference* collision, std::string& error)
+        {
+            Core::Container::AnsiString reason;
+            if (!ValidateCookOutputSet({&plan, 1}, {}, reason) || plan.Outputs.empty() ||
+                model.SourceHash != plan.Outputs[0].ExpectedIdentity.SourceHash ||
+                model.EmbeddedImages.size() + 1 + (collision != nullptr) != plan.Outputs.size())
+            {
+                error = "NVMESH v1 の出力前に入力または出力の一覧が変わりました。";
+                error.append(reason.data(), reason.size());
+                return false;
+            }
+            for (size_t i = 0; i < model.EmbeddedImages.size(); ++i)
+            {
+                const auto& actual = model.EmbeddedImages[i];
+                const auto& expected = plan.Outputs[i + 1].ExpectedIdentity;
+                if (actual.LogicalPath != expected.LogicalPath || actual.Format != expected.Format ||
+                    actual.SourceHash != expected.SourceHash)
+                {
+                    error = "NVMESH v1 の内包画像が出力計画と一致しません。";
+                    return false;
+                }
+            }
+            if (collision)
+            {
+                const auto& expected = plan.Outputs.back().ExpectedIdentity;
+                if (!HasSameManifestKey(*collision, expected) || collision->Format != expected.Format ||
+                    collision->SourceHash != expected.SourceHash)
+                {
+                    error = "衝突形状の出力が計画と一致しません。";
+                    return false;
+                }
+            }
+            return true;
         }
 
         bool CookModelAsset(const CookOptions& options, std::string& error, SkeletalCookDiagnostics* outDiagnostics,
@@ -836,14 +1022,53 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            ModelCookFingerprint fingerprint;
             bool bSkipped=false;
             if (!TrySkipModelCook(options,inputPath,packagePath,manifestPath,{inputBytes.data(),inputBytes.size()},
-                logicalPath,entryName,bSkipped,error))
+                logicalPath,entryName,fingerprint,bSkipped,error))
             {
                 return false;
             }
             if (bSkipped)
             {
+                const auto reference = MakeModelCollisionReference(logicalPath, options.Variant.c_str(),
+                                                                   fingerprint.CollisionSourceHash);
+                if (IsModelCollisionCacheCurrent(manifestPath, packagePath, reference, fingerprint.bHasCollision))
+                {
+                    return true;
+                }
+                CollisionCookResult collision;
+                if (fingerprint.bHasCollision)
+                {
+                    Core::Container::AnsiString collisionError;
+                    if (!CookGltfCollisionNativePath(inputBytes.data(), inputBytes.size(), options.Format, inputPath,
+                                                     logicalPath, collision, collisionError, &options.ImportSettings))
+                    {
+                        error = ToStdString(collisionError);
+                        return false;
+                    }
+                    if (!collision.bRequested || collision.SourceHash != reference.SourceHash)
+                    {
+                        error = "衝突形状の出力前に入力または取り込み設定が変わりました。";
+                        return false;
+                    }
+                }
+                if (guardedV1 && !ValidateModelPlan(*guardedV1, fingerprint, collision.bRequested ? &reference : nullptr, error))
+                {
+                    return false;
+                }
+                Core::Container::VariableArray<ModelPackage> pending;
+                const auto* sidecar = fingerprint.bHasImportSettings ? &fingerprint.ImportSettingsPath : nullptr;
+                if (!WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, reference, collision,
+                                        inputBytes, false, error))
+                {
+                    return false;
+                }
+                ReportCollisionCook(collision, outDiagnostics, packagePath, manifestPath);
+                if (!collision.bRequested)
+                {
+                    ReportRemovedCollision(reference);
+                }
                 return true;
             }
 
@@ -888,28 +1113,11 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            if (guardedV1)
+            const auto& collision = meshResult.Collision;
+            const auto collisionReference = MakeModelCollisionReference(logicalPath, options.Variant.c_str(), collision.SourceHash);
+            if (guardedV1 && !ValidateModelPlan(*guardedV1, meshResult, collision.bRequested ? &collisionReference : nullptr, error))
             {
-                Core::Container::AnsiString reason;
-                if (!ValidateCookOutputSet({guardedV1, 1}, {}, reason) || guardedV1->Outputs.empty() ||
-                    meshResult.SourceHash != guardedV1->Outputs[0].ExpectedIdentity.SourceHash ||
-                    meshResult.EmbeddedImages.size() + 1 != guardedV1->Outputs.size())
-                {
-                    error = "NVMESH v1 source/inventory changed before output: ";
-                    error.append(reason.data(), reason.size());
-                    return false;
-                }
-                for (size_t i = 0; i < meshResult.EmbeddedImages.size(); ++i)
-                {
-                    const auto& actual = meshResult.EmbeddedImages[i];
-                    const auto& expected = guardedV1->Outputs[i + 1].ExpectedIdentity;
-                    if (actual.LogicalPath != expected.LogicalPath || actual.Format != expected.Format ||
-                        actual.SourceHash != expected.SourceHash)
-                    {
-                        error = "NVMESH v1 derived inventory changed before output";
-                        return false;
-                    }
-                }
+                return false;
             }
             WarnDuplicateMeshMaterials(logicalPath, meshResult.DuplicateMaterialNameGroups,
                                        meshResult.FirstDuplicateMaterialIndex, meshResult.SecondDuplicateMaterialIndex);
@@ -926,19 +1134,36 @@ namespace NorvesLib::Tools::AssetCook
             std::cout << "sidecar: " << (meshResult.bHasImportSettings ? DescribeCookPath(meshResult.ImportSettingsPath) : "none")
                       << " settings_hash=" << ToStdString(FormatAssetHashHex(meshResult.ImportSettingsHash)) << "\n";
 
-            if (!meshResult.EmbeddedImages.empty())
+            const bool bRemoveCollision = !collision.bRequested &&
+                !IsModelCollisionCacheCurrent(manifestPath, packagePath, collisionReference, false);
+            if (!meshResult.EmbeddedImages.empty() || collision.bRequested || bRemoveCollision)
             {
-                if (!CookEmbeddedModelAssets(options, inputPath, packagePath, manifestPath, logicalPath, entryName,
-                                             meshResult, error))
+                Core::Container::VariableArray<ModelPackage> pending;
+                const auto* sidecar = meshResult.bHasImportSettings ? &meshResult.ImportSettingsPath : nullptr;
+                if (!PrepareModelPackages(options, packagePath, logicalPath, entryName, meshResult, pending, error) ||
+                    !WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, collisionReference, collision,
+                                        inputBytes, !options.Generate.empty(), error))
                 {
                     return false;
                 }
-                ReportModelCook(meshResult, outDiagnostics);
+                ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size());
+                if (bRemoveCollision)
+                {
+                    ReportRemovedCollision(collisionReference);
+                }
                 return true;
             }
 
-            // Single conversion at the package boundary: MeshCooker exposes NorvesLib containers,
-            // the package/manifest writers below still take std::vector payloads.
+            if (options.Generate.empty())
+            {
+                ModelOutputPaths outputs{manifestPath, {packagePath}};
+                if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error))
+                {
+                    return false;
+                }
+            }
+
+            // パッケージの書き出しに合わせてメッシュのバイト列を変換する。
             const std::vector<uint8_t> nvmeshBytes(meshResult.NvmeshBytes.begin(), meshResult.NvmeshBytes.end());
             if (!ValidateCookedMeshPayload(nvmeshBytes, error))
             {
@@ -1006,15 +1231,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            std::cerr << "AssetCook wrote model package=\"" << packagePath.generic_string()
-                      << "\" manifest=\"" << manifestPath.generic_string()
-                      << "\" source_bytes=" << inputBytes.size()
-                      << " nvmesh_bytes=" << meshResult.NvmeshBytes.size()
-                      << " vertices=" << meshResult.VertexCount
-                      << " indices=" << meshResult.IndexCount
-                      << " clusters=" << meshResult.ClusterCount
-                      << "\n";
-            ReportModelCook(meshResult, outDiagnostics);
+            ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size());
             return true;
         }
 
@@ -1088,15 +1305,22 @@ namespace NorvesLib::Tools::AssetCook
             }
             const AssetPackageFourCC entryType = NorvesLib::Core::Asset::CookedSkeletalFormatV0::EntryType;
 
+            ModelCookFingerprint fingerprint;
             bool bSkipped=false;
             if (!TrySkipModelCook(options,inputPath,packagePath,manifestPath,{inputBytes.data(),inputBytes.size()},
-                logicalPath,entryName,bSkipped,error))
+                logicalPath,entryName,fingerprint,bSkipped,error))
             {
                 return false;
             }
             if (bSkipped)
             {
                 return true;
+            }
+
+            ModelOutputPaths outputs{manifestPath, {packagePath}};
+            if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error))
+            {
+                return false;
             }
 
             NorvesLib::Tools::AssetCook::SkeletalCookResult skeletalResult;
@@ -2290,6 +2514,8 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.bDisabled = request.bNoSidecar;
             options.ImportSettings.AssetSetEmission = request.AssetSetEmission;
             options.ImportSettings.bRequired = request.bRequireSidecar;
+            options.ImportSettings.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            options.ImportSettings.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.ClipOptimize = request.ClipOptimize;
@@ -2300,6 +2526,18 @@ namespace NorvesLib::Tools::AssetCook
         bool NormalizeCacheCookRequest(const SingleAssetCookRequest& request, SingleAssetCookRequest& out,
                                        Core::Container::AnsiString& outError)
         {
+            if (request.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+            {
+                outError = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (request.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+            {
+                outError = ExternalImagesFormatError;
+                return false;
+            }
             if ((request.Kind == "model" || request.Kind == "animation") &&
                 RejectFbxModelSourceFile(request.InputPath, outError))
             {
@@ -2324,7 +2562,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!request.Usage.empty() || !request.Generate.empty() || request.FallbackMinTriangles != 0 ||
                 request.DagRootMaxClusters != 0 ||
-                request.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
+                request.Format == LodGraphFormat)
             {
                 outError = "usage_and_lodgraph_managed_cache_not_supported";
                 return false;
@@ -2401,6 +2639,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             out = MakeSingleCookRequest(options);
             out.AssetSetEmission = request.AssetSetEmission;
+            out.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            out.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             out.ClipJointNodes = request.ClipJointNodes;
             return finish(true);
         }
@@ -2454,7 +2694,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
-            const bool lodGraph = outOptions.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+            const bool lodGraph = outOptions.Format == LodGraphFormat;
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
             TerrainTileSource terrainSource = TerrainTileSource::Procedural;
@@ -2504,6 +2744,19 @@ namespace NorvesLib::Tools::AssetCook
             if (outOptions.Kind != "model" && outOptions.Kind != "audio" && HasImportArguments(outOptions.ImportSettings))
             {
                 error = "--import-settings・--no-sidecar・--require-sidecar は --kind model または --kind audio の場合だけ指定できます。";
+                return false;
+            }
+
+            if (outOptions.ImportSettings.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (outOptions.ImportSettings.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ExternalImagesFormatError;
                 return false;
             }
 
@@ -2672,6 +2925,8 @@ namespace NorvesLib::Tools::AssetCook
             request.bNoSidecar = options.ImportSettings.bDisabled;
             request.AssetSetEmission = options.ImportSettings.AssetSetEmission;
             request.bRequireSidecar = options.ImportSettings.bRequired;
+            request.bUncompressedModelTextures = options.ImportSettings.bUncompressedModelTextures;
+            request.bReferenceExternalModelImages = options.ImportSettings.bReferenceExternalModelImages;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.ClipOptimize = options.ClipOptimize;
@@ -2716,6 +2971,18 @@ namespace NorvesLib::Tools::AssetCook
         if (outDiagnostics)
         {
             *outDiagnostics = {};
+        }
+        if (request.bUncompressedModelTextures &&
+            HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+        {
+            outError = ModelTexturesSkeletalError;
+            return false;
+        }
+        if (request.bReferenceExternalModelImages &&
+            !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+        {
+            outError = ExternalImagesFormatError;
+            return false;
         }
         auto* outSkeletal = outDiagnostics ? &outDiagnostics->Skeletal : nullptr;
         if (request.Kind != "video" &&

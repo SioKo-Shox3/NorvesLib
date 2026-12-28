@@ -30,6 +30,8 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/FurPathTracingMaterial.h"
+#include "Rendering/GrassPathTracingCards.h"
 #include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
@@ -78,6 +80,24 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        template <typename T>
+        Container::Span<const T> FindGameThreadExtensionArray(
+            const RenderExtensionDataStore& store, const RenderExtensionDataKey<T>& key)
+        {
+            const RenderExtensionBlob* blob = store.Find(key.Name);
+            if (!blob || blob->LayoutHash != ComputeRenderExtensionLayoutHash<T>() ||
+                blob->ElementSize != sizeof(T) || blob->Count == 0)
+            {
+                return {};
+            }
+            const void* data = blob->GetData();
+            if (!data || reinterpret_cast<uintptr_t>(data) % alignof(T) != 0)
+            {
+                return {};
+            }
+            return Container::Span<const T>(static_cast<const T*>(data), blob->Count);
+        }
+
         enum class RayTracingFallbackFeature
         {
             Ddgi,
@@ -304,7 +324,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t HashSkinnedMeshProxyRevision(const SkinnedMeshProxy& proxy)
         {
             uint64_t hash = RevisionHashOffset ^ SkinnedMeshProxyRevisionTag;
-            hash = HashRevisionFloatArray(hash, proxy.ShadingParams, 4u);
+            // 濡れ度やディゾルブの閾値は毎フレーム変わり得る。全画面の履歴をそのたびに捨てないよう、ShadingParams は含めない。
             hash = HashRevisionValue(hash, proxy.Opacity);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Id);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Generation);
@@ -1191,6 +1211,92 @@ namespace NorvesLib::Core::Rendering
             return addressable;
         }
 
+        RHI::BufferPtr CreateGrassCardBuffer(RHI::IDevice& device, const void* data, uint64_t size,
+                                             RHI::ResourceUsage usage, const char* name)
+        {
+            // 頂点・索引にデバイスアドレスを付けると、RHI が加速構造の構築入力にも使えるようにする。
+            RHI::BufferDesc desc(size, usage | RHI::ResourceUsage::BufferDeviceAddress |
+                                          RHI::ResourceUsage::StorageBuffer, true, name);
+            RHI::BufferPtr buffer = device.CreateBuffer(desc);
+            if (!buffer || buffer->GetDeviceAddress() == 0)
+            {
+                return {};
+            }
+            buffer->Update(data, size);
+            return buffer;
+        }
+
+        bool UploadGrassCards(RHI::IDevice& device, TextureResources& textures, const GrassFieldRenderData& field,
+                              const GrassPathTracingCards& cards, RayTracingSceneInstanceSnapshot& instance)
+        {
+            static_assert(sizeof(Mesh3DVertex) == 32);
+            auto vertices = CreateGrassCardBuffer(device, cards.Vertices.data(), cards.Vertices.size() * sizeof(Mesh3DVertex),
+                                                  RHI::ResourceUsage::VertexBuffer, "GrassPathTracing.Vertices");
+            auto indices = CreateGrassCardBuffer(device, cards.Indices.data(), cards.Indices.size() * sizeof(uint32_t),
+                                                 RHI::ResourceUsage::IndexBuffer, "GrassPathTracing.Indices");
+            if (!vertices || !indices)
+            {
+                return false;
+            }
+
+            auto& material = instance.Material;
+            if (!material.AlbedoTexture.IsValid())
+            {
+                GrassPathTracingAtlas atlas;
+                if (!BuildGrassPathTracingAtlas(field.Species, atlas))
+                {
+                    return false;
+                }
+                const auto registerAtlas = [&](const Container::VariableArray<uint8_t>& pixels,
+                                               RHI::Format format, const char* name) -> TextureHandle
+                {
+                    RHI::TextureDesc desc;
+                    desc.Width = atlas.Width;
+                    desc.Height = atlas.Height;
+                    desc.MipLevels = 1;
+                    desc.TextureFormat = format;
+                    desc.Usage = RHI::ResourceUsage::ShaderRead;
+                    desc.DebugName = name;
+                    auto texture = device.CreateTexture(desc);
+                    if (!texture)
+                    {
+                        return {};
+                    }
+                    texture->Update(pixels.data(), atlas.Width * 4u, atlas.Width * atlas.Height * 4u);
+                    return textures.RegisterExternalTexture(std::move(texture), name);
+                };
+                material.AlbedoTexture = registerAtlas(atlas.AlbedoPixels, RHI::Format::R8G8B8A8_SRGB,
+                                                       "GrassPathTracing.Albedo");
+                if (!material.AlbedoTexture.IsValid())
+                {
+                    return false;
+                }
+                material.RoughnessTexture = registerAtlas(atlas.RoughnessPixels, RHI::Format::R8G8B8A8_UNORM,
+                                                          "GrassPathTracing.Roughness");
+                if (!material.RoughnessTexture.IsValid())
+                {
+                    return false;
+                }
+            }
+
+            // 物体の通し番号、散布の鍵（ビット 62）、物体が不明なときの鍵（ビット 63）と区別する。
+            constexpr uint64_t grassObjectId = 1ull << 61;
+            instance.ObjectId = grassObjectId;
+            instance.SourceVertexBuffer = std::move(vertices);
+            instance.SourceIndexBuffer = std::move(indices);
+            instance.VertexCount = static_cast<uint32_t>(cards.Vertices.size());
+            instance.IndexCount = static_cast<uint32_t>(cards.Indices.size());
+            instance.VertexStride = sizeof(Mesh3DVertex);
+            // 頂点はワールド空間。変換は単位行列、面のカリングはメッシュと同じ既定値、物体色は白。
+            instance.bHasPreviousTransform = false;
+            instance.bGeometryOpaque = false;
+            instance.Instance.mask = GrassPathTracingInstanceMask;
+            material.bAlphaMasked = true;
+            material.AlphaCutoff = 0.5f;
+            material.AlphaCoverageMultiplier = 1.0f;
+            return true;
+        }
+
         bool IsFiniteRayTracingTransform(const Math::Matrix4x4& transform)
         {
             for (float value : transform.values)
@@ -1448,10 +1554,16 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
+        bool IsSequenceFrame(const FramePacket& packet)
+        {
+            return packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        }
+
         /** @brief 主ビューの不透明描画の範囲から、スキンの RT インスタンスをコンポーネントのサブメッシュごとに一度ずつ足す */
         void AppendRayTracingSkinnedInstances(FramePacket& packet,
                                               const DrawCommandView& opaqueCommands,
-                                              const MaterialResources* materialResources)
+                                              const MaterialResources* materialResources,
+                                              bool bPathTracingSequence)
         {
             if (packet.SkinnedMeshFrameLeases.empty())
             {
@@ -1524,6 +1636,10 @@ namespace NorvesLib::Core::Rendering
                 const MaterialResourceData* materialData =
                     materialResources ? materialResources->GetData(draw.MaterialHandle) : nullptr;
                 instance.Material = MakeRayTracingHitMaterialSnapshot(materialData);
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
                 instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
                 instance.Instance.mask = draw.bCastShadow
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
@@ -1620,6 +1736,8 @@ namespace NorvesLib::Core::Rendering
         m_MegaSlotGeneration = 0;
         m_bMegaSlotsValid = false;
         m_RenderThreadSequenceCarry.Reset();
+        // RenderWorld は先に RenderResources の登録を全て消す。ここでは管理元に触れず参照だけを手放す。
+        m_GrassCards = {};
     }
 
     bool RayTracingSceneSubsystem::BuildFrameSnapshot(const MeshResources* meshResources,
@@ -1627,15 +1745,16 @@ namespace NorvesLib::Core::Rendering
                                                        const MaterialResources* materialResources,
                                                        const MegaGeometryResources* megaGeometryResources,
                                                        const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies,
-                                                       const Container::VariableArray<MeshProxy>* meshProxies)
+                                                       const Container::VariableArray<MeshProxy>* meshProxies,
+                                                       bool bPathTracing)
     {
         const bool bSkyOcclusionEnabled = packet.Scene.SkyOcclusion.bEnabled;
         packet.RayTracingScene.Clear();
 
         const DrawCommandView opaqueCommands =
             DrawCommandView::FromRange(packet.DrawCommands, packet.OpaqueCommandRange);
-        const bool bResolveInstanceObjectIds =
-            packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        const bool bSequenceFrame = IsSequenceFrame(packet);
+        const bool bPathTracingSequence = bPathTracing && bSequenceFrame;
         for (const DrawCommand& command : opaqueCommands)
         {
             const DrawParams& draw = command.Draw;
@@ -1698,7 +1817,7 @@ namespace NorvesLib::Core::Rendering
             // 連番の1フレームでは前の値を物体ごとに固定するため、インスタンシング描画の各instanceの
             // 元の物体IDをMeshProxyとの照合で求める。連番でなければ従来どおり描画の値を使う。
             Container::VariableArray<uint64_t> instanceObjectIds;
-            if (bResolveInstanceObjectIds && draw.bInstanced)
+            if (bSequenceFrame && draw.bInstanced)
             {
                 ResolveInstancedDrawObjectIds(meshProxies ? *meshProxies : packet.Scene.MeshProxies,
                                               packet, draw, instanceObjectIds);
@@ -1772,6 +1891,10 @@ namespace NorvesLib::Core::Rendering
                                 packet.InstanceData[dataIndex].ObjectColor,
                                 sizeof(instance.Material.ObjectColor));
                 }
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
                 if (instance.Material.bAlphaMasked)
                 {
                     const float instanceCoverage = bHasInstanceData
@@ -1802,13 +1925,13 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources);
+        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources, bPathTracingSequence);
         if (megaGeometryResources)
         {
             AppendMegaGeometryInstances(meshResources,
                                         megaGeometryResources,
                                         megaGeometryProxies ? *megaGeometryProxies : packet.Scene.MegaGeometryProxies,
-                                        packet);
+                                        packet, bPathTracing);
         }
 
         return true;
@@ -1818,7 +1941,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const Container::VariableArray<MegaGeometryProxy>& megaProxies,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         if (!megaGeometryResources)
         {
@@ -1867,7 +1991,7 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             MakeMegaSlotEntry(&proxy, meshBounds.Find(proxy.MegaMeshHandle), entry);
-            AppendMegaInstance(*gpuData, entry, packet);
+            AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
         stats.MegaInstances = stats.Instances - stats.MeshInstances;
@@ -1878,7 +2002,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const MegaGeometryMirror& mirror,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         SelectionStats stats;
         stats.PatchedSlots = SyncMegaSlots(mirror, megaGeometryResources, stats.bRebuilt);
@@ -1956,7 +2081,7 @@ namespace NorvesLib::Core::Rendering
                     ++stats.NotReady;
                     continue;
                 }
-                AppendMegaInstance(*gpuData, entry, packet);
+                AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
             }
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
@@ -1966,6 +2091,80 @@ namespace NorvesLib::Core::Rendering
         // 連番のパストレーシング: 選んだ後のインスタンスで前の値を持ち越す（描くパケットごと）。
         // 連番の1フレームの中ではどのパケットも同じ状態なので、描いたパケットの状態を前の値にしてよい。連番でなければ状態を捨てる
         ApplyPathTracingSequenceCarry(packet, m_RenderThreadSequenceCarry);
+    }
+
+    void RayTracingSceneSubsystem::AppendGrassPathTracingCards(RHI::IDevice& device, TextureResources& textures,
+                                                               FramePacket& packet, bool bPathTracing)
+    {
+        const auto& camera = packet.Scene.MainCamera;
+        const auto& field = packet.GrassField;
+        const bool bActive = bPathTracing && IsSequenceFrame(packet);
+        auto& cache = m_GrassCards;
+        // 累積の途中で BLAS と材質を変えないよう、草の場の差し替えは番号が変わったときだけ確認する。
+        const bool bNewSequenceFrame = cache.SequenceFrame != camera.SequenceFrame;
+        if (cache.Field && (!bActive ||
+                            (bNewSequenceFrame && (!field || cache.Field.get() != field.get() ||
+                                                   cache.ContentRevision != field->ContentRevision))))
+        {
+            // アトラスは場とその版ごとに共有する。管理元はこの呼び出しの間だけ借りる。
+            textures.ReleaseTexture(cache.Instance.Material.AlbedoTexture);
+            textures.ReleaseTexture(cache.Instance.Material.RoughnessTexture);
+            cache = {};
+        }
+        if (!bActive)
+        {
+            return;
+        }
+
+        auto& instance = cache.Instance;
+        if (field && bNewSequenceFrame)
+        {
+            // 空や失敗もこの番号の結果とする。前のバッファは飛行中の描画が使うので上書きしない。
+            cache.Field = field;
+            cache.ContentRevision = field->ContentRevision;
+            cache.SequenceFrame = camera.SequenceFrame;
+            instance.SourceVertexBuffer.reset();
+            instance.SourceIndexBuffer.reset();
+            GrassPathTracingCardInput input;
+            input.Field = field.get();
+            input.CameraPosition = Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+            input.ViewClearance = camera.ViewClearance;
+            input.Wind = packet.Scene.Wind;
+            input.GameTotalTime = packet.GameTime;
+
+            GrassPathTracingCards cards;
+            bool bSuccess = false;
+            try
+            {
+                bSuccess = BuildGrassPathTracingCards(input, {}, cards) &&
+                           (cards.BladeCount == 0 || UploadGrassCards(device, textures, *field, cards, instance));
+            }
+            catch (const std::exception&)
+            {
+                // RHI が確保や転送の失敗を例外で返した場合も、この番号は草を外して描く。
+                bSuccess = false;
+            }
+            if (!bSuccess && instance.Material.AlbedoTexture.IsValid() && !instance.Material.RoughnessTexture.IsValid())
+            {
+                textures.ReleaseTexture(instance.Material.AlbedoTexture);
+                instance.Material.AlbedoTexture = {};
+            }
+#if NORVES_ENABLE_STATS
+            NORVES_LOG_INFO("RayTracingSceneSubsystem",
+                            "GRASS_PT_CARDS sequence=%llu blades=%u dropped=%u overflow=%u triangles=%u %s",
+                            static_cast<unsigned long long>(cache.SequenceFrame), cards.BladeCount,
+                            cards.DroppedBladeCount, cards.OverflowBladeCount,
+                            static_cast<uint32_t>(cards.Indices.size() / 3u),
+                            bSuccess ? "連番の草の板を生成しました" : "草の板を用意できませんでした");
+#endif
+        }
+
+        auto& instances = packet.RayTracingScene.Instances;
+        if (instance.SourceVertexBuffer && instances.size() <= 0x00FFFFFFu)
+        {
+            instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
+            instances.push_back(instance);
+        }
     }
 
     uint32_t RayTracingSceneSubsystem::SyncMegaSlots(const MegaGeometryMirror& mirror,
@@ -2054,10 +2253,11 @@ namespace NorvesLib::Core::Rendering
 
     void RayTracingSceneSubsystem::AppendMegaInstance(const MegaGeometry::MegaMeshGPUData& gpuData,
                                                       const MegaSlotEntry& entry,
-                                                      FramePacket& packet)
+                                                      FramePacket& packet,
+                                                      bool bPathTracing)
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
-        // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
+        // パストレーシングには材質の基本色と画像を渡し、ほかの光線では表面色に材質の基本色だけを使う。
         // プールの頂点は 32 バイト刻みだけ（MegaGeometryResourceStore::CreateMegaMesh が別の刻みを受けない）なので、
         // BLAS と当たりの頂点の読み出しはプールをこの刻みでそのまま読む（複製しない）
         static_assert(sizeof(Mesh3DVertex) == MegaGeometry::GeometryPageLayout::VertexStrideBytes,
@@ -2103,6 +2303,19 @@ namespace NorvesLib::Core::Rendering
             instance.Material.EmissiveColor[channel] = material.EmissiveColor[channel];
         }
         instance.Material.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
+        if (bPathTracing)
+        {
+            instance.Material.AlbedoTexture = material.AlbedoTexture;
+            instance.Material.NormalTexture = material.NormalTexture;
+            instance.Material.MetallicTexture = material.MetallicTexture;
+            instance.Material.RoughnessTexture = material.RoughnessTexture;
+            instance.Material.ORMTexture = material.ORMTexture;
+            instance.Material.bNormalTwoChannel = material.bNormalTwoChannel;
+            if (IsSequenceFrame(packet))
+            {
+                ApplyFurPathTracingMaterial(material, instance.Material);
+            }
+        }
         // 地形の混ぜ合わせ: RTGI が当たりの点の重みと層の平均の色から当たりの色を決める（値はシーンで 1 組）
         const MegaGeometry::MegaTerrainBlend& terrain = material.TerrainBlend;
         if (terrain.bEnabled)
@@ -2523,7 +2736,7 @@ namespace NorvesLib::Core::Rendering
         // 段 1: 入力を検査し、表にある幾何に印を付ける。まだ BLAS の無い幾何は、出てきた順に鍵ごとに 1 つだけ集める
         // （同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する）
         Container::VariableArray<BottomLevelCacheEntry*> instanceBottomLevels(instances.size(), nullptr);
-        Container::UnorderedMap<BottomLevelGeometryKey, uint32_t, BottomLevelGeometryKeyHash> missingIndexByKey;
+        Container::UnorderedSet<BottomLevelGeometryKey, BottomLevelGeometryKeyHash> missingGeometry;
         Container::VariableArray<BottomLevelGeometryKey> missingKeys;
         Container::VariableArray<uint32_t> missingInstanceIndices;
         Container::VariableArray<uint64_t> missingTriangleCounts;
@@ -2555,11 +2768,21 @@ namespace NorvesLib::Core::Rendering
                 cached->second.LastUsedSerial = useSerial;
                 instanceBottomLevels[index] = &cached->second;
             }
-            else if (missingIndexByKey.emplace(geometryKey, static_cast<uint32_t>(missingKeys.size())).second)
+            else if (missingGeometry.insert(geometryKey).second)
             {
-                missingKeys.push_back(geometryKey);
-                missingInstanceIndices.push_back(static_cast<uint32_t>(index));
-                missingTriangleCounts.push_back(instance.IndexCount / 3u);
+                // 予算で必ず選ばれる先頭に草を入れ、累積の最初から同じ板を見せる。インスタンスの順は保つ。
+                if (instance.Instance.mask == GrassPathTracingInstanceMask)
+                {
+                    missingKeys.insert(missingKeys.begin(), geometryKey);
+                    missingInstanceIndices.insert(missingInstanceIndices.begin(), static_cast<uint32_t>(index));
+                    missingTriangleCounts.insert(missingTriangleCounts.begin(), instance.IndexCount / 3u);
+                }
+                else
+                {
+                    missingKeys.push_back(geometryKey);
+                    missingInstanceIndices.push_back(static_cast<uint32_t>(index));
+                    missingTriangleCounts.push_back(instance.IndexCount / 3u);
+                }
             }
         }
 
@@ -6559,7 +6782,8 @@ namespace NorvesLib::Core::Rendering
                         nullptr,
                         m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
                             ? &m_MainSceneView->GetMeshProxies()
-                            : nullptr))
+                            : nullptr,
+                        m_MainViewRenderer == RenderingMainViewRenderer::PathTracing))
                 {
                     NORVES_LOG_WARNING("RayTracingSceneSubsystem", "FramePacketのレイトレーシングscene "
                                                                    "snapshotを構築できませんでした");
@@ -7596,7 +7820,13 @@ namespace NorvesLib::Core::Rendering
                         &m_RenderResources->Meshes(),
                         &m_RenderResources->MegaGeometry(),
                         m_MegaMirror,
-                        *packet);
+                        *packet, m_MainViewRenderer == RenderingMainViewRenderer::PathTracing);
+                }
+                if (m_RenderResources && m_Device && m_Device->GetCapabilities().RayTracing.bAccelerationStructure)
+                {
+                    NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AppendGrassPathTracingCards(
+                        *m_Device, m_RenderResources->Textures(), *packet,
+                        m_MainViewRenderer == RenderingMainViewRenderer::PathTracing);
                 }
                 const RayTracingSkinnedBuildContext skinned{
                     m_RenderResources ? &m_RenderResources->SkinnedMeshes() : nullptr,
@@ -8784,6 +9014,52 @@ namespace NorvesLib::Core::Rendering
                 m_SkyOccluders.erase(it);
                 m_SkyOcclusionRevision = AdvanceRevision(m_SkyOcclusionRevision);
                 return;
+            }
+        }
+    }
+
+    void RenderingCoordinator::CollectRainOccluders(
+        float x, float z, Container::VariableArray<SkyOccluderProxy>& out) const
+    {
+        out.clear();
+        if (!std::isfinite(x) || !std::isfinite(z))
+        {
+            return;
+        }
+
+        const auto coversPosition = [x, z](const SkyOccluderProxy& proxy)
+        {
+            double minX, minZ, maxX, maxZ;
+            GetSkyOccluderHorizontalBounds(proxy, minX, minZ, maxX, maxZ);
+            return minX <= x && x <= maxX && minZ <= z && z <= maxZ;
+        };
+        for (const SkyOccluderEntry& entry : m_SkyOccluders)
+        {
+            if (DoesSkyOccluderBlockRain(entry.Proxy) && coversPosition(entry.Proxy))
+            {
+                out.push_back(entry.Proxy);
+            }
+        }
+
+        const auto ranges = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkRangesKey);
+        const auto occluders = FindGameThreadExtensionArray(m_ExtensionData, kSkyOcclusionChunkOccludersKey);
+        if (ranges.empty() || occluders.empty())
+        {
+            return;
+        }
+        for (const SkyOccluderChunkRange& range : ranges)
+        {
+            if (!(range.MinX <= x && x <= range.MaxX && range.MinZ <= z && z <= range.MaxZ) ||
+                static_cast<uint64_t>(range.Offset) + range.Count > occluders.size())
+            {
+                continue;
+            }
+            for (const SkyOccluderProxy& proxy : occluders.subspan(range.Offset, range.Count))
+            {
+                if (DoesSkyOccluderBlockRain(proxy) && coversPosition(proxy))
+                {
+                    out.push_back(proxy);
+                }
             }
         }
     }

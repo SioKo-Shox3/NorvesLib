@@ -305,6 +305,11 @@ namespace NorvesLib::Core::Asset
             outKind = AssetKind::Material;
             return true;
         }
+        if (text == Container::AnsiStringView("collision"))
+        {
+            outKind = AssetKind::Collision;
+            return true;
+        }
         outKind = AssetKind::Unknown;
         return false;
     }
@@ -321,6 +326,8 @@ namespace NorvesLib::Core::Asset
             return Container::AnsiString("world");
         case AssetKind::Material:
             return Container::AnsiString("material");
+        case AssetKind::Collision:
+            return Container::AnsiString("collision");
         case AssetKind::Texture:
             return Container::AnsiString("texture");
         case AssetKind::Model:

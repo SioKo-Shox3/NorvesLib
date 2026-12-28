@@ -4,6 +4,7 @@
 #include "Container/PointerTypes.h"
 #include "Container/StringView.h"
 #include "Container/UnorderedMap.h"
+#include "Object/EntityHandle.h"
 #include "Physics/CharacterMover.h"
 #include "Physics/IPhysicsModule.h"
 #include "Physics/PhysicsBroadphase.h"
@@ -165,6 +166,8 @@ namespace NorvesLib::Modules::Physics
         EPhysicsResult SetBodyLinearVelocity(RigidBodyComponent& component, const Math::Vector3& velocity);
         EPhysicsResult AddBodyImpulse(RigidBodyComponent& component, const Math::Vector3& impulse);
         EPhysicsResult ValidateCollider(const ColliderComponent& component) const;
+        EPhysicsResult GetOverlappingEntities(const ColliderComponent& component,
+            Core::Container::VariableArray<Core::EntityHandle>& outEntities) const;
         EPhysicsResult ValidateRigidBody(const RigidBodyComponent& component) const;
         bool HasBodyStepStartPosition(const RigidBodyComponent& component) const;
         bool GetBodyColliderWorldSphere(const RigidBodyComponent& component, const Math::Transform& ownerTransform,

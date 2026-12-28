@@ -22,6 +22,7 @@
 #include "Platform/RuntimePaths.h"
 #include "Rendering/MegaGeometry/MeshClusterizer.h"
 #include "Rendering/ProceduralMeshGenerator.h"
+#include "Rendering/RenderResources.h"
 #include "Text/JsonDocument.h"
 #include "Thread/Atomic.h"
 #include "Thread/JobSystem.h"
@@ -109,25 +110,54 @@ namespace NorvesLib::Core::ResourceIO
             bool bSuccess = false;
         };
 
+        struct AsyncModelLoadKey
+        {
+            String m_ResolvedPath;
+            bool m_bUseMaterialVirtualTexture;
+
+            bool operator<(const AsyncModelLoadKey& other) const
+            {
+                if (m_bUseMaterialVirtualTexture != other.m_bUseMaterialVirtualTexture)
+                {
+                    return m_bUseMaterialVirtualTexture < other.m_bUseMaterialVirtualTexture;
+                }
+                return m_ResolvedPath < other.m_ResolvedPath;
+            }
+        };
+
         struct AsyncModelLoadRequest
         {
+            explicit AsyncModelLoadRequest(AsyncModelLoadKey&& key)
+                : m_Key(std::move(key))
+            {
+            }
+
             uint32_t RequestId = 0;
             String Path;
-            String ResolvedPath;
+            const AsyncModelLoadKey m_Key;
             Thread::TaskPtr Task;
             AsyncModelLoadResult Result;
             VariableArray<NorvesLib::Core::Delegate<void, Rendering::ModelHandle>> Callbacks;
-            // Set on the game thread by CancelModelLoad, read on the main/flush thread.
-            // Atomic because flush reads it outside g_AsyncModelLoadMutex during finalization.
+            // 完了処理ではロックを解いた後に取り消しの有無を読むため、アトミックに扱う。
             Thread::Atomic<bool> Cancelled{false};
         };
 
         Thread::Mutex g_AsyncModelLoadMutex;
         VariableArray<TSharedPtr<AsyncModelLoadRequest>> g_PendingModelLoads;
-        Map<String, TSharedPtr<AsyncModelLoadRequest>> g_PendingModelLoadsByPath;
+        Map<AsyncModelLoadKey, TSharedPtr<AsyncModelLoadRequest>> g_PendingModelLoadsByKey;
         Thread::Atomic<uint32_t> g_NextAsyncModelLoadRequestId{1};
         bool g_bAsyncModelLoadAdmissionOpen = true;
         thread_local uint32_t GAsyncModelLoadCallbackDepth = 0;
+
+        void RemovePendingModelLoadKeyLocked(const TSharedPtr<AsyncModelLoadRequest>& request)
+        {
+            // 取り消し後に同じキーで再要求された場合は、新しい登録を残す。
+            auto it = g_PendingModelLoadsByKey.find(request->m_Key);
+            if (it != g_PendingModelLoadsByKey.end() && it->second == request)
+            {
+                g_PendingModelLoadsByKey.erase(it);
+            }
+        }
 
         class CallbackContextGuard
         {
@@ -1038,10 +1068,15 @@ namespace NorvesLib::Core::ResourceIO
                     NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
                         "repair", sidecarPath.c_str());
                 }
-                if (loadedImport.Settings.bLodSectionPresent)
+                if (loadedImport.Settings.Lod.bRequested)
                 {
                     NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
                         "lod", sidecarPath.c_str());
+                }
+                if (loadedImport.Settings.Collision.Mode != AssetImport::CollisionImportMode::None)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
+                        "collision", sidecarPath.c_str());
                 }
                 const auto transformed = AssetImport::ApplyImportTransform(
                     {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(Rendering::Mesh3DVertex)},
@@ -1301,6 +1336,7 @@ namespace NorvesLib::Core::ResourceIO
     Rendering::ModelHandle GLTFAnalyzer::LoadModel(const String& gltfPath,
                                                    Rendering::ModelLoadResourceContext resources)
     {
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
         ModelStagingData staging;
         String resolvedGltfPath = ResolveAssetPath(gltfPath);
         if (!BuildModelStaging(gltfPath, resolvedGltfPath, staging, "caller", 0))
@@ -1308,24 +1344,23 @@ namespace NorvesLib::Core::ResourceIO
             return Rendering::ModelHandle::Invalid();
         }
 
-        return FinalizeModelStaging(staging, resources, "caller", 0);
+        return FinalizeModelStaging(staging, resources, "caller", 0, bUseMaterialVirtualTexture);
     }
 
     uint32_t GLTFAnalyzer::LoadModelAsync(const String& gltfPath,
                                           Rendering::ModelLoadResourceContext resources,
                                           Delegate<void, Rendering::ModelHandle> callback)
     {
-        (void)resources;
-
-        String resolvedGltfPath = ResolveAssetPath(gltfPath);
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
+        AsyncModelLoadKey key{ResolveAssetPath(gltfPath), bUseMaterialVirtualTexture};
         {
             Thread::ScopedLock lock(g_AsyncModelLoadMutex);
             if (!g_bAsyncModelLoadAdmissionOpen)
             {
                 return 0;
             }
-            auto pendingIt = g_PendingModelLoadsByPath.find(resolvedGltfPath);
-            if (pendingIt != g_PendingModelLoadsByPath.end() && pendingIt->second)
+            auto pendingIt = g_PendingModelLoadsByKey.find(key);
+            if (pendingIt != g_PendingModelLoadsByKey.end() && pendingIt->second)
             {
                 if (callback.IsBound())
                 {
@@ -1335,10 +1370,9 @@ namespace NorvesLib::Core::ResourceIO
             }
         }
 
-        auto request = MakeShared<AsyncModelLoadRequest>();
+        auto request = MakeShared<AsyncModelLoadRequest>(std::move(key));
         request->RequestId = g_NextAsyncModelLoadRequestId.FetchAdd(1, std::memory_order_relaxed);
         request->Path = gltfPath;
-        request->ResolvedPath = resolvedGltfPath;
         if (callback.IsBound())
         {
             request->Callbacks.push_back(std::move(callback));
@@ -1348,7 +1382,7 @@ namespace NorvesLib::Core::ResourceIO
         {
             request->Result.bSuccess = BuildModelStaging(
                 request->Path,
-                request->ResolvedPath,
+                request->m_Key.m_ResolvedPath,
                 request->Result.Staging,
                 "worker",
                 request->RequestId);
@@ -1360,8 +1394,8 @@ namespace NorvesLib::Core::ResourceIO
             {
                 return 0;
             }
-            auto pendingIt = g_PendingModelLoadsByPath.find(resolvedGltfPath);
-            if (pendingIt != g_PendingModelLoadsByPath.end() && pendingIt->second)
+            auto pendingIt = g_PendingModelLoadsByKey.find(request->m_Key);
+            if (pendingIt != g_PendingModelLoadsByKey.end() && pendingIt->second)
             {
                 for (auto& pendingCallback : request->Callbacks)
                 {
@@ -1373,7 +1407,7 @@ namespace NorvesLib::Core::ResourceIO
                 return pendingIt->second->RequestId;
             }
             g_PendingModelLoads.push_back(request);
-            g_PendingModelLoadsByPath[resolvedGltfPath] = request;
+            g_PendingModelLoadsByKey[request->m_Key] = request;
             if (!Thread::JobSystem::Get().SubmitTask(request->Task))
             {
                 request->Cancelled.Store(true, std::memory_order_release);
@@ -1384,16 +1418,12 @@ namespace NorvesLib::Core::ResourceIO
                 {
                     g_PendingModelLoads.erase(pendingRequest);
                 }
-                auto byPathIt = g_PendingModelLoadsByPath.find(resolvedGltfPath);
-                if (byPathIt != g_PendingModelLoadsByPath.end() && byPathIt->second == request)
-                {
-                    g_PendingModelLoadsByPath.erase(byPathIt);
-                }
+                RemovePendingModelLoadKeyLocked(request);
                 return 0;
             }
         }
-        NORVES_LOG_INFO("GLTFAnalyzer", "Async glTF model load started: %s (RequestId=%u)",
-                        resolvedGltfPath.c_str(),
+        NORVES_LOG_INFO("GLTFAnalyzer", "glTF モデルの非同期読み込みを開始しました。%s (RequestId=%u)",
+                        request->m_Key.m_ResolvedPath.c_str(),
                         static_cast<unsigned int>(request->RequestId));
         return request->RequestId;
     }
@@ -1418,11 +1448,7 @@ namespace NorvesLib::Core::ResourceIO
                     continue;
                 }
 
-                auto byPathIt = g_PendingModelLoadsByPath.find(request->ResolvedPath);
-                if (byPathIt != g_PendingModelLoadsByPath.end() && byPathIt->second == request)
-                {
-                    g_PendingModelLoadsByPath.erase(byPathIt);
-                }
+                RemovePendingModelLoadKeyLocked(request);
                 completedRequests.push_back(request);
                 it = g_PendingModelLoads.erase(it);
 
@@ -1443,14 +1469,11 @@ namespace NorvesLib::Core::ResourceIO
             Rendering::ModelHandle modelHandle = Rendering::ModelHandle::Invalid();
             if (request->Cancelled.Load(std::memory_order_acquire))
             {
-                // The load was cancelled after submission. Skip GPU finalization
-                // entirely (avoids allocate-then-free) and do not invoke callbacks.
-                // The worker only produced CPU-side staging, which is freed when the
-                // request shared pointer drops here, so nothing leaks on the GPU.
+                // 取り消した要求では GPU 資源の作成とコールバックを省き、要求とともに CPU 側のデータを解放する。
                 ++processedCount;
                 NORVES_LOG_INFO("GLTFAnalyzer",
-                                "Skipped cancelled async glTF model load: %s (RequestId=%u)",
-                                request->ResolvedPath.c_str(),
+                                "取り消し済みの glTF モデルの完了処理を省略しました。%s (RequestId=%u)",
+                                request->m_Key.m_ResolvedPath.c_str(),
                                 static_cast<unsigned int>(request->RequestId));
                 continue;
             }
@@ -1458,13 +1481,14 @@ namespace NorvesLib::Core::ResourceIO
             {
                 if (Engine::GEngine)
                 {
-                    Engine::GEngine->NoteGpuUploadAsset(request->ResolvedPath.c_str());
+                    Engine::GEngine->NoteGpuUploadAsset(request->m_Key.m_ResolvedPath.c_str());
                 }
                 modelHandle = FinalizeModelStaging(
                     request->Result.Staging,
                     resources,
                     "main_render",
-                    request->RequestId);
+                    request->RequestId,
+                    request->m_Key.m_bUseMaterialVirtualTexture);
                 if (modelHandle.IsValid())
                 {
                     ++successCount;
@@ -1477,7 +1501,8 @@ namespace NorvesLib::Core::ResourceIO
             else
             {
                 ++failedCount;
-                NORVES_LOG_ERROR("GLTFAnalyzer", "Async glTF staging failed: %s", request->ResolvedPath.c_str());
+                NORVES_LOG_ERROR("GLTFAnalyzer", "glTF モデルのデータを準備できませんでした。%s",
+                                 request->m_Key.m_ResolvedPath.c_str());
             }
 
             for (const auto& callback : request->Callbacks)
@@ -1513,7 +1538,7 @@ namespace NorvesLib::Core::ResourceIO
             Thread::ScopedLock lock(g_AsyncModelLoadMutex);
             pendingRequests = std::move(g_PendingModelLoads);
             g_PendingModelLoads.clear();
-            g_PendingModelLoadsByPath.clear();
+            g_PendingModelLoadsByKey.clear();
             for (const auto& request : pendingRequests)
             {
                 if (request)
@@ -1535,7 +1560,7 @@ namespace NorvesLib::Core::ResourceIO
         if (!pendingRequests.empty())
         {
             NORVES_LOG_INFO("GLTFAnalyzer",
-                            "Cancelled pending async glTF model loads: %zu",
+                            "保留中の glTF モデルの非同期読み込みを %zu 件取り消しました。",
                             pendingRequests.size());
         }
     }
@@ -1552,32 +1577,20 @@ namespace NorvesLib::Core::ResourceIO
         {
             if (request && request->RequestId == requestId)
             {
-                // Mark cancelled and drop callbacks so completion never fires.
-                // Keep the request in g_PendingModelLoads so FlushCompletedModelLoads still
-                // reaches it and skips/releases any produced model. Removing it here would
-                // orphan an in-flight worker task and leak whatever it eventually produces,
-                // so we intentionally leave it in g_PendingModelLoads.
+                // 完了時にワーカーの結果を破棄できるよう、要求は一覧に残す。
                 request->Cancelled.Store(true, std::memory_order_release);
                 request->Callbacks.clear();
 
-                // Remove this request from the by-path coalescing map so a subsequent
-                // same-path LoadModelAsync starts a FRESH request instead of coalescing onto
-                // this cancelled one (which Flush would skip, silently dropping the reload).
-                // Guard the erase: only evict the entry if it still maps to THIS request, so
-                // we never evict a different, newer request that already replaced it.
-                auto byPathIt = g_PendingModelLoadsByPath.find(request->ResolvedPath);
-                if (byPathIt != g_PendingModelLoadsByPath.end() && byPathIt->second == request)
-                {
-                    g_PendingModelLoadsByPath.erase(byPathIt);
-                }
+                // 同じパスと方式で新たな要求を受け付ける。
+                RemovePendingModelLoadKeyLocked(request);
                 NORVES_LOG_INFO("GLTFAnalyzer",
-                                "Cancelled async glTF model load: %s (RequestId=%u)",
-                                request->ResolvedPath.c_str(),
+                                "glTF モデルの非同期読み込みを取り消しました。%s (RequestId=%u)",
+                                request->m_Key.m_ResolvedPath.c_str(),
                                 static_cast<unsigned int>(requestId));
                 return;
             }
         }
-        // Not found: already flushed or unknown id. No-op.
+        // 処理済みの要求や未知の要求番号は無視する。
     }
 
     uint32_t GLTFAnalyzer::GetPendingAsyncModelLoadCount()
@@ -1596,7 +1609,7 @@ namespace NorvesLib::Core::ResourceIO
             g_bAsyncModelLoadAdmissionOpen = false;
             pendingRequests = std::move(g_PendingModelLoads);
             g_PendingModelLoads.clear();
-            g_PendingModelLoadsByPath.clear();
+            g_PendingModelLoadsByKey.clear();
             for (const auto& request : pendingRequests)
             {
                 if (request)

@@ -731,6 +731,7 @@ namespace NorvesLib::Core::Component
                 }
                 return;
             }
+            ghost->SetFurWetness(source->GetFurWetness());
             ghosts[index] = ghost;
         }
         m_bWarnedCreateFailure = false;

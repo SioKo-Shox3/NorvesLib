@@ -91,6 +91,7 @@ namespace NorvesLib::Core::Asset
             params.WetThicken = ReadFloat(data, ParamsOffset::WetThicken);
             params.WetClump = ReadFloat(data, ParamsOffset::WetClump);
             params.WetSag = ReadFloat(data, ParamsOffset::WetSag);
+            params.WindResponse = ReadFloat(data, ParamsOffset::WindResponse);
             return Status::Success;
         }
 

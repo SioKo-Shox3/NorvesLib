@@ -23,6 +23,7 @@
 # 地形スペックから草の場・散布を焼くときはクッカー内で NVTRN を作るため、worlds の項目の並び順に依存しない。
 #
 # 差分クック: 元のファイル・一覧の項目・共通設定・品質の内容から印を求め、変わらないものは前回の結果を使う。
+# generate のないモデルでは、ソースの隣に取り込み設定 <ソース>.import.json があれば、その内容も印に含める。
 # 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
 # NVTRN の区画は、さらに高さ入力・NVTRN の生成と読み取りに使うソースの内容も含む。
 # それ以外の印は AssetCook の exe の内容を含む。一覧外のソースやビルド設定・コンパイラの変更による出力差は
@@ -36,7 +37,8 @@
 #
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
 # 状態ファイルの前回の項目と出力パッケージ・論理パス・種類・変種を照合し、違いがあれば印が同じでも焼き直す。
-# 対象外の項目が既存の manifest.json にあればそのまま引き継ぐ（パッケージにも状態にも触れない）。
+# 対象外の項目が既存の manifest.json にあれば、その項目の行と、その項目から自動で作った埋め込み画像・衝突形状の行だけを引き継ぐ。
+# パッケージにも状態にも触れない。
 # 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
 # 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
 # manifest.json 自体が無ければ失敗する（先に全体をクックする）。
@@ -522,6 +524,16 @@ function Test-CookStateAssetMatch {
         (Test-OrdinalEqual $asset.variant $Variant)
 }
 
+function Test-CarriedPackage {
+    param([string]$RowPackage, [string]$CookedPackage)
+
+    if ($RowPackage -eq $CookedPackage) {
+        return $true
+    }
+    return $RowPackage.StartsWith($CookedPackage, [System.StringComparison]::Ordinal) -and
+        [regex]::IsMatch($RowPackage.Substring($CookedPackage.Length), '\A\.(?:collision|img[0-9]+)\.nvpkg\z')
+}
+
 function Invoke-CookEntry {
     param(
         [string]$SetName,
@@ -540,11 +552,17 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
+    # モデルから自動で作るパッケージと出力先が重なるのを防ぐ。
+    if ([regex]::IsMatch($CookedPackage.TrimEnd([char[]]'. '), '\.(collision|img[0-9]+)\.nvpkg$',
+            [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) {
+        throw "論理パス「$LogicalPath」のパッケージ名「$CookedPackage」は一覧の package_name には使えません。この末尾はモデルから自動で作るパッケージに使います。"
+    }
+
     $script:LastCookEntryMissingUntargeted = $false
     # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
-                ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
+                Test-CarriedPackage $_.cooked_package $CookedPackage
             })
         $carriedParent = $carried | Where-Object {
             ($_.cooked_package -eq $CookedPackage) -and
@@ -629,7 +647,7 @@ function Invoke-CookEntry {
         Write-Host "COOK_STAMP logical=$LogicalPath package=$CookedPackage status=$stampStatus"
         $script:untouchedCount++
         return @($script:PreviousAssets | Where-Object {
-                ($_.cooked_package -eq $CookedPackage) -or $_.cooked_package.StartsWith("$CookedPackage.")
+                Test-CarriedPackage $_.cooked_package $CookedPackage
             })
     }
 
@@ -702,11 +720,19 @@ function Invoke-CookEntry {
     if (($asset.logical_path -ne $LogicalPath) -or ($asset.cooked_package -ne $CookedPackage)) {
         throw "AssetCook のマニフェストが一覧と食い違います: $LogicalPath"
     }
-    # GLB に内蔵された画像は、AssetCook がモデルと同じ呼び出しでテクスチャとして焼き、2 項目目以降に並べる
-    # （logical_path が <モデル>.img<n>.png、cooked_package が <モデルのパッケージ>.img<n>.nvpkg）。
+    # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
     $embeddedAssets = @($cookedAssets | Select-Object -Skip 1)
+    $seenCollision = $false
     foreach ($embedded in $embeddedAssets) {
-        if (($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
+        # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
+        $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
+            (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")
+        if ($hasCollisionPaths -and (-not $seenCollision) -and
+            (Test-OrdinalEqual $Kind "model") -and (Test-OrdinalEqual $embedded.kind "collision")) {
+            $seenCollision = $true
+            continue
+        }
+        if ($hasCollisionPaths -or ($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
                 -or (-not $embedded.cooked_package.StartsWith("$CookedPackage."))) {
             throw "AssetCook のマニフェストに一覧に無い項目があります: $($embedded.logical_path)"
         }
@@ -880,7 +906,8 @@ foreach ($specFile in $specFiles) {
         }
     }
 
-    # モデル（glTF）。LOD の階層を持つ NVMESH v1 へ焼く。glTF が参照する画像は焼かない（textures に別に並べる）。
+    # モデル（glTF）。既定では LOD の階層を持つ NVMESH v1 へ焼く。
+    # lodgraph の外部画像は textures で別に焼くので、--model-external-images=reference で参照を残す。
     $models = @()
     if (Test-PropertyExists -Object $spec -Name "models") {
         if ($spec.models -isnot [System.Array]) {
@@ -932,6 +959,13 @@ foreach ($specFile in $specFiles) {
             }
             $stampTexts += @($model.extra_sources)
         }
+        # AssetCook が自動で読む取り込み設定だけを変えたときも焼き直す。
+        if (-not (Test-PropertyExists -Object $model -Name "generate")) {
+            $importSettingsText = "$sourceText.import.json"
+            if (Test-Path -LiteralPath (Resolve-RepoPath $importSettingsText) -PathType Leaf) {
+                $stampTexts += $importSettingsText
+            }
+        }
 
         $cookArguments = @(
             "--input", (Resolve-RepoPath $sourceText),
@@ -973,6 +1007,9 @@ foreach ($specFile in $specFiles) {
             $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
             $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and
                 ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$')
+        }
+        elseif ($format -eq "nvmesh.v1.mesh3d.pnt.u32.lodgraph") {
+            $cookArguments += @("--model-external-images=reference")
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `
