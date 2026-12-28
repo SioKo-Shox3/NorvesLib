@@ -6,6 +6,7 @@
 #include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
+#include "Debug/DebugConfig.h"
 #include <cstdint>
 
 namespace NorvesLib::Core
@@ -191,6 +192,7 @@ namespace NorvesLib::Core::Asset
     [[nodiscard]] bool TryParseAssetPackageFourCCText(Container::AnsiStringView text, AssetPackageFourCC &outFourCC);
     [[nodiscard]] Container::AnsiString FormatAssetPackageFourCCText(AssetPackageFourCC fourCC);
 
+#if NORVES_ENABLE_STATS
     struct AssetManifestIndexStats
     {
         size_t ReferenceCount = 0;
@@ -198,6 +200,7 @@ namespace NorvesLib::Core::Asset
         uint64_t TotalProbes = 0;
         size_t MaxProbes = 0;
     };
+#endif
 
     class AssetManifest
     {
@@ -215,8 +218,10 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] bool IsLoaded() const noexcept { return m_bLoaded; }
         [[nodiscard]] size_t GetReferenceCount() const noexcept;
         [[nodiscard]] const AssetCookedReference& GetReference(size_t index) const noexcept;
+#if NORVES_ENABLE_STATS
         // 全参照を一度ずつ検索したときに調べる枠の数を集計する。
         [[nodiscard]] AssetManifestIndexStats ComputeIndexStats() const;
+#endif
 
         [[nodiscard]] AssetManifestResolveResult Resolve(Container::AnsiStringView logicalPath,
                                                          AssetKind kind,

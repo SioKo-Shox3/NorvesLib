@@ -22879,3 +22879,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。
   - 種別 `model` の `metadata` は、静的モデルでも骨格の数の欄として検査する（統合ブランチと同じ）。ほかの欄を入れるとマニフェストが不正になり、`--skip-if-unchanged` でも作り直す。
   - 同じ資産を作り直すと、マニフェストに手で足した `metadata` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。`provenance` は入力側の記録ファイルに置けば残る。
+- U9 マニフェストの読み込みで、入力を読み終えるまで前の参照の表を手放さない: 着地(直し 0 回)

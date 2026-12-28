@@ -371,16 +371,18 @@ namespace
                         "マニフェストに登録した参照が生成した内容と一致しません。");
             }
         }
-        const auto stats = manifest.ComputeIndexStats();
-        Require(stats.ReferenceCount == count, "索引とマニフェストの参照数が一致しません。");
         json.BeginObject(key);
         json.WriteNumber("json_parse_ms", Median(parse));
         json.WriteNumber("load_from_json_text_ms", Median(load));
-        json.WriteUInt64("reference_count", stats.ReferenceCount);
+        json.WriteUInt64("reference_count", manifest.GetReferenceCount());
+#if NORVES_ENABLE_STATS
+        const auto stats = manifest.ComputeIndexStats();
+        Require(stats.ReferenceCount == count, "索引とマニフェストの参照数が一致しません。");
         json.WriteUInt64("slot_count", stats.SlotCount);
         json.WriteUInt64("total_probes", stats.TotalProbes);
         json.WriteUInt64("max_probes", stats.MaxProbes);
         json.WriteNumber("average_probes", static_cast<double>(stats.TotalProbes) / stats.ReferenceCount);
+#endif
         json.EndObject();
         return manifest;
     }

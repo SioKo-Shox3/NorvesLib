@@ -649,6 +649,7 @@ namespace NorvesLib::Core::Asset
         return m_ReferenceTable->References[index];
     }
 
+#if NORVES_ENABLE_STATS
     AssetManifestIndexStats AssetManifest::ComputeIndexStats() const
     {
         AssetManifestIndexStats stats;
@@ -676,6 +677,7 @@ namespace NorvesLib::Core::Asset
         }
         return stats;
     }
+#endif
 
     void AssetManifest::Reset()
     {
@@ -777,8 +779,8 @@ namespace NorvesLib::Core::Asset
     bool AssetManifest::LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName,
                                          Container::Span<const Char> jsonText)
     {
-        Reset();
-        m_bLoadAttempted = true;
+        // jsonText や sourceName が前の参照表やエラー文を指すことがある。
+        // 入力を読み終えてから、成功時は末尾で、失敗時は SetParseFailure で状態を更新する。
         if (!document)
         {
             Container::AnsiString message("JSON の解析に失敗しました。");
