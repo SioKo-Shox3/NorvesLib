@@ -7,6 +7,8 @@ set(VIDEO_MODULE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoModule.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoOverlayPass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoOverlayPass.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoStagingPool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoStagingPool.h
 )
 list(REMOVE_ITEM VIDEO_DOMAIN_SOURCES ${VIDEO_MODULE_SOURCES})
 

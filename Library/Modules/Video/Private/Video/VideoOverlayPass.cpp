@@ -40,39 +40,63 @@ namespace NorvesLib::Modules::Video::Private
         {
             return Core::Container::TSharedPtr<T>(Core::Container::TSharedPtr<T>{}, raw);
         }
+    } // 無名名前空間
 
-        void CopyPlane(uint8_t* destination, const uint16_t* source, const VideoPlaneLayout& plane)
+    void VideoOverlayPass::Hide()
+    {
+        SetPending(nullptr, 0.0f);
+        m_StagingPool.ReleaseFreeBuffers();
+#if NORVES_BUILD_DEVELOPMENT
+        m_bStagingWarned = false;
+#endif
+    }
+
+    bool VideoOverlayPass::HasStagedSlots() const
+    {
+        for (bool staged : m_StagedSlots)
         {
-            const size_t rowBytes = plane.Width * sizeof(uint16_t);
-            if (plane.Width == plane.StrideSamples)
+            if (staged)
             {
-                std::memcpy(destination, source, rowBytes * plane.Height);
-                return;
-            }
-            for (size_t row = 0; row < plane.Height; ++row)
-            {
-                std::memcpy(destination + row * rowBytes, source + row * plane.StrideSamples, rowBytes);
+                return true;
             }
         }
-    } // 無名名前空間
+        return false;
+    }
 
     void VideoOverlayPass::SetPending(Core::Container::TSharedPtr<const VideoFrame> frame, float opacity)
     {
         // 比較が済むまで前のフレームを保持し、復号領域の再利用と同じフレームの再表示を区別する。
-        if (m_Pending.Frame != frame)
+        if (m_DisplayedFrame != frame)
         {
             ++m_Pending.Serial;
-            m_Pending.Frame = std::move(frame);
+            m_DisplayedFrame = std::move(frame);
+            m_Pending.Staging.reset();
         }
         m_Pending.Opacity = opacity;
     }
 
     void VideoOverlayPass::OnAssignedToPacket(uint32_t slotIndex)
     {
-        if (slotIndex < Rendering::FRAME_PACKET_BUFFER_COUNT)
+        if (slotIndex >= Rendering::FRAME_PACKET_BUFFER_COUNT)
         {
-            m_Slots[slotIndex] = m_Pending;
+            return;
         }
+        if (m_DisplayedFrame && !m_Pending.Staging)
+        {
+            // 未描画のまま残った分は、今回の転送にも使えるよう先に返す。
+            m_Slots[slotIndex].Staging.reset();
+            m_Pending.Staging = m_StagingPool.Stage(*m_DisplayedFrame);
+#if NORVES_BUILD_DEVELOPMENT
+            if (!m_Pending.Staging && !m_bStagingWarned)
+            {
+                NORVES_LOG_WARNING("Video", "動画の転送用バッファを用意できないため黒を表示します。");
+            }
+            m_bStagingWarned = !m_Pending.Staging;
+#endif
+        }
+        m_Slots[slotIndex] = m_Pending;
+        // GameThread は最後に書いた内容だけを覚え、読み取り中のスロットを調べない。
+        m_StagedSlots[slotIndex] = static_cast<bool>(m_Pending.Staging);
     }
 
     bool VideoOverlayPass::Initialize(Rendering::ViewRenderContext& context)
@@ -156,18 +180,22 @@ namespace NorvesLib::Modules::Video::Private
         m_BlackPipeline.reset();
         m_DescriptorSetLayout.reset();
         m_Sampler.reset();
+        m_DisplayedFrame.reset();
         m_Pending = {};
-        for (auto& slot : m_Slots)
+        for (uint32_t i = 0; i < Rendering::FRAME_PACKET_BUFFER_COUNT; ++i)
         {
-            slot = {};
+            m_Slots[i] = {};
+            m_StagedSlots[i] = false;
         }
+        m_StagingPool.Shutdown();
 #if NORVES_BUILD_DEVELOPMENT
+        m_bStagingWarned = false;
         m_bWarned = false;
 #endif
         m_bInitialized = false;
     }
 
-    bool VideoOverlayPass::UploadFrame(Rendering::ViewRenderContext& context, const VideoFrame& frame, uint64_t serial)
+    bool VideoOverlayPass::UploadFrame(Rendering::ViewRenderContext& context, const Snapshot& snapshot)
     {
         auto& resources = *context.FrameResources;
         if (m_PendingGeneration.IsSet())
@@ -183,15 +211,17 @@ namespace NorvesLib::Modules::Video::Private
                 m_PendingGeneration = {};
             }
         }
-        if (m_UploadedSerial == serial)
+        if (m_UploadedSerial == snapshot.Serial)
         {
             return true;
         }
 
-        const VideoPlaneLayout planes[] = {frame.Layout.Y, frame.Layout.U, frame.Layout.V};
-        const uint16_t* sources[] = {frame.Y.data(), frame.U.data(), frame.V.data()};
-        uint64_t offsets[3];
-        uint64_t totalBytes = 0;
+        if (!m_StagingPool.RetainUntilReclaimed(resources.GetOwner(), snapshot.Staging))
+        {
+            return false;
+        }
+
+        const auto& planes = snapshot.Staging->Planes;
         bool recreate = false;
         for (uint32_t i = 0; i < 3; ++i)
         {
@@ -201,16 +231,6 @@ namespace NorvesLib::Modules::Video::Private
             {
                 recreate = true;
             }
-            // 標本数が奇数の面の直後もコピー元を 4 バイト境界に置く。
-            offsets[i] = (totalBytes + 3ull) & ~3ull;
-            totalBytes = offsets[i] + static_cast<uint64_t>(plane.Width) * plane.Height * sizeof(uint16_t);
-        }
-
-        // Vertex は先頭が 16 バイト境界にそろい、記述子の範囲制限がないので約 25 MB も一度に借りられる。
-        const auto upload = resources.AllocateUpload(totalBytes, Rendering::FrameUploadUsage::Vertex);
-        if (!upload.IsValid())
-        {
-            return false;
         }
         if (recreate)
         {
@@ -233,11 +253,6 @@ namespace NorvesLib::Modules::Video::Private
             }
         }
 
-        for (uint32_t i = 0; i < 3; ++i)
-        {
-            CopyPlane(static_cast<uint8_t*>(upload.CPUAddress) + offsets[i], sources[i], planes[i]);
-        }
-
         auto& commands = *context.CommandList;
         const auto before = recreate ? RHI::ResourceState::Undefined : RHI::ResourceState::ShaderResource;
         for (const auto& texture : m_Textures)
@@ -246,15 +261,15 @@ namespace NorvesLib::Modules::Video::Private
         }
         for (uint32_t i = 0; i < 3; ++i)
         {
-            commands.CopyBufferToTexture(upload.Buffer, m_Textures[i], planes[i].Width, planes[i].Height,
-                                         upload.Offset + offsets[i]);
+            commands.CopyBufferToTexture(snapshot.Staging->GetBuffer(), m_Textures[i], planes[i].Width,
+                                         planes[i].Height, planes[i].Offset);
         }
         for (const auto& texture : m_Textures)
         {
             commands.TextureBarrier(texture, RHI::ResourceState::CopyDest, RHI::ResourceState::ShaderResource);
         }
         m_PendingGeneration = resources.GetGeneration();
-        m_UploadedSerial = serial;
+        m_UploadedSerial = snapshot.Serial;
         return true;
     }
 
@@ -263,17 +278,17 @@ namespace NorvesLib::Modules::Video::Private
         auto& resources = *context.FrameResources;
         const auto constants = resources.AllocateUpload(sizeof(VideoConstants), Rendering::FrameUploadUsage::Constants);
         const auto set = resources.AllocateDescriptorSet(m_DescriptorSetLayout).Set;
-        const auto& frame = *snapshot.Frame;
-        if (!constants.IsValid() || !set || !UploadFrame(context, frame, snapshot.Serial))
+        const auto& frame = *snapshot.Staging;
+        if (!constants.IsValid() || !set || !UploadFrame(context, snapshot))
         {
             return nullptr;
         }
 
         const VideoConstants data{
             GetVideoDisplayRect(context.OverlayLoadFramebuffer->GetWidth(), context.OverlayLoadFramebuffer->GetHeight(),
-                                frame.Layout.Y.Width, frame.Layout.Y.Height),
+                                frame.Planes[0].Width, frame.Planes[0].Height),
             snapshot.Opacity, static_cast<uint32_t>(frame.Pts), static_cast<uint32_t>(frame.Pts >> 32), 0};
-        snapshot.Frame.reset();
+        snapshot.Staging.reset();
         std::memcpy(constants.CPUAddress, &data, sizeof(data));
         set->BindConstantBuffer(0, constants.Buffer, constants.GetOffset32(), constants.GetSize32());
         for (uint32_t i = 0; i < 3; ++i)
@@ -293,6 +308,11 @@ namespace NorvesLib::Modules::Video::Private
             return;
         }
         Snapshot snapshot = std::exchange(m_Slots[slot], {});
+        if (!snapshot.Staging && snapshot.Opacity == 0.0f)
+        {
+            ReleaseTextures();
+            return;
+        }
         if (!m_bInitialized || !context.CommandList || !context.Device || !context.OverlayLoadRenderPass ||
             !context.OverlayLoadFramebuffer || !context.FrameResources || !context.FrameResources->IsRecording())
         {
@@ -307,7 +327,7 @@ namespace NorvesLib::Modules::Video::Private
 
         const float opacity = snapshot.Opacity;
         RHI::DescriptorSetPtr set;
-        if (snapshot.Frame)
+        if (snapshot.Staging)
         {
             try
             {

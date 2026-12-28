@@ -5,6 +5,8 @@
 #include "Module/IRenderModule.h"
 #include "Engine/Engine.h"
 #include "Engine/SimulationPauseState.h"
+#include "Rendering/RenderWorld.h"
+#include "Rendering/RenderingCoordinator.h"
 
 namespace NorvesLib::Modules::Video
 {
@@ -31,6 +33,10 @@ namespace NorvesLib::Modules::Video
             bool Initialize() override
             {
                 m_Player.SetEngine(m_Engine);
+                if (auto device = m_Engine->GetRenderWorld().GetRenderingCoordinator().GetDevice())
+                {
+                    m_OverlayPass.SetDevice(device);
+                }
                 OnPauseStateChanged(m_Engine->GetSimulationPauseState().GetActiveReasons());
                 return true;
             }
@@ -53,8 +59,9 @@ namespace NorvesLib::Modules::Video
                 const VideoPresentation presentation = m_Player.GetPresentation();
                 if (!presentation.bVisible)
                 {
-                    m_OverlayPass.SetPending(nullptr, 0.0f);
-                    return nullptr;
+                    m_OverlayPass.Hide();
+                    // 描かずに捨てたパケットの参照も、各スロットに空の内容を上書きして手放す。
+                    return m_OverlayPass.HasStagedSlots() ? &m_OverlayPass : nullptr;
                 }
                 m_OverlayPass.SetPending(m_Player.GetDisplayedFrame(), presentation.Opacity);
                 return &m_OverlayPass;

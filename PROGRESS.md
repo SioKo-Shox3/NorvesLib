@@ -23644,3 +23644,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - G14-GR127-VIDEO-OVERLAY 要起票: `Assets/Shaders/shaders.manifest.json` に `video_yuv.vert`・`video_yuv.frag` が無く、シェーダーをまとめたファイルだけを使う起動（`--shader-bundle-required`）では動画を描けない。一覧に 2 行足せば直る（このタスクの `paths` の外）。
 - Next: ランナーの評価。
+- U5 動画の転送用の領域を GameThread でパケットのスロットごとに確定する: 着地(直し 0 回)
