@@ -23433,3 +23433,49 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 実物の素材の記録と Windows の Python では動かしていない（run 20261228-090643 の反復 2 の記録のとおり）。
 - Next: ランナーの評価。実装の残りは無い。
 - U6 第三者の資産のライセンス・記録の無い描画用の重み・正しくない seed・名前が unknown のモデルの見逃しを止める: 着地(直し 0 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 第三者の資産・描画用の重み・正しくない seed の見逃しを直す（run 20261228-105341 の反復 1。完了）
+
+- Done: `ExportAiDisclosure.py --check` が次の記録も止めるようになった。
+  - 記録の無い描画用の重み（`RECORD_MISSING`）。重みを分けるのは出力の集計のときだけにし、検査は全資産に掛ける。重みは今までどおり別の見出しに「要確認」で並び、件数に入らない。
+  - 第三者の資産（`third_party`）で、ライセンスが許可の表に無いか `commercial` が `yes` でないもの。人が作った資産（`human_made`）で `commercial` が `no` のもの（`LICENSE_NOT_ALLOWED`）。
+  - 正しくない seed（`FIELD_MISSING`）。値を引用符や括弧の終わりまで読み、有限の数値、`none`、有限の数値だけの JSON の配列かオブジェクトのどれかだけを認める。
+  - 名前が `unknown` か `null` のモデル（`FIELD_MISSING`）。大文字と小文字、前後の空白は区別しない。
+  - `Scripts/AiDisclosure/README.md` と許可の表の説明を、この規則に合わせた。
+- 完了の条件 (5) の場面と終了コード（一時フォルダのマニフェストで道具を直接回した。終了コード 1 の場面では何も書き出されない）:
+
+  | 場面 | 終了コード |
+  |---|---|
+  | 正常の記録（重みに `third_party` で許可の表にあるライセンスの記録を付けたもの。2 回の出力がバイト単位で同じ。直す前の版の出力とも同じ。重みは件数に入らない） | 0 |
+  | AI の素材を副入力に使った焼き込み | 0 |
+  | `provenance.py` の `chain` で作った入力 2 つの焼き込み | 0 |
+  | モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像 | 0 |
+  | `human_made` で `Custom`・`unknown` の資産 | 0 |
+  | `third_party` で `CC0-1.0`・`yes` の資産 | 0 |
+  | `seed={"shape":23,"my stage":4}` | 0 |
+  | 非商用のライセンスの AI 由来の資産 | 1 |
+  | `third_party` で `CC-BY-NC-4.0`・`no` の資産 | 1 |
+  | `third_party` で `CC0-1.0`・`unknown` の資産 | 1 |
+  | `human_made` で `commercial` が `no` の資産 | 1 |
+  | 記録の無い資産 | 1 |
+  | 記録の無い描画の重み | 1 |
+  | 間引きの未記録 | 1 |
+  | seed の欠け、`seed=[ ]`、`seed=" "`、`seed=[null]` | 1 |
+  | 名前が `unknown` のモデル | 1 |
+  | `tools` から UniRig を消し、別のモデルの親フォルダだけに UniRig がある | 1 |
+  | `nvtex.v0.r8.linear` で `source_hash` が違う | 1 |
+  | 最後の工程に `input_hash` が無い（加工が 1 段、2 段、3 段） | 1 |
+
+- 確かめ（`.harness/runs/20261228-105341/`）:
+  - `G19-GR122-AI-DISCLOSURE-U6-verify.txt`: 上の場面の全出力。これまでの確かめに使ったマニフェスト 120 件は、描画用の重みに記録を足して直す前の版と比べ、終了コードがすべて同じ。標準エラーが違うのは、理由の文を直した 4 件だけ。
+  - `G19-GR122-AI-DISCLOSURE-U6-repro.txt`: 着地の前に、差し戻しの 3 件と上の場面を別に作った入力 75 件で回し直し、すべて期待どおり。着地の後の版でも同じ結果。
+  - `G19-GR122-AI-DISCLOSURE-verify-1.txt`: Debug の `AssetCook` のビルドが exit=0（`AssetCook.exe` を出力）。`-verify-2.txt`: `--help` が exit=0。
+  - 変えたのは Python と説明だけで、C++ は変えていない。試験は決まりに従い、作っていない・回していない。
+- 採った判断:
+  - 配列とオブジェクトの中の数値は、引用符で囲んだもの（`seed=["17"]`）を認めない。`none` は小文字だけを認める。
+  - ほかの引数の引用符や括弧の中に書かれた `seed=5`（例 `prompt="seed=5 style"`）は、seed と数えない。
+- 人が見ること:
+  - 第三者の素材に CC-BY-4.0 などを使うなら、作者が許可の表に足す。
+  - 描画用の重み（`Assets/Data/disney.ns.bin` など）は、マニフェストに載せるなら出所の記録と再配布の条件を確かめる。
+- 限界（この道具では調べない。`README.md` に書いた）: 記録の内容が事実と違う場合、手がかりの無い既知の表に無いモデルの工程、副入力をどの工程で使ったか、10 形式以外で記録した後に変わったファイル。実物の素材の記録と Windows の Python では動かしていない。
+- Next: ランナーの評価。実装の残りは無い。
