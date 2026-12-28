@@ -23474,3 +23474,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
 - Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
 - U12 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-094826、2 回目。判断役の判断で再開した分)
+
+- Done: U12。`Docs/Architecture/AssetFallbackPolicy.md` を、差し戻し 2 件を直した後のコードに合わせた。これで 12 単位すべてが着地した。
+  - `CookedOnly` の対象と対象外を 1 か所にまとめて書いた。
+  - 地表の分類の地図は、描画用も配置用(`placement`)もクック済みだけを読む、と書き直した。非圧縮のバリアントが要る理由と、一覧の `format` の書き方も足した。
+  - 層のインポスターは、JSON は元のまま、画像 4 枚はマニフェストに登録したクック済みだけを読む、と書き直した。一覧への登録のしかたも足した。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U12-verify.txt` と、着地後の版 9e534a076 で回した `.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`〜`verify-3.txt`。Debug の Game・AssetCook・ImpostorBaker、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P1(ランチャーと起動時の「資産が足りない」の判定)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: Game・Core・Modules で画像ファイルを復号する所を検索し、すべてが「`CookedOnly` で止まる」か「対象外の一覧に入っている」のどちらかだと確かめた。試験・アプリの起動・クックは回していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 今の `Assets/AssetSets` の一覧には、層のインポスターの画像が無い。登録してクックするまで、配布の構成の草原では、遠くの草木もインポスターを使わずメッシュのまま描く。
+- Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
