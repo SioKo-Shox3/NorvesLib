@@ -23349,3 +23349,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
 - U1 登録簿のブロックを、パスとハッシュの両方が同じ行だけ置き換える: 着地(直し 0 回)
 - U2 normalize --out が読むファイルを上書きしないようにする: 着地(直し 0 回)
+- U3 文書を合わせ、仕上げの確かめを回す: 着地(直し 0 回)
