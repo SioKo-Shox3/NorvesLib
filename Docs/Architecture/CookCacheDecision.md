@@ -7,7 +7,7 @@ DecideCookCacheは現要求を既存単体cookの規則で検査・正規化し�
 - bAllowSkipは単体CLIのmodel専用flagとは独立。返す実行要求のbSkipIfUnchangedは常にfalseで、将来batchが共通判断後に古いcacheを二重判定しない
 - logical/entryのAssets prefix・slash・dotは既存AssetPathで正規化してから依存印を採る。非骨格で使われない骨格optionは既定へ正規化する
 - recordはschema、依存schema、cooker revision、依存fingerprint、出力ごとの値所有manifest参照とpackage全体size/hashを持つ。絶対stage pathや集約manifest全体hashは持たない
-- 期待出力は過去の記録に頼らず、現在の要求から求める。静的モデルでは本体の次に出力する全画像を `ImageIndex` 順に並べる。設定で衝突形状の出力を求めた場合だけ、最後に衝突形状を加える。外部画像は依存に含め、既定では追加の package として出力する。nvmesh v0 で `--model-external-images=reference` を指定した場合（`bReferenceExternalModelImages` が true）は、外部画像を依存にだけ含め、package にはしない。
+- 期待出力は過去の記録に頼らず、現在の要求から求める。静的モデルでは本体の次に、出力する全画像（外部画像と、合成した ORM や `.opaque.rgba8` などの派生画像を含む）を `ImageIndex` 順に並べる。設定で衝突形状の出力を求めた場合だけ、最後に衝突形状を加える。外部画像は依存に含め、既定では追加の package として出力する。nvmesh v0 で `--model-external-images=reference` を指定した場合（`bReferenceExternalModelImages` が true）は、外部画像を依存にだけ含め、package にはしない。
 - 過去recordのpathを開かない。現在要求から導いた安全なpathだけを読む。欠落・余分・並び替え・別名のrecordを再cookへ落とす
 
 ## 安全な出力境界

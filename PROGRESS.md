@@ -21809,3 +21809,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: verify の `git grep` 4 本がすべて終了コード 0（`.harness/runs/20261228-013255/verify-1.txt`〜`verify-4.txt`）。書いた内容はコードを読んで照らし合わせた。
 - 回していないもの: ビルド・試験・起動（文書だけの変更で、タスクの notes の指定どおり）。
 - Next: ランナーの評価。
+- U2 評価の差し戻し 3 点を文書に反映する: 着地(直し 0 回)
