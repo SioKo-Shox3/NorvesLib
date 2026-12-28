@@ -49,8 +49,7 @@ namespace NorvesLib::Core::Rendering
     {
         m_AssetRoot = ToAnsiString(assetRoot);
         m_System = candidate;
-        m_ManifestJson.clear();
-        m_ManifestSourceName.clear();
+        m_Manifest.Reset();
         m_bManifestLoadAttempted = false;
         ++m_Generation;
     }
@@ -58,12 +57,9 @@ namespace NorvesLib::Core::Rendering
     bool TextureAssetResolver::LoadManifestFromJsonText(const Container::String &jsonText,
                                                         const Container::String &sourceName)
     {
-        auto newSystem = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
-        const bool bLoaded = newSystem->LoadManifestFromJsonText(jsonText, ToAnsiString(sourceName));
-        m_System = newSystem;
-        m_ManifestJson = jsonText;
-        m_ManifestSourceName = sourceName;
+        const bool bLoaded = m_Manifest.LoadFromJsonText(jsonText, ToAnsiString(sourceName));
         m_bManifestLoadAttempted = true;
+        m_System = CreateSystemSnapshot();
         ++m_Generation;
         return bLoaded;
     }
@@ -71,8 +67,7 @@ namespace NorvesLib::Core::Rendering
     void TextureAssetResolver::ResetManifest()
     {
         m_System = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
-        m_ManifestJson.clear();
-        m_ManifestSourceName.clear();
+        m_Manifest.Reset();
         m_bManifestLoadAttempted = false;
         ++m_Generation;
     }
@@ -230,8 +225,7 @@ namespace NorvesLib::Core::Rendering
         auto system = Container::MakeShared<Asset::AssetSystem>(m_AssetRoot);
         if (m_bManifestLoadAttempted)
         {
-            const bool bLoaded = system->LoadManifestFromJsonText(m_ManifestJson, ToAnsiString(m_ManifestSourceName));
-            (void)bLoaded;
+            system->SetManifest(m_Manifest);
         }
         return system;
     }
