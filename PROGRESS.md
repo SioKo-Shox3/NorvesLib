@@ -22858,3 +22858,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR97-COOK-INPUT 要起票: `Scripts/Map/BuildMap.ps1:456–467` で地図を cook した後、入力画像の `.prov.json` だけを変更し、同じ設定で `-SkipCapture` を付けて再実行すると、cook が省略されて記録が更新されません。
 - U1 生成元の記録を検査・整形する共通部品と、注意が要るモデルの表を作る: 着地(直し 2 回)
 - U2 マニフェストから申告の一覧と監査の一覧を出す: 着地(直し 0 回)
+- U3 生成の記録 3 種類から provenance を作る normalize: 着地(直し 1 回)
