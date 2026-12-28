@@ -143,6 +143,8 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 `unirig-report` は最上位とその直下のオブジェクトで[候補のキー名](../../Scripts/Provenance/provenance_normalize.py)を順に探す。大文字と小文字、`-` と `_` の違いは無視する。例えば `input_file`、`output_file`、`checkpoint`、`num_steps`、`cfg_scale` も候補になる。見つからない欄は `--artifact`、`--created`、`--tool-name`、`--tool-version` などで補う。元の入力ファイルや seed を直接指定する引数はない。入力との対応は `register` で、既知の seed は `--args` で記録できる。
 
+候補のキー名は実物の UniRig の記録とまだ照合していない。記録に値があるのに該当する項目が「欠けた欄」に出たら、`Scripts/Provenance/provenance_normalize.py` の `_REPORT_KEYS` にその値のキー名を足す。
+
 入力の実ファイルが見つかると `inputs[]` にパスとハッシュが入り、同じ値が `postprocess[0].input_hash` に入る。生成物は `--artifact` を優先し、全バイトから計算した FNV-1a64 を `output_hash` と `postprocess[0].output_hash` に入れる。元の JSON にあるハッシュは流用しない。
 
 ### 登録簿の形と追記の決まり
