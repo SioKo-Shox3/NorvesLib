@@ -21715,3 +21715,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 返す `Distance` には `float` の 1 刻みまでの丸めが載る（2400 付近で約 0.00024）。
 - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていない）。
 - Next: ランナーの評価。
+- U13 掃引の許容幅を境界の箱から求め、0 に直す前の隙間で接触を決める: 着地(直し 0 回)

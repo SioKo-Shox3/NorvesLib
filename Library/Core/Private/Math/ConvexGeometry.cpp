@@ -627,6 +627,7 @@ namespace
         Double3 m_Normal;
         Double3 m_PointA;
         Double3 m_PointB;
+        double m_RawDistance = 0.0; // 丸め誤差の範囲内として 0 に直す前の距離。
     };
 
     Separation FromFeature(const CoreShape& a, const CoreShape& b, const ClosestFeature& feature,
@@ -969,6 +970,7 @@ namespace
             }
         }
         result.m_Distance -= a.m_Radius;
+        result.m_RawDistance = result.m_Distance;
         if (a.m_Radius > 0.0)
         {
             // 半径を引いた残りが射影の丸め誤差の範囲内なら、正負を問わず接触（距離 0）とする。
@@ -1104,15 +1106,31 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
     const Double3 origin = ToDouble(b.GetCenter());
     const CoreShape start = MakeCore(a, origin);
     const CoreShape target = MakeCore(b, origin);
+
+    // 丸めで別の最近点が選ばれると、その座標から求めた許容幅が広がりすぎることがある。
+    // そこで、凸包のどの表面点でも座標の絶対値の最大成分が下回らない値を使う。
+    const AABB bounds = b.GetBounds();
+    const double minScale = std::max<double>({0.0, bounds.Min.x, bounds.Min.y, bounds.Min.z,
+                                             -bounds.Max.x, -bounds.Max.y, -bounds.Max.z});
+    const double tolerance = std::max(static_cast<double>(settings.DistanceTolerance),
+                                      settings.RelativeTolerance * minScale);
+    const double targetScaleWithRadius = CoreScale(target) + a.Radius;
     CoreShape moved = start;
-    const auto queryAt = [&](double distance)
+    const auto queryAt = [&](double distance, bool& bWithinTolerance)
     {
         for (uint32_t i = 0; i < moved.m_Count; ++i)
         {
             moved.m_Points[i] = start.m_Points[i] + unit * distance;
         }
         moved.m_Error = start.m_Error + DBL_EPSILON * distance;
-        return Query(moved, target, b);
+        Separation result = Query(moved, target, b);
+        if (result.m_RawDistance > tolerance)
+        {
+            result.m_Distance = result.m_RawDistance;
+        }
+        const double error = 16.0 * DBL_EPSILON * (CoreScale(moved) + targetScaleWithRadius + distance);
+        bWithinTolerance = result.m_RawDistance + error <= tolerance;
+        return result;
     };
 
     double distance = 0.0;
@@ -1121,7 +1139,13 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
     bool bPreviousWithinTolerance = false;
     for (uint32_t iteration = 0; iteration < settings.MaxIterations; ++iteration)
     {
-        const Separation separation = queryAt(distance);
+        bool bWithinTolerance;
+        const Separation separation = queryAt(distance, bWithinTolerance);
+        if (separation.m_Distance <= 0.0 && !bWithinTolerance)
+        {
+            // 許容幅が計算誤差より小さく、接触を確定できない。
+            return SweepResult(EGeometrySweepResult::IterationLimit, distance, separation, origin);
+        }
         if (iteration == 0 && separation.m_Distance <= 0.0)
         {
             return settings.bReportStartOverlap
@@ -1140,19 +1164,21 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
         if (separation.m_Distance < 0.0)
         {
             // 接線の根は接触位置を越えないので、距離が負になるのは丸めの分だけ。
-            // 区間を二分して接触位置を絞り込み、離れている側の位置を返す。
-            while (distance - previousDistance > 1e-6)
+            // 離れている側の隙間が許容幅に収まるまで、区間を二分して接触位置を絞り込む。
+            while (distance - previousDistance > 1e-6 || !bPreviousWithinTolerance)
             {
                 const double midpoint = (previousDistance + distance) * 0.5;
                 if (midpoint == previousDistance || midpoint == distance)
                 {
-                    break;
+                    return SweepResult(EGeometrySweepResult::IterationLimit, previousDistance, previous, origin);
                 }
-                const Separation middle = queryAt(midpoint);
+                bool bMiddleWithinTolerance;
+                const Separation middle = queryAt(midpoint, bMiddleWithinTolerance);
                 if (middle.m_Distance > 0.0)
                 {
                     previousDistance = midpoint;
                     previous = middle;
+                    bPreviousWithinTolerance = bMiddleWithinTolerance;
                 }
                 else
                 {
@@ -1169,14 +1195,9 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
                 : GeometrySweepHit{};
         }
 
-        const double scale = std::max(MaxComponentMagnitude(origin + separation.m_PointA),
-                                      MaxComponentMagnitude(origin + separation.m_PointB));
-        const double tolerance = std::max(static_cast<double>(settings.DistanceTolerance),
-                                          settings.RelativeTolerance * scale);
         // 並進する凸形状の距離は移動量の凸関数で、接線の傾きは近づく速さの符号を反転した値。
         // 接線の根まで進んでも接触を越えない。浅い角度では許容内に入った後も距離を詰める。
-        // 許容幅は位置ごとに変わるため、Hit を返せるかは返す位置の隙間と許容幅で決める。
-        const bool bWithinTolerance = separation.m_Distance <= tolerance;
+        // 許容幅は掃引の間変わらない。Hit を返せるかは返す位置の隙間で決める。
         const double step = separation.m_Distance / approach;
         const double next = std::min(static_cast<double>(maxDistance), distance + step);
         if (bWithinTolerance && (step <= 1e-6 || next <= distance || iteration + 1 == settings.MaxIterations))

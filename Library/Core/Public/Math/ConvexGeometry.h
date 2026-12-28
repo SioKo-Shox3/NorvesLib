@@ -98,7 +98,10 @@ GeometrySeparation ComputeSeparation(const ConvexHull& a, const ConvexHull& b);
 /// direction の向きに最大 maxDistance まで並進する。Point は凸包上の点、Normal は押し出す向き。
 /// 始点での接触も初期重なりに含む。IterationLimit は接触を確定できた位置まで進めなかったことを示す。
 /// 計算と許容幅の判定は倍精度で行う。返す Distance は float に切り捨て、Point などは単精度に丸める。
-/// 触れずに通り過ぎる場合に Hit を返すのは、返す位置の隙間がその位置で求めた許容幅以内のときだけ。
+/// 凸包を囲む箱の中で max(|x|, |y|, |z|) が取る最小値を求める。
+/// 許容幅はこの最小値に RelativeTolerance を掛けた値と DistanceTolerance の大きい方で、掃引の間は変わらない。
+/// 触れずに通り過ぎる場合に Hit を返すのは、返す位置の隙間が許容幅以内のときだけ。
+/// 許容幅が計算誤差より小さく、接触を確定できないときは IterationLimit を返す。
 GeometrySweepHit SweepSphere(const Sphere& a, const ConvexHull& b, const Vector3& direction,
                             float maxDistance, const GeometrySweepSettings& settings = {});
 GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vector3& direction,
