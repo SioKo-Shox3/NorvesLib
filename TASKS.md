@@ -9668,12 +9668,12 @@
   `output_hash` はロードマップでは「単一ファイル入力なら manifest の source_hash と一致する」とするが、今の source_hash は取り込み設定・方針の hash を連結した値（`MeshCooker.cpp:2352-2365`）なので、入力の主ファイルのバイトの FNV-1a64 と比べる。UNCERTAIN: provenance だけの変更でマニフェストを書き直す経路が管理 store の増分の判定（`CookCacheDecision`）に無ければ、その資産の再 cook で代え、cooked のバイトが同じことを試験で確かめる形にしてよい（どちらにしたかを PROGRESS.md に書く）。危険地帯（アセットの形式）なので評価者を通す。試験を足す理由: 記録を更新したのにマニフェストが古いまま、再生成したのに記録が古いまま、のどちらも黙って起き、申告の誤りとして配布の後に出る。
 
 ## G17-GR97-REPORT: マニフェストから生成 AI の使用の申告とライセンスの監査の一覧を出し、生成の記録から provenance を作って登録簿で工程の鎖をつなぐ道具を作る
-- status: blocked
+- status: todo
 - after: G17-GR97-COOK-INPUT
 - gr: GR97
 - done-when: (1) `Scripts/Provenance/provenance_report.py`（標準ライブラリだけ）: 1 つ以上のマニフェストを読み、(a) 申告の一覧（資産ごとの origin・使ったモデルの名前・版・ライセンス・用途の区分〔tools の role から 美術・3D・モーション・音〕・生成日）、(b) 監査の一覧（ライセンスごとの件数と資産、旗: 非商用・不明・地域の条項・帰属の表示が要る・training_data の unverified と terms-apply・provenance 無し）を Markdown と JSON で出す。許可していない旗があれば終了コード 1、`--allow <json>`（logical_path と旗の組の許可リスト）で個別に外す。
-  (2) `Scripts/Provenance/provenance.py`: `normalize`（生成の記録から provenance のブロックを作る。入力の形は、画像の記録〔image・created・models・seed など〕、3D の `record.json`〔created・input_image・model・models[{file, page, license}]・seeds〕、UniRig の report の 3 つ。UniRig の report は候補のキー名で探し、見つからない欄は推測で埋めずに「欠けた欄」に出す。models[].license と seed を転記し、ハッシュは FNV-1a64 で付け直す）、`register`（登録簿の JSON に「入力のハッシュ → 出力のハッシュ・段の名前・道具・スクリプトのハッシュ・引数」の行を足す。段は Blender の間引き・張り直し・UniRig・リターゲット・ベイク）、`chain`（cook の入力のファイルから登録簿をさかのぼって inputs・postprocess を組み、`<ソース名>.prov.json` を書く）、`verify`（登録簿の末端の出力のハッシュと今のファイルが違えば stale を出して終了コード 1）。記録の中の巨大な graph や文字化けした欄は複製せず、パスとハッシュだけを持つ。
-  (3) `Docs/Architecture/AssetProvenance.md` に、道具の使い方と登録簿の形を書く。UniRig の report の候補のキー名は実物の記録とまだ照合していないことと、実物にある値が「欠けた欄」に出たときに候補の名前を足す場所も書く。
+  (2) `Scripts/Provenance/provenance.py`: `normalize`（生成の記録から provenance のブロックを作る。入力の形は、画像の記録〔image・created・models・seed など〕、3D の `record.json`〔created・input_image・model・models[{file, page, license}]・seeds〕、UniRig の report の 3 つ。UniRig の report は候補のキー名で探し、見つからない欄は推測で埋めずに「欠けた欄」に出す。models[].license と seed を転記し、ハッシュは FNV-1a64 で付け直す）、`register`（登録簿の JSON に「入力のハッシュ → 出力のハッシュ・段の名前・道具・スクリプトのハッシュ・引数」の行を足す。段は Blender の間引き・張り直し・UniRig・リターゲット・ベイク）、`chain`（cook の入力のファイルから登録簿をさかのぼって inputs・postprocess を組み、`<ソース名>.prov.json` を書く）、`verify`（登録簿の末端の出力のハッシュと今のファイルが違えば stale を出して終了コード 1）。登録簿の `blocks` と `steps` の各行は、両方を通した登録順の番号 `order` を持つ。末端の出力とは、出力のパスごとに `order` が最大の行のうち、そのハッシュがどのブロックや段の入力にも使われていないものを指す。`verify` は末端の行のハッシュだけと比べ、同じパスの古い行と一致しても合格にしない。最後の行が入力に使われているパスは照合しない。記録の中の巨大な graph や文字化けした欄は複製せず、パスとハッシュだけを持つ。
+  (3) `Docs/Architecture/AssetProvenance.md` に、道具の使い方と登録簿の形（`order` と、`verify` が照合する範囲を含む）を書く。UniRig の report の候補のキー名は実物の記録とまだ照合していないことと、実物にある値が「欠けた欄」に出たときに候補の名前を足す場所も書く。
   (4) `PROGRESS.md` に、実物の UniRig の記録とライセンスのファイルを Windows で人が確かめる手順（コマンドと見る点）を書く。この項目では実物の確かめを求めない。試験は作らない（絶対規則 11）。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/Provenance/provenance.py normalize --help`
