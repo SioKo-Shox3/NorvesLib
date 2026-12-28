@@ -23374,3 +23374,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 - G19-GR122-AI-DISCLOSURE 要起票: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）は `AssetCook --verify-pack` だけを呼び、`ExportAiDisclosure.py --check` を呼ばない。ロードマップ 3905 行は、この検査で頒布の前に止めることを求めている。今は人が別に回す必要がある。
 - U4 評価で見つかった 4 つの見逃し(モデルの記録・出荷するファイルとの食い違い・途切れた工程・空白だけの値)を止める: 着地(直し 1 回)
+
+## 2026-12-28 G19-GR122-AI-DISCLOSURE 評価で見つかった `--check` の見逃しを直す（run 20261228-090643 の反復 3。完了）
+
+- Done: `ExportAiDisclosure.py --check` が次の記録も止めるようになった。
+  - 生成の工程に対応するモデルが `tools` に無い（入力の有無を問わない）。`args` に `seed` がある行も生成の工程とみなすので、既知のモデルの表に無いモデルの消し忘れも止まる。
+  - `raw.v0` と `nvaud.v0.pcm16` の資産で、マニフェストの `source_hash` と記録の `output_hash` が違う。同じ資産が複数のマニフェストにあれば、すべて調べる。
+  - `output_hash` の無い工程と、出荷する資産までつながらない工程がある。
+  - モデル名、工程の道具の名前、記録と入力のパス、入力の種類、資産の論理パス・種類・バリアントが空白だけ。公式ページ・版・権利者の表示が空白だけなら、申告の JSON では `null` になる。
+  - マニフェストの資産に `format` か `source_hash` が無い（エンジンの読み込みでも必須の欄）。
+- 採った判断:
+  - 記録と出荷するファイルの照合は上の 2 形式だけにした。ほかの形式の `source_hash` には外部のファイルや取り込みの設定が混ざり、比べると正しい資産まで止まる。モデルやテクスチャは、AssetCook に `--strict-provenance` を付けて cook の時点で止める（`README.md` に書いた）。
+  - 生成 AI でない道具の乱数の値は、`seed` でなく `random_seed=3` のような名前で書けば対象外になる。
+- 確かめ（`.harness/runs/20261228-090643/`）:
+  - `G19-GR122-AI-DISCLOSURE-U4-repro.txt`: 評価で示された変更を同じ手順で再現し、どれも終了コード 1。正常の記録は 0。
+  - `G19-GR122-AI-DISCLOSURE-U4-verify.txt`: 正常の出力は 2 回とも同じで、直す前の版ともバイト単位で同じ。前回の確かめに使ったマニフェスト 21 件は、終了コードも標準エラーも直す前と同じ。`provenance.py` を実際に回して作った記録（入力が 2 つの焼き込みを含む）は 0。
+  - `G19-GR122-AI-DISCLOSURE-iter3-verify-1.txt`: Debug の全体のビルドが exit=0、エラー 0 件（`Game.exe` と `AssetCook.exe` を含む）。ctest の行は、試験を回さない決まりなので回していない。
+- 限界:
+  - `tools` と `seed` の両方が抜けた、既知の表に無いモデルの工程は、ふつうの加工と見分けられない。
+  - `inputs` にだけ書かれた素材は、どの工程で使ったかまでは調べない。
+  - 実物の素材の記録と Windows の Python では動かしていない（反復 2 の記録のとおり）。
+- Next: ランナーの評価。実装の残りは無い。
