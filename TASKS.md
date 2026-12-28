@@ -12001,3 +12001,21 @@ TASK にした理由（判断の根拠）:
   - 直し方: 設定の読み取りを、`callback.IsBound()` の確認の後、最初の `IsCancelled` の呼び出しの前へ移し、ローカルの変数に持つ。ヘッダの説明は直した後の動きと合うので変えない。
   - 同じ設定を読むほかの入口（`ModelAssetLoader.cpp:158`、`GLTFAnalyzer.cpp:1339`・`1354`、`ModelAssetRuntime.cpp:170`、`AssetPreviewReloadModel.cpp:181`）は変えない。
   - 危険地帯（資産の読み込み）なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
+
+## G6-GR35-WETNESS-STATE-P8: `TerrainComponent` を World から外した後、World が先に破棄されても、解放済みの World に触らない
+- status: todo
+- done-when: (1) `ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。区画を置く前でも置いた後でも同じ。(2) `TerrainComponent` を持つ Entity を `World::RemoveInner` で切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity が World の破棄で外された場合も同じ。(3) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。(4) 部品か Entity が World から外れた後に `PlaceTileAt`・`RemoveTileAt`・`GetTileSite()` の区画の出し入れを呼んでも、外れる前の World に触らず、null の World も参照しない。(5) World が残っている間に `RemoveComponent` で部品だけを外すと、近景と外周の区画の子 Entity が全部外れる。Tick か回収の途中なら今と同じく破棄の予約になる。`ObjectHeap` が持つ部品でも、回収が終わった時点で子が残らない。World の中で `EndPlay` を直接呼んだときに子を外す動きも変えない。(6) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さない。どの経路でもモデルと高さ場の登録を 1 回だけ返す。(7) 子を外すときは、覚えた番号の Entity が今の持ち主の直下の子であることを確かめ、別の World に加え直した後でも無関係な Entity を外さない。(8) `TerrainComponent.h` の寿命の説明を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P7
+- notes: 統合ブランチの f33350637 のコードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `BeginPlay` が `m_World` に World のポインタを覚え（`TerrainComponent.cpp` 308 行）、消すのは `EndPlay` の最後（1121 行）だけ。`RemoveComponent` は `Entity.cpp` 105〜138 行の `DestroyContextOwnedInner` を通り、`ObjectHeap` が持つ部品には破棄の印を付けるだけで `Finalize` を呼ばない。その後 World が破棄され、`ObjectHeap::ReleaseSlot` が `Finalize` → `EndPlay` を呼ぶと、1051 行が解放済みの World の `FindEntityByObjectId` を呼ぶ。
+  - 提案に無い同じ原因の経路: `World::RemoveInner` で切り離した Entity でも `m_World` が残る。`RemoveTileAt`（951 行）と `PlaceTile`（909・911・916 行）も `m_World` をそのまま使う。
+  - 直し方の候補: `OnEcsRowDetaching` を上書きし、持ち主とのつながりが残っている間に子を外して、覚えた World を消す。それ以外の場所では、覚えたポインタではなく `GetOwner()->GetWorld()` を使う。手本は `GhostPoseComponent.cpp` の `OnEcsRowDetaching`（191〜204 行）。
+  - 部品だけが外れるのか、部分木ごと外れるのかの見分け: 部分木ごと外すときは `World::ReleaseEntitySubtreeRows` が子の行を先に外すので、子の行が残っているときだけ子を外せばよい。持ち主や祖先が破棄待ちなら子を外さない今の判定（1053〜1060 行）も残す。
+  - 注意: `ObjectId` は World ごとに 1 から振られる。古い番号を別の World で探すと、無関係な Entity に当たることがある。
+  - 今と同じでよいもの: World に加え直すと子の番号が振り直され、覚えた番号では子を見つけられないこと。`m_TerrainSystem` と `m_RenderResources` は Engine の持ち物で、World より後に破棄されるので扱いを変えない。
+  - 直すのはこの部品だけ。`Entity`・`World`・`ObjectHeap`・区画の流し込み（`WorldPayloadHandlers.cpp`）と、World のポインタを覚えるほかの部品は変えない。元のタスクとは触るファイルが違うので、その完了を待たなくてよい。
+  - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - 危険地帯（Object の寿命）なので評価者を通す。試験は足さず、起動・撮影・計測もしない。
