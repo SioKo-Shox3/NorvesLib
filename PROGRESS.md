@@ -22862,3 +22862,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 登録簿の register・chain・verify: 着地(直し 1 回)
 - U5 道具の使い方と登録簿の形を文書に書き、AssetCook まで通して確かめる: 着地(直し 0 回)
 - U6 文字コードの混在や NaN を含む生成の記録も normalize で読めるようにする: 着地(直し 1 回)
+
+## 2026-12-28 G17-GR97-REPORT 申告と監査の一覧、生成の記録の変換、工程の登録簿の道具（run 20261228-070719 の反復 2、判断待ち）
+
+- Done: `Scripts/Provenance/` に道具を置き、使い方と登録簿の形を `Docs/Architecture/AssetProvenance.md` に書いた。
+  - `provenance_report.py`: マニフェストから、生成 AI の使用の申告の一覧とライセンスの監査の一覧を Markdown と JSON で出す。旗は 7 種類。許可していない旗が残れば終了コード 1、入力の誤りは 2。
+  - `provenance.py`: `normalize`（画像・3D・UniRig の記録の変換）、`register`（工程の登録）、`chain`（cook の入力からさかのぼって `.prov.json` を書く）、`verify`（末端のファイルと登録の照合）。
+  - `known_models.json`: 注意が要るモデルとライセンスの表。
+- 確かめ（`.harness/runs/20261228-070719/`）:
+  - `G17-GR97-REPORT-verify-1.txt`: verify の 1 行目（Debug の `AssetCook`）が exit=0。エラーと警告は 0 件。
+  - `G17-GR97-REPORT-U5-verify.txt`: 画像 → 3D → 間引き → リグ → cook → 一覧を、文書の例のコマンドと合成のファイルで通した。RelWithDebInfo の `AssetCook` を wine で動かし、`--require-provenance --strict-provenance` で exit=0、`PROVENANCE_STALE` は 0 件、マニフェストの記録は `.prov.json` と同じ。cook の入力を差し替えると `verify` も cook も exit=1。
+  - `G17-GR97-REPORT-U1〜U4`・`U6-verify.txt`: 旗と許可、3 つの形の記録、文字コードの混在や NaN を含む記録、登録簿の輪・複数の入力・作り直し。
+- 終わっていない: verify の 3 行目と done-when の (4) の前半は、この PC に `Y:` が無いので回せない（`G17-GR97-REPORT-verify-3.txt`、exit=1）。実物の UniRig の記録の形は見ていない。扱いは `blocked/G17-GR97-REPORT.md`。
+- 試験は作らない決まりなので、done-when の (3) は書いていない。verify の 2 行目は未確認。
+- 採った判断と限界:
+  - UniRig の記録は、ありそうなキー名の表で探す。見つからない欄は推測で埋めず「欠けた欄」に出す。
+  - 資産のライセンスは、モデルのライセンスから決めない。指定が無ければ `unknown` にして旗を残す。
+  - Blender のような道具は工程の記録にだけ残し、申告の一覧には出さない。
+  - `verify` が見るのは末端のファイルだけ。途中の段だけを作り直して後の段が古いままでも見つけない。
+  - Windows の Python では動かしていない。
+- Next: 判断役が `Y:` の確かめの扱いを決める。実装の残りは無い。
+- G17-GR97-REPORT 要起票: 生成の側の道具（DogGame の `generate.py`・`make3d.py`・`make_video.py`）が書く記録に、出力ファイルのハッシュを足す（ロードマップ 3118 行の「最小の変更」）。このリポジトリに無い道具なので、ここでは変えていない。
