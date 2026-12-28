@@ -22547,3 +22547,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - `paths` に無いのに変えたファイル: 記録を要求に載せて運ぶための `SingleAssetCook.h`・`AssetCookLegacyOptions.h`・`RigSingleCook.cpp`、一括 cook の引数とレポートのための `TextureAssetSetCli.cpp`・`TextureAssetSetCook.h`・`CookManagedOutputs.h`、独自に引数を読む単体の入口の `RigSplitCook.h`・`RigSplitFileCli.cpp`・`RigSplitFileCook.cpp`・`RigRetargetCli.cpp`・`SkeletalRoleFileCli.cpp`・`SkeletalRoleFileCook.cpp`・`NavCooker.cpp`（すべて `Tools/AssetCook/`）、レポートの欄の説明の `Docs/Architecture/AssetCookWorkflow.md`。
 - Next: verify の 3 行目の扱いを判断役が決めた後、ランナーの評価。実装の残りは無い。
 - 要起票: `Scripts/CookAssets.ps1` と `Scripts/Map/BuildMap.ps1` は、入力の内容から変更の有無を自分で判定して `AssetCook` の呼び出しを省く。判定に `.prov.json` を含めないので（`CookAssets.ps1:955–969` は `.import.json` だけを足す）、cook した後に `.prov.json` だけを変えて再実行しても、マニフェストの記録が古いまま残る（コードから確認。実行はしていない）。
+
+- U1 検証済みのエントリでは、分割リグの読み込みが中身のハッシュを計算し直さない: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-PACKAGE-READ-P1（run 20261228-050357 の反復 1、完了）
+
+- Done: 骨格・メッシュ・クリップに分けたリグの読み込みで、パッケージの層の検証済みの印があるエントリは、中身の全体をハッシュし直さない。
+  - 検証済みかどうかとエントリ全体のハッシュを持つ型 `RigEntryVerification`（`CookedClipBankV1.h`）を足し、`ParseSkeletonV1`・`ParseSkinMeshV1`・`ParseClipBankV1`・`ReadEnvelope` の末尾の引数にした。既定値は未検証。
+  - 検証済みのとき、`ContentHash` と `FullBlobHash` には索引にあるエントリ全体のハッシュ、クリップの `PayloadHash` と `BankPayloadHash` にはヘッダの 48 バイト目の値が入る。圧縮データのハッシュも計算しない。
+  - 印の無い入力（AssetCook と書き出し直後の自己検査）は、全部のハッシュを確かめる。構造・範囲・件数・padding の検査、小さなハッシュの照合、`RigSplitPublicationIdentity.cpp` の照合は変えていない。
+  - `RigSplitV1Wire.md` と `RigSplitPublicationRuntime.md` のハッシュの説明を今の動きに直した。
+- 確かめ: Debug の Game・AssetCook と Release の Game のビルドがどちらも終了コード 0。ハッシュの回数はコードを読んで確かめた（実行はしていない）。
+- Next: ランナーの評価。
+- Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。

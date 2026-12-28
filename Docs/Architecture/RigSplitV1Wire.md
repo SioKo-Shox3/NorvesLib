@@ -4,9 +4,9 @@ GR82 Stage B2。ClipBank schema 1 の外枠と author-rest 規則を引き継ぐ
 
 ## 共通外枠
 
-`NVSKELv1`、256 byte header、32 byte directory、LE、16 byte section alignment。headerは `ClipBankV1Wire.md` と同じ位置でroleだけが異なる。role1=Skeleton、role2=SkinnedMesh、role3=既存ClipBank。profile=1、topology algorithm=1。payload hashはdirectoryを含むbytes[256,end)のFNV-1a64。
+`NVSKELv1`、256 byte header、32 byte directory、LE、16 byte section alignment。headerは `ClipBankV1Wire.md` と同じ位置でroleだけが異なる。role1=Skeleton、role2=SkinnedMesh、role3=既存ClipBank。profile=1、topology algorithm=1。本体のハッシュ（payload hash）はディレクトリを含む `bytes[256,end)` の FNV-1a 64 である。パッケージ側で検証済みのエントリ（`Blob.IsPackageVerified()` が `true`）を解析するときは、本体、圧縮データ、元の blob 全体のハッシュを再計算しない。ClipBank の本体のハッシュにはヘッダのオフセット 48 にある値を使う。AssetCook や書き出し直後の自己検査など、未検証の入力ではすべてのハッシュを確かめる。
 
-bit0=required。未知optionalも範囲・積・alignment・padding・重なり・FourCC重複・hashを先に検査する。他roleの既知tableはoptionalを装っても拒否する。未知requiredは拒否。writerは必須tableと対応する任意tableを正準順で出し、読み飛ばした未知optionalのbytesを再保存しない。ContentHashは解析した元blob全体のFNVであり、再encodeした別blobのhashへ自動で更新されない。
+bit0=required。検証済みかどうかにかかわらず、構造・範囲・件数・パディングを検査し、名前・ROOT（64 バイト）・SkeletonId のハッシュを照合する。未知の任意セクションも先に範囲・積・アラインメント・パディング・重なり・FourCC の重複を検査する。他roleの既知tableはoptionalを装っても拒否する。未知requiredは拒否。writerは必須tableと対応する任意tableを正準順で出し、読み飛ばした未知optionalのbytesを再保存しない。Skeleton と Mesh の `ContentHash` は解析した元の blob 全体の FNV-1a 64 で、検証済みならパッケージの索引にあるエントリ全体のハッシュを使う。再エンコードしても値は自動で更新されない。
 
 profile1は直接TRS、正のscale、単一root、外部親なし、最大128 joint。ROOTは正規化されたIdentity bytesだけを受ける。restをSkeletonIdに含めず、完全な名前/親列も比較する。非恒等ROOT、Armature、256 joint、clip-only sourceは後続profileとする。
 
@@ -22,7 +22,7 @@ profile1は直接TRS、正のscale、単一root、外部親なし、最大128 jo
 
 新roleはSTRS実sizeに加え、aliasを重複計上した全参照所有byte合計を、topology/geometry/stringの所有候補確保前に検査する。writerと同じMaxStringBytesを使う。
 
-所有Skeleton値は完全blob hash、payload hash、rest hash、ROOT hashを保持する。Meshとの共有はimmutable値の共有であり、Registry cacheの完成を意味しない。
+Skeleton は元の blob 全体のハッシュ（`ContentHash`）、ヘッダに記録された本体のハッシュ、rest と ROOT のハッシュを保持する。Meshとの共有はimmutable値の共有であり、Registry cacheの完成を意味しない。
 
 ## role2: SkinnedMesh
 
