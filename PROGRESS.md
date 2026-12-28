@@ -22559,3 +22559,34 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: `WriteCookBatchReport` は、既存の `.reports` が `RuntimeRoot` の親フォルダの直下にあると確認できないとき（`CookBatchReport.cpp` 438 行）、理由を設定せずに失敗する。cook が成功した後にこうなると、CLI の `AssetCook error: ` の後ろが空になる。予算超過と `Busy`・`Conflict`・`Error` でも保存に失敗した理由が空になる（コードを読んで確かめた。実行はしていない）。
 
 - G17-GR97-MANIFEST-P1 要起票: spec v2 の cook 成功後、`CookBatchReport.cpp:438` で既存の `.reports` を開けても `N::Direct(parent, reports)` が偽になると、CLI にレポートの保存失敗の理由が表示されない。
+
+- U1 地形の部品が World を覚えず、持ち主とのつながりが残る間に区画の子を外す: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P8（run 20261228-054408 の反復 1、完了）
+
+- Done: `TerrainComponent` が World のポインタと持ち主の ObjectId を覚えるのをやめ、World は使うたびに `GetOwner()->GetWorld()` から取るようにした。部品だけを外すときは、持ち主とつながっている間に、区画の子 Entity とモデルを片付ける。`TerrainComponent.h` の寿命の説明も直した。
+- 確かめ: Debug の Game のビルドが終了コード 0（`TerrainComponent.cpp` のコンパイルと `Game.exe` のリンクを出力で確認）。以下の (1)〜(7) はコードを読んで確かめた（実行はしていない）。行番号は断りが無ければ `TerrainComponent.cpp`。
+  - (1) `RemoveComponent` は `Entity::RemoveInner` から `OnEcsRowDetaching`（1136 行）を呼び、この時点で区画を片付ける。その後の `EndPlay`（1157 行）では持ち主が null なので子を探さない。`EndPlay`・`Finalize`・デストラクタに World を使う処理は無い。区画を置く前は記録が無く、何もしない。
+  - (2) `World::RemoveInner` も World の破棄も、部分木の行を外してから Entity を切り離す。その後の Entity の破棄では `GetWorld()` が null になり、World に触らない。`ObjectHeap` が持つ Entity も同じ。
+  - (3) 行ができる前に部分木ごと外れて通知が 1 つも来なくても、覚えている World が無いので触りようがない。
+  - (4) `PlaceTile`（843 行）は、持ち主か World が無ければ資産を読む前に false を返す。`RemoveTileAt`（957 行）は、残っている記録のモデルを返し、World の外の持ち主に区画の子が残っていればそれも外す。`GetTileSite()` の出し入れも同じ 2 つを通る。
+  - (5) 部品だけを外すとき、World は先に部品の行の `EcsHierarchy::Parent` を null にする。部分木ごと外すときは残る。これで見分けるので、行の作成を予約中の区画も外れる。Tick か回収の途中では `World::RemoveEntity` が破棄を予約し、部品の後に Entity を処理する同じ回収で消える。`ObjectHeap` が持つ部品でも、子は部品を外した時点で外れる。World の中で `EndPlay` を直接呼んだときも子を外す。
+  - (6) 持ち主ごと・祖先ごと・World ごとの破棄では、`OnEcsRowDetaching` は何もせず、子は Entity の連鎖で消える。World の外の持ち主を破棄するときは、連鎖で先に消えた子は見つからない。モデルは、配置の記録を先に空にしてから返すので 1 回だけ（`ReleaseTile`、992 行）。高さ場を返すのは `EndPlay` と、外周の読み込みに失敗したときだけで、返した後は登録の番号を空にする。
+  - (7) 子は、今の持ち主の直下にあり、置いたときに覚えた番号の `MegaGeometryComponent` を持つ Entity だけを外す（`FindTileChild`、966 行）。この番号（`GetComponentId()`）はプロセス全体の通し番号なので、別の World の Entity と重ならない。
+- 採った判断: 子を覚える番号を、World ごとに振り直される ObjectId から `MegaGeometryComponent` の番号に替えた。ObjectId のままでは、別の World に加え直した後に、番号が偶然同じになった直下の別の子を外すおそれがある。
+- 採った判断: World の外では、配置済みの区画でも `PlaceTileAt` は false を返す（以前は true）。
+- 既知の限界: `Entity::RemoveInner` で部品を切り離して別の Entity に付け直しても、外した区画は自動では置き直されない。流し込みを使う地形では `PlaceTileAt` で置ける。
+- 既知の限界: 区画の子を別の親へ付け替えると、持ち主の直下ではなくなるので、この部品は外さない。
+- Next: ランナーの評価。
+- U2 区画の子を Entity 自身の通し番号で見分ける(差し戻しの直し): 着地(直し 0 回)
+
+## 2026-12-28 G6-GR35-WETNESS-STATE-P8（run 20261228-054408 の反復 2、完了）
+
+- Done: 区画の子 Entity を、メッシュ部品の番号ではなく、子の Entity 自身が持つ番号で見分けるようにした。反復 1 の版では、区画の子からメッシュ部品を同じ持ち主の別の子へ付け替えると、別の子を外して区画の子を残していた。
+- 確かめ: Debug の Game のビルドが終了コード 0。以下はコードを読んで確かめた（実行はしていない）。行番号は `TerrainComponent.cpp`。
+  - (5) 区画の子からメッシュ部品を外した後でも、別の子に付け替えた後でも、`RemoveComponent`・`RemoveTileAt`・`EndPlay` は区画の子だけを外す。`FindTileChild`（990 行）はメッシュ部品を見ない。
+  - (7) 反復 1 の (7) と「採った判断」の 1 つ目（`MegaGeometryComponent` の番号で探す）は、この方法に置き換えた。区画の子は `TerrainTileEntity`（36 行）として作り、プロセス全体の通し番号を持つ。持ち主の直下でこの型と番号の両方が一致する Entity だけを外すので、別の World に加え直した後でも無関係な Entity には当たらない。
+  - (1)〜(4)、(6) は反復 1 の結果のまま。外す順序とモデル・高さ場を返す処理（`ReleaseTile` 1008 行、`OnEcsRowDetaching` 1152 行、`EndPlay` 1173 行）は変えていない。
+- 採った判断: `TerrainTileEntity` は `GhostPoseComponent` の子と同じく、リフレクションに登録しない。保存・Prefab・複製・ECS では今までどおり普通の Entity として扱われる。
+- 既知の限界: 別の子へ付け替えたメッシュ部品は、区画を外すとモデルが返されるので、元のメッシュを使い続けられない。
+- Next: ランナーの評価。
