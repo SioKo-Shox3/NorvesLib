@@ -11817,7 +11817,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
-- status: doing
+- status: done
 - after: G17-GR81-COOK-ENTRY
 - done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
   (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
