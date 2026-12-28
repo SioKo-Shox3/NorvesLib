@@ -21647,3 +21647,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 名前空間の終端の `// namespace` は、`Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
 - 既知の限界: 寸法の 1e-14 倍ほどの隙間は倍精度の丸め誤差と区別できず、接触（深さ 0）と答えることがある。
 - Next: ランナーの評価。
+- U10 ちょうど触れる球の取りこぼしと、薄い凸包の拒否を直す: 着地(直し 0 回)

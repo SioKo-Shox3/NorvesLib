@@ -93,6 +93,13 @@ namespace
         return range;
     }
 
+    // 点 p を direction へ射影するときの、倍精度の丸め誤差の上限。
+    double ProjectionError(const Double3& p, const Double3& direction)
+    {
+        return 4.0 * DBL_EPSILON
+            * (std::abs(p.x * direction.x) + std::abs(p.y * direction.y) + std::abs(p.z * direction.z));
+    }
+
     bool ValidatePlane(const ConvexHull& hull, const Plane& plane, double maxCoordinate)
     {
         if (!IsFinite(plane.Normal) || !std::isfinite(plane.Distance))
@@ -107,7 +114,12 @@ namespace
 
         const double tolerance = maxCoordinate * 1e-4 + 1e-6;
         const Projection range = Project(hull, normal);
-        if (std::abs(range.Max - plane.Distance) > tolerance || range.Max - range.Min <= maxCoordinate * 1e-7)
+        double maxError = 0.0;
+        for (uint32_t i = 0; i < hull.GetVertexCount(); ++i)
+        {
+            maxError = std::max(maxError, ProjectionError(ToDouble(hull.GetVertex(i)), normal));
+        }
+        if (std::abs(range.Max - plane.Distance) > tolerance || range.Max - range.Min <= 2.0 * maxError)
         {
             return false;
         }
@@ -408,28 +420,26 @@ namespace
         return scale;
     }
 
+    double ProjectionError(const CoreShape& shape, const Double3& p, const Double3& direction)
+    {
+        const double magnitude = std::abs(direction.x) + std::abs(direction.y) + std::abs(direction.z);
+        return ProjectionError(p, direction) + shape.m_Error * magnitude;
+    }
+
     // a が b から direction の正の側へ離れていることを、丸め誤差の上限を差し引いて確かめる。
     bool IsSeparated(const CoreShape& a, const CoreShape& b, const Double3& direction)
     {
-        const double magnitude = std::abs(direction.x) + std::abs(direction.y) + std::abs(direction.z);
-        const auto projectionError = [&](const CoreShape& shape, const Double3& p)
-        {
-            return 4.0 * DBL_EPSILON
-                * (std::abs(p.x * direction.x) + std::abs(p.y * direction.y) + std::abs(p.z * direction.z))
-                + shape.m_Error * magnitude;
-        };
-
         double minA = DBL_MAX;
         for (uint32_t i = 0; i < a.m_Count; ++i)
         {
             const Double3& p = a.m_Points[i];
-            minA = std::min(minA, Dot(p, direction) - projectionError(a, p));
+            minA = std::min(minA, Dot(p, direction) - ProjectionError(a, p, direction));
         }
         double maxB = -DBL_MAX;
         for (uint32_t i = 0; i < b.m_Count; ++i)
         {
             const Double3& p = b.m_Points[i];
-            maxB = std::max(maxB, Dot(p, direction) + projectionError(b, p));
+            maxB = std::max(maxB, Dot(p, direction) + ProjectionError(b, p, direction));
         }
         return minA > maxB;
     }
@@ -938,6 +948,18 @@ namespace
             }
         }
         result.m_Distance -= a.m_Radius;
+        if (a.m_Radius > 0.0 && result.m_Distance > 0.0)
+        {
+            // 半径を引いた残りが射影の丸め誤差の範囲内なら、分離を確かめられないので接触とする。
+            const SupportPoint support = Support(a, b, result.m_Normal);
+            const double error = ProjectionError(a, a.m_Points[support.m_IndexA], result.m_Normal)
+                + ProjectionError(b, b.m_Points[support.m_IndexB], result.m_Normal)
+                + 4.0 * DBL_EPSILON * a.m_Radius;
+            if (result.m_Distance <= error)
+            {
+                result.m_Distance = 0.0;
+            }
+        }
         result.m_PointA = result.m_PointA + result.m_Normal * a.m_Radius;
         return result;
     }
