@@ -317,13 +317,21 @@ namespace NorvesLib::Core::Asset
             {
                 // 読み込み中に別のスレッドが検証を終えている場合があるので、状態を見直す。
                 Thread::ScopedLock lock(verification->Mutex);
+                bool bPayloadMismatch = verification->State == EntryVerificationState::Mismatched;
                 if (verifyMode == AssetVerifyMode::Full || verification->State == EntryVerificationState::Unverified)
                 {
                     const uint64_t hash = HashAssetPayloadForVerify(result.Blob.GetData(), result.Blob.GetSize());
-                    verification->State = hash == result.Entry.PayloadHash
-                                              ? EntryVerificationState::Matched : EntryVerificationState::Mismatched;
+                    bPayloadMismatch = hash != result.Entry.PayloadHash;
+                    if (bPayloadMismatch)
+                    {
+                        verification->State = EntryVerificationState::Mismatched;
+                    }
+                    else if (verification->State == EntryVerificationState::Unverified)
+                    {
+                        verification->State = EntryVerificationState::Matched;
+                    }
                 }
-                if (verification->State == EntryVerificationState::Mismatched)
+                if (bPayloadMismatch)
                 {
                     result.Blob = AssetBlob::Invalid();
                     result.Failure = AssetPackageOpenFailure::ParseFailed;

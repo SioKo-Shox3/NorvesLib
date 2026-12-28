@@ -37,6 +37,7 @@ namespace NorvesLib::Core::Asset
      * 索引とマニフェストの不一致（HashMismatch）より先に返す。
      * IndexOnly では、同じパッケージの索引をキャッシュしている間、中身が索引と一致しなかった
      * エントリは読み直さずに ParseFailed を返す。
+     * Full の検証の成否はその回に計算したハッシュで決まり、成功しても記録済みの不一致は消えない。
      */
     class AssetPackageStore
     {
