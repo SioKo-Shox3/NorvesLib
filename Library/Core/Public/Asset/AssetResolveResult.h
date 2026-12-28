@@ -82,6 +82,26 @@ namespace NorvesLib::Core::Asset
         }
     };
 
+    // クック済みの参照を一つ開いた結果。失敗時は Blob と Entry を持たない。
+    struct AssetCookedOpenResult
+    {
+        AssetResolveStatus Status = AssetResolveStatus::InvalidRequest;
+        AssetCookedFailureKind FailureKind = AssetCookedFailureKind::Unknown;
+        AssetReadStatus PackageReadStatus = AssetReadStatus::InvalidRequest;
+        uint64_t PackageBytesRead = 0;
+        ::NorvesLib::FileStream::PackageEntry Entry;
+        AssetBlob Blob;
+        Container::AnsiString Reason;
+        // パッケージの索引を作る時間（ミリ秒）。キャッシュの索引を使うときは 0。
+        // 全体を読む場合は Package::LoadFromMemory でパッケージ全体を解析する時間を含む。
+        double PackageParseMs = 0.0;
+
+        [[nodiscard]] bool Succeeded() const noexcept
+        {
+            return Status == AssetResolveStatus::SuccessCooked && Blob.IsValid();
+        }
+    };
+
     /**
      * @brief クック済みのエントリのパッケージファイル内の位置。ファイルの範囲読みで一部だけ読むときに使う。
      *

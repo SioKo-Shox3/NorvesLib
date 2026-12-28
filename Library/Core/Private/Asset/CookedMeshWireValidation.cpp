@@ -55,7 +55,8 @@ namespace NorvesLib::Core::Asset
             return hash;
         }
     }
-    CookedMeshWireStatus ValidateCookedMeshWireEnvelope(Container::Span<const uint8_t> bytes, CookedMeshWireEnvelope& out) noexcept
+    CookedMeshWireStatus ValidateCookedMeshWireEnvelope(Container::Span<const uint8_t> bytes,
+        CookedMeshWireEnvelope& out, bool bVerifyPayloadHash) noexcept
     {
         using namespace CookedMeshFormatV0;
         using H=CookedMeshWireEnvelope;
@@ -145,7 +146,7 @@ namespace NorvesLib::Core::Asset
         {
             return Status::InvalidFileSize;
         }
-        if (Hash(p+HeaderSize,bytes.size()-HeaderSize)!=U64(p+HeaderOffset::PayloadHash))
+        if (bVerifyPayloadHash && Hash(p+HeaderSize,bytes.size()-HeaderSize)!=U64(p+HeaderOffset::PayloadHash))
         {
             return Status::InvalidHash;
         }
