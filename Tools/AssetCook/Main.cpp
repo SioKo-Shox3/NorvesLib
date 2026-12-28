@@ -4,6 +4,7 @@
 #include "GrassFieldCooker.h"
 #include "NavCooker.h"
 #include "MeshCooker.h"
+#include "PackVerify.h"
 #include "RigRetargetCook.h"
 #include "RigSplitFileCook.h"
 #include "SingleAssetCook.h"
@@ -685,6 +686,7 @@ namespace
     {
         std::cerr
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
+            << "       AssetCook --verify-pack <dir>  (配布フォルダのパックとマニフェストを検査)\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
             << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
@@ -840,6 +842,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int verifyExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunPackVerifyCommand(argc, argv, verifyExitCode))
+    {
+        return verifyExitCode;
+    }
     int navExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunNavCookCommand(argc, argv, navExitCode))
     {

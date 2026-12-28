@@ -22357,3 +22357,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 複数のエントリを 1 つの NVPKG v1 に書く PackWriter を足し、1 件用の関数をそれに載せ替える: 着地(直し 0 回)
 - U2 生データ・テクスチャ・音の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
 - U3 モデル（静的・骨格）の焼きを、バイト列を返す関数に分ける: 着地(直し 0 回)
+- U4 パックの検査 `AssetCook --verify-pack <dir>` と `Scripts/VerifyDistribution.ps1` を足す: 着地(直し 0 回)

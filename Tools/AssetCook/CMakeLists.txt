@@ -115,6 +115,8 @@ add_library(AssetCookLib STATIC
     TextureAssetSetSpec.h
     AssetCookOutput.cpp
     AssetCookOutput.h
+    PackVerify.cpp
+    PackVerify.h
     PackWriter.cpp
     PackWriter.h
     AssetCookLegacyOptions.h
