@@ -22612,3 +22612,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
 - 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
 - Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
+- U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)

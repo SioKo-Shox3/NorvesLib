@@ -5,6 +5,7 @@
 #include "Container/UnorderedMap.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/BuildInfo.h"
+#include "FileStream/FileStream.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
 #include "Text/JsonDocument.h"
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <limits>
 #include <utility>
 
 #if NORVES_ENABLE_STATS
@@ -632,19 +634,62 @@ namespace
         return entries;
     }
 
+    AssetReadRequest MakePackageReadRequest(const AssetCookedReference& ref)
+    {
+        AssetReadRequest file;
+        file.InputPath = ref.CookedPackage;
+        file.AssetRoot = {};
+        file.bAllowAbsolutePath = false;
+        file.MaxReadBytes = UINT64_MAX; // ResolveAsset の既定の読み込み上限
+        return file;
+    }
+
+    // パスの解決を検索の段で済ませ、AssetFileReader の全体読み込みと同じ手順で読む。
+    AssetBlob ReadResolvedWholeFile(const String& absolute, uint64_t maxReadBytes)
+    {
+        using namespace NorvesLib::FileStream;
+        Container::WideString wide;
+        Require(!absolute.empty() && Platform::Utf8ToWide(absolute.data(), absolute.size(), wide),
+                "パックのパスを変換できません。");
+        auto stream = FileStream::Create(absolute, FileMode::Read, FileAccess::Read, FileShare::Read);
+        Require(stream && stream->IsOpen(), "パックを開けません。");
+        const int64_t fileSize = stream->GetSize();
+        Require(fileSize >= 0 && static_cast<uint64_t>(fileSize) <= SIZE_MAX &&
+                static_cast<uint64_t>(fileSize) <= maxReadBytes, "パックの大きさが不正です。");
+
+        const auto size = static_cast<size_t>(fileSize);
+        auto bytes = Container::MakeShared<AssetBlob::ByteArray>();
+        bytes->resize(size);
+        size_t bytesRead = 0;
+        while (bytesRead < size)
+        {
+            const auto chunk = (std::min)(size - bytesRead,
+                                          static_cast<size_t>((std::numeric_limits<std::streamsize>::max)()));
+            const auto count = stream->Read(bytes->data() + bytesRead, chunk);
+            Require(count != 0, "パック全体を読み込めません。");
+            bytesRead += count;
+        }
+        auto blob = AssetBlob::FromOwnedBytes(bytes, absolute);
+        Require(blob.IsValid() && blob.GetSize() == bytesRead, "読み込んだパックを保持できません。");
+        return blob;
+    }
+
     AssetBlob ReadWholeFile(const AssetFileReader& reader, const References& refs,
                             const AssetCookedReference& request, StageTimer& timer)
     {
         const auto resolved = ResolveLinear(refs, request);
         Require(resolved.ShouldUseCooked(), "線形走査で資産を解決できません。");
         const auto& ref = resolved.Reference;
+        const auto file = MakePackageReadRequest(ref);
+        const auto path = reader.ResolvePath(file);
+        Require(path.Status == AssetReadStatus::Success, "パックのパスを解決できません。");
+        const auto& absolute = path.Path.GetResolvedPath();
         timer.SwitchTo(timer.Sample.Read);
-        const auto file = reader.Read(ref.CookedPackage);
-        Require(file.Succeeded(), "パック全体を読み込めません。");
-        timer.Sample.Bytes += file.BytesRead;
+        const auto package = ReadResolvedWholeFile(absolute, file.MaxReadBytes);
+        timer.Sample.Bytes += package.GetSize();
         timer.SwitchTo(timer.Sample.Copy);
-        const auto copy = AssetBlob::CopyBytes(file.Blob.GetSpan());
-        Require(copy.IsValid() && copy.GetSize() == file.Blob.GetSize(), "パックを複製できません。");
+        const auto copy = AssetBlob::CopyBytes(package.GetSpan());
+        Require(copy.IsValid() && copy.GetSize() == package.GetSize(), "パックを複製できません。");
         timer.SwitchTo(timer.Sample.Parse);
         const auto entries = ParseWholeFile(copy, timer);
         timer.SwitchTo(timer.Sample.Lookup);
@@ -727,14 +772,18 @@ namespace
             timer.SwitchTo(timer.Sample.Read);
             auto source = Open(path, info);
             uint8_t header[HeaderSize];
-            Require(source->ReadRange(0, HeaderSize, header) && std::memcmp(header, Magic, MagicSize) == 0,
-                    "パックのヘッダを読み込めません。");
+            Require(source->ReadRange(0, HeaderSize, header), "パックのヘッダを読み込めません。");
+            timer.SwitchTo(timer.Sample.Parse);
+            Require(std::memcmp(header, Magic, MagicSize) == 0, "パックの識別子が不正です。");
             const auto size = PackageIndex::GetRequiredPrefixSize({header, HeaderSize});
             Require(size >= HeaderSize && size <= info.Size, "パックの先頭部分の大きさが不正です。");
+            timer.SwitchTo(timer.Sample.Read);
             uint8_t* bytes = nullptr;
             const auto prefix = AssetBlob::AllocateUninitialized(size, bytes);
             Require(prefix.IsValid(), "パックの先頭部分の領域を確保できません。");
+            timer.SwitchTo(timer.Sample.Copy);
             std::memcpy(bytes, header, HeaderSize);
+            timer.SwitchTo(timer.Sample.Read);
             Require(source->ReadRange(HeaderSize, size - HeaderSize, bytes + HeaderSize),
                     "パックの先頭部分を読み込めません。");
             timer.Sample.Bytes += size;
@@ -759,19 +808,18 @@ namespace
             const auto resolved = manifest.Resolve(request.LogicalPath, request.Kind, request.Variant);
             Require(resolved.ShouldUseCooked(), "マニフェストの索引で資産を解決できません。");
             const auto& ref = resolved.Reference;
-            AssetReadRequest file;
-            file.InputPath = ref.CookedPackage;
-            file.bAllowAbsolutePath = false;
+            const auto file = MakePackageReadRequest(ref);
             const auto path = reader.ResolvePath(file);
             Require(path.Status == AssetReadStatus::Success, "パックのパスを解決できません。");
             const auto& absolute = path.Path.GetResolvedPath();
             auto& cached = Acquire(absolute, timer);
             PackageIndexEntry entry;
             Require(cached.Index.Find(ref.EntryName, ref.EntryType, entry), "索引に指定された資産がありません。");
-            bool* verified = nullptr;
+            bool* flagToSet = nullptr;
             if (verify == AssetVerifyMode::IndexOnly)
             {
-                verified = &cached.Verified.at(EntryKey{entry.Name, entry.Type});
+                auto& flag = cached.Verified.at(EntryKey{entry.Name, entry.Type});
+                flagToSet = flag ? nullptr : &flag;
             }
             Require(entry.PayloadHash == ref.CookedHash, "索引のハッシュがマニフェストと異なります。");
 
@@ -783,12 +831,12 @@ namespace
                     "索引で指定された範囲を読み込めません。");
             source.reset();
             timer.Sample.Bytes += entry.StoredSize;
-            if (verified && !*verified)
+            if (flagToSet)
             {
                 timer.SwitchTo(timer.Sample.Hash);
                 Require(HashAssetPayloadForVerify(bytes, entry.StoredSize) == entry.PayloadHash,
                         "読み込んだ資産のハッシュが索引と異なります。");
-                *verified = true;
+                *flagToSet = true;
             }
             timer.Finish();
             return blob;
