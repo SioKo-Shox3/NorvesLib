@@ -555,13 +555,15 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        // 取り消しの確認中に設定が変わっても、呼び出し時の値を使う。
+        const bool bMaterialVirtualTextureEnabled = IsMaterialVirtualTextureEnabled();
         if (request.IsCancelled.InvokeIfBound())
         {
             callback.Invoke({});
             return;
         }
 
-        const TextureHandle vt = request.bPreferVirtualTexture && IsMaterialVirtualTextureEnabled()
+        const TextureHandle vt = request.bPreferVirtualTexture && bMaterialVirtualTextureEnabled
                                      ? SelectMaterialVirtualTexture(request.Path, request.ColorEncoding)
                                      : TextureHandle::Invalid();
         auto finish = [this, request = std::move(request), callback = std::move(callback), vt](TextureHandle ready)

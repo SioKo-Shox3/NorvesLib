@@ -1,4 +1,5 @@
 ﻿#include "TextureAssetSetOutput.h"
+#include "AssetCookOutput.h"
 #include <charconv>
 #include <utility>
 #if defined(_WIN32)
@@ -50,6 +51,17 @@ namespace NorvesLib::Tools::AssetCook::Detail
             {
                 candidate.append("                       \"");candidate.append(field.Key);candidate.append("\":  ");
                 if (!Escape(field.Value,candidate)) { error="texture_asset_set: non-ASCII aggregate field";return false; }
+                candidate.append(",\r\n");
+            }
+            if (row.bHasProvenance)
+            {
+                AnsiString value;
+                if (!BuildManifestProvenanceJson(row.LogicalPath, row.Provenance, value, error))
+                {
+                    return false;
+                }
+                candidate.append("                       \"provenance\":  ");
+                candidate.append(value);
                 candidate.append(",\r\n");
             }
             candidate.append("                       \"cooked_version\":  0\r\n                   }");

@@ -168,7 +168,7 @@ namespace NorvesLib::Core::Asset
         }
         const uint64_t payloadHash = ReadLe64(data, HeaderOffset::PayloadHash);
         const uint8_t* payload = data + static_cast<size_t>(payloadOffset);
-        if (ComputeAssetPackagePayloadHash(payload, static_cast<size_t>(payloadSize)) != payloadHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeAssetPackagePayloadHash(payload, static_cast<size_t>(payloadSize)) != payloadHash)
         {
             return Fail(Status::PayloadHashMismatch);
         }

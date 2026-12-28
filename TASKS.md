@@ -6712,7 +6712,7 @@
 - notes: 要件 `#### GR108` の受け入れ確認の「計測の記録」（ロードマップ 2666 行）。ロードマップは Release と GR109 の `perf_report.json` で測ると書くが、計測は RelWithDebInfo（AGENTS.md の絶対規則 8）で、GR109（G19）はまだ無いので、今ある撮影の metrics（SCN-MEGA-METRICS・SCN-ECS-SCOPE-METRICS の区間の名前ごとの値）で測る。`--parallel-pose`・`--parallel-cull` の引数の名前は G12-GR108-POSE-PARALLEL・G12-GR108-CULL-PARALLEL で決めた形に合わせて直してよい。メガストレスの直列の側も同じ形で `stress-serial` へ撮ってから比べる。ハイブリッドのコアで E-core に載ると遅い（ロードマップ 2790 行）。まず Windows のスレッドディレクタに任せ、親和性は設定しない。
 
 ## G12-GR111-PACKAGE-READ: パッケージの先頭だけから索引を作り、エントリを範囲読みで直接読み、資産 1 つの解決でファイルの全体の読み込み・全体のコピー・繰り返しのハッシュをしないようにする
-- status: todo
+- status: done
 - after: TEST-REMOVE-1114
 - gr: GR111
 - done-when: (1) `AssetPackageStore::OpenInternal` で、`AssetVerifyMode::Full` の検証に成功しても、同じ索引に記録済みの不一致（`EntryVerificationState::Mismatched`）が `Matched` に変わらない。不一致の記録は、その索引がキャッシュから外れるまで残り、その間の `IndexOnly` は中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`Full` の成否は、記録に関わらず、その回に計算したハッシュだけで決まる。(2) Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通る。この項目に含めないもの: 確認済みの、パッケージを開けない理由の判定（`AssetFileReader::DiagnoseOpenFailure`）、一致と記録した後に大きさと更新の時刻を変えずに中身だけを書き換えたファイルを `IndexOnly` で見つけること、分割リグの解析のハッシュの重複（G12-GR111-PACKAGE-READ-P1 で直す）、MegaGeometry のページを読むたびのハッシュ、英語の `Reason` の書き換え、ファイルを開けないことと大きさの上限の超過が重なったときの状態の優先順、試験。
@@ -6725,11 +6725,18 @@
 - status: todo
 - after: G12-GR111-PACKAGE-READ
 - gr: GR111
-- done-when: (1) `AssetManifest` が、正規化した logical_path + kind + variant の FNV をキーにするハッシュの索引（衝突は線形で解く）を持ち、`AddReference`（今は追加ごとに全エントリへ `MakeDuplicateKey` の文字列を作って比べる。`AssetManifest.cpp:596-601`）の重複の検出と `Resolve`（`AssetManifest.cpp:374`。線形の走査）を O(1) にする。マニフェストは JSON のまま（二値の索引は作らない）。(2) `TextureAssetResolver` のスナップショットの作成（`TextureAssetResolver.cpp:29・39` の `CreateSystemSnapshot`）が、マニフェストが変わっていなければ JSON を読み直さず前の解析の結果を共有する。(3) メタデータの読み方を、種別ごとの読み手の表（今のスケルタルの rig の分割の読み手 `ReadRigSplitMetadata`（`AssetManifest.cpp:120`）もその 1 つにする）と、種別に依らない出所・ライセンスの欄（GR97 が使う）に一般化する。知らない種別のメタデータは無視でなく保持して書き戻す。manifest の version は 1 のまま。(4) 試験（`AssetSystemTest` の束へ MEMBER）: `AssetManifestIndexTest`（10000 件の登録と解析、10000 回の Resolve が線形の走査の参照の実装と同じ結果で、比べた回数のカウンタが 1 件あたり定数、重複の拒否、衝突するキーを人工的に作っても正しく引ける、種別に依らないメタデータの往復）。(5) 計測の口: `AssetSystemTest` の束へ `PackageBenchmark` を MEMBER で足し（ctest には `Benchmark` の LABELS で登録し、既定の回し方の正規表現に掛からない名前にする）、合成のデータ（既定 2000 資産・200 パック、テクスチャ・メッシュ・音を混ぜる）で、マニフェストの解析と登録、資産 1 つの解決の read・copy・hash・parse の内訳、起動のマニフェストの全読みを、旧と新の経路で測って JSON に書く。`Scripts/RunAssetPackBenchmark.ps1` がそれを回し、`-Quick`（50 資産）で数秒で終わる。既存の `AssetManifestTest`・`AssetSystemTest`・`CookedMeshTest`（スケルタルの rig の分割のメタデータの試験を含む）・`TextureResourcesTextureAssetTest`・`TextureAssetReloadAdmissionTest` が通る。
-- verify: `cmake --build build --config Debug --target AssetSystemTest CookedMeshTest TextureResourcesTextureAssetTest AssetCook -- /m:1`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick -OutDir .harness/runs/asset-pack-bench/G12-GR111-MANIFEST-INDEX`
-- verify: `ctest --test-dir build -C Debug -R "^(AssetManifestIndexTest|AssetManifestTest|AssetSystemTest|PackageFormatTest|CookedMeshTest|TextureResourcesTextureAssetTest|TextureAssetReloadAdmissionTest|AssetCookRawSmoke|AssetCookTextureSmoke)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Scripts/RunAssetPackBenchmark.ps1, Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/Private/Rendering/TextureAssetResolver.cpp, Library/Core/Private/Rendering/TextureAssetResolver.h, Tools/AssetCook/AssetCookOutput.cpp, Test/Core/Asset, TASKS.md, PROGRESS.md
+- done-when: (1) `AssetManifest` が、正規化した logical_path + kind + variant の FNV をキーにするハッシュの索引(衝突は線形で解く)を持ち、重複の検出と `Resolve` を O(1) にする。マニフェストは JSON のまま、version は 1 のまま。
+  (2) `TextureAssetResolver` のスナップショットの作成が、マニフェストが変わっていなければ JSON を読み直さず、前の解析の結果を共有する。
+  (3) 種別の名前とメタデータの読み手を、それぞれ 1 つの表で持つ。読み手の無い種別の `metadata` は、`LoadFromJsonText` と `LoadFromJsonUtf8` のどちらで読んでも、数や文字列の書き方を変えずに保持する(文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることは認める)。`provenance` は統合ブランチの型つきの `Provenance` だけを使い、二重に持たない。取り込みの後も、統合ブランチの `provenance` の検査と書き出しの動きを変えない。
+  (4) 保持した `metadata` を書き戻すのは、作り直さないエントリだけとする。対象は 2 つ。(a) `BuildMergedManifestJson` と `MergeValidatedManifestReferences` が置き換えも削除もしないエントリ。(b) `--asset-set` の更新(spec v1 と v2)で作り直さない資産と、依頼に無いが残す資産。(b) は、既存のマニフェストの同じキーのエントリと `SameReference` で一致するときに補う。状態ファイルには書かず、マニフェストが無いか壊れているときは残らなくてよい。
+  作り直したエントリには、形式やハッシュが同じでも、古い `metadata` と `provenance` を引き継がない。`raw`・単体のテクスチャのようにマニフェスト全体を作り直す cook も同じで、今の動きを変えない。`metadata` の無いマニフェストの出力は、統合ブランチとバイト単位で同じにする。この規則を `Docs/Architecture/AssetProvenance.md` の「cook で記録を残す条件」に書き足す。`--asset-set` はこの PC で動かせないので、(b) はコードを追って確かめ、行番号を `PROGRESS.md` に書けばよい。
+  (5) `Tools/PackageBenchmark` が、合成のデータ(既定 2000 資産・200 パック、`-Quick` は 50 資産)で、マニフェストの解析と登録、資産 1 つの読み込みの内訳、起動のマニフェストの全読みを、旧と新の経路で測って JSON に書く。`Scripts/RunAssetPackBenchmark.ps1` がそれを回す(この PC では実行を求めない)。資産 1 つの内訳は、旧と新で次の同じ区切りにする。
+  `lookup` = マニフェストの検索・パスの解決・索引や記録の検索。`read` = ファイルの属性の取得・開く・読み込み先の確保・読む。`copy` = 読んだバイト列の複製(新方式はヘッダの複製だけなので、0 に丸まってもよい)。`hash` = 中身のハッシュ。`parse` = ヘッダの検査・記録の解析・索引の作成。
+  旧方式の `read` は、中でパスを解決し直す `AssetFileReader::Read` を使わず、`lookup` で解決した絶対パスを、旧の実物と同じ手順(ファイルを開く・大きさの取得・ゼロ埋めの確保・全体の読み)で読む。5 段の合計が全体と一致し、中身と読んだバイト数が `ResolveAsset` と一致する今の検査は残す。
+  (6) `verify` のビルドが通る。試験は作らない。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker PackageBenchmark Game -- /m:1`
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook PackageBenchmark -- /m:1`
+- paths: Scripts/RunAssetPackBenchmark.ps1, Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/Private/Rendering/TextureAssetResolver.cpp, Library/Core/Private/Rendering/TextureAssetResolver.h, Tools/CMakeLists.txt, Tools/PackageBenchmark, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/TextureAssetSetOutput.cpp, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 2537 行（マニフェストの事実）・2557 行（P1 の 5）・2565 行（P4）。P4 の AssetKind の追加（地形・散布）は G5 の `G5-GR89-NVTRN-FORMAT`（`AssetKind::World` を足す）が受け持つので、ここでは種別を足さず、足すときの手順（`TryParseAssetKind`・`GetAssetKindName`（`AssetManifest.h:146-147`）・AssetCook の `--kind`・FourCC）を表 1 か所で済む形にするだけにする。旧いランタイムで新しいマニフェストを読むと InvalidField で全体が無効になる（ロードマップ 2802 行）ので、ツールとランタイムを同時にビルドする運用のまま version を上げない。閾値は「線形の走査と結果が同じで、比べた回数が定数」で判定し、時間の閾値は置かない（時間は G12-GR111-PACK-BENCH-CHECK で記録する）。資産の読み込みの危険地帯なので評価者を通す。やらないこと: パックの書き側、圧縮。
 
 ## G2-GR83-LOOSE-SKELETAL: 骨格の資産を、明示したときだけ cooked でなく glTF/GLB から直に読めるようにし、読んだ元をログで分ける
@@ -7183,10 +7190,13 @@
 - status: todo
 - after: G12-GR111-PACKAGE-READ
 - gr: GR111
-- done-when: (1) `Tools/AssetCook/PackWriter.{h,cpp}`（今の `BuildSingleEntryPackage`（`Tools/AssetCook/AssetCookOutput.cpp:274`）を一般化したもの。Core だけに依存する）が、N 件のエントリを 4096 の整列（v1 のヘッダの Alignment の欄）で 1 つの NVPKG v1 に書く。(2) `AssetCook --pack-spec <json>`（入力の資産・種別・形式・エントリの名前・パックの割り当て）が、1 回の起動で N エントリのパックと N 件の参照のマニフェストを作る。各 Cooker（テクスチャ・メッシュ・音）を「バイト列を返す関数」として呼べる形にし、単発の CLI（`CookSingleAsset`。`SingleAssetCook.cpp:1497`）はそれを呼ぶ。パックの切り方は「ストリーミング・常駐の単位」（世界のセル・地形のタイルごと、キャラ 1 体ごと、共有の小物）を spec で指定する。(3) `AssetCook --verify-pack <dir>` が全パックの全エントリのハッシュとマニフェストの `cooked_hash` を検査し、壊れたパックで 0 以外で終わる。`Scripts/VerifyDistribution.ps1` がそれを配布のフォルダへ回す。(4) 試験: `AssetSystemTest` の束へ `PackWriterTest` を MEMBER で足し（`PackWriter.cpp` を束へ組み込む）、テクスチャ 3・メッシュ 1・音 1 を 1 つのパックにして、マニフェストが 5 件の参照になり、`AssetSystem` で全部を解決でき、`cooked_hash` が索引の PayloadHash と一致し、NVTEX の 1 ミップの範囲読みがパックの中で効く。`Tools/AssetCook/AssetCookPackSmoke.cmake.in`（今の Smoke と同じ形）で CLI の `--pack-spec` → `--verify-pack` が通り、1 バイトを壊した複製で `--verify-pack` が失敗する。既存の `AssetCookRawSmoke`・`AssetCookTextureSmoke`・`AssetCookMeshSmoke`・`AssetCookAudioSmoke`・`AssetCookGlbSmoke`・`AssetCookImportSmoke` が通る。
-- verify: `cmake --build build --config Debug --target AssetCook AssetSystemTest -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(PackWriterTest|AssetCookPackSmoke|AssetCookRawSmoke|AssetCookTextureSmoke|AssetCookMeshSmoke|AssetCookAudioSmoke|AssetCookGlbSmoke|AssetCookImportSmoke|PackageIndexTest|PackageRangeReadTest|AssetSystemTest)$" --no-tests=error --output-on-failure --timeout 600`
-- paths: Tools/AssetCook, Scripts/VerifyDistribution.ps1, Test/Core/Asset, TASKS.md, PROGRESS.md
+- done-when: (1) `Tools/AssetCook/PackWriter.{h,cpp}`（Core だけに依存する）が、N 件のエントリを 4096 の整列（v1 のヘッダの Alignment の欄）で 1 つの NVPKG v1 に書き、1 件用の `BuildSingleEntryPackage` もそれを呼ぶ。
+  (2) `AssetCook --pack-spec <json>`（入力の資産・種別・形式・エントリの名前・パックの割り当て）が、1 回の起動で N エントリのパックと N 件の参照のマニフェストを作る。各 Cooker（テクスチャ・メッシュ・音）は「バイト列を返す関数」として呼べ、単発の CLI も同じ関数を使う。パックの切り方は spec の単位（世界のセル・地形のタイル・キャラ 1 体・共有の小物）で指定する。マニフェストは毎回その spec だけから作り直し、前のマニフェストの記録は引き継がない。
+  出力先（パックとマニフェスト）が、spec、または資産を焼くために読んだファイルと同じになる指定は、何も書き換えずに理由を出して失敗する。読んだファイルとは、入力の資産・ORM の元画像・取り込み設定・glTF の外部ファイル・地形の設定が指す画像・DEM の格子の記述と格子ファイル（近景の区画と、法線を格子から補う遠景のメッシュの両方）・遠景の記述とメッシュを指す。
+  (3) `AssetCook --verify-pack <dir>` が全パックの全エントリのハッシュとマニフェストの `cooked_hash` を検査し、壊れたパックで 0 以外で終わる。`.json` がマニフェストかどうかは、解析した JSON の項目名だけで決める。根の `assets` の配列の要素に `cooked_package`・`cooked_hash`・`cooked_version` のどれかがあるもの、または根のほかの配列の要素に `cooked_package` と `cooked_hash` の両方があるものをマニフェストとして扱い、それ以外は無視する。文字列の値に `cooked_package` があるだけの JSON では失敗しない。JSON として解析できない `.json` は失敗にする。`Scripts/VerifyDistribution.ps1` がこの検査を配布のフォルダへ回す（実行の確認は求めない）。
+  (4) 統合ブランチを取り込んだ後も、provenance の読み書きが `AssetCookOutput.cpp` と `SingleAssetCook.cpp` に残り、verify のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook, Scripts/VerifyDistribution.ps1, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 2539 行（形式の事実）と 2561 行（P2 書き側）。ロードマップの書く `Tools/AssetCook/Main.cpp:329` の `BuildSingleEntryPackage` は、今は `AssetCookOutput.cpp:274` にある（cook は一括の cook・管理のストア・トランザクションの仕組み（`CookBatchWorkers`・`CookManaged*`）に作り直されている）。一括の cook（G2-S6-ASSET-SET の C++ の一括の cook と増分の判定）の出力をパックへまとめるのは、spec の割り当てが決まってから一括の cook の設定に足す（このタスクでは CLI と試験まで）。NVTEX のミップのパックの中の範囲はエントリの先頭 + MipRecord の DataOffset で表せるので、VT のタイルの範囲読みがそのまま使える。AssetCook の大きな改修なので、単発の CLI と自己検証を壊さない（ロードマップ 2800 行）。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 圧縮（G12-GR111-ZSTD-CHUNKS）。
 
 ## G12-GR111-ZSTD-CHUNKS: パックのエントリを独立した zstd のチャンクで圧縮でき、任意の範囲の読みで重なるチャンクだけを展開し、zstd をライセンスつきで切り出す
@@ -9602,8 +9612,8 @@
 - after: G17-GR81-RUNTIME-BUILDER, G12-GR09-BROADPHASE-S0S1, G12-GR09-STATIC-TREE, G12-GR09-DETACHED-COLLIDERS
 - gr: GR81
 - needs-gr: GR09
-- done-when: (1) `SweepCapsule`（`SweepSphere` も同じ処理を通る）の凸包の版が、触れずに通り過ぎる掃引で `Hit` を返すのは、返す位置の隙間が、その同じ位置で求めた許容幅（`DistanceTolerance` と、最近表面点の絶対世界座標の最大成分 × `RelativeTolerance` の大きい方）以内のときだけである。前の位置で許容幅に入ったことを、別の位置で `Hit` を返す根拠にしない。例: 範囲が `[0,960] × [0,1] × [0,1]` の直方体の凸包に、中心 `(896, -1−1/2048, -1/64)`・半径 1 の球を、既定の設定で `(-1, 1/4194304, 1/32768)` 方向に距離 960 まで掃引すると `NoHit` になる。
-  (2) 距離・隙間・停止位置の精度と (1) の許容幅は、単精度に変換する前の倍精度の値で判定する。公開の戻り値を `float` にする丸め（掃引の距離の切り捨てを含み、その値の `float` の 1 刻み以内）は誤差に数えない。`ConvexGeometry.h` の `ComputeSeparation` と掃引のコメントに、返す値へ単精度の丸めが載ることを書く。倍精度を返す公開の口は足さない。
+- done-when: (1) 凸包への `SweepCapsule`（`SweepSphere` も同じ処理を通る）が `Hit` を返してよいかを決める許容幅は、GJK が選んだ最近表面点から求めず、`DistanceTolerance` と「凸包の世界座標の境界の箱の中で、座標の絶対値の最大成分が取り得る値の下限 × `RelativeTolerance`」の大きい方にする。例: 範囲が `[0,800] × [1,2] × [0,1]` で先頭の頂点が `(0,1,0)` の直方体の凸包に、端点 `(800, −2⁻⁴⁰, 0)` と `(0,0,0)`・半径 `1−1/4096` のカプセルを、既定の設定で `(−1, 2⁻²⁴, 0)` 方向に距離 960 まで掃引すると `NoHit` になる。
+  (2) 凸包への掃引は、射影の誤差の範囲内として 0 に直す前の隙間が正で (1) の許容幅を超える位置を、接触として扱わない。例: 範囲が `[0,1] × [2⁻⁴¹,1] × [0,1]` で先頭の頂点が `(0, 2⁻⁴¹, 0)` の直方体の凸包に、中心 `(0,−512,0)`・半径 512 の球を、`DistanceTolerance=2⁻⁴²`・ほかは既定の設定で +X 方向に距離 2 まで掃引すると `NoHit` になる。許容幅が計算誤差より小さく接触を確定できない掃引は、`IterationLimit` を返してよい。
   (3) `Game` の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Math/GeometryIntersection.h, Library/Core/Public/Math/ConvexGeometry.h, Library/Core/Private/Math/ConvexGeometry.cpp, Library/Core/CMakeLists.txt, Library/Core/Public/Rendering/Terrain/TerrainHeightField.h, Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp, Library/Core/Private/Rendering/Terrain/TerrainHeightFieldGrid.h, Library/Core/Private/Rendering/Terrain/TerrainHeightFieldQuery.cpp, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Library/Modules/Physics/CMakeLists.txt, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
@@ -9632,7 +9642,7 @@
 - notes: 実物の資産での計測は起動の扱いにする（BRIEF の「測る」）。方式ごとの sidecar と cook の行はこの項目で作る（上の verify は box の 1 本で、ほかの方式は sidecar と出力のディレクトリを替えて同じ形で回す）。`--rig-split` の引数は `Tools/AssetCook/RigSplitFileCli.cpp` の使い方に合わせる。実物の資産も cooked もコミットしない。
 
 ## G17-GR97-MANIFEST: マニフェストの各エントリに生成元・ライセンスの記録（provenance）を持たせ、読み・保持・すべての書き手の書き出しで落とさない
-- status: todo
+- status: done
 - after: G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR96
@@ -11654,7 +11664,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR107-DYNAMIC-RES
 
 ## G12-GR111-PACKAGE-READ-P1: 骨格・メッシュ・クリップに分けたリグの読み込みで、パッケージの層が検証を終えたエントリの中身をハッシュし直さない
-- status: todo
+- status: done
 - after: G12-GR111-PACKAGE-READ
 - done-when: (1) `LoadRigSplitForWorker`（`RigSplitAssetLoader.cpp`）が、`ResolveAsset` の返した Blob の `IsPackageVerified()` の印と、索引にあるエントリ全体のハッシュ（`AssetResolveResult::Entry.PayloadHash`。マニフェストの `CookedHash` と照合済み）を、`ParseSkeletonV1`・`ParseSkinMeshV1`・`ParseClipBankV1` に渡す。渡し方は、検証済みかどうかとエントリ全体のハッシュを持つ小さな値の型を 1 つ作り、3 つの関数と `ReadEnvelope` の末尾の引数に足す形にする。既定値は「未検証」にする。(2) 検証済みのときは、次のハッシュを計算しない。`RigSplitWire.cpp` の `ReadEnvelope` の本体のハッシュ（189 行）、`CookedClipBankV1.cpp` の本体のハッシュ（1095 行）と圧縮データのハッシュ（1244 行）、`CookedSkeletonV1.cpp`（448 行）と `CookedSkinMeshV1.cpp`（947 行）の `ContentHash`、`RigSplitAssetLoader.cpp` の `FullBlobHash`（110 行）。`ContentHash` と `FullBlobHash` には渡されたエントリ全体のハッシュを、クリップの `PayloadHash` と `BankPayloadHash` にはヘッダの 48 バイト目の値を入れる。(3) これで、分割リグの 1 エントリの読み込みで中身の全体をハッシュする回数が、Release（`AssetVerifyMode::None`）では 0 回、開発構成ではパッケージの層の最大 1 回だけになる。名前・ROOT の 64 バイト・SkeletonId など、識別や照合に使う小さなハッシュは今のまま残す。(4) 印の無い入力（AssetCook の `CookRigPayload.cpp` と `RigSplitFileCook.cpp`、書き出しの直後の自己検査）は、今までどおり全部のハッシュを確かめる。構造・範囲・個数・padding の検査、`RigSplitPublicationIdentity.cpp` の参照と内容のハッシュの照合、メッシュが持つ骨格のハッシュとの照合は、どの場合も残す。(5) `Docs/Architecture/RigSplitV1Wire.md` と `Docs/Architecture/RigSplitPublicationRuntime.md` のハッシュの説明を、検証済みのエントリでは索引の値を使う今の振る舞いに直す。形式と cook の出力のバイトは変えない。
 - verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
@@ -11745,7 +11755,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。`<RuntimeRoot>.reports` が通常のファイルだと、`CookBatchReport.cpp` の `WriteCookBatchReport` は `N::Directory` で失敗し、理由 `cook_managed_store: type_reparse_or_identity` を返す。`ReportDirectory` は空のまま残る。`TextureAssetSetCook.cpp:600-606` は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。しかし `TextureAssetSetCli.cpp:252-255` はその `error` を使わず固定の案内文だけを出すので、利用者は存在しないレポートを探すことになる。フォルダの作成やファイルの書き込みに失敗したときも同じ。元のタスクの paths に `TextureAssetSetCli.cpp` は無く、一覧にも同じ直しは無い。この案内文を読み取っているスクリプトは無い。レポートの保存先や書き方、`TextureAssetSetCook.cpp` は変えない。試験は作らない・回さない。
 
 ## G17-GR97-MANIFEST-P1: `--asset-set` の更新が復旧の要る状態で止まり、レポートの保存にも失敗したとき、`--recover` を使う案内を出す
-- status: todo
+- status: done
 - after: G17-GR97-MANIFEST
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCook.cpp` の `CookTextureAssetSetWithOutcome` が、cook の結果が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` のどれかで、レポートの保存にも失敗したとき（保存の途中で例外が出たときを含む）、結果を `Error` に替えずにそのまま返す。(2) そのときの `error` に、元の失敗の理由とレポートを保存できなかった理由の両方が入る（`<元の理由>; report: <保存の理由>` の形）。(3) これにより `TextureAssetSetCli.cpp` の既存の分岐に入り、`NeedsRecovery` では `--recover --runtime-root` の案内、残り 2 つでは「published store preserved」「committed state preserved」の案内が stderr に出て、続けて (2) の理由が出る。終了コードは 1 のまま。(4) 次の結果と表示は、G17-GR97-MANIFEST を統合した時点から変えない: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき（`CommittedButError`）、予算超過（`BudgetExceeded`、終了コード 2）、`Busy`・`Conflict`・`Error`。(5) `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合に (3) の案内が出ることを、`UpdateCookManagedAssetSet` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。(6) verify のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -11973,11 +11983,11 @@ TASK にした理由（判断の根拠）:
 - notes: 統合ブランチの 9bc110599 を読んで確かめた。`Main.cpp:700-704` の使い方は無圧縮の 4 形式だけを並べているが、`IsSupportedTextureCookFormat`（`TextureCooker.cpp:1736`）は v0.2 の 5 形式も受ける。`AssetCookWorkflow.md:345` は `--usage hdr` を RGBA16F・無圧縮と書いているが、`GetTextureUsageManifestFormat`（`TextureCooker.cpp:1900`）の既定は `nvtex.v0.2.bc6h.linear` で、`CookHdrUsage` は形式の上書きが無いとき BC6H で圧縮し、負の値を拒否する。`Main.cpp:738-739` の「用途の形式」の行は「hdr の既定は BC6H」と正しく書いてあるので変えない。BC3・BC6H は G5-GR88-BC6H-QUALITY で cook と読み込みに入ったが、この文書の表と説明には足されていない。やらないこと: 新しい形式の受け付け、`unsupported texture --format` などのエラー文の変更、AssetCook の実行、試験。
 
 ## G6-GR35-WETNESS-STATE-P7: `SocketAttachmentComponent` を取り付け中に外した後、World が先に破棄されても、解放済みの World に触らない
-- status: blocked
-- done-when: (1) `SocketAttachmentComponent` が持ち主か World から外れるとき、持ち主とのつながりが残っている間に取り付けを解除する。具体的には、付け先の `AnimatorComponent` の `OnEvent` から購読を外し、`HoldSlotComponent` の保持を返し、覚えた World を消す。(2) 取り付け中の部品を `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。`ObjectHeap` が持つ部品でも同じ。(3) 取り付け中の部品を持つ Entity を World から切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity でも同じ。(4) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。付け先の `AnimatorComponent` に購読が残っても、破棄済みの部品は呼ばれない。(5) World が残っている間の `RemoveComponent`、Entity の破棄、`Detach` の直接の呼び出し、追従の失敗による解除では、今と同じく保持が 1 回だけ返り、`OnDetached` が解除前の付け先・ソケット・スロットの情報で 1 回だけ届き、`GetReleaseVelocity` が解除の直前の速度を返す。(6) World の中で親を付け替えただけでは解除しない。(7) 付け先の Entity や `AnimatorComponent` が先に外れた場合に、破棄済みの部品に触らない。(8) `SocketAttachmentComponent.h` の `m_BoundWorld` の説明（World 本体は Finalize 中も生存する、という前提）を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
+- status: done
+- done-when: (1) `SocketAttachmentComponent` が持ち主か World から外れるとき、持ち主とのつながりが残っている間に取り付けを解除する。具体的には、付け先の `AnimatorComponent` の `OnEvent` から購読を外し、`HoldSlotComponent` の保持を返し、覚えた World を消す。部分木を World から外す途中で ECS の行を外し終えた部品は、通知の受け手がその部品の `Attach` を呼んでも、取り付けずに false を返し、購読・保持・覚えた World を残さない。次に行が付くか行の作成が予約されれば、また取り付けられる。行の作成を予約中の部品の取り付けは、今と同じく成立する。(2) 取り付け中の部品を `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。`ObjectHeap` が持つ部品でも同じ。(3) 取り付け中の部品を持つ Entity を World から切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity でも同じ。(4) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。付け先の `AnimatorComponent` に購読が残っても、破棄済みの部品は呼ばれない。(5) World が残っている間の `RemoveComponent`、Entity の破棄、`Detach` の直接の呼び出し、追従の失敗による解除では、保持が 1 回だけ返り、`OnDetached` が解除前の付け先・ソケット・スロットの情報で 1 回だけ届き、`GetReleaseVelocity` が解除の直前の速度を返す。同じ `HoldSlotComponent` が `OnAcquired`・`OnReleased` を配っている途中に、受け手が別の Entity の取り付けを解除した場合も同じで、その保持が残らず、`OnReleased` が 1 回だけ届く。通知中の公開の `Release`・`TryAcquire`・`SetTransitioning`・`SetSlots` は、今と同じく断る。(6) World の中で親を付け替えただけでは解除しない。(7) 付け先の Entity や `AnimatorComponent` が先に外れた場合に、破棄済みの部品に触らない。(8) `SocketAttachmentComponent.h` の `m_BoundWorld` の説明（World 本体は Finalize 中も生存する、という前提）と、`Docs/Architecture/AnimationRuntime.md` の「Outer解除後のFinalizeでも、World生存中の保存済みowner IDを使って購読と予約を清算する」の文を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。親と子を部分木の外の同じスロットに取り付け、親の `OnDetached` で子の `Attach` を呼び、`World::RemoveInner` で親を外す手順を含める。(10) Debug で `Game` のビルドが通る。(11) `OnDetached`・`OnAcquired`・`OnReleased` の受け手による次の使い方は、この項目では扱わない。解除の途中の部品とその持ち主、同じ操作で World から外れるほかの Entity と部品、付け先の Entity、通知を配っている `HoldSlotComponent` を外す・破棄する使い方。同じ操作で World から外れる Entity を別の親へ付け替える使い方。同じ操作で World から外れる Entity に部品や子を足す使い方。扱わないことを `SocketAttachmentComponent.h` と `HoldSlotComponent.h` の説明に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Core/Public/Component/SocketAttachmentComponent.h, Library/Core/Private/Component/SocketAttachmentComponent.cpp, TASKS.md, PROGRESS.md
-- effort: high
+- paths: Library/Core/Public/Component/SocketAttachmentComponent.h, Library/Core/Private/Component/SocketAttachmentComponent.cpp, Library/Core/Public/Component/HoldSlotComponent.h, Library/Core/Private/Component/HoldSlotComponent.cpp, Docs/Architecture/AnimationRuntime.md, TASKS.md, PROGRESS.md
+- effort: xhigh
 - from: G6-GR35-WETNESS-STATE-P5
 - notes: 統合ブランチの de0eec6c1 のコードを読んで確かめた不具合。実行では確かめていない。G10-GR64-GHOST-POSE から出た同じ内容の提案もこのタスクにまとめた。
   - 起き方: `Attach` が `m_BoundWorld` に World のポインタを覚える（`SocketAttachmentComponent.cpp` 179 行）。`RemoveComponent` は `Entity.cpp` 105〜138 行の `DestroyContextOwnedInner` を通り、`ObjectHeap` が持つ部品には破棄の印を付けるだけで `Finalize` を呼ばない。その後 World が破棄され、`ObjectHeap` の回収が `Finalize` → `Detach` を呼ぶと、97〜98 行と 205〜206 行が解放済みの World の `FindEntityByObjectId` を呼ぶ。
@@ -11988,7 +11998,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯（Object の寿命）なので評価者を通す。試験は足さない（決まり）。
 
 ## G12-GR105-MODEL-VT-RUNTIME-P2: 材質の画像の非同期の読み込みで、最初の取り消しの確認の中で設定が変わっても、呼び出した時点の設定で読み方を決める
-- status: todo
+- status: done
 - done-when: この項目の VT は仮想テクスチャ(要るタイルだけを GPU に載せるテクスチャ)、全常駐は画像の全体を GPU に載せる読み方、設定は `TextureResources::IsMaterialVirtualTextureEnabled()` の値のこと。(1) `TextureResources::LoadMaterialTextureAsync` が、`request.IsCancelled` を最初に呼ぶより前に設定を 1 回だけ読み、その値と `request.bPreferVirtualTexture` で VT を試すかを決める。その後は設定を読み直さない。(2) 最初の `IsCancelled` の中で設定を有効から無効に変えて `false` を返すと VT を試し、無効から有効に変えて `false` を返すと全常駐で読む。(3) 最初の `IsCancelled` が `true` を返したときは、今と同じく VT も全常駐の画像も作らず、無効なハンドルを 1 回だけ通知する。(4) `callback` が空のときに何もしないこと、`IsCancelled` を呼ぶ回数と時点、VT を使えないときに全常駐へ戻す規則、`VT_FALLBACK` の警告の出方は変えない。(5) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Rendering/RenderResources.cpp, TASKS.md, PROGRESS.md
@@ -12000,3 +12010,57 @@ TASK にした理由（判断の根拠）:
   - 直し方: 設定の読み取りを、`callback.IsBound()` の確認の後、最初の `IsCancelled` の呼び出しの前へ移し、ローカルの変数に持つ。ヘッダの説明は直した後の動きと合うので変えない。
   - 同じ設定を読むほかの入口（`ModelAssetLoader.cpp:158`、`GLTFAnalyzer.cpp:1339`・`1354`、`ModelAssetRuntime.cpp:170`、`AssetPreviewReloadModel.cpp:181`）は変えない。
   - 危険地帯（資産の読み込み）なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
+
+## G6-GR35-WETNESS-STATE-P8: `TerrainComponent` を World から外した後、World が先に破棄されても、解放済みの World に触らない
+- status: done
+- done-when: (1) `ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄しても、その後の `EndPlay`・`Finalize`・デストラクタが World に触らない。区画を置く前でも置いた後でも同じ。(2) `TerrainComponent` を持つ Entity を `World::RemoveInner` で切り離し、World を破棄した後で Entity を破棄する場合も、World に触らない。`ObjectHeap` が持つ Entity が World の破棄で外された場合も同じ。(3) ECS の行ができる前に部分木ごと外れ、`OnEcsRowDetaching` も `OnRemovingFromOwnerOutsideWorld` も呼ばれない場合も、解放済みの World に触らない。(4) 部品か Entity が World から外れた後に `PlaceTileAt`・`RemoveTileAt`・`GetTileSite()` の区画の出し入れを呼んでも、外れる前の World に触らず、null の World も参照しない。(5) World が残っている間に `RemoveComponent` で部品だけを外すと、近景と外周の区画の子 Entity が全部外れる。Tick か回収の途中なら今と同じく破棄の予約になる。`ObjectHeap` が持つ部品でも、回収が終わった時点で子が残らない。World の中で `EndPlay` を直接呼んだときに子を外す動きも変えない。(6) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さない。どの経路でもモデルと高さ場の登録を 1 回だけ返す。(7) 子を外すときは、覚えた番号の Entity が今の持ち主の直下の子であることを確かめ、別の World に加え直した後でも無関係な Entity を外さない。(8) `TerrainComponent.h` の寿命の説明を、直した後の動きに合わせる。(9) (1)〜(7) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(10) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P7
+- notes: 統合ブランチの f33350637 のコードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `BeginPlay` が `m_World` に World のポインタを覚え（`TerrainComponent.cpp` 308 行）、消すのは `EndPlay` の最後（1121 行）だけ。`RemoveComponent` は `Entity.cpp` 105〜138 行の `DestroyContextOwnedInner` を通り、`ObjectHeap` が持つ部品には破棄の印を付けるだけで `Finalize` を呼ばない。その後 World が破棄され、`ObjectHeap::ReleaseSlot` が `Finalize` → `EndPlay` を呼ぶと、1051 行が解放済みの World の `FindEntityByObjectId` を呼ぶ。
+  - 提案に無い同じ原因の経路: `World::RemoveInner` で切り離した Entity でも `m_World` が残る。`RemoveTileAt`（951 行）と `PlaceTile`（909・911・916 行）も `m_World` をそのまま使う。
+  - 直し方の候補: `OnEcsRowDetaching` を上書きし、持ち主とのつながりが残っている間に子を外して、覚えた World を消す。それ以外の場所では、覚えたポインタではなく `GetOwner()->GetWorld()` を使う。手本は `GhostPoseComponent.cpp` の `OnEcsRowDetaching`（191〜204 行）。
+  - 部品だけが外れるのか、部分木ごと外れるのかの見分け: 部分木ごと外すときは `World::ReleaseEntitySubtreeRows` が子の行を先に外すので、子の行が残っているときだけ子を外せばよい。持ち主や祖先が破棄待ちなら子を外さない今の判定（1053〜1060 行）も残す。
+  - 注意: `ObjectId` は World ごとに 1 から振られる。古い番号を別の World で探すと、無関係な Entity に当たることがある。
+  - 今と同じでよいもの: World に加え直すと子の番号が振り直され、覚えた番号では子を見つけられないこと。`m_TerrainSystem` と `m_RenderResources` は Engine の持ち物で、World より後に破棄されるので扱いを変えない。
+  - 直すのはこの部品だけ。`Entity`・`World`・`ObjectHeap`・区画の流し込み（`WorldPayloadHandlers.cpp`）と、World のポインタを覚えるほかの部品は変えない。元のタスクとは触るファイルが違うので、その完了を待たなくてよい。
+  - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - 危険地帯（Object の寿命）なので評価者を通す。試験は足さず、起動・撮影・計測もしない。
+
+## G11-GR36-SHAKE-CHECK-P1: 足の水しぶきの効果と、雨の効果・調整値のファイルを、選んだ資産のルートから読む
+- status: todo
+- done-when: (1) `FootSplashComponent` は `EffectPath` を `RuntimePaths::ResolveContentPath` で解決してから読む。既定の `Assets/Vfx/FootSplash.vfx.json` は、実行ファイルの隣に `Assets` が無い開発の配置でも、`--asset-root`・`NORVES_ASSET_ROOT` を指定した起動でも、選んだ資産のルートの下のファイルを開く。(2) 解決したパスは読むときだけに使い、`EffectPath` の値・`GetEffectPath()`・シーンへ保存される値は元の文字列のまま変えない。(3) `EnvironmentSystem::Enable` が読む `RainTuning.json`・`RainSplashBudget.json`・`Rain_Near.vfx.json` の 3 つを、時計と天候の資料と同じ `m_PresetLocation` で解決してから読む。`Enable` をやり直したときも同じ。(4) 絶対パスはそのまま開く。資産のルートが決まらないとき、または `m_PresetLocation` が設定されていないときは、今と同じく作業ディレクトリからの相対パスで開く。(5) 読めないときの動きは変えない（足の水しぶきは効果を作らず接地の追跡を続け、雨は調整値を既定値にして雨筋を出さない）。読み込み失敗の警告には、実際に開こうとしたパスを出す。(6) Debug の Game のビルドが通り、変えた 2 ファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/FootSplashComponent.cpp, Library/Core/Private/Environment/EnvironmentSystem.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G11-GR36-SHAKE-CHECK
+- notes: 統合ブランチの 75aacf9d1 のコードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `AppLauncher.cpp` 274 行が作業ディレクトリを実行ファイルのフォルダへ変える。`FootSplashComponent.cpp` 380 行は `GetEffectPath()` をそのまま `LoadVfxEffectFile` へ渡し、この関数は相対パスを作業ディレクトリから開く。ビルドの設定に `Assets` を実行ファイルの隣へ写す処理は無いので、開発の配置では `FOOT_SPLASH_COMPONENT_SKIPPED status=LoadFailed` になる。
+  - 提案に無い同じ原因の箇所: `EnvironmentSystem.cpp` 194・195・721 行。雨の引数（`--environment-preset` など）を付けて起動しても近距離の雨筋が出ず、2 つの調整値のファイルを書き換えても効かない。同じ `Enable` の中の `LoadClockData` は `m_PresetLocation` で解決済みなので、それにそろえる。
+  - 直し方の候補: 足の水しぶきは `NorvesLib::Core::GEngine.GetRuntimePaths()`（`Engine/NorvesEngine.h`）を使う。`Engine::GEngine` とは別の変数なので取り違えない。雨は `m_PresetLocation.Resolve(...)` を使えば `GEngine` に頼らずに済む。`m_PresetLocation` は Game の `OnInitialize`（`GameApplicationHandler.cpp` 4777 行）が `Enable` より前に設定する。
+  - 見た目: 2 つの調整値のファイルは今のコードの既定値と同じ値なので、読めるようになっても値は変わらない。変わるのは、環境の引数を付けた起動で近距離の雨筋が出ることだけ。引数の無い起動では `Enable` が呼ばれない。
+  - 直すのはこの 4 か所の読み込みだけ。`LoadVfxEffectFile`・`LoadRainTuningFile`・`LoadRainSplashBudgetFile` は、渡されたパスを開く今の約束のまま変えない。`ParticleEmitterComponent`・`LoadVanishEffectFile`・`AnimatorComponent::ApplyPoseModifiersFile` も作業ディレクトリから読むが、既定のパスを持たないので、ここでは変えない。
+  - `G18-GR99-TUNING-GROUPS` も `EnvironmentSystem.cpp` を変え、同じ 2 つの調整値のファイルを保存と再読込に使う。先にそちらが統合されていたら、読む場所と保存する場所が同じファイルになることを確かめる。
+  - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は足さず、起動・撮影・計測もしない。人が見るときの見どころ（雨の引数を付けた草原の近くの雨筋）は `PROGRESS.md` に書く。
+
+## G12-GR111-MANIFEST-INDEX-P1: 地形の区画と地形本体の単発の cook が、出力先が高さの画像などの入力と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G12-GR111-PACK-WRITER
+- done-when: (1) `AssetCook --kind model --generate …` の単発の cook が、書き出しの前に `--out` と `--manifest` の両方を、その cook が読んだ入力のファイル全部と比べる。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。対象は `--generate` の全種類（`displaced-sphere`・`terrain-tile:<x>,<z>`・`dem`・`dem-plain`・`nvtrn`・`nvtrn:outer`）。
+  (2) 比べる入力は次のとおり。どの種類でも `--input` のファイル。`nvtrn` と `nvtrn:outer` で `--input` が地形スペックのときは、`TerrainSpecCookResult::InputFiles` の全部（スペック・`height_source.path`・`outer_ring` の高さの画像・`recipe.paint[].path`）。`dem` と `dem-plain` では、近景は格子の記述と格子のファイル、遠景は遠景の記述とメッシュのファイル、法線を近景の格子から補うときは格子の記述と格子のファイルも含める。
+  (3) `--kind world --format nvtrn.v0.height16` の単発の cook（`CookWorldAsset`）も、`TerrainSpecCookResult::InputFiles` の全部と `--out`・`--manifest` を同じ方法で比べ、重なれば何も書かずに失敗する。
+  (4) 同じファイルかどうかは、`SingleAssetCook.cpp` の既存の判定 `SameModelFile`（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）を使う。
+  (5) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (6) 重ならない cook の動きは変えない。出力のバイト列とマニフェストは今と同じで、`CookerRevisions.h` の版は上げない。`--generate` の無いモデルの cook の判定も変えない。
+  (7) `Docs/Architecture/AssetCookWorkflow.md` の「モデルを単体で焼くときの出力先」に、地形の区画と地形本体でも、スペックが参照する画像などと同じファイルを出力先にすると止まることを書く。
+  (8) (1)〜(6) を差分とコードを読んで確かめ、`--generate` の種類ごとに、比べる入力の一覧と、比較が最初の書き出しより前にあることを、行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G12-GR111-MANIFEST-INDEX
+- notes: 再現の記録は `/home/kawamon/.slots/NorvesLib-3/.harness/runs/20261228-042208/G12-GR111-PACK-WRITER-U8-verify.txt` の 131〜138 行。`AssetCook --kind model --generate terrain-tile:nvtrn:0,0 --input terrain.json --format nvmesh.v1.mesh3d.pnt.u32.lodgraph --logical tiles/a --entry tile --entry-type Msh0 --variant default --out height.png --manifest manifest.json` が終了コード 0 で終わり、528 バイトの PNG が 9096 バイトの NVPKG に置き換わる。変更前の exe（`ref-nvtrn-base`）でも、G12-GR111-PACK-WRITER の exe（`ref-nvtrn-current`）でも同じ。
+  原因: `CookModelAsset` は `options.Generate.empty()` のときだけ `NormalizeAndGuardModelOutputs` を呼ぶ（統合ブランチの `SingleAssetCook.cpp:1179-1186`）。`--generate` があると、`--input` 自身との重なりも調べない。`NormalizeAndGuardModelOutputs` の `bGenerated` の分岐（同 602・617 行）も、`--input` 以外の入力とマニフェストの重なりを見ない。`CookWorldAsset`（同 2365 行から）にも入力との比較が無い。こちらはコードを読んで確かめただけで、実行はしていない。
+  前提の理由: G12-GR111-PACK-WRITER のブランチが `MeshCookResult::InputFiles`（生成に使ったファイルの絶対パス）を足し、`CookModelAsset` も大きく書き換えている。その一覧を使えば、同じ欄を二重に作らずに済む。取り込まれた版の一覧に (2) のファイルが欠けていれば、このタスクで足す。
+  範囲の外: 草の場・散布・ナビの cook、`--pack-spec`（G12-GR111-PACK-WRITER の範囲）、`--asset-set`。試験は書かない・回さない。

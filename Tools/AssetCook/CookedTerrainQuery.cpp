@@ -686,14 +686,14 @@ namespace NorvesLib::Tools::AssetCook
         const Container::Span<const uint8_t> manifestText = WithoutBom(manifestBytes);
         const std::filesystem::path manifestParent = std::filesystem::absolute(std::filesystem::path(manifestPath)).parent_path();
         Asset::AssetSystem system{Container::AnsiString(manifestParent.generic_string().c_str())};
-        if (!system.LoadManifestFromJsonText(
-                Detail::ToCoreString(Container::AnsiStringView(reinterpret_cast<const char *>(manifestText.data()),
-                                                               manifestText.size())),
-                manifestPath))
+        Asset::AssetManifest manifest;
+        if (!manifest.LoadFromJsonUtf8(manifestText, manifestPath))
         {
-            std::cerr << "AssetCook error: マニフェストを読めません: " << manifestPath << "\n";
+            std::cerr << "AssetCook error: マニフェストを読めません: " << manifestPath << ": "
+                      << manifest.GetParseError().c_str() << "\n";
             return true;
         }
+        system.SetManifest(manifest);
 
         // 点を区画ごとに分け、区画ごとに 1 回だけパッケージを読む
         const uint32_t tilesX = Terrain::WastelandTerrain::DemTileCount(layout.Columns);
@@ -1177,13 +1177,14 @@ namespace NorvesLib::Tools::AssetCook
             const auto destination = std::filesystem::absolute(std::filesystem::path(outputPath));
             std::filesystem::create_directories(destination.parent_path());
             Asset::AssetSystem system{Container::AnsiString(manifestParent.generic_string().c_str())};
-            if (!system.LoadManifestFromJsonText(
-                    Detail::ToCoreString(Container::AnsiStringView(reinterpret_cast<const char *>(manifestText.data()),
-                                                                   manifestText.size())),
-                    manifestPath))
+            Asset::AssetManifest manifest;
+            if (!manifest.LoadFromJsonUtf8(manifestText, manifestPath))
             {
-                return reject("マニフェストを読めません");
+                outError = "マニフェストを読めません: ";
+                outError += manifest.GetParseError();
+                return false;
             }
+            system.SetManifest(manifest);
 #if NORVES_ENABLE_STATS
             // CLI の要約も既存の計測マクロから取る。Release には計測を持ち込まない。
             const Container::AnsiString tracePath((destination.generic_string() + ".trace.csv").c_str());

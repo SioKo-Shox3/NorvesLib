@@ -738,7 +738,7 @@ namespace NorvesLib::Core::Skeletal
         return true;
     }
     bool ParseSkinMeshV1(W::View bytes, SkinMeshV1& out, RigV1Report& report, const RigV1Limits& limits,
-                         RigImportProfile profile)
+                         RigImportProfile profile, RigEntryVerification verification)
     {
         report = {};
         try
@@ -755,7 +755,7 @@ namespace NorvesLib::Core::Skeletal
                 s[i].Record = Records[i];
                 s[i].Required = i < 10;
             }
-            report.Status = W::ReadEnvelope(bytes, 2, {s, std::size(s)}, limits, profile);
+            report.Status = W::ReadEnvelope(bytes, 2, {s, std::size(s)}, limits, profile, verification);
             if (report.Status != RigV1Status::Success)
             {
                 return false;
@@ -944,7 +944,7 @@ namespace NorvesLib::Core::Skeletal
             {
                 return false;
             }
-            d->ContentHash = RigBytesHash(bytes);
+            d->ContentHash = verification.bVerified ? verification.EntryHash : RigBytesHash(bytes);
             report.SkeletonId = d->Topology.SkeletonId;
             SkinMeshV1 candidate;
             candidate.m_Data = std::move(d);

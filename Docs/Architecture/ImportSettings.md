@@ -535,6 +535,7 @@ native実行でのhash同値確認は別途必要。
 ## 未変更モデルの再cook省略
 
 modelの `--skip-if-unchanged` は上記preflightの後、既存manifestの同じlogical_path/kind/variantを照合する。
+既存のマニフェストに不正な `provenance` があると、該当する `logical_path` と理由を標準エラー出力に表示し、何も書き込まずに中止する。
 source hashだけでなくformat・entry name/type・cooked version・要求package pathも一致が必要。
 実packageを全量読み、NVPACK構造/entry hash/実payload hashとNVMESH/NVSKELの内部構造を確認する。
 モデルの cook が出力する全画像（埋め込み画像、既定で焼く外部画像、合成などで作る派生画像）を照合する。

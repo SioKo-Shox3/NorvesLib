@@ -157,6 +157,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                                NorvesLib::Core::Container::AnsiString& outPath,
                                                std::string& error);
 
+    bool BuildManifestProvenanceJson(Core::Container::AnsiStringView logicalPath,
+                                     const Core::Asset::AssetProvenance& provenance,
+                                     Core::Container::AnsiString& outJson,
+                                     Core::Container::AnsiString& error);
+
     bool BuildManifestJson(const std::string &logicalPath,
                            const std::string &kind,
                            uint64_t sourceHash,
@@ -167,7 +172,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                            const std::string &entryTypeText,
                            uint64_t cookedHash,
                            std::string &outJson,
-                           std::string &error);
+                           std::string &error,
+                           const Core::Asset::AssetProvenance* provenance = nullptr);
 
     bool BuildSkeletalManifestJson(NorvesLib::Core::Container::AnsiStringView logicalPath,
                                    uint64_t sourceHash,
@@ -178,7 +184,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                    const SkeletalManifestMetadata& metadata,
                                    uint64_t cookedHash,
                                    NorvesLib::Core::Container::AnsiString& outJson,
-                                   std::string& error);
+                                   std::string& error,
+                                   const Core::Asset::AssetProvenance* provenance = nullptr);
 
     bool HasSameManifestKey(const NorvesLib::Core::Asset::AssetCookedReference& left,
                             const NorvesLib::Core::Asset::AssetCookedReference& right);

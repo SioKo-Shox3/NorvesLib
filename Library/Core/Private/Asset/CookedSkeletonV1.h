@@ -31,7 +31,7 @@ namespace NorvesLib::Core::Skeletal
         friend bool BuildSkeletonV1(const RigAuthoringCpu&, SkeletonV1&, RigV1Report&, const RigV1Limits&,
                                     RigImportProfile);
         friend bool ParseSkeletonV1(Container::Span<const uint8_t>, SkeletonV1&, RigV1Report&, const RigV1Limits&,
-                                    RigImportProfile);
+                                    RigImportProfile, RigEntryVerification);
     };
     [[nodiscard]] bool BuildSkeletonV1(const RigAuthoringCpu&, SkeletonV1& out, RigV1Report&, const RigV1Limits& = {},
                                        RigImportProfile = RigImportProfile::DirectTrs128);
@@ -42,5 +42,6 @@ namespace NorvesLib::Core::Skeletal
     [[nodiscard]] bool WriteSkeletonV1(const SkeletonV1&, Container::VariableArray<uint8_t>& out, RigV1Report&,
                                        const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128);
     [[nodiscard]] bool ParseSkeletonV1(Container::Span<const uint8_t>, SkeletonV1& out, RigV1Report&,
-                                       const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128);
+                                       const RigV1Limits& = {}, RigImportProfile = RigImportProfile::DirectTrs128,
+                                       RigEntryVerification verification = {});
 } // namespace NorvesLib::Core::Skeletal
