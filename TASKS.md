@@ -12044,7 +12044,7 @@ TASK にした理由（判断の根拠）:
   - 2 つのファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は足さず、起動・撮影・計測もしない。人が見るときの見どころ（雨の引数を付けた草原の近くの雨筋）は `PROGRESS.md` に書く。
 
 ## G12-GR111-MANIFEST-INDEX-P1: 地形の区画と地形本体の単発の cook が、出力先が高さの画像などの入力と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
-- status: todo
+- status: done
 - after: G12-GR111-PACK-WRITER
 - done-when: (1) `AssetCook --kind model --generate …` の単発の cook が、書き出しの前に `--out` と `--manifest` の両方を、その cook が読んだ入力のファイル全部と比べる。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。対象は `--generate` の全種類（`displaced-sphere`・`terrain-tile:<x>,<z>`・`dem`・`dem-plain`・`nvtrn`・`nvtrn:outer`）。
   (2) 比べる入力は次のとおり。どの種類でも `--input` のファイル。`nvtrn` と `nvtrn:outer` で `--input` が地形スペックのときは、`TerrainSpecCookResult::InputFiles` の全部（スペック・`height_source.path`・`outer_ring` の高さの画像・`recipe.paint[].path`）。`dem` と `dem-plain` では、近景は格子の記述と格子のファイル、遠景は遠景の記述とメッシュのファイル、法線を近景の格子から補うときは格子の記述と格子のファイルも含める。
