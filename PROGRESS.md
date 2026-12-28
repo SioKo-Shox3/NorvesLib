@@ -21652,3 +21652,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: 書きかけで壊れた古い `record.json` は自動では消さずに止まる。人が退けてから回し直す。記録と同じ形の別のファイルと、確認の後に差し替わったファイルは見分けられない。
 - U9 JSON の読み取りで NaN・Infinity を拒み、cook 後のパッケージと BC 形式の説明を今のコードに合わせる: 着地(直し 0 回)
+
+### G17-GR129-BAKE-BLENDER（JSON に無い定数の拒否と、cook 後のパッケージの説明）
+
+- Done: `Scripts/Blender/common.py` の JSON の読み取りは、`NaN`・`Infinity`・`-Infinity` を `ConfigError` で拒む。`pipeline.py` は、記録の書き先に既にあるファイルがこれらを含むとき、消さず・書かず・Blender を起動せずに、理由を出して終了コード 1 で止まる。`1e999` のような大きな数を含む記録は今までどおり通る。
+- Done: `Docs/Architecture/BakeLowPoly.md` に、spec の 4 件と cook でできる 7 パッケージの違い、材質が参照する 3 件、個別に cook するときの `--model-external-images=reference`、BC5 の法線と BC7 の ARM の読み込みを、今のコードのとおりに書いた。記録の規則は `Docs/Architecture/BlenderRigPipeline.md` の「記録」に書いた。
+- 証拠: 7d32c49c0 の上で `verify` の 4 行を手で回し、すべて終了コード 0（`.harness/runs/20261228-000625/verify.txt`）。使い捨ての台本で、変更前は `NaN` を含む記録が上書きされること、変更後は不正な記録 7 件がすべて終了コード 1 で内容も変わらないこと、`1e999` と正しい記録の 4 件は段の起動まで進むことを確かめた（同じフォルダの `u9_check_landed.txt`）。`--blender` には `/bin/true` を渡し、Blender は起動していない。
+- ビルド: Python と文書だけの変更で C++ のターゲットに触れないため、回していない。
+- 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。7 パッケージの内訳はコードを読んで確かめた。
+- Next: ランナーの評価。後続は G17-GR129-BAKE-BLENDER-P1（接線を描画まで渡す）と G17-GR129-BAKE-BLENDER-P2（`--asset-set` で BC 形式を受け付ける）。
+- Notes: 定数の拒否は `common.py` を通る読み取りすべて（設定・予算・`.gltf` など）に効く。どれも JSON の規格に無い値なので、正しいファイルの扱いは変わらない。
