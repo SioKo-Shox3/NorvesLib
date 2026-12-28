@@ -22392,3 +22392,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - G17-GR97-MANIFEST のブランチは、同じ `provenance` を型つきで足している。統合するときは `AssetCookedReference::ProvenanceJson` を型つきの欄に置き換え、`provenance` を 2 回書き出さないようにする。
   - 人が見るときの見どころ: Windows で `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/RunAssetPackBenchmark.ps1 -Configuration Debug -Quick` が数秒で終わり、旧と新の表が出ること。
 - U5 保持したメタデータを元の JSON の文のまま書き戻し、同じ資産を出し直しても消さない: 着地(直し 0 回)
+- 反復 3（G12-GR111-MANIFEST-INDEX。1 回目の差し戻しの直しの前半）:
+  - 読み手の無い種別の `metadata` と `provenance` は、解析に成功した元の JSON の文から値の範囲をそのまま持つ。数を変換しないので、2^53 以上の整数・小数・指数の書き方が変わらず、マニフェストの更新も断らない。変わるのは、文字列の外の空白を落とすことと、ASCII 以外の文字を `\uXXXX` にすることだけ。反復 2 の Notes の「2^53 以上の整数があると書き戻しを失敗させる」は、これで無くなった。
+  - AssetCook が既存のマニフェストの同じキー（logical_path・kind・variant）の項目を置き換えるとき、新しい参照に無い欄を引き継ぐ。`provenance` は `source_hash` が同じとき、`metadata` は形式・`source_hash`・`cooked_hash` が全部同じとき。
+  - 骨格つきモデルの `metadata` のエラーを、どの数の欄が不正かが分かる日本語にした。
+- Done: 差し戻しの指摘 1・2・5。
+- 証拠（`.harness/runs/20261228-041252/U5-verify-G12-GR111-MANIFEST-INDEX.txt`）:
+  - Debug の Game・AssetCook・ImpostorBaker と、RelWithDebInfo の AssetCook のビルドが exit=0。
+  - RelWithDebInfo の AssetCook を wine で動かし、音声の項目に `9007199254740993`・`-9223372036854775809`・重複したキー・日本語などを足して確かめた。別の資産の追加と、同じ入力での出し直しの後も、数字とエスケープが元の書き方のまま残る。別の wav に替えると 2 つの欄は消え、形式だけを変えると `provenance` だけが残る。
+- まだ確かめていないこと: 音声のほかの書き手（モデル・動画・ナビ・地形など）の引き継ぎは、同じ関数を通ることをコードで確かめただけ。
+- Next: U6（差し戻しの指摘 3・4。計測の道具の旧と新の測る範囲をそろえ、資産 1 件の内訳を 1 回の処理の中で測る）、仕上げのビルド。
+- Notes:
+  - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
+  - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
+  - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
