@@ -6722,7 +6722,7 @@
 - notes: 設計はロードマップ 2533〜2559 行（GR111 の確認した事実と P1 読み側の 1〜4・6）。今のコードの事実: `ResolveAsset` は資産 1 つの解決ごとにパッケージのファイルを丸ごと読み（`AssetSystem.cpp:265`）、`Package::LoadFromMemory`（`Package.cpp:690`。全バイトを写して全エントリを FNV-1a で検証する）にかけ、`TextureAssetLoader.cpp:1020` が同じ流れを重ねて持つ。範囲読みは `AssetFileReader::ReadRange`（`AssetFileReader.cpp:306`）が既にあり、VT のタイルと MegaGeometry のページが使っている（`CookedTextureLoader.cpp:928-989`、`CookedMeshPageSource.cpp:61`）。既存の `Package`（Object の派生）と `AssetSystem` の公開 API は保つ（新しい型を並べて呼び出しを移す。ロードマップ 2559 行）。Release で検証を省くと壊れたパックを黙って読むので、ビルドの時の全検証（G12-GR111-PACK-WRITER の `--verify-pack`）を必須にする。UNCERTAIN: AssetBlob のゼロ埋めを外したときの他の使い手（`Package`・`AssetBlob::CopyBytes` など）への影響（ロードマップ 2803 行の (b)）は、着手時に使い手を grep して確かめる。危険地帯（資産の読み込み・Object/Resource の寿命）なので評価者を通す。やらないこと: マニフェストの索引（G12-GR111-MANIFEST-INDEX）、書き側（G12-GR111-PACK-WRITER）、圧縮（G12-GR111-ZSTD-CHUNKS）。
 
 ## G12-GR111-MANIFEST-INDEX: マニフェストの重複の検出と解決をハッシュの索引で O(1) にし、スナップショットごとの JSON の読み直しを無くし、種別に依らないメタデータを持てるようにする
-- status: todo
+- status: done
 - after: G12-GR111-PACKAGE-READ
 - gr: GR111
 - done-when: (1) `AssetManifest` が、正規化した logical_path + kind + variant の FNV をキーにするハッシュの索引(衝突は線形で解く)を持ち、重複の検出と `Resolve` を O(1) にする。マニフェストは JSON のまま、version は 1 のまま。

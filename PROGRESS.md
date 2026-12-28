@@ -22613,3 +22613,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
 - Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
 - U8 計測の道具の段の区切りを、旧と新で同じにする: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 2）
+
+- Done: `Tools/PackageBenchmark/Main.cpp` で、資産 1 つの読み込みの 5 段（`lookup`・`read`・`copy`・`hash`・`parse`）の区切りを旧と新でそろえた。これで、判断役が直すと決めた点はすべて直した。
+  - 旧方式: パスの解決を `lookup` に移した。`read` は `AssetFileReader::Read` を使わず、解決した絶対パスを `AssetFileReader.cpp` の `ReadResolvedPath` と同じ手順（開く・大きさの取得・ゼロ埋めの確保・全体の読み）で読む。
+  - 新方式: ヘッダの検査は `parse`、ヘッダの複製は `copy`、検証済みかどうかの確認は `lookup` に入れた。
+  - 5 段の合計が全体と一致する検査と、中身・読んだバイト数・検証したバイト数が `ResolveAsset` と一致する検査は残した。JSON のキーは変えていない。
+- 証拠（`.harness/runs/20261228-055908/`）:
+  - `verify-1-G12-GR111-MANIFEST-INDEX.txt`: verify の 1 行目（Debug の AssetCook・ImpostorBaker・PackageBenchmark・Game）。exit=0。
+  - `verify-2-G12-GR111-MANIFEST-INDEX.txt`: verify の 2 行目（RelWithDebInfo の AssetCook・PackageBenchmark）。exit=0。
+  - `U8-verify-G12-GR111-MANIFEST-INDEX.txt`: RelWithDebInfo の `PackageBenchmark.exe` を wine で 50 資産・5 パック・繰り返し 1 回だけ動かした記録と JSON の全文。exit=0。どの方式も 5 段の合計が `total_ms` と丸めの範囲で一致し、作業フォルダには何も残らなかった。
+- Next: ランナーの評価（資産の読み込みの危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。Windows で `Scripts/RunAssetPackBenchmark.ps1 -Quick` を 1 回動かし、表が出ること。
+- Notes:
+  - `Scripts/RunAssetPackBenchmark.ps1` は、この PC に PowerShell が無いので動かしていない。台本が読む 43 個のキーがすべて JSON にあることは照らし合わせた。
+  - 既定の 2000 資産・200 パックの計測は、区切りを直した後の版では回していない。
+  - 計測の道具の旧方式は `ReadResolvedPath` の手順を写しているので、そちらを変えたら道具も合わせる。
+  - 同じ資産を作り直すと、マニフェストに手で足した `metadata` と `provenance` は消える（`Docs/Architecture/AssetProvenance.md` の規則どおり）。
