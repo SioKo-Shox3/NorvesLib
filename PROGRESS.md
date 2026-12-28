@@ -23103,3 +23103,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
 - Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
 - G19-GR110-COOKED-ONLY 要起票: `CookedOnly` でも Rendering3DTest の大きな球は元の高さ画像(PNG)を直に開く。クック済みの球が無いとき、または `--rendering3dtest-big-sphere-source=runtime` を付けたとき、`Rendering3DTestRoutine.cpp` の `PrepareBigSphereMeshData` が `BuildBigSphereMegaData` を呼び、失敗にせず実行時に球を作る(コードを読んで確認。Game は起動していない)。
+- U6 CookedOnly の非同期のモデルの要求を GLTFAnalyzer 自身の列で扱い、取り消し・待機・件数を元の約束に戻す: 着地(直し 0 回)
