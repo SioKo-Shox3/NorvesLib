@@ -117,7 +117,7 @@ def _load(path: Path, *, create: bool = False) -> dict:
         raise ProvenanceError(f"{location}.schema", "整数の 1 を指定してください。")
     # 登録簿の件数には、個々の生成元の記録にある配列の上限を適用しない。
     orders = set()
-    block_hashes = set()
+    block_keys = set()
     for key in ("blocks", "steps"):
         if not isinstance(registry[key], list):
             raise ProvenanceError(f"{location}.{key}", "配列を指定してください。")
@@ -131,9 +131,10 @@ def _load(path: Path, *, create: bool = False) -> dict:
             content = _content(row)
             if key == "blocks":
                 _validate_entry(content, field)
-                if content["output_hash"] in block_hashes:
-                    raise ProvenanceError(f"{field}.output_hash", "同じ生成物のブロックが複数あります。")
-                block_hashes.add(content["output_hash"])
+                block_key = (resolve_path(content["path"], path.parent), content["output_hash"])
+                if block_key in block_keys:
+                    raise ProvenanceError(f"{field}.output_hash", "出力パスとハッシュが同じブロックが複数あります。")
+                block_keys.add(block_key)
             else:
                 content = _validate_step(content, field)
             registry[key][i] = {**content, "order": order}
@@ -161,22 +162,28 @@ def _latest_by_path(registry: dict, base: Path) -> dict[PurePath, dict]:
 
 
 def store_block(path: Path, artifact: Path, block: dict, *, dry_run: bool) -> None:
-    """同じハッシュの生成物を置き換え、同じパスの古い生成物は履歴に残す。"""
+    """出力パスとハッシュが両方とも同じブロックだけを置き換える。"""
     registry = _load(path, create=True)
-    entry = {"output_hash": block["output_hash"], "path": record_path(artifact, path.parent),
+    base = path.parent
+    entry = {"output_hash": block["output_hash"], "path": record_path(artifact, base),
              "provenance": block}
     _validate_entry(entry, "blocks")
     if dry_run:
         return
     blocks = registry["blocks"]
-    previous = next((row for row in blocks if row["output_hash"] == entry["output_hash"]), None)
-    if previous is not None and _content(previous) == entry:
-        source = resolve_path(entry["path"], path.parent)
-        if _latest_by_path(registry, path.parent)[source]["output_hash"] == entry["output_hash"]:
+    source = resolve_path(entry["path"], base)
+    digest = entry["output_hash"]
+    index = next((i for i, row in enumerate(blocks)
+                  if row["output_hash"] == digest and resolve_path(row["path"], base) == source), None)
+    if index is not None and _content(blocks[index]) == entry:
+        latest = _latest_by_path(registry, base)[source]
+        if latest["output_hash"] == digest and not any(
+            row["output_hash"] == digest for row in blocks[index + 1:]
+        ):
             return
     entry["order"] = _next_order(registry)
-    if previous is not None:
-        blocks.remove(previous)
+    if index is not None:
+        blocks.pop(index)
     blocks.append(entry)
     write_json(path, registry)
 
