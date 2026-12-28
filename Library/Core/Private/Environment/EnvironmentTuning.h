@@ -204,7 +204,7 @@ namespace NorvesLib::Core::Environment
         return bAccepted;
     }
 
-    void EnvironmentSystem::RegisterTuning()
+    void EnvironmentSystem::RegisterTuning(const Container::String& rainTuningPath, const Container::String& rainSplashBudgetPath)
     {
         if (!m_bEnabled || !Engine::GEngine)
         {
@@ -231,7 +231,6 @@ namespace NorvesLib::Core::Environment
         }
 
         m_Tuning.Rain = m_RainTuning;
-        const Container::String rainTuningPath = m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath);
         m_Tuning.pRain = registry.RegisterGroup("rain", Debug::TuningSource{
             rainTuningPath,
             [](Container::Span<const uint8_t> bytes)
@@ -266,7 +265,6 @@ namespace NorvesLib::Core::Environment
         }
 
         m_Tuning.Splash = m_RainSplashBudget;
-        const Container::String rainSplashBudgetPath = m_PresetLocation.Resolve(DefaultRainSplashBudgetPath);
         m_Tuning.pSplash = registry.RegisterGroup("rain_splash", Debug::TuningSource{
             rainSplashBudgetPath,
             [](Container::Span<const uint8_t> bytes)

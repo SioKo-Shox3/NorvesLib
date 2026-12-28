@@ -195,10 +195,14 @@ namespace NorvesLib::Core::Environment
     void EnvironmentSystem::Enable(const EnvironmentState& initial, const EnvironmentSceneBase& base)
     {
 #if NORVES_BUILD_DEVELOPMENT
+        const uint64_t enableSerial = ++m_EnableSerial;
         UnregisterTuning();
 #endif
-        m_RainTuning = Rendering::LoadRainTuningFile(m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath));
-        m_RainSplashBudget = LoadRainSplashBudgetFile(m_PresetLocation.Resolve(DefaultRainSplashBudgetPath));
+        // 通知中に設定の置き場が変わっても、読み込んだファイルを保存と再読込に使う。
+        const Container::String rainTuningPath = m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath);
+        const Container::String rainSplashBudgetPath = m_PresetLocation.Resolve(DefaultRainSplashBudgetPath);
+        m_RainTuning = Rendering::LoadRainTuningFile(rainTuningPath);
+        m_RainSplashBudget = LoadRainSplashBudgetFile(rainSplashBudgetPath);
         m_bRainNearRecreatePending = true;
         Container::String rainError;
         m_bRainNearAssetReady = LoadRainNearEffect(rainError);
@@ -231,7 +235,11 @@ namespace NorvesLib::Core::Environment
         RebuildEffective();
         Notify(EEnvironmentChange::Enabled);
 #if NORVES_BUILD_DEVELOPMENT
-        RegisterTuning();
+        // 通知中に Enable が呼び直されたら、内側の登録を上書きしない。
+        if (enableSerial == m_EnableSerial)
+        {
+            RegisterTuning(rainTuningPath, rainSplashBudgetPath);
+        }
 #endif
     }
 

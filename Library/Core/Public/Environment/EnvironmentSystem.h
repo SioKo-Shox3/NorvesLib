@@ -293,11 +293,12 @@ namespace NorvesLib::Core::Environment
             RainSplashBudgetSettings Splash;
         };
 
-        void RegisterTuning();
+        void RegisterTuning(const Container::String& rainTuningPath, const Container::String& rainSplashBudgetPath);
         void UnregisterTuning();
         void SyncEnvironmentTuning();
         bool ApplyEnvironmentTuning();
 
+        uint64_t m_EnableSerial = 0;
         TuningState m_Tuning;
         bool m_bClockHeld = false;
         float m_HeldClockHours = 0.0f;
