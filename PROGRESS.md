@@ -22518,6 +22518,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 ECS の行も作成の予約も無い部品では取り付けを断る: 着地(直し 0 回)
 
 - G6-GR35-WETNESS-STATE-P7 要起票: `ObjectHeap` が持つ `TerrainComponent` を地形の区画配置後に `RemoveComponent` で外し、回収前に World を破棄すると、回収時の `TerrainComponent.cpp:1051` で解放済みの World を参照します。
+
 - U1 検証済みのエントリでは、分割リグの読み込みが中身のハッシュを計算し直さない: 着地(直し 0 回)
 
 ## 2026-12-28 G12-GR111-PACKAGE-READ-P1（run 20261228-050357 の反復 1、完了）
