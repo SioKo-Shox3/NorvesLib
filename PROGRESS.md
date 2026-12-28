@@ -22797,3 +22797,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 圧縮したメッシュのページも範囲読みできるように、`paths` に無い公開ヘッダ 5 件（`AssetFileReader.h`・`AssetReadRequest.h`・`AssetResolveResult.h`・`AssetSystem.h`・`PackageIndex.h`）も変えた。
   - 骨格・メッシュ・クリップを別々に持つ形式（`nvskel.v1.*`）は、索引のハッシュを展開後の中身のハッシュとして使う（`RigSplitAssetLoader.cpp:108`）。今は圧縮して書く道具が無いので問題は出ない。この形式を圧縮できるようにするときは、先にここを直す。
   - 圧縮の指定を変えて焼き直すと `cooked_hash` も変わる。地形の `cooked_hash` を記録している配置の地面のデータは、同じマニフェストから作り直す必要がある。
+- U8 ワーカーの外からの展開を JobSystem のワーカーへ渡す: 着地(直し 0 回)

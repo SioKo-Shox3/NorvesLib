@@ -1,7 +1,11 @@
 ﻿#include "PackageChunks.h"
 #include "Thread/Atomic.h"
+#include "Thread/ConditionVariable.h"
 #include "Thread/JobSystem.h"
+#include "Thread/Mutex.h"
+#include "Thread/Task.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <zstd.h>
 
@@ -193,22 +197,87 @@ namespace NorvesLib::Core::Asset
             Thread::Atomic<bool> bFailed(false);
             // 最初の読み込みが重なっても、ジョブシステムの初回取得は一度だけ行う。
             static Thread::JobSystem& jobs = Thread::JobSystem::Get();
-            jobs.ParallelFor(range.Count, 1, [&](size_t index)
+            const auto decompress = [&]()
             {
-                const size_t chunk = range.First + index;
-                const size_t frameStart = static_cast<size_t>(m_Offsets[chunk] - range.StoredOffset);
-                const size_t frameSize = static_cast<size_t>(m_Offsets[chunk + 1] - m_Offsets[chunk]);
-                const uint64_t start = static_cast<uint64_t>(chunk) * m_ChunkSize;
-                const uint64_t end = (std::min)(start + m_ChunkSize, m_UncompressedSize);
-                const uint64_t copyStart = (std::max)(offset, start);
-                const uint64_t copyEnd = (std::min)(offset + size, end);
-                if (!DecompressFrame(frames.data() + frameStart, frameSize, static_cast<size_t>(end - start),
-                                     static_cast<size_t>(copyStart - start), static_cast<size_t>(copyEnd - copyStart),
-                                     dst + static_cast<size_t>(copyStart - offset)))
+                jobs.ParallelFor(range.Count, 1, [&](size_t index)
                 {
+                    const size_t chunk = range.First + index;
+                    const size_t frameStart = static_cast<size_t>(m_Offsets[chunk] - range.StoredOffset);
+                    const size_t frameSize = static_cast<size_t>(m_Offsets[chunk + 1] - m_Offsets[chunk]);
+                    const uint64_t start = static_cast<uint64_t>(chunk) * m_ChunkSize;
+                    const uint64_t end = (std::min)(start + m_ChunkSize, m_UncompressedSize);
+                    const uint64_t copyStart = (std::max)(offset, start);
+                    const uint64_t copyEnd = (std::min)(offset + size, end);
+                    if (!DecompressFrame(frames.data() + frameStart, frameSize, static_cast<size_t>(end - start),
+                                         static_cast<size_t>(copyStart - start), static_cast<size_t>(copyEnd - copyStart),
+                                         dst + static_cast<size_t>(copyStart - offset)))
+                    {
+                        bFailed.Store(true);
+                    }
+                });
+            };
+
+            // ワーカーは自身で展開を進める。初期化前でも提出は通るため、稼働中かを先に確かめる。
+            if (Thread::JobSystem::IsWorkerThread() || !jobs.IsAcceptingTasks() || jobs.GetWorkerThreadCount() == 0)
+            {
+                decompress();
+                return !bFailed.Load();
+            }
+
+            Thread::Mutex startMutex;
+            Thread::ConditionVariable started;
+            bool bStarted = false;
+            const auto task = Thread::Task::Create([&]() noexcept
+            {
+                try
+                {
+                    {
+                        Thread::ScopedLock lock(startMutex);
+                        bStarted = true;
+                    }
+                    started.NotifyOne();
+                    decompress();
+                }
+                catch (...)
+                {
+                    // ParallelFor が投げ直した例外もタスクの外に出さない。
                     bFailed.Store(true);
                 }
-            });
+            }, Thread::TaskPriority::HIGH);
+
+            try
+            {
+                if (jobs.SubmitTask(task))
+                {
+                    // 常駐タスクや呼び手のロック待ちで全員が塞がる場合に備え、開始だけに期限を設ける。
+                    using namespace std::chrono_literals;
+                    constexpr auto WorkerStartTimeout = 5ms;
+                    bool bTimedOut;
+                    {
+                        Thread::ScopedLock lock(startMutex);
+                        bTimedOut = !started.WaitFor(startMutex, WorkerStartTimeout, [&]() { return bStarted; });
+                    }
+                    if (bTimedOut)
+                    {
+                        task->Cancel();
+                    }
+                }
+                // 開始と取り消しが競合しても、スタックを参照する関数が終わるまで待つ。
+                task->Wait();
+            }
+            catch (...)
+            {
+                // 提出後に待機が失敗しても、スタックを参照するタスクを残さない。
+                task->Cancel();
+                task->Wait();
+                return false;
+            }
+
+            // 提出拒否や停止を含め、関数が実行されないと確定したときだけ自分で展開する。
+            if (task->IsCanceled())
+            {
+                decompress();
+            }
             return !bFailed.Load();
         }
         catch (...)
