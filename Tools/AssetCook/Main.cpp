@@ -700,7 +700,7 @@ namespace
             << "--format raw.v0 --variant default\n"
             << "       AssetCook --input <image> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind texture --entry <entry.nvtex> --entry-type Tex0 "
-            << "--format nvtex.v0.rgba8.srgb|nvtex.v0.rgba8.linear|nvtex.v0.rg8.linear|nvtex.v0.r8.linear "
+            << "--format nvtex.v0.rgba8.srgb|nvtex.v0.rgba8.linear|nvtex.v0.rg8.linear|nvtex.v0.r8.linear|nvtex.v0.2.bc7.srgb|nvtex.v0.2.bc5.linear|nvtex.v0.2.bc7.linear|nvtex.v0.2.bc4.linear|nvtex.v0.2.r16.linear "
             << "--variant default\n"
             << "       AssetCook --input <model.gltf> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind model --entry <entry.nvmesh> --entry-type Msh0 "

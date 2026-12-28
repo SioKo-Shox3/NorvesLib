@@ -21947,3 +21947,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 行の作成予約を取り消して部品を外すときも通知を呼び、足のしぶきから World のポインタを消す: 着地(直し 0 回)
 
 - G6-GR35-WETNESS-STATE-P5 要起票: `ObjectHeap` が管理する `SocketAttachmentComponent` を装着中に `RemoveComponent` で外し、回収前に World を破棄すると、回収時に `SocketAttachmentComponent.cpp:97–98,204–206` で解放済みの World を参照します。
+
+- U1 AssetCook の使い方の表示と文書のテクスチャ形式の説明を実装に合わせる: 着地(直し 0 回)
+
+## G17-GR129-BAKE-BLENDER-P3（2026-12-28）
+
+- Done: `AssetCook --help` の `--kind texture` の欄に、`--usage` を付けないときに `--format` で指定できる 9 形式をすべて出した。`Main.cpp` の変更は表示の文字列だけ。
+- Done: `AssetCookWorkflow.md` の `--usage hdr` の説明を今の既定（BC6H。負の値は失敗し、アルファは残らない。`--format rgba16f` のときだけ無圧縮）に直し、`--usage albedo`・`orm` の `--format bc3` と、BC3・BC6H の値・版・RHI の形式・タイル形状を足した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` が終了コード 0。`Main.cpp` のコンパイルと `AssetCook.exe` のリンクを含む（`.harness/relay/G17-GR129-BAKE-BLENDER-P3.verify/verify-1.txt`）。AssetCook の実行と試験はしていない。
+- Next: ランナーの評価。
