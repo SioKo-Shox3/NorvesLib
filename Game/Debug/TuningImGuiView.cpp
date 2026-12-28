@@ -38,6 +38,18 @@ namespace Game::Debug
             return format;
         }
 
+        void ApplyFloatEdits(const TuningGroup& group, const TuningItem& item, float* values, const auto* edited, int count)
+        {
+            // 複数成分の欄は変更の有無だけを返す。触れていない成分は範囲外でも元の値を保つ。
+            for (int i = 0; i < count; ++i)
+            {
+                if (count == 1 || edited[i] != values[i])
+                {
+                    values[i] = static_cast<float>(group.ClampInput(item, edited[i]));
+                }
+            }
+        }
+
         bool DrawFloatSlider(const TuningGroup& group, const TuningItem& item, float* values, int count)
         {
             constexpr auto flags = ImGuiSliderFlags_NoRoundToFormat;
@@ -55,24 +67,23 @@ namespace Game::Debug
                 {
                     return false;
                 }
-                for (int i = 0; i < count; ++i)
-                {
-                    values[i] = static_cast<float>(group.ClampInput(item, wide[i]));
-                }
+                ApplyFloatEdits(group, item, values, wide, count);
                 return true;
             }
 
             const float min = static_cast<float>(item.Min);
             const float max = static_cast<float>(item.Max);
+            float edited[3]{};
+            for (int i = 0; i < count; ++i)
+            {
+                edited[i] = values[i];
+            }
             const bool bChanged = count == 1
-                ? ImGui::SliderFloat("##value", values, min, max, format.c_str(), flags)
-                : ImGui::SliderFloat3("##value", values, min, max, format.c_str(), flags);
+                ? ImGui::SliderFloat("##value", edited, min, max, format.c_str(), flags)
+                : ImGui::SliderFloat3("##value", edited, min, max, format.c_str(), flags);
             if (bChanged)
             {
-                for (int i = 0; i < count; ++i)
-                {
-                    values[i] = static_cast<float>(group.ClampInput(item, values[i]));
-                }
+                ApplyFloatEdits(group, item, values, edited, count);
             }
             return bChanged;
         }
@@ -144,13 +155,11 @@ namespace Game::Debug
                                            ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_NoOptions |
                                            ImGuiColorEditFlags_NoPicker | ImGuiColorEditFlags_NoDragDrop |
                                            ImGuiColorEditFlags_HDR;
-                    bChanged = ImGui::ColorEdit3("##value", components, flags);
+                    float edited[] = {value.x, value.y, value.z};
+                    bChanged = ImGui::ColorEdit3("##value", edited, flags);
                     if (bChanged)
                     {
-                        for (float& component : components)
-                        {
-                            component = static_cast<float>(group.ClampInput(item, component));
-                        }
+                        ApplyFloatEdits(group, item, components, edited, 3);
                     }
                 }
                 else

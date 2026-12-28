@@ -152,12 +152,14 @@ namespace Game::Debug
         for (auto& edit : m_Edits)
         {
             auto& value = edit.Value;
-            if (value.position == edit.Applied.position && value.rotation == edit.Applied.rotation)
+            const bool bRotationChanged = value.rotation != edit.Applied.rotation;
+            if (value.position == edit.Applied.position && !bRotationChanged)
                 continue;
             uint32_t index = 0;
             while (index < profiles.size() && profiles[index].Name != edit.Name)
                 ++index;
-            value.rotation = M::QuaternionUtils::Normalize(value.rotation);
+            if (bRotationChanged)
+                value.rotation = M::QuaternionUtils::Normalize(value.rotation);
             if (index == profiles.size() || !attachment->SetProfileOffset(index, value))
             {
                 SyncProfiles(*attachment);
@@ -211,13 +213,17 @@ namespace Game::Debug
                 auto value = profiles[i].Offset;
                 float position[] = {value.position.x, value.position.y, value.position.z};
                 float rotation[] = {value.rotation.x, value.rotation.y, value.rotation.z, value.rotation.w};
-                bool changed = ImGui::DragFloat3("位置", position, .005f);
-                changed = ImGui::DragFloat4("回転 xyzw", rotation, .005f) || changed;
-                if (changed)
+                const bool bPositionChanged = ImGui::DragFloat3("位置", position, .005f);
+                const bool bRotationChanged = ImGui::DragFloat4("回転 xyzw", rotation, .005f);
+                if (bPositionChanged || bRotationChanged)
                 {
-                    value.position = {position[0], position[1], position[2]};
-                    value.rotation = M::QuaternionUtils::Normalize(
-                        M::Quaternion(rotation[0], rotation[1], rotation[2], rotation[3]));
+                    if (bPositionChanged)
+                        value.position = {position[0], position[1], position[2]};
+                    if (bRotationChanged)
+                    {
+                        value.rotation = M::QuaternionUtils::Normalize(
+                            M::Quaternion(rotation[0], rotation[1], rotation[2], rotation[3]));
+                    }
                     m_bInvalid = !attachment->SetProfileOffset(i, value);
                 }
                 ImGui::PopID();

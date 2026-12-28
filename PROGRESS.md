@@ -21658,3 +21658,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Rendering3DTest のアニメーションの確認の場面: `pose_modifiers` と `hold_profiles` で姿勢と持ち物の位置が変わる。
   - 天候と時刻を使う場面: `environment` の「時刻を止める」で太陽が止まり、外すと続きから動く。`rain` で雨、`fog` で霧の歩と雲の影が変わる。
 - U13 専用の JSON へは編集した項目だけを書き戻し、草の変更を描画へ渡す: 着地(直し 0 回)
+- U14 編集していない回転と成分を、画面が書き換えないようにする: 着地(直し 0 回)
