@@ -23460,3 +23460,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
 - U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
+- U10 荒野と夜の集落の配置用の地図を、CookedOnly ではクック済みのバリアントだけから作る: 着地(直し 0 回)
