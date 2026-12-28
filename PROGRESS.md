@@ -23752,3 +23752,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR110-COOKED-ONLY-P2、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
 - Notes: 判定は登録の有無だけを見る。登録があってもパッケージが無い・壊れている場合は「ある」と出る。アプリの起動と試験は回さない決まりなので、表示と報告の中身はコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。クック済みをそろえた配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
+
+- U1 生成元の記録の道具のフォルダの中への保存を断る: 着地(直し 0 回)
+
+## G17-GR97-REPORT-P1-P1: 生成元の記録の道具のフォルダの中への保存を断る（2026-12-28）
+- Done:
+  - 保存先が道具のフォルダ `Scripts/Provenance` の中なら、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の `--out` と省略時の `<入力>.prov.json`、`provenance_report.py` の `--out-md` と `--out-json`。
+  - 判定は `provenance_common.py` の `validate_output_path` に置き、3 つのコマンドから呼ぶ。書き込みはリンクそのものを置き換えるので、リンクの先とリンク自体の場所の両方を調べる。
+  - `Docs/Architecture/AssetProvenance.md` に、このフォルダの中へは保存できないことを書いた。
+- 手で回した確かめ（`Scripts/Provenance` を一時フォルダへ写して実行）:
+  - 写しの `known_models.json` を保存先に指定すると、`normalize` は終了コード 1、`chain` は 1、`provenance_report.py` は `--out-md`・`--out-json` とも 2。前後で `known_models.json` を含む写しの全ファイルと登録簿の SHA-256 は変わらない。
+  - 相対パス、シンボリックリンク越し、フォルダの中にあって外を指すリンク、`chain` の保存先の省略でも同じように断る。`provenance_report.py` は片方だけがフォルダの中でも、もう片方を書かない。
+  - フォルダの外への保存は 3 つのコマンドとも終了コード 0 で、ファイルができる。`--dry-run` と標準出力への表示も終了コード 0。読むファイルや登録簿と同じ保存先は今までどおり断る。
+  - verify の 4 行はすべて exit=0。変えた 5 ファイルで 2 通りの numstat が一致。
+  - 証拠: `.harness/relay/G17-GR97-REPORT-P1-P1-U1-verify.txt` と `.harness/relay/G17-GR97-REPORT-P1-P1.verify/`。
+- Next: なし。
+- Notes: 循環するリンクなどでパスを解決できない保存先も、同じ終了コードで失敗する。ハードリンク越しの指定と `--registry` の場所は、タスクの範囲の外なので調べない。
