@@ -128,9 +128,9 @@ def main() -> int:
         weights = read_weights(TABLES / "rendering_weights.json")
         schema = schema_validator.load_schema(TABLES / "AiDisclosure.schema.json")
         entries, problems = read_assets(args.manifests)
-        entries, rendering = disclosure_output.split_weights(entries, weights)
         for asset, block in entries:
             problems.update(disclosure_check.check_asset(asset, block, allowed, rules))
+        entries, rendering = disclosure_output.split_weights(entries, weights)
         data = disclosure_output.build_disclosure(entries, rendering)
         errors = schema_validator.validate(data, schema)
 

@@ -1,6 +1,9 @@
-﻿"""AI 由来の資産について、生成記録、ライセンス、工程のつながりを調べる。"""
+﻿"""全資産の生成元の記録とライセンスを調べ、AI 由来の資産は生成工程とそのつながりも調べる。"""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+import json
+import math
 import ntpath
 from pathlib import Path
 import re
@@ -61,18 +64,114 @@ def _check_licenses(block: dict, allowed: frozenset[str], add) -> None:
                 f"{owner}のライセンス「{name}」は許可の一覧にありません。利用条件と一覧を確認してください。")
 
     license_info = block["license"]
-    check_name("license.id", "資産", license_info.get("id", ""))
     commercial = license_info.get("commercial", "unknown")
+    if block["origin"] == "human_made":
+        if commercial == "no":
+            add("LICENSE_NOT_ALLOWED", "license.commercial",
+                "商用利用の記録が「no」です。資産の利用条件を確認してください。")
+        return
+    check_name("license.id", "資産", license_info.get("id", ""))
     if commercial != "yes":
         add("LICENSE_NOT_ALLOWED", "license.commercial",
             f"商用利用の記録が「{commercial}」です。商用利用が許可されている場合だけ yes と記録してください。")
+    if block["origin"] not in report.AI_ORIGINS:
+        return
     for index, tool in enumerate(block.get("tools", [])):
         check_name(f"tools[{index}].license", f"道具「{tool['name']}」", tool.get("license", ""))
 
 
-def _argument_values(args: str, key: str) -> list[str]:
-    """語頭の key=値、--key=値、--key 値を拾い、次の引数を値に含めない。"""
-    return re.findall(rf"(?<!\S)(?:(?:--)?{key}=|--{key}\s+(?!--|\w+=))(\S+)", args)
+def _input_values(args: str) -> list[str]:
+    """input=値、--input=値、--input 値から次の空白までの値を返す。"""
+    return re.findall(r"(?<!\S)(?:(?:--)?input=|--input\s+(?!--|\w+=))(\S+)", args)
+
+
+def _enclosed_end(args: str, start: int) -> int | None:
+    """引用符や括弧が閉じた直後の位置を返す。閉じていなければ None を返す。"""
+    pairs = {'"': '"', "'": "'", "[": "]", "{": "}"}
+    closing = [pairs[args[start]]]
+    i = start + 1
+    while i < len(args):
+        char = args[i]
+        if char == closing[-1]:
+            closing.pop()
+            if not closing:
+                return i + 1
+        elif closing[-1] in "\"'":
+            if char == "\\":
+                i += 1
+        elif char in '"[{':
+            closing.append(pairs[char])
+        elif char in "]}":
+            return None
+        i += 1
+    return None
+
+
+def _argument_words(args: str) -> list[str]:
+    """空白で語を分ける。語頭か最初の = の直後にある囲みの中では分けない。"""
+    words = []
+    word = re.compile(r"\S+")
+    end = 0
+    while match := word.search(args, end):
+        start, end = match.span()
+        value = start
+        if args[start] not in "\"'[{":
+            key, separator, _ = match[0].partition("=")
+            if separator:
+                value += len(key) + 1
+        if value < end and args[value] in "\"'[{":
+            end = _enclosed_end(args, value) or end
+            while end < len(args) and not args[end].isspace():
+                end += 1
+        words.append(args[start:end])
+    return words
+
+
+def _seed_values(args: str) -> Iterator[str]:
+    words = _argument_words(args)
+    for index, word in enumerate(words):
+        if word.startswith(("seed=", "--seed=")):
+            yield word.split("=", 1)[1]
+        elif word == "--seed" and index + 1 < len(words):
+            value = words[index + 1]
+            if not re.match(r"--|\w+=", value):
+                yield value
+
+
+def _valid_seed_collection(value: str) -> bool:
+    """空の配列やオブジェクトを含まず、すべての値が有限の数値か調べる。"""
+    try:
+        # 同じキーが複数あっても、先に書かれた値を残す。
+        # 整数は桁数にかかわらず有限なので、整数への変換時の桁数制限を避ける。
+        data = json.loads(value, parse_int=lambda _: 0, object_pairs_hook=lambda pairs: [v for _, v in pairs])
+    except (ValueError, RecursionError):
+        return False
+    pending = [data]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            if not item:
+                return False
+            pending.extend(item)
+        elif type(item) is not int and not (isinstance(item, float) and math.isfinite(item)):
+            return False
+    return True
+
+
+def _valid_seed(value: str) -> bool:
+    if value.startswith(("[", "{")):
+        return _valid_seed_collection(value)
+    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+        value = value[1:-1].strip()
+    if value == "none" or re.fullmatch(r"[+-]?[0-9]+", value):
+        return True
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
+        return False
+    return math.isfinite(float(value))
+
+
+def _valid_model_name(name: str) -> bool:
+    return name.strip().casefold() not in ("", "unknown", "null")
 
 
 def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
@@ -80,8 +179,9 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
     if not tools:
         add("FIELD_MISSING", "tools", "生成に使ったモデルの名前、役割、ライセンスを tools に記録してください。")
     for index, tool in enumerate(tools):
-        if not tool["name"].strip():
-            add("FIELD_MISSING", f"tools[{index}].name", "生成に使ったモデルの名前を記録してください。")
+        if not _valid_model_name(tool["name"]):
+            add("FIELD_MISSING", f"tools[{index}].name",
+                f"モデルの名前が「{tool['name']}」です。生成に使ったモデルの名前を記録してください。")
 
     models = [dict(tool, file=ntpath.basename(tool.get("file", ""))) for tool in tools]
     matched_roles = set()
@@ -113,12 +213,11 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
                 f"工程の道具「{name}」に対応するモデルが tools にありません。"
                 "モデルの名前、役割、ライセンスを tools に記録し、工程の道具と tools の名前をそろえてください。")
 
-        seeds = _argument_values(args, "seed")
-        if not any(value.casefold() not in ("null", "unknown", '""', "''", "{}", "[]") for value in seeds):
+        if not any(_valid_seed(value) for value in _seed_values(args)):
             add("FIELD_MISSING", f"{field}.args",
                 f"「{name}」の seed を記録してください。seed を使わない場合は seed=none と書いてください。")
         if "input_hash" not in row and roles and roles <= _INPUT_REQUIRED:
-            if "none" not in _argument_values(args, "input"):
+            if "none" not in _input_values(args):
                 add("LINEAGE_BROKEN", f"{field}.input_hash",
                     f"「{name}」に入力した画像や元のモデルのハッシュを記録してください。"
                     "入力を使わなかった場合は args に input=none と書いてください。")
@@ -131,7 +230,7 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
     for group in _ROLE_GROUPS:
         if matched_roles & group:
             continue
-        names = [tool["name"] for tool in tools if tool["role"] in group and tool["name"].strip()]
+        names = [tool["name"] for tool in tools if tool["role"] in group and _valid_model_name(tool["name"])]
         if names:
             add("FIELD_MISSING", "tools",
                 f"「{'、'.join(dict.fromkeys(names))}」に対応する工程がありません。"
@@ -211,16 +310,17 @@ def check_asset(asset: dict, block: dict, allowed: frozenset[str], rules: list[c
 
     if not block:
         add("RECORD_MISSING", "provenance",
-            "生成元の記録がなく、AI 由来かどうか判断できません。人が作った資産なら origin が human_made の記録を付けてください。")
+            "生成元の記録がなく、AI 由来かどうか判断できません。"
+            "人が作った資産なら origin を human_made、第三者の資産なら third_party として記録を付けてください。")
         return problems
+    _check_licenses(block, allowed, add)
     if block["origin"] not in report.AI_ORIGINS:
-        return []
+        return sorted(problems)
     if not block.get("records"):
         add("RECORD_MISSING", "records", "元の生成記録への参照がありません。記録のパスとハッシュを追加してください。")
     for index, record in enumerate(block.get("records", [])):
         if not record["path"].strip():
             add("RECORD_MISSING", f"records[{index}].path", "元の生成記録のパスを記録してください。")
-    _check_licenses(block, allowed, add)
     _check_stages(block, rules, add)
     _check_lineage(block, add)
     return sorted(problems)

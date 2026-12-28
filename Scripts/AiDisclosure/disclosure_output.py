@@ -11,7 +11,7 @@ CATEGORIES = ("image", "3d", "motion", "audio", "other")
 
 
 def split_weights(entries: list[tuple[dict, dict]], weights: list[dict]) -> tuple[list, list]:
-    """AI 由来と明記された資産は、名前が描画用の重みに合っても検査対象に残す。"""
+    """描画用の重みを集計から除く。AI 由来と明記された資産はパスが一致しても集計に含める。"""
     rendering = [{"name": w["name"], "page": w.get("page"), "review": "required", "assets": []}
                  for w in weights]
     remaining = []

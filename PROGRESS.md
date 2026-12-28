@@ -23432,3 +23432,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 10 形式以外で、記録した後にファイルが変わった場合。AssetCook に `--strict-provenance` を付け、cook のときに止める。
   - 実物の素材の記録と Windows の Python では動かしていない（run 20261228-090643 の反復 2 の記録のとおり）。
 - Next: ランナーの評価。実装の残りは無い。
+- U6 第三者の資産のライセンス・記録の無い描画用の重み・正しくない seed・名前が unknown のモデルの見逃しを止める: 着地(直し 0 回)
