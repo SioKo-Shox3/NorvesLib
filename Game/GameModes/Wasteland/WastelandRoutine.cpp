@@ -1,13 +1,16 @@
 ﻿#include "GameModes/Wasteland/WastelandMode.h"
 
+#include "Core/Public/Asset/AssetManifest.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedMeshFormat.h"
+#include "Core/Public/Asset/CookedTextureFormat.h"
 #include "Core/Public/Component/CameraComponent.h"
 #include "Core/Public/Component/DirectionalLightComponent.h"
 #include "Core/Public/Component/MegaGeometryComponent.h"
 #include "Core/Public/Ecs/EcsMassWork.h"
 #include "Core/Public/Ecs/EcsWorld.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Math/Quaternion.h"
@@ -804,6 +807,64 @@ namespace Game::GameModes
             std::snprintf(suffix, sizeof(suffix), "%u_%u.generated", static_cast<unsigned int>(tileX),
                           static_cast<unsigned int>(tileZ));
             return String(TerrainSpec::kDemCookedMeshLogicalPathPrefix) + suffix;
+        }
+
+        /// 配置には各分類の重みをそのまま使うため、描画用の BC7 とは別に無圧縮の地図を読む。
+        TSharedPtr<const Terrain::TerrainSurfaceMask> LoadPlacementSurfaceMask(const Asset::AssetSystem *assetSystem,
+                                                                               AnsiString &outError)
+        {
+            if (!Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture))
+            {
+                return Terrain::TerrainSurfaceMask::Load(TerrainSpec::kSurfaceMaskDescriptorPath, outError);
+            }
+
+            if (assetSystem == nullptr)
+            {
+                outError = "AssetSystem がないため、クック済みの地図を取得できません";
+                return {};
+            }
+            Terrain::TerrainSurfaceMaskLayout layout;
+            if (!Terrain::LoadTerrainSurfaceMaskLayout(TerrainSpec::kSurfaceMaskDescriptorPath, layout, outError))
+            {
+                return {};
+            }
+
+            constexpr const char *kPlacementVariant = "placement";
+            const auto resolved = assetSystem->ResolveAsset(TerrainSpec::kSurfaceMaskTexturePath,
+                                                            Asset::AssetKind::Texture, kPlacementVariant);
+            if (!resolved.UsedCooked())
+            {
+                outError = AnsiString("配置用のクック済みテクスチャを取得できません。reason=") + resolved.Reason;
+                return {};
+            }
+            const auto parsed = Asset::ParseCookedTexture(resolved.Blob);
+            if (!parsed.Succeeded())
+            {
+                outError = "配置用のクック済みテクスチャを解析できません";
+                return {};
+            }
+            const auto &texture = parsed.Texture;
+            if (texture.PixelFormat != Asset::CookedTexturePixelFormat::RGBA8UNorm ||
+                texture.ColorSpace != Asset::CookedTextureColorSpace::Linear || texture.LayerCount != 1)
+            {
+                outError = "配置用の地図には色空間が Linear で 1 層の RGBA8UNorm テクスチャが必要です";
+                return {};
+            }
+            if (texture.Width != layout.Width || texture.Height != layout.Height)
+            {
+                outError = "配置用のテクスチャの幅または高さが地図の記述と一致しません";
+                return {};
+            }
+            const auto mip = texture.GetMipBytes(0);
+            const uint64_t expectedBytes = static_cast<uint64_t>(layout.Width) * layout.Height * 4;
+            if (mip.size() != expectedBytes)
+            {
+                outError = "配置用のテクスチャの 1 段目のバイト数が幅 × 高さ × 4 と一致しません";
+                return {};
+            }
+
+            VariableArray<uint8_t> pixels(mip.begin(), mip.end());
+            return MakeShared<const Terrain::TerrainSurfaceMask>(layout, std::move(pixels));
         }
 
         bool SwapToCliffDetailOff(const Asset::AssetSystem &assetSystem, String &path);
@@ -2158,11 +2219,11 @@ namespace Game::GameModes
         {
             AnsiString maskError;
             TSharedPtr<const Terrain::TerrainSurfaceMask> surfaceMask =
-                Terrain::TerrainSurfaceMask::Load(TerrainSpec::kSurfaceMaskDescriptorPath, maskError);
+                LoadPlacementSurfaceMask(assetSystem.get(), maskError);
             if (!surfaceMask)
             {
-                LOG_WARNING_F("WASTELAND_FOLIAGE_MASK_MISSING path=%s 地表の分類の地図を読めません（%s）。"
-                              "草・低木は傾斜と密度の斑だけで撒きます",
+                LOG_WARNING_F("WASTELAND_FOLIAGE_MASK_MISSING path=%s 配置用の地図を読めません（%s）。"
+                              "草・低木は傾斜と密度の斑だけで撒き、礫は置きません",
                               TerrainSpec::kSurfaceMaskDescriptorPath, maskError.c_str());
             }
             data.m_pSurfaceMask = surfaceMask;

@@ -12,7 +12,8 @@ namespace NorvesLib::Core::Rendering
     enum class TextureAssetFallbackMode : uint8_t
     {
         FailOnCookedFailure,
-        DebugAllowLooseFallback
+        DebugAllowLooseFallback,
+        CookedOnly
     };
 
     enum class TextureLoadSource : uint8_t

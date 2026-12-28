@@ -36,12 +36,14 @@ namespace NorvesLib::Core::ResourceIO
             const Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr);
 
         /**
-         * @brief glTF を非同期で読み込み、メインスレッドで GPU 資源を作る。
+         * @brief モデルを非同期で読み込み、メインスレッドで GPU 資源を作る。
+         * CookedOnly では gltfPath を論理パスとして、要求時の AssetSystem でクック済みのモデルを読み込む。
+         * どちらの読み方でも、要求の取り消し、完了までの待機、保留件数の数え方は同じ。
          * 材質画像の読み込み方式は要求時の設定で決める。
-         * @param gltfPath glTF ファイルのパス。
+         * @param gltfPath glTF ファイルのパス。CookedOnly ではモデルの論理パス。
          * @param resources GPU 資源の作成に使う Textures と MegaGeometry。
          * @param callback 完了時にモデルのハンドルを受け取る任意のコールバック。
-         * @return 要求番号。解決済みパスと方式が同じ読み込み中の要求には同じ番号を返す。失敗時は 0。
+         * @return 要求番号。パス、読み込み方式、AssetSystem が同じ読み込み中の要求には同じ番号を返す。失敗時は 0。
          */
         static uint32_t LoadModelAsync(const Container::String& gltfPath,
                                        Rendering::ModelLoadResourceContext resources,
@@ -83,7 +85,6 @@ namespace NorvesLib::Core::ResourceIO
 
         static void CloseAsyncAssetLoadAdmissionAndWait();
         static void ReopenAsyncAssetLoadAdmission();
-        [[nodiscard]] static bool IsAsyncAssetLoadAdmissionOpen();
     };
 
 } // namespace NorvesLib::Core::ResourceIO

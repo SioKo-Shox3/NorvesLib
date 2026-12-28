@@ -311,6 +311,19 @@ namespace NorvesLib::Core::Rendering
             return result;
         }
 
+        bool CanLoadLegacyFile(const TextureAssetLoadPlan &plan)
+        {
+            if (plan.FallbackMode != Asset::AssetFallbackMode::CookedOnly)
+            {
+                return true;
+            }
+
+            NORVES_LOG_ERROR("TextureResources",
+                             "テクスチャ「%s」を読み込めません。クック済みだけを読む設定のため、元の画像ファイルは直接開けません。",
+                             plan.RequestPath.c_str());
+            return false;
+        }
+
         bool DecodeStbiBytes(const uint8_t *bytes,
                              size_t byteCount,
                              const Container::String &debugName,
@@ -685,6 +698,10 @@ namespace NorvesLib::Core::Rendering
     {
         if (!plan.bUseAssetSystem || !plan.AssetSystem)
         {
+            if (!CanLoadLegacyFile(plan))
+            {
+                return MakeBaseResult(plan);
+            }
             return LoadLooseFileForCaller(plan, TextureLoadSource::LegacyFile);
         }
 
@@ -775,6 +792,10 @@ namespace NorvesLib::Core::Rendering
 
         if (!plan.bUseAssetSystem || !plan.AssetSystem)
         {
+            if (!CanLoadLegacyFile(plan))
+            {
+                return result;
+            }
             DecodeFileWithStbiForWorker(result, requestId, TextureLoadSource::LegacyFile, false, 0.0, 0.0);
             return result;
         }
@@ -973,9 +994,17 @@ namespace NorvesLib::Core::Rendering
             {
                 WarnCookedUnusableOnce(workingPlan.CookedMissingLog, workingPlan.Prepared.LogicalPath);
             }
+            if (workingPlan.Prepared.FallbackMode == TextureAssetFallbackMode::CookedOnly)
+            {
+                return finish(PreparedTextureAssetStatus::ManifestInvalid, "マニフェストが読み込まれていません。");
+            }
             return finish(PreparedTextureAssetStatus::ManifestMissingLooseFallback, "asset manifest is not loaded");
         case Asset::AssetManifestResolveStatus::LooseFallbackVariantMissing:
             WarnCookedUnusableOnce(workingPlan.CookedMissingLog, workingPlan.Prepared.LogicalPath);
+            if (workingPlan.Prepared.FallbackMode == TextureAssetFallbackMode::CookedOnly)
+            {
+                return finish(PreparedTextureAssetStatus::CookedEntryMissing, "指定のバリアントがマニフェストにありません。");
+            }
             return finish(PreparedTextureAssetStatus::VariantMissingLooseFallback, "asset manifest variant is missing");
         case Asset::AssetManifestResolveStatus::InvalidManifest:
             return finish(PreparedTextureAssetStatus::ManifestInvalid, "asset manifest is invalid");

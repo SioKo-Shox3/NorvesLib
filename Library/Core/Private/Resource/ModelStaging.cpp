@@ -4,6 +4,8 @@
 #include "RHI/ITexture.h"
 #include "Resource/GltfImageSource.h"
 
+#include "Asset/AssetManifest.h"
+#include "Engine/NorvesEngine.h"
 #include "FileStream/FileStream.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderResources.h"
@@ -243,6 +245,17 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                              VariableArray<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight,
                              const char* role, uint32_t requestId)
         {
+            const auto mode = Asset::SelectAssetFallbackMode(
+                NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture,
+                Asset::AssetFallbackMode::FailOnCookedFailure);
+            if (mode == Asset::AssetFallbackMode::CookedOnly)
+            {
+                NORVES_LOG_ERROR("GLTFAnalyzer",
+                                 "クック済みのデータだけを読む設定のため、材質の元画像を直接読みません。%s",
+                                 filePath.c_str());
+                return false;
+            }
+
             VariableArray<uint8_t> fileData;
             if (!ReadBinaryFile(filePath, fileData, role, requestId, "gltf_image_read") || fileData.empty())
             {
