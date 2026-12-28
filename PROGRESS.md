@@ -23395,3 +23395,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `inputs` にだけ書かれた素材は、どの工程で使ったかまでは調べない。
   - 実物の素材の記録と Windows の Python では動かしていない（反復 2 の記録のとおり）。
 - Next: ランナーの評価。実装の残りは無い。
+- U5 別モデルの保存先の名前・加工後の画像・途切れた最終工程の 3 つの見逃しを止める: 着地(直し 0 回)

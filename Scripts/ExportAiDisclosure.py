@@ -16,6 +16,15 @@ import provenance_report as report
 from AiDisclosure import disclosure_check, disclosure_output, schema_validator
 
 
+# モデルから取り出した画像にはモデルの記録が付き、ORM の source_hash は複数の画像から作るため、それらを含む形式は除く。
+SOURCE_HASH_FORMATS = {
+    "raw.v0", "nvaud.v0.pcm16",
+    "nvtex.v0.r8.linear", "nvtex.v0.rg8.linear",
+    "nvtex.v0.2.bc4.linear", "nvtex.v0.2.r16.linear", "nvtex.v0.2.rg16.linear",
+    "nvtex.v0.2.bc6h.linear", "nvtex.v0.2.rgba16f.linear", "nvtex.v0.2.bc3.srgb",
+}
+
+
 class DisclosureParser(argparse.ArgumentParser):
     def format_help(self):
         return ("使い方　python -B Scripts/ExportAiDisclosure.py <manifest>... "
@@ -70,7 +79,7 @@ def read_assets(paths: list[Path]) -> tuple[list[tuple[dict, dict]], set[disclos
             # 入力ファイル全体のハッシュになる形式だけを、マニフェストごとに照合する。
             source = raw["source_hash"]
             output = block.get("output_hash")
-            if (block.get("origin") in report.AI_ORIGINS and raw["format"] in ("raw.v0", "nvaud.v0.pcm16")
+            if (block.get("origin") in report.AI_ORIGINS and raw["format"] in SOURCE_HASH_FORMATS
                     and output and source != output):
                 problems.add(disclosure_check.Problem(
                     *key, "LINEAGE_BROKEN", "output_hash",

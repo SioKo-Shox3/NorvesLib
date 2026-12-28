@@ -1,6 +1,7 @@
 ﻿"""AI 由来の資産について、生成記録、ライセンス、工程のつながりを調べる。"""
 
 from dataclasses import dataclass
+import ntpath
 from pathlib import Path
 import re
 
@@ -82,6 +83,7 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
         if not tool["name"].strip():
             add("FIELD_MISSING", f"tools[{index}].name", "生成に使ったモデルの名前を記録してください。")
 
+    models = [dict(tool, file=ntpath.basename(tool.get("file", ""))) for tool in tools]
     matched_roles = set()
     has_generation = False
     missing_name = False
@@ -92,13 +94,15 @@ def _check_stages(block: dict, rules: list[common.ModelRule], add) -> None:
             add("FIELD_MISSING", f"{field}.tool", "工程に使った道具の名前を記録してください。")
             missing_name = True
             continue
-        roles = {tool["role"] for tool in tools if normalize._matches_model(name, [tool])}
+        roles = {model["role"] for model in models if normalize._matches_model(name, [model])}
         matched_roles.update(roles)
         unknown = name.casefold() == "unknown"
         root = block["origin"] == "ai_generated" and "input_hash" not in row
         args = row.get("args", "")
         has_seed = re.search(r"(?<!\S)(?:seed=|--seed(?:=|\s|$))", args)
-        if not (roles or unknown or root or has_seed or common.match_known_models(rules, name=name)):
+        # 親フォルダだけに名前がある工程も、対応するモデルがない生成工程として調べる。
+        if not (roles or unknown or root or has_seed or common.match_known_models(rules, name=name)
+                or normalize._matches_model(name, tools)):
             continue
         has_generation = True
         if unknown:
@@ -173,17 +177,24 @@ def _check_lineage(block: dict, add) -> None:
 
     if "output_hash" not in block:
         return
-    # 主入力以外の素材は使った工程が分からないので、出荷する資産と同じく逆にたどる起点にする。
-    primary = {row["input_hash"] for row in rows if "input_hash" in row}
-    connected = {item["hash"] for item in block.get("inputs", [])} - primary
-    connected.add(block["output_hash"])
-    while True:
-        count = len(connected)
-        for row in rows:
-            if row.get("output_hash") in connected and "input_hash" in row:
-                connected.add(row["input_hash"])
-        if len(connected) == count:
-            break
+    connected = {block["output_hash"]}
+
+    def trace_inputs() -> None:
+        while True:
+            count = len(connected)
+            for row in rows:
+                if row.get("output_hash") in connected and "input_hash" in row:
+                    connected.add(row["input_hash"])
+            if len(connected) == count:
+                return
+
+    trace_inputs()
+    # 出荷する資産から主入力をたどれた場合だけ、主入力以外の素材からもさかのぼる。
+    if any(row.get("output_hash") in connected and "input_hash" in row for row in rows):
+        primary = {row["input_hash"] for row in rows if "input_hash" in row}
+        connected.update(item["hash"] for item in block.get("inputs", []) if item["hash"] not in primary)
+        trace_inputs()
+
     for index, row in enumerate(rows):
         digest = row.get("output_hash")
         if digest and digest not in connected:
