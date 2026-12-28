@@ -150,6 +150,7 @@ namespace NorvesLib::Core::Rendering
         bool IsMaterialVirtualTextureEnabled() const;
 
         /// LoadTexture または LoadTextureAsync で読んだテクスチャを手放す。
+        /// キャッシュにない匿名テクスチャも、有効な handle を渡すと描画中のフレームが使い終わってから手放せる。
         /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
         /// 読み込み済みの有効な handle を渡すと、キャッシュの登録がそのハンドルと一致するときだけ登録を外す。
         /// 目録の読み直しなどで登録が消えたり別のハンドルに替わったりしても、渡したハンドルは手放す。
@@ -173,7 +174,8 @@ namespace NorvesLib::Core::Rendering
         /// ミップ数は 1 以上、幅と高さの大きい方から作れる段数（floor(log2(max(Width, Height))) + 1）以下とする。
         /// 行と画像 1 枚のバイト数は uint32_t に収まり、画素列の長さは幅 × 高さ × 1 画素のバイト数に等しいこと。
         /// FlushCompletedTextureLoads が窓の中で作成し、onReady を 1 回呼ぶ。作成に失敗したときは無効なハンドルを渡す。
-        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。保留中の要求は GetPendingAsyncLoadCount に数える。
+        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。描画に使ったものは ReleaseCachedTexture にハンドルを渡す。
+        /// 保留中の要求は GetPendingAsyncLoadCount に数える。
         /// 受け付けなければ 0 を返す。受付拒否、シャットダウン、資源の消去で取り消した要求の onReady は呼ばない。
         uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
                                               Container::VariableArray<uint8_t> pixels,
