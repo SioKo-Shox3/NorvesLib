@@ -23823,3 +23823,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 警告の回数と資産を手放す時期は、コードを読んで確かめた。実行しての確認はしていない。試験は作らない・回さない決まり。
   - 見どころは変わらない。`Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
 - Next: ランナーの評価。実装の残りは無い。
+
+- U1 クック済みだけを読む設定のときの 6 か所のログの文言を実際の動きに合わせる: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のときのログの文を実際の動きに合わせる（2026-12-28）
+- Done:
+  - クック済みだけを読む設定（`CookedOnly`）のとき、次の 6 か所のログが「元画像や glTF を読みます」と書かず、元のファイルは開かないと書く。
+    - `Game/GameApplicationHandler.cpp`: `COOKED_ASSETS_MISSING`、`COOKED_ASSETS_UNUSABLE`
+    - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp`: `COOKED_MODEL_MISSING`（岩と小屋）、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
+  - それ以外の設定の文、先頭の印、項目、重要度、出る条件と回数、読み込みの処理は変えていない。
+  - verify の 2 行（Debug と Release の Game のビルド）は exit=0。変えたファイルで 2 通りの numstat が一致。Game は起動していない。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-P2.verify/`。
+- Next: なし。
+- Notes: 人が見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
