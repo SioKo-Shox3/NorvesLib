@@ -11963,3 +11963,12 @@ TASK にした理由（判断の根拠）:
   - `TotalBounds` の球をそのまま屋根にしない。細長い物では、球が実際の幅より大きく広がるため。
   - 同じ原因の以前の直しは `RenderingCoordinator.cpp` の `MakeRayTracingSelectBounds` と `RayTracingMegaMeshBoundsLookup`。散布の物は数が多いので、同じメッシュが続く間はメッシュの情報を引き直さず、窓の外の物は箱の 8 頂点を計算する前に飛ばす。
   - 描画スレッドが読むデータの変更なので、評価者の確認を省かない。人が見るときの見どころ(雨の草原で、枯れた幹と岩の周りの地面の濡れ方)を `PROGRESS.md` に書く。
+
+## G17-GR129-BAKE-BLENDER-P3: `AssetCook --help` と `AssetCookWorkflow.md` のテクスチャの形式の説明を、今受け付ける形式と既定の形式に合わせる
+- status: todo
+- done-when: (1) `Tools/AssetCook/Main.cpp` の `PrintUsage` の `--kind texture` の使い方に、`--usage` を付けないときに `--format` で指定できる 9 形式が全部出る。今ある `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` に、`nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` を足す。`IsSupportedTextureCookFormat`（`Tools/AssetCook/TextureCooker.cpp`）が受けない形式名は載せない。(2) `Docs/Architecture/AssetCookWorkflow.md` の `--usage hdr` の説明が今の実装と合う。既定は `nvtex.v0.2.bc6h.linear` で、負の値の入力は失敗し、アルファは残らない。`--format rgba16f` を付けたときだけ無圧縮の `nvtex.v0.2.rgba16f.linear` になる。どちらも全ミップを持ち、ミップは線形の平均で作る。(3) 同じ文書に、`--usage albedo`・`--usage orm` へ `--format bc3` を付けると `nvtex.v0.2.bc3.srgb`・`nvtex.v0.2.bc3.linear` になることを書く。(4) 同じ文書の形式の説明に、抜けている BC3（値 11、4x4 画素・16 バイト、Linear / sRGB）と BC6H（値 12、4x4 画素・16 バイト、Linear のみ）を足す。対象は PixelFormat の表、使える版の説明（どちらも v0.2 以降だけ）、`MapCookedTextureFormat` が写す RHI の形式（`BC3_UNORM`/`BC3_SRGB`/`BC6H_UFLOAT`）、標準ブロック形状の表の 16 バイトの行。値は `Library/Core/Public/Asset/CookedTextureFormat.h` と `Library/Core/Private/Asset/CookedTextureLoader.cpp` に合わせる。(5) 形式の受け付け・既定の形式・cook の出力は変えず、`Main.cpp` の変更は使い方の表示の文字列だけにする。(6) Debug の AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/Main.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- weight: light
+- from: G17-GR129-BAKE-BLENDER-P2
+- notes: 統合ブランチの 9bc110599 を読んで確かめた。`Main.cpp:700-704` の使い方は無圧縮の 4 形式だけを並べているが、`IsSupportedTextureCookFormat`（`TextureCooker.cpp:1736`）は v0.2 の 5 形式も受ける。`AssetCookWorkflow.md:345` は `--usage hdr` を RGBA16F・無圧縮と書いているが、`GetTextureUsageManifestFormat`（`TextureCooker.cpp:1900`）の既定は `nvtex.v0.2.bc6h.linear` で、`CookHdrUsage` は形式の上書きが無いとき BC6H で圧縮し、負の値を拒否する。`Main.cpp:738-739` の「用途の形式」の行は「hdr の既定は BC6H」と正しく書いてあるので変えない。BC3・BC6H は G5-GR88-BC6H-QUALITY で cook と読み込みに入ったが、この文書の表と説明には足されていない。やらないこと: 新しい形式の受け付け、`unsupported texture --format` などのエラー文の変更、AssetCook の実行、試験。
