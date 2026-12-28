@@ -23738,3 +23738,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
 
 - G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
+- U1 ライセンスの台帳と原文をそろえ、表記を作る台本を書く: 着地(直し 0 回)
