@@ -44,6 +44,8 @@ set_target_properties(AssetCookTextureCooker PROPERTIES FOLDER "Tools")
 
 # CLIと直接リンクする試験で同じcooker実装を共有する。
 add_library(AssetCookLib STATIC
+    EnvironmentCooker.cpp
+    EnvironmentCooker.h
     CollisionCook.cpp
     CollisionCook.h
     CollisionFitter.cpp
