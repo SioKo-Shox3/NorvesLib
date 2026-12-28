@@ -12271,7 +12271,7 @@ TASK にした理由（判断の根拠）:
   - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
 
 ## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のとき、読まない元画像や glTF を「読みます」と書く警告を、実際の動きに合わせる
-- status: todo
+- status: done
 - done-when: (1) `CookedOnly` のとき、次の 6 か所のログが「元画像を読む」「glTF の実行時の経路で読む」「glTF の経路へ戻した」と書かず、クック済みだけを読む設定なので元のファイルは開かないことを書く。
   - `Game/GameApplicationHandler.cpp` の `COOKED_ASSETS_MISSING` と `COOKED_ASSETS_UNUSABLE`
   - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の `COOKED_MODEL_MISSING` 2 か所(岩と小屋)、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
