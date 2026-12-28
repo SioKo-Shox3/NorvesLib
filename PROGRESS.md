@@ -23651,3 +23651,90 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - verify（`.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-verify-2.txt`）: Debug の `AssetCook` と `ImpostorBaker` のビルドは exit=0。numstat は 2 通りで一致。
 - Notes: リンクを使った実行はしていない（この PC の wine ではリンクの状態を調べられない）。場合ごとの行番号の表は `.harness/runs/20261228-094947/G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1-U2-verify.txt`。
 - Next: ランナーの評価。実装の残りは無い。
+
+- U1 読み方の指定に CookedOnly を足し、AssetSystem がばらを読まないようにする: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623)
+
+- Done: U1。読み方の指定 `CookedOnly` と、プロセス全体の指定(`GEngine` のメンバ `AssetFallbackPolicy`)を足し、`AssetSystem::ResolveAsset` が texture・model・audio でばらを開かないようにした。開発の構成(Debug の Game・AssetCook)と配布の構成(Release の Core)のビルドが通った。
+- Next: U2(起動引数 `--asset-fallback`)・U3(テクスチャの読み込み)・U4(glTF の直読みと材質画像の直読み)を同時に渡し、その後 U5(種別ごとの文書と仕上げのビルド)。計画とブリーフは `.harness/relay/` にある。
+- Notes: `paths` に無いファイルも最小限だけ変える。`NorvesEngine.h/.cpp` は、シングルトンを作らず `GEngine` に持たせる決まり(絶対規則 3)のため。`TextureAssetTypes.h`・`TextureAssetResolver.cpp` は、テクスチャ側の指定が `AssetFallbackMode` の写しで、計画を作る所がここだけのため。`ModelStaging.cpp` は、モデルの材質の元画像を開く所がここだけのため。
+- Notes: 配布の構成では `--asset-fallback` を無視して警告する(配布物の利用者が元のファイルの読み込みへ切り替えられないようにする)。`CookedOnly` での `GLTFAnalyzer::LoadModelAsync` は、クック済みのモデルの経路へ渡す。
+- U2 起動引数 --asset-fallback を足す: 着地(直し 0 回)
+- U3 テクスチャの読み込みを CookedOnly に従わせる: 着地(直し 0 回)
+- U4 glTF の直読みと、モデルの材質画像の直読みを CookedOnly で止める: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、2 回目)
+
+- Done: U2・U3・U4 を同時に渡して着地させた(直しは 0 回)。
+  - 起動引数 `--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose`。JobSystem の起動と資産の読み込みより前に決める。不正な値は起動を断り、配布の構成では引数を無視して警告する。
+  - テクスチャ: `CookedOnly` では、マニフェストの未読み込みは `ManifestInvalid`、バリアントの欠けは `CookedEntryMissing` で終わり、元の画像を直に開く旧い経路も失敗を返す。
+  - モデル: `CookedOnly` では `GLTFAnalyzer::LoadModelAsync` と取り消しをクック済みのモデルの経路へ渡し、glTF と材質の元画像のファイルを開く入口で失敗を返す。
+  - 証拠は `.harness/relay/G19-GR110-COOKED-ONLY-U2-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`。3 単位とも、それぞれの作業ツリーで Debug の Game のビルドが exit=0。U2 は配布の構成の Release で、変えたファイルのコンパイルも exit=0。3 つを合わせた版のビルドはまだ回していない(U5 で回す)。
+- Next: U5(`Docs/Architecture/AssetFallbackPolicy.md` の種別ごとの表と、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: 既知の限界。`Game/GameModes/Sandbox/SandboxRoutine.cpp` の `LoadSkinnedCrowdAsset` は glTF を直に読むので、`CookedOnly` では失敗して、その群れは出ない。
+- U5 種別ごとの読み方の文書と、仕上げのビルド: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、3 回目)
+
+- Done: U5。`Docs/Architecture/AssetFallbackPolicy.md` に、3 つのモードの結果の表、起動引数と既定の決まり方、種別と用途ごとの読み方と配布物での置き場所を書いた。これで 5 単位すべてが着地した。
+  - 配布の構成(`NORVES_DISTRIBUTION_BUILD=ON`)では、テクスチャ・モデル・音声をクック済みだけで読む。マニフェストの未読み込みとバリアントの欠けは失敗になり、元のファイルを開かない。開発の構成の既定は変えていない。`--asset-fallback=cooked-only` で開発でも同じ動きを選べる。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U5-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、上の文書の「種別と用途ごとの配置」の表にある。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で起動し、クック済みの資産がそろっていれば天球・地面・球・岩が今までどおり出ること。マニフェストが無ければ、ログに「クック済みだけを読む設定」を理由にした失敗が出て、元の画像へ切り替わらないこと。
+- Notes: 既知の限界。Sandbox の `--skinned-crowd` は glTF を自分で開くので、`CookedOnly` では群れが出ない。AssetPreview のファイル監視(Debug と RelWithDebInfo だけ)は、`CookedOnly` でも依存先を調べるために元の glTF と画像を開く。
+- U6 CookedOnly の非同期のモデルの要求を GLTFAnalyzer 自身の列で扱い、取り消し・待機・件数を元の約束に戻す: 着地(直し 0 回)
+- U7 Game が元の画像と glTF を直に開く 3 か所を CookedOnly で塞ぐ: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-073623、4 回目。評価の差し戻しの直し)
+
+- Done: 差し戻しの 3 件を直した(U6・U7。直しは 0 回)。
+  - 大きな球: `CookedOnly` では、クック済みの球を取得できなければ失敗にし、元の高さ画像を開かず仮の球を残す。実行時に作る指定(`--rendering3dtest-big-sphere-source=runtime`・`--no-cooked-textures`)は警告を出して無視する。前回ここに書いた起票の依頼は、これで解消したので消した。
+  - Sandbox の `--skinned-crowd` は glTF を読む前に失敗を返す。資産プレビューは元のファイルの監視を始めない(`reason=cooked_only`)。
+  - `GLTFAnalyzer::LoadModelAsync` は、`CookedOnly` でも要求を自分の列に積み、ワーカーでクック済みのモデルを読む。個別の取り消し・一括の取り消しと待機・件数・終了時の後始末が、glTF を直に読むときと同じコードで効く。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U6-verify.txt`・`-U7-verify.txt`。それぞれの作業ツリーで Debug の Game のビルドが exit=0。2 つを合わせた版と配布の構成のビルドはまだ回していない(U8 で回す)。
+- Next: U8(文書の直しと、開発・配布の両方の構成での Game のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: `paths` に無いファイルも変えた。`Game` の 5 ファイルは差し戻しで名指しされた、元のファイルを開く所がそこにしか無いため。`RenderResources.h/.cpp` は、モデルの読み込みに使っている `AssetSystem` を `GLTFAnalyzer` が受け取る関数を足すため。
+- Notes: `CookedOnly` で `GLTFAnalyzer` から読んだモデルは、`MegaGeometry().LoadModelAsync` のキャッシュを共有しない。同じモデルを両方から読むと GPU 資源が 2 つできる(元の glTF を読むときと同じ扱い)。
+- U8 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-073623、5 回目。評価の差し戻しの直し)
+
+- Done: U8。`Docs/Architecture/AssetFallbackPolicy.md` と `Docs/Architecture/SkeletalAssetRuntime.md` を、差し戻しを直した後のコードに合わせた。これで 8 単位すべてが着地した。
+  - 大きな球の高さ画像は配布物に入れない、と書き直した。配布するのは、クック済みの球のモデルと、クック済みの材質用テクスチャである。
+  - 大きな球・Sandbox の群れ・資産プレビューの監視は、`CookedOnly` では元のファイルを開く前に止まる。`GLTFAnalyzer` の非同期のモデルの要求は自分の列で扱う。この 2 点を文書に書いた。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U8-verify.txt`(Debug の Game・AssetCook・ImpostorBaker・PackageBenchmark と、配布の構成の Release の Game のビルドがすべて exit=0)、`.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`(着地後の版 98de584ad の Debug の Game が exit=0)。
+- Next: G19-GR110-DIST-PACKAGE(配布物の組み立て)。元のファイルのまま同梱する物は、`AssetFallbackPolicy.md` の「種別と用途ごとの配置」の表にある。
+- Notes: 3 回目の「既知の限界」に書いた 2 点(群れが glTF を自分で開く、資産プレビューの監視が元のファイルを開く)は、4 回目の直しで解消した。`CookedOnly` では、群れは表示されず、監視も始まらない。
+- Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
+- U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
+- U10 荒野と夜の集落の配置用の地図を、CookedOnly ではクック済みのバリアントだけから作る: 着地(直し 0 回)
+- U11 層のインポスターの画像 4 枚を AssetSystem から読む: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 途中(2026-12-28、run 20261228-094826、1 回目。判断役の判断で再開)
+
+- Done: 統合ブランチを取り込み、評価の差し戻し 2 件を直した(U9・U10・U11。直しは 0 回)。
+  - `Scripts/CookAssets.ps1` の `textures` の項目で、`cook_usage` の代わりに `format`(`nvtex.v0.rgba8.linear` だけ)を書けるようにした。`WastelandTerrain.json` に、`surface.png` の非圧縮のバリアント `placement` を足した。描画用の BC7 はそのまま。
+  - 荒野と夜の集落の配置用の地図は、`CookedOnly` では `placement` だけから作る。取得できなければ PNG を開かず、`WASTELAND_FOLIAGE_MASK_MISSING` の警告を出して、今までの「地図が無いとき」の扱いにする。
+  - 層のインポスターの画像 4 枚は `AssetSystem::ResolveAsset` を通す。`CookedOnly` で未登録なら `Failed` を返し、メッシュのまま描く。開発の既定では、未登録なら今までどおり同じ場所の NVTEX を読む。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U9-verify.txt`・`-U10-verify.txt`・`-U11-verify.txt`。U10 は Debug の Game、U11 は Debug の Game と ImpostorBaker のビルドが、それぞれの作業ツリーで exit=0。3 つを合わせた版と配布の構成のビルドはまだ回していない(U12 で回す)。
+- Next: U12(`AssetFallbackPolicy.md` の直しと、verify の 3 行のビルド)。その後に `units.mjs verify` を回し、`status:` を `done` にする。
+- Notes: この PC に PowerShell が無いので、`CookAssets.ps1` は動かしていない。変えた範囲を読んで、渡る引数とエラーになる条件を確かめただけである。クックも回していない。
+- Notes: 次に全体をクックすると、配置用の地図(約 29 MB)が 1 件増える。クックし直すまでは、荒野と夜の集落を `--asset-fallback=cooked-only` で開くと、草は傾斜と密度の斑だけで撒かれ、礫は出ない。
+- U12 文書を直し、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-COOKED-ONLY 完了(2026-12-28、run 20261228-094826、2 回目。判断役の判断で再開した分)
+
+- Done: U12。`Docs/Architecture/AssetFallbackPolicy.md` を、差し戻し 2 件を直した後のコードに合わせた。これで 12 単位すべてが着地した。
+  - `CookedOnly` の対象と対象外を 1 か所にまとめて書いた。
+  - 地表の分類の地図は、描画用も配置用(`placement`)もクック済みだけを読む、と書き直した。非圧縮のバリアントが要る理由と、一覧の `format` の書き方も足した。
+  - 層のインポスターは、JSON は元のまま、画像 4 枚はマニフェストに登録したクック済みだけを読む、と書き直した。一覧への登録のしかたも足した。
+  - 証拠: `.harness/relay/G19-GR110-COOKED-ONLY-U12-verify.txt` と、着地後の版 9e534a076 で回した `.harness/relay/G19-GR110-COOKED-ONLY.verify/verify-1.txt`〜`verify-3.txt`。Debug の Game・AssetCook・ImpostorBaker、配布の構成の作成、配布の構成の Release の Game がすべて exit=0。
+- Next: G19-GR110-COOKED-ONLY-P1(ランチャーと起動時の「資産が足りない」の判定)、G19-GR110-DIST-PACKAGE(配布物の組み立て)。
+- Notes: Game・Core・Modules で画像ファイルを復号する所を検索し、すべてが「`CookedOnly` で止まる」か「対象外の一覧に入っている」のどちらかだと確かめた。試験・アプリの起動・クックは回していないので、失敗の動きはコードを読んで確かめただけである。
+- Notes: 今の `Assets/AssetSets` の一覧には、層のインポスターの画像が無い。登録してクックするまで、配布の構成の草原では、遠くの草木もインポスターを使わずメッシュのまま描く。
+- Notes: 人が見るときの見どころ。`Scripts/CookAssets.ps1` で焼き直した後、`--scene=wasteland --asset-fallback=cooked-only` と夜の集落で、草・低木・礫の位置が開発の既定と同じこと。焼き直す前は、ログに `WASTELAND_FOLIAGE_MASK_MISSING` が出て、礫が置かれないこと。
+
+- G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
