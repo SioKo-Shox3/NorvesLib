@@ -454,6 +454,10 @@ try {
                 $seenPackages[$package] = $true
                 $seenKeys[$key] = $true
                 Add-FileInput $cookInputs 'source' $source
+                $sourceProvenance = "$source.prov.json"
+                if (Test-Path -LiteralPath $sourceProvenance -PathType Leaf) {
+                    Add-FileInput $cookInputs 'source_provenance' $sourceProvenance
+                }
                 [void]$items.Add([ordered]@{ kind = $kind; logical = $logical; entry = $entryName;
                     package = $package; source = $source; variant = $variant; usage = $usage })
             }

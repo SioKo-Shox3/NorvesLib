@@ -867,10 +867,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
             return false;
         }
-        Core::Container::AnsiString manifestText;
-        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
         const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        if (!manifest.LoadFromJsonUtf8({manifestBytes.data(), manifestBytes.size()}, sourceName))
         {
             error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
             error += ToStdString(manifest.GetParseError());
@@ -1017,7 +1015,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
-                error = "manifest reference count overflow";
+                error = "マニフェストの参照数が上限を超えます。";
                 return false;
             }
             references.reserve(manifest.GetReferenceCount() + incoming.size());
@@ -1149,6 +1147,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 outJson += ",\n        \"duration\":";
                 appendDouble(video.GetDurationSeconds());
                 outJson += "\n      },\n      ";
+            }
+            if (!reference.PreservedMetadataJson.empty())
+            {
+                outJson += "\"metadata\":";
+                outJson += reference.PreservedMetadataJson;
+                outJson += ",\n      ";
             }
             if (reference.bHasProvenance &&
                 !AppendManifestProvenanceField(reference.LogicalPath, &reference.Provenance, outJson, error))

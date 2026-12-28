@@ -1,4 +1,5 @@
 ﻿#include "TextureAssetSetCook.h"
+#include "ImportCliOptions.h"
 #include "NativeCookPath.h"
 #include "CookBatchWorkers.h"
 #include <charconv>
@@ -50,6 +51,7 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         };
         TextureAssetSetCookRequest request;
+        ProvenanceCliOptions provenance;
         CookBatchReport report;
         request.Report = &report;
         bool bSeen[4] = {};
@@ -75,6 +77,19 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     seen = true;
                     // 現行の所有cacheは常にpayload hashも検証する。--verifyで弱い経路へ切り替えない。
+                    continue;
+                }
+                if (Option(arg, "--provenance"))
+                {
+                    return reject("--asset-set では生成元の記録を spec の資産ごとに指定してください");
+                }
+                if (Option(arg, "--require-provenance") || Option(arg, "--strict-provenance"))
+                {
+                    const char* reason = nullptr;
+                    if (ParseProvenanceArgument(argc, argv, i, provenance, reason) == ImportArgumentResult::Rejected)
+                    {
+                        return reject(reason);
+                    }
                     continue;
                 }
                 if (Option(arg, "--run-generators"))
@@ -172,7 +187,7 @@ namespace NorvesLib::Tools::AssetCook
             if (bRecover)
             {
                 if (!bSeen[2] || bSeen[0] || bSeen[1] || bSeen[3] || bJobsSeen || request.bWarnBudget ||
-                    request.bForce || request.bPrune || bVerifySeen)
+                    request.bForce || request.bPrune || bVerifySeen || provenance.bRequired || provenance.bStrict)
                 {
                     return reject(
                         "--recover requires only --runtime-root; its parent workspace pending may belong to a sibling root");
@@ -214,6 +229,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return reject("--asset-set and --runtime-root are required");
             }
+            request.bRequireProvenance = provenance.bRequired;
+            request.bStrictProvenance = provenance.bStrict;
             const auto cooked = CookTextureAssetSetWithOutcome(request, out, error);
             if (!report.ReportDirectory.empty())
             {

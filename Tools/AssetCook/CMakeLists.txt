@@ -104,6 +104,8 @@ add_library(AssetCookLib STATIC
     CookOutputPackage.h
     CookDependencySnapshot.cpp
     CookDependencySnapshot.h
+    ProvenanceSidecar.cpp
+    ProvenanceSidecar.h
     TextureAssetSetCook.cpp
     TextureAssetSetCook.h
     TextureAssetSetCli.cpp

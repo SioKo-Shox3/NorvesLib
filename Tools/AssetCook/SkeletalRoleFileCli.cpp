@@ -49,6 +49,7 @@ namespace NorvesLib::Tools::AssetCook
                                    "--format",
                                    "--variant",
                                    "--import-settings",
+                                   "--provenance",
                                    "--inspect",
                                    "--asset-set",
                                    "--runtime-root",
@@ -172,6 +173,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             SingleAssetCookRequest candidate;
             SkeletalCliOptions skeletal;
+            ProvenanceCliOptions provenance;
             candidate.RoleProfile.bEnabled = true;
             C::VariableArray<const char*> argv;
             for (const auto& value : owned)
@@ -191,14 +193,18 @@ namespace NorvesLib::Tools::AssetCook
                                    "--clip-report"};
             constexpr size_t optionCount = sizeof(names) / sizeof(names[0]);
             bool seen[optionCount] = {};
-            for (int i = 1; i < static_cast<int>(argv.size()); ++i)
+            const int count = static_cast<int>(argv.size());
+            for (int i = 1; i < count; ++i)
             {
-                const char* skeletalError = nullptr;
-                const auto parsed =
-                    ParseSkeletalArgument(static_cast<int>(argv.size()), argv.data(), i, skeletal, skeletalError);
+                const char* argumentError = nullptr;
+                auto parsed = ParseProvenanceArgument(count, argv.data(), i, provenance, argumentError);
+                if (parsed == ImportArgumentResult::Unhandled)
+                {
+                    parsed = ParseSkeletalArgument(count, argv.data(), i, skeletal, argumentError);
+                }
                 if (parsed == ImportArgumentResult::Rejected)
                 {
-                    error = skeletalError;
+                    error = argumentError;
                     return false;
                 }
                 if (parsed == ImportArgumentResult::Accepted)
@@ -370,7 +376,9 @@ namespace NorvesLib::Tools::AssetCook
                 error = clipError.c_str();
                 return false;
             }
-            if (!ValidateSkeletalRoleFileRequest(candidate, error))
+            if (!ValidateSkeletalRoleFileRequest(candidate, error) ||
+                !PrepareSingleCookProvenance(candidate.InputPath, candidate.LogicalPath, provenance,
+                                             candidate.Provenance, error))
             {
                 return false;
             }

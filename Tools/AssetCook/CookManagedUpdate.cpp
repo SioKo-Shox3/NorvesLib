@@ -5,6 +5,7 @@
 #include "CookManagedStoreAccess.h"
 #include "CookOutputSetGuard.h"
 #include "CookReferenceValues.h"
+#include "ProvenanceSidecar.h"
 #include "TextureAssetSetOutput.h"
 #include "CookManagedOutputs.h"
 #include "CookBatchWorkers.h"
@@ -232,10 +233,16 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const auto& asset = request.Assets[i];
                 CookPreparedPlan plan;
-                if ((request.bLegacyTextureManifest && asset.Kind != "texture") ||
-                    !PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
-                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error) ||
-                    plan.Outputs.empty() ||
+                if (request.bLegacyTextureManifest && asset.Kind != "texture")
+                {
+                    return Fail(op.Error, "texture_v1_only");
+                }
+                if (!PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
+                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error))
+                {
+                    return false;
+                }
+                if (plan.Outputs.empty() ||
                     (request.bLegacyTextureManifest &&
                      (plan.Outputs.size() != 1 ||
                       plan.Outputs[0].ExpectedIdentity.Kind != Core::Asset::AssetKind::Texture)))
@@ -290,6 +297,7 @@ namespace NorvesLib::Tools::AssetCook
             afterState.Generators = request.Generators ? *request.Generators : snap.ParsedState.Generators;
             afterState.Records.resize(snap.Plans.size());
             bool bAllSkip = true;
+            bool bStateProvenanceChanged = false;
             for (size_t i = 0; i < snap.Plans.size(); ++i)
             {
                 bAllSkip &= snap.Decisions[i] == CookDecision::Skip;
@@ -306,6 +314,19 @@ namespace NorvesLib::Tools::AssetCook
                 if (snap.Decisions[i] == CookDecision::Skip && oldIndex != SIZE_MAX)
                 {
                     final.Record = snap.ParsedState.Records[oldIndex].Record;
+                    const auto& provenance = request.Assets[i].Provenance;
+                    if (provenance.bPresent)
+                    {
+                        for (auto& output : final.Record.Outputs)
+                        {
+                            auto& row = output.Reference;
+                            if (!row.bHasProvenance || row.Provenance != provenance.Value)
+                            {
+                                ApplyCookProvenance(provenance, row);
+                                bStateProvenanceChanged = true;
+                            }
+                        }
+                    }
                 }
             }
             if (!request.bLegacyTextureManifest && !request.bPrune)
@@ -324,21 +345,24 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             bAllSkip &= afterState.Records.size() == snap.ParsedState.Records.size();
-            // この時点で出力があるのは、作り直さない資産だけ。状態にない生成元の記録を補う。
+            // この時点で出力があるのは作り直さない資産だけ。生成元の記録は状態ファイルを優先する。
             Array<Core::Asset::AssetCookedReference> references;
             for (auto& owned : afterState.Records)
             {
                 for (auto& output : owned.Record.Outputs)
                 {
                     auto& row = output.Reference;
-                    if (!row.bHasProvenance && snap.bManifestParsed)
+                    if (snap.bManifestParsed)
                     {
                         auto found = snap.ParsedManifest.Resolve(row.LogicalPath, row.Kind, row.Variant);
-                        if (found.ShouldUseCooked() && found.Reference.bHasProvenance &&
-                            Detail::CookReferenceValues::SameReference(row, found.Reference))
+                        if (found.ShouldUseCooked() && Detail::CookReferenceValues::SameReference(row, found.Reference))
                         {
-                            row.Provenance = std::move(found.Reference.Provenance);
-                            row.bHasProvenance = true;
+                            row.PreservedMetadataJson = std::move(found.Reference.PreservedMetadataJson);
+                            if (!row.bHasProvenance && found.Reference.bHasProvenance)
+                            {
+                                row.Provenance = std::move(found.Reference.Provenance);
+                                row.bHasProvenance = true;
+                            }
                         }
                     }
                     if (bAllSkip)
@@ -353,7 +377,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            if (bAllSkip && snap.Manifest.bPresent && EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
+            if (bAllSkip && !bStateProvenanceChanged && snap.Manifest.bPresent &&
+                EqualBytes(snap.Manifest.Value.Data, BytesOf(aggregate)) &&
                 SameGenerators(afterState.Generators, snap.ParsedState.Generators))
             {
                 if (!CheckManagedBudgets(request, op.Error))

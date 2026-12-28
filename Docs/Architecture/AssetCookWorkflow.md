@@ -34,6 +34,15 @@ The final manifest defaults to:
 
 spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算・異常を `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に記録する。`cooked` と `skipped` のどちらでも、nvmesh v0/v1、骨格 v0（nvskel v0）、骨格 v1（nvskel v1 の skinmesh）のパッケージを解析する。対象外の種別や解析できなかった行の `anomalies` は `null` になる。
 
+`cook_report.json` は `assets` の各行の `provenance` 欄に、今回の入力に[生成元の記録](AssetProvenance.md#cook-の入力に記録を付ける)があるかどうかと、ハッシュの照合結果を書く。例えば `"provenance":{"present":true,"stale":null}` は、入力に記録があり、ハッシュを照合していないことを表す。
+
+| 欄 | 値の意味 |
+|---|---|
+| `present` | 入力に記録があれば `true`、なければ `false`。既存の記録を引き継いだだけなら `false`。 |
+| `stale` | 記録の `output_hash` が主ファイルのハッシュと違えば `true`、一致すれば `false`。記録がない場合や `output_hash` がなく照合していない場合は `null`。 |
+
+`cook_report.md` にも `provenance: present=true, stale=null` のように同じ値が出る。`cooked` と `skipped` のどちらの行にも表示する。`--require-provenance` または `--strict-provenance` の条件で中止した場合は、警告のない資産も含めて全行の `status` が `not_completed` になり、各行に `provenance` が残る。
+
 `cook_report.json` の各行には `audio` 欄がある。音声以外の行や音声を解析できなかった行では `null` になる。解析できた v0・v1 の音声では、次の 6 項目を JSON と Markdown の両方に記録する。
 
 - `duration_s`（再生秒数）、`peak_dbfs`（ピーク）、`lufs`（統合ラウドネス）、`seam_diff_rms`（ループの継ぎ目の差分 RMS）は、`cooked` と `skipped` のどちらでもパッケージ内の音声から求める。Vorbis は PCM16 に復号して測る。測れない値やループのない音の `seam_diff_rms` は `null` になる。
@@ -513,6 +522,7 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 ### モデルを単体で焼くときの出力先
 
 元のモデルや、そこから参照する外部のバッファ・画像と同じファイルを出力先に指定すると、何も書き出さずに失敗します。
+地形の区画や地形本体を焼くときも、出力先が地形スペックやその参照先（高さ画像・外周の高さ画像・ペイント画像）と重なると書き出す前に止まります。
 親フォルダを指す `..` を含むなど、glTF の読み込み側が受け付けない URI の参照先は調べません。
 モデル・埋め込み画像・衝突形状のパッケージの出力先が重なる場合は `--out` に、マニフェストの出力先が重なる場合は `--manifest` に別のパスを指定してください。
 

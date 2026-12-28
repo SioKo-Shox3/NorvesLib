@@ -1,6 +1,8 @@
 ﻿#include "RigRetargetCook.h"
 #include "NativeCookArguments.h"
+#include "ImportCliOptions.h"
 #include "RigSingleCook.h"
+#include "SkeletalRoleFileCook.h"
 #include "AssetCookOutput.h"
 #include "CookManagedTransactionController.h"
 #include "TextureAssetSetOutput.h"
@@ -48,6 +50,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             {
                 std::puts(
                     "AssetCook --retarget-clip --input <BVH/glTF/GLB> --skeleton <target glTF/GLB> --role-profile <JSON> --out <new-directory> --logical <animation-path> [--clip <source clip>] [--clip-name <output name>] [--variant <name>] [--retarget-report <path>]");
+                std::puts("[--provenance <file>] [--require-provenance] [--strict-provenance]");
                 std::puts(
                     "クリップ設定: [--clip-optimize] [--clip-quantize] [--clip-max-vertex-error-m <m>] "
                     "[--clip-max-joint-error-m <m>] [--clip-max-rotation-error-deg <deg>] [--clip-report <path>]");
@@ -68,8 +71,25 @@ namespace NorvesLib::Tools::AssetCook::Detail
             request.Variant = "default";
             std::filesystem::path destination;
             C::VariableArray<C::AnsiString> seen;
-            for (size_t i = 2; i < args.size(); ++i)
+            ProvenanceCliOptions provenance;
+            C::VariableArray<const char*> tokens;
+            for (const auto& arg : args)
             {
+                tokens.push_back(arg.c_str());
+            }
+            const int count = static_cast<int>(tokens.size());
+            for (int i = 2; i < count; ++i)
+            {
+                const char* argumentError = nullptr;
+                const auto parsed = ParseProvenanceArgument(count, tokens.data(), i, provenance, argumentError);
+                if (parsed == ImportArgumentResult::Rejected)
+                {
+                    return reject(argumentError);
+                }
+                if (parsed == ImportArgumentResult::Accepted)
+                {
+                    continue;
+                }
                 const C::AnsiStringView token(args[i]);
                 const auto equals = token.find('=');
                 const auto key = equals == C::AnsiStringView::npos ? token : token.substr(0, equals);
@@ -94,7 +114,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 if (clipFlag || clipValue)
                 {
                     const char* raw = equals != C::AnsiStringView::npos ? args[i].c_str() + equals + 1 : nullptr;
-                    if (!raw && clipValue && i + 1 < args.size())
+                    if (!raw && clipValue && i + 1 < count)
                     {
                         raw = args[++i].c_str();
                     }
@@ -121,7 +141,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
                 else
                 {
-                    if (++i >= args.size())
+                    if (++i >= count)
                     {
                         return reject("missing_value");
                     }
@@ -193,6 +213,22 @@ namespace NorvesLib::Tools::AssetCook::Detail
             {
                 return reject("output_already_exists_or_inaccessible");
             }
+            if (!PrepareSingleCookProvenance(request.InputPath, request.LogicalPath, provenance,
+                                             request.Provenance, error))
+            {
+                return reject(error.c_str());
+            }
+            // レポートが生成元の記録や公開後の出力先を上書きしないことを確かめる。
+            request.ManifestPath = target / "manifest.json";
+            request.PackagePath = target / "Cooked/Animations/clip.nvpk";
+            const auto& recordFile = request.Provenance;
+            CookDependencySnapshot inputs;
+            inputs.Files.push_back({recordFile.FilePath, CookDependencyRole::Provenance, recordFile.bFilePresent,
+                                    recordFile.FileSize, recordFile.FileHash});
+            if (!GuardRetargetReportRequest(request, inputs, error) || !GuardClipReportRequest(request, inputs, error))
+            {
+                return reject(error.c_str());
+            }
             std::filesystem::create_directories(target.parent_path(), ec);
             if (ec)
             {
@@ -215,14 +251,6 @@ namespace NorvesLib::Tools::AssetCook::Detail
             stage.Path = proposed;
             request.ManifestPath = stage.Path / "manifest.json";
             request.PackagePath = stage.Path / "Cooked/Animations/clip.nvpk";
-            // ステージだけでなく、公開後の出力先との衝突も先に調べる。
-            auto publishedRequest = request;
-            publishedRequest.ManifestPath = target / "manifest.json";
-            publishedRequest.PackagePath = target / "Cooked/Animations/clip.nvpk";
-            if (!GuardRetargetReportRequest(publishedRequest, {}, error))
-            {
-                return reject(error.c_str());
-            }
             CookPreparedPlan prepared;
             if (!PrepareCookOutputPlan(request, 1, nullptr, prepared, error) || !CookSingleAsset(request, error))
             {
@@ -238,6 +266,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 !manifest.LoadFromJsonText(ToCoreString(
                     C::AnsiStringView(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size()))) ||
                 !CaptureCookOutputRecord(prepared.Context, manifest, record, error) ||
+                !VerifyCookProvenanceFile(request.Provenance, error) ||
                 !PublishNewTextureAssetSet(stage.Path, target, error))
             {
                 return reject(error.empty() ? "retarget_publication_failed" : error.c_str());
