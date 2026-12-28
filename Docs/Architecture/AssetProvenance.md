@@ -41,6 +41,10 @@ AssetCook --input sample.wav --out sample.nvpkg --manifest manifest.json --logic
 
 両方の指定を併用できる。`--strict-provenance` だけでは記録の有無を問わない。記録に `output_hash` がなければ照合しない。[一括 cook の中止とレポート](ManagedTextureAssetSetCli.md#--require-provenance-と---strict-provenance)も参照。
 
+cook に使う主ファイルの中身が `output_hash` と照合した時点と違えば、`--strict-provenance` を指定していなくても終了コード 1 で中止し、何も公開しない。
+
+Windows では地形、草の配置、散布、ナビゲーションの cook 中と、地形の spec から静的モデルを作っている間は、照合済みの主ファイルを書き換えたり差し替えたりできない。
+
 `output_hash` には入力の主ファイルの全バイトから計算した FNV-1a64 を書く。glTF では `.gltf` または `.glb` 本体だけを使い、外部の `.bin` や画像は含めない。マニフェストの `source_hash` には外部ファイルや取り込み設定も反映されることがあるため、`output_hash` と一致するとは限らない。
 
 ## 記入例

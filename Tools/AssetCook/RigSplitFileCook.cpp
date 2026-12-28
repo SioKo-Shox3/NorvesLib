@@ -148,7 +148,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             RigSplitCookResult cooked;
             S::RigV1Report report;
-            if (!CookRigSplitV1NativePath(source, selected, cooked, report, error))
+            if (!VerifyCookProvenanceSource(selected.Provenance, selected.SourcePath, source, error) ||
+                !CookRigSplitV1NativePath(source, selected, cooked, report, error))
             {
                 return false;
             }

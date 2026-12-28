@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <utility>
+#if defined(_WIN32)
+#include <share.h>
+#endif
 
 namespace NorvesLib::Tools::AssetCook
 {
@@ -28,7 +31,7 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
 
-        bool OpenInput(const std::filesystem::path& path, FileStream::FileStream& file, uint64_t& size, AnsiString& error)
+        bool InputSize(const std::filesystem::path& path, uint64_t& size, AnsiString& error)
         {
             std::error_code ec;
             if (!std::filesystem::is_regular_file(path, ec))
@@ -39,6 +42,15 @@ namespace NorvesLib::Tools::AssetCook
             if (ec)
             {
                 return FileError(path, "ファイルの大きさを取得できません。", error);
+            }
+            return true;
+        }
+
+        bool OpenInput(const std::filesystem::path& path, FileStream::FileStream& file, uint64_t& size, AnsiString& error)
+        {
+            if (!InputSize(path, size, error))
+            {
+                return false;
             }
             Core::Container::String utf8Path;
             if (!Core::Gltf::NativeSourcePathToUtf8(path, utf8Path) ||
@@ -90,20 +102,30 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool ReadSourceHash(const std::filesystem::path& source, uint64_t& hash, AnsiString& error)
+        bool ReadSourceHash(const std::filesystem::path& source, std::ifstream& file, bool denyWrite,
+                            uint64_t& hash, AnsiString& error)
         {
-            FileStream::FileStream file;
             uint64_t remaining = 0;
-            if (!OpenInput(source, file, remaining, error))
+            if (!InputSize(source, remaining, error))
             {
                 return false;
+            }
+#if defined(_WIN32)
+            file.open(source.c_str(), std::ios::binary, denyWrite ? _SH_DENYWR : _SH_DENYNO);
+#else
+            (void)denyWrite;
+            file.open(source, std::ios::binary);
+#endif
+            if (!file.is_open())
+            {
+                return FileError(source, "主ファイルを読み取り用に開けません。ほかの処理が書き込み中でないか確認してください。", error);
             }
             VariableArray<uint8_t> buffer(64 * 1024);
             hash = Core::Asset::AssetPackageFormatV1::Fnv1a64OffsetBasis;
             while (remaining != 0)
             {
                 const size_t count = static_cast<size_t>(std::min<uint64_t>(remaining, buffer.size()));
-                if (file.Read(buffer.data(), count) != count)
+                if (!file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(count)))
                 {
                     return FileError(source, "入力の主ファイルを最後まで読み取れません。", error);
                 }
@@ -114,7 +136,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 remaining -= count;
             }
-            if (!AtEnd(file))
+            if (file.peek() != std::char_traits<char>::eof() || file.bad())
             {
                 return FileError(source, "入力の主ファイルの末尾を確認できません。", error);
             }
@@ -210,6 +232,44 @@ namespace NorvesLib::Tools::AssetCook
         provenance.bStale = provenance.Value.OutputHash != provenance.SourceHashHex;
     }
 
+    bool VerifyCookProvenanceSource(const CookProvenance& provenance, const std::filesystem::path& source,
+                                    uint64_t sourceHash, AnsiString& error)
+    {
+        if (!provenance.SourceHashHex.empty() && Core::Asset::FormatAssetHashHex(sourceHash) != provenance.SourceHashHex)
+        {
+            return FileError(source, "生成元の記録と照合した後に主ファイルの中身が変わりました。", error);
+        }
+        return true;
+    }
+
+    bool VerifyCookProvenanceSource(const CookProvenance& provenance, const std::filesystem::path& source,
+                                    Core::Container::Span<const uint8_t> bytes, AnsiString& error)
+    {
+        return provenance.SourceHashHex.empty() ||
+               VerifyCookProvenanceSource(provenance, source,
+                                          Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size()), error);
+    }
+
+    bool CookProvenanceSourceGuard::Open(const CookProvenance& provenance, const std::filesystem::path& source,
+                                         AnsiString& error)
+    {
+        if (provenance.SourceHashHex.empty())
+        {
+            return true;
+        }
+        uint64_t hash = 0;
+        return ReadSourceHash(source, m_file, true, hash, error) &&
+               VerifyCookProvenanceSource(provenance, source, hash, error);
+    }
+
+    void CookProvenanceSourceGuard::Close()
+    {
+        if (m_file.is_open())
+        {
+            m_file.close();
+        }
+    }
+
     void WarnCookProvenance(AnsiStringView logicalPath, const CookProvenance& provenance)
     {
         const int length = static_cast<int>(logicalPath.size());
@@ -252,7 +312,8 @@ namespace NorvesLib::Tools::AssetCook
         if (candidate.bPresent && !candidate.Value.OutputHash.empty() && !source.empty())
         {
             uint64_t hash = 0;
-            if (!ReadSourceHash(source, hash, error))
+            std::ifstream file;
+            if (!ReadSourceHash(source, file, false, hash, error))
             {
                 return false;
             }

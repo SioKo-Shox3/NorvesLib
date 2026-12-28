@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "Asset/AssetManifest.h"
+#include "Container/Span.h"
 #include <filesystem>
+#include <fstream>
 
 namespace NorvesLib::Tools::AssetCook
 {
@@ -26,6 +28,24 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] bool VerifyCookProvenanceFile(const CookProvenance& provenance, Core::Container::AnsiString& error);
     // output_hash があれば主ファイルのバイトの FNV-1a64 と照合する。
     void CompareCookProvenanceSource(CookProvenance& provenance, uint64_t sourceHash);
+    // 照合した時点の主ファイルと、実際に使う入力を比べる。未照合ならハッシュを計算しない。
+    [[nodiscard]] bool VerifyCookProvenanceSource(const CookProvenance& provenance, const std::filesystem::path& source,
+                                                  uint64_t sourceHash, Core::Container::AnsiString& error);
+    [[nodiscard]] bool VerifyCookProvenanceSource(const CookProvenance& provenance, const std::filesystem::path& source,
+                                                  Core::Container::Span<const uint8_t> bytes, Core::Container::AnsiString& error);
+
+    // パスから入力を読み直す処理が終わるまで、照合済みの主ファイルを開いておく。
+    class CookProvenanceSourceGuard
+    {
+    public:
+        [[nodiscard]] bool Open(const CookProvenance& provenance, const std::filesystem::path& source,
+                                Core::Container::AnsiString& error);
+        void Close();
+
+    private:
+        std::ifstream m_file;
+    };
+
     void WarnCookProvenance(Core::Container::AnsiStringView logicalPath, const CookProvenance& provenance);
     // 入力に記録があるときだけ、今回の出力のエントリに写す。
     void ApplyCookProvenance(const CookProvenance& provenance, Core::Asset::AssetCookedReference& reference);

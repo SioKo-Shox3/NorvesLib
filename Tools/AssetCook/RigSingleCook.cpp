@@ -526,6 +526,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         C::VariableArray<RigSplitCookEntry> entries;
         SkeletalCookDiagnostics diagnostics;
         if (!Read(normalized.InputPath, source) ||
+            !VerifyCookProvenanceSource(normalized.Provenance, normalized.InputPath, source, error) ||
             !BuildRigSingleOutputs(normalized, source, false, entries, error, outSkeletal ? &diagnostics : nullptr))
         {
             return false;

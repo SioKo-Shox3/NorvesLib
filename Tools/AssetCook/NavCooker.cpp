@@ -812,10 +812,13 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             NavCookResult result;
-            if (!CookNavSpecFile(inputPath, result, error))
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(provenance, inputPath, error) || !CookNavSpecFile(inputPath, result, error))
             {
                 throw InputError(error.c_str());
             }
+
+            guard.Close();
 
             Bytes package;
             ref.EntryType = Asset::CookedNavFormatV0::PackageEntryType;

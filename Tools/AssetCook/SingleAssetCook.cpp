@@ -7,6 +7,7 @@
 #include "CookerRevisions.h"
 #include "MeshMaterialV1Plan.h"
 #include "Asset/CookedVideoFormat.h"
+#include "Asset/CookedTerrainFormat.h"
 #include "NativeCookPath.h"
 #include "Resource/ImportSettingsFile.h"
 #include "RigRetargetCook.h"
@@ -136,6 +137,18 @@ namespace NorvesLib::Tools::AssetCook
                    HasSkeletalRoleFileRequest(role);
         }
 
+        bool VerifyInputBytes(const CookOptions& options, const std::filesystem::path& inputPath,
+                              Core::Container::Span<const uint8_t> bytes, std::string& error)
+        {
+            Core::Container::AnsiString reason;
+            if (!VerifyCookProvenanceSource(options.Provenance, inputPath, bytes, reason))
+            {
+                error.assign(reason.data(), reason.size());
+                return false;
+            }
+            return true;
+        }
+
         bool CookRawAsset(const CookOptions &options, std::string &error)
         {
             std::filesystem::path inputPath;
@@ -149,7 +162,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             std::vector<uint8_t> inputBytes;
-            if (!ReadBinaryFile(inputPath, inputBytes, error))
+            if (!ReadBinaryFile(inputPath, inputBytes, error) ||
+                !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
             {
                 return false;
             }
@@ -235,7 +249,9 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             std::vector<uint8_t> inputBytes;
-            if (!options.InputPath.empty() && !ReadBinaryFile(inputPath, inputBytes, error))
+            if (!options.InputPath.empty() &&
+                (!ReadBinaryFile(inputPath, inputBytes, error) ||
+                 !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error)))
             {
                 return false;
             }
@@ -1092,7 +1108,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             std::vector<uint8_t> inputBytes;
-            if (!ReadBinaryFile(inputPath, inputBytes, error))
+            if (!ReadBinaryFile(inputPath, inputBytes, error) ||
+                !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
             {
                 return false;
             }
@@ -1189,6 +1206,17 @@ namespace NorvesLib::Tools::AssetCook
             const bool bTerrainTile =
                 TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(options.Generate), terrainTileX,
                                             terrainTileZ, terrainSource);
+            namespace TerrainFormat = Core::Asset::CookedTerrainFormatV0;
+            CookProvenanceSourceGuard guard;
+            if (!options.Provenance.SourceHashHex.empty() && bTerrainTile &&
+                (terrainSource == TerrainTileSource::Nvtrn || terrainSource == TerrainTileSource::NvtrnOuter) &&
+                (inputBytes.size() < TerrainFormat::MagicSize ||
+                 std::memcmp(inputBytes.data(), TerrainFormat::Magic, TerrainFormat::MagicSize) != 0) &&
+                !guard.Open(options.Provenance, inputPath, meshError))
+            {
+                error = ToStdString(meshError);
+                return false;
+            }
             const bool cooked =
                 options.Generate == "displaced-sphere"
                     ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
@@ -1214,6 +1242,7 @@ namespace NorvesLib::Tools::AssetCook
                     : CookGltfToNvmeshNativePath(inputBytes.data(), inputBytes.size(), options.Format, inputPath,
                                                  logicalPath, meshResult, meshError, &options.ImportSettings,
                                                  options.FallbackMinTriangles, options.DagRootMaxClusters);
+            guard.Close();
             if (!cooked)
             {
                 error = ToStdString(meshError);
@@ -1390,7 +1419,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             NorvesLib::Core::Container::VariableArray<uint8_t> inputBytes;
-            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error) ||
+                !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
             {
                 return false;
             }
@@ -1832,6 +1862,10 @@ namespace NorvesLib::Tools::AssetCook
                 error += DescribeCookPath(inputPath);
                 return false;
             }
+            if (!VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
+            {
+                return false;
+            }
             VariableArray<TextureManifest> manifests;
             if (options.MaterialTextures.empty() &&
                 !LoadTextureManifests(options, manifestPath, packagePath, manifests, error))
@@ -2077,7 +2111,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             NorvesLib::Core::Container::VariableArray<uint8_t> inputBytes;
-            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error) ||
+                !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
             {
                 return false;
             }
@@ -2190,7 +2225,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             VariableArray<uint8_t> inputBytes;
-            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error) ||
+                !VerifyInputBytes(options, inputPath, {inputBytes.data(), inputBytes.size()}, error))
             {
                 return false;
             }
@@ -2343,11 +2379,14 @@ namespace NorvesLib::Tools::AssetCook
             }
             GrassFieldCookResult result;
             AnsiString cookError;
-            if (!CookGrassFieldSpecFile(inputPath, result, cookError))
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(options.Provenance, inputPath, cookError) ||
+                !CookGrassFieldSpecFile(inputPath, result, cookError))
             {
                 error.assign(cookError.data(), cookError.size());
                 return false;
             }
+            guard.Close();
             uint64_t cookedHash = 0;
             VariableArray<uint8_t> packageBytes;
             constexpr auto EntryType = Core::Asset::CookedGrassFieldFormatV0::PackageEntryType;
@@ -2407,11 +2446,14 @@ namespace NorvesLib::Tools::AssetCook
             }
             ScatterSpecCookResult result;
             AnsiString cookError;
-            if (!CookScatterSpecFile(inputPath, result, cookError))
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(options.Provenance, inputPath, cookError) ||
+                !CookScatterSpecFile(inputPath, result, cookError))
             {
                 error.assign(cookError.data(), cookError.size());
                 return false;
             }
+            guard.Close();
             uint64_t cookedHash = 0;
             VariableArray<uint8_t> packageBytes;
             constexpr auto EntryType = Core::Asset::CookedScatterFormatV0::PackageEntryType;
@@ -2493,11 +2535,14 @@ namespace NorvesLib::Tools::AssetCook
             const auto cookStart = std::chrono::steady_clock::now();
             TerrainSpecCookResult terrainResult;
             NorvesLib::Core::Container::AnsiString terrainError;
-            if (!CookTerrainSpecFile(inputPath, terrainResult, terrainError))
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(options.Provenance, inputPath, terrainError) ||
+                !CookTerrainSpecFile(inputPath, terrainResult, terrainError))
             {
                 error.assign(terrainError.data(), terrainError.size());
                 return false;
             }
+            guard.Close();
             for (const auto& warning : terrainResult.Warnings)
             {
                 std::cerr << "\xe8\xad\xa6\xe5\x91\x8a: " << TerrainWarningUtf8(warning) << "\n";

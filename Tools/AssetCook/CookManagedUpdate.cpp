@@ -233,10 +233,16 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const auto& asset = request.Assets[i];
                 CookPreparedPlan plan;
-                if ((request.bLegacyTextureManifest && asset.Kind != "texture") ||
-                    !PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
-                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error) ||
-                    plan.Outputs.empty() ||
+                if (request.bLegacyTextureManifest && asset.Kind != "texture")
+                {
+                    return Fail(op.Error, "texture_v1_only");
+                }
+                if (!PrepareCookOutputPlan(asset, CookerRevisionOf(request, i),
+                                           snap.bManifestParsed ? &snap.ParsedManifest : nullptr, plan, op.Error))
+                {
+                    return false;
+                }
+                if (plan.Outputs.empty() ||
                     (request.bLegacyTextureManifest &&
                      (plan.Outputs.size() != 1 ||
                       plan.Outputs[0].ExpectedIdentity.Kind != Core::Asset::AssetKind::Texture)))
