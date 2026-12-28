@@ -82,6 +82,9 @@ namespace NorvesLib::Core::Component
         };
 
         void SetDefaults();
+        void OnEcsRowAttached() override;
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
         void BindEvents();
         void UnbindEvents();
         void OnAnimationEvent(const Animation::AnimEventInfo& event);

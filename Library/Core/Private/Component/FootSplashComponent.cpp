@@ -127,6 +127,27 @@ namespace NorvesLib::Core::Component
         Component::EndPlay();
     }
 
+    void FootSplashComponent::OnEcsRowAttached()
+    {
+        Component::OnEcsRowAttached();
+        if (bBegunPlay)
+        {
+            BindEvents();
+        }
+    }
+
+    void FootSplashComponent::OnEcsRowDetaching()
+    {
+        UnbindEvents();
+        Component::OnEcsRowDetaching();
+    }
+
+    void FootSplashComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        UnbindEvents();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
+
     void FootSplashComponent::UnbindEvents()
     {
         // 保存したポインタを使わず、まだ所有者にいる同じ id の Animator だけから外す。
@@ -148,6 +169,12 @@ namespace NorvesLib::Core::Component
     void FootSplashComponent::BindEvents()
     {
         auto* owner = GetOwner();
+        // World 内で行の作成待ちに外されると通知が届かないため、行が付くまで購読しない。
+        if (owner && owner->GetWorld() && GetEcsEntity().IsNull())
+        {
+            UnbindEvents();
+            return;
+        }
         auto* animator = owner ? owner->GetComponent<AnimatorComponent>() : nullptr;
         if (!animator || animator->IsPendingDestroy() || !animator->IsActive())
         {
