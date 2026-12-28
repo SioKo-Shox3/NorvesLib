@@ -23773,3 +23773,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ。Windows で文書のとおりに組み立て、別の場所へ写した `Game.exe` でランチャーが開き、`rendering3dtest`(天球・地面・球・岩)に入って戻れること。
 - U8 TinyEXR の NOTICE に足した zstd の説明文を日本語にする: 着地(直し 0 回)
 - U7 試験用の資産を配布物に入れず、骨格付きモデルのセットを組み立てられるようにする: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、3 回目。評価の差し戻し 2 件の直し)
+
+- Done: U7・U8(どちらも直し 0 回)。これで 8 単位すべてが着地した。
+  - 試験用の資産を配布物から外した。`Assets/Config/distribution.json` に、配布してはいけない試験用の資産のパスを並べる欄 `test_only` を足した。組み立ては段 1 で、中身の検査は `raw` で許可されていても、当たったものを並べて失敗にする。
+  - 外したのは `Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、`Assets/Textures/LookLuts/Identity.lut3d`(焼く台本に検査用と書いてあり、Game と Library のどこからも読まれない)の 3 つ。`Assets/Scenes`・`Assets/Scripts` は空のフォルダだけを置く。
+  - 資産セットの `skeletal` を、AssetCook がマニフェストに書く `model` として照合するようにした。同じ入力で、直す前は段 4 で止まり、直した後は段 10 まで通った。ほかの 7 種類は同じ名前で書かれることをコードで確かめた。
+  - `Library/ThirdParty/tinyexr/NOTICE` に足した説明 2 行を日本語にした。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U7-verify.txt`・`-U8-verify.txt`、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)と `.harness/relay/G19-GR110-DIST-PACKAGE.landed-check.txt`(ライセンスの台帳・中身の検査・台本の構文が exit=0)。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 採った判断。試験用の資産が `raw` のワイルドカードに当たったときは、黙って除かず失敗にする。そのフォルダでは、要るファイルを 1 つずつ名前で書く。
+- Notes: `Docs/Architecture/Distribution.md` の「ランチャーの資産が足りないの判定」は、統合ブランチに入っている実装(`Game/Scenes/SceneAssetAvailability.cpp`)に合わせて書いてある。このタスクのブランチだけを見ると、まだ元のファイルの有無で判定している。統合すると文書とコードがそろうので、直していない。
+- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。`skeletal` のセットは、この PC の wine で `AssetCook --asset-set` が動かないため、本物の AssetCook の 1 件ずつのクックで作ったパックとマニフェストで確かめた。残りは 2 回目の Notes のとおり。
