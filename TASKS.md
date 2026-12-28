@@ -12378,3 +12378,22 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: G18-GR99-TUNING-GROUPS
 - notes: コードで確かめた不具合（起動はしていない）。`GrassTuning.cpp:236` が `grass_dryness` を先に登録し、251 行が種別を `"grass_" + 種別名` で登録する。登録簿の `RegisterGroupImpl` は登録済みの名前を断るので、種別名が `dryness` だとその種別の項目が出ない。`trample` も、先に登録される 74 行の `grass_trample` と重なる。直し方の案は、種別の接頭辞を同じ長さの `grass-` に変えること。長さの上限が変わらず、共通の 2 つの名前とも重ならない。種別のグループの保存先は種別表のファイルなので、グループ名を変えても保存済みの値は失われない。`grass_trample` はグループ名が `Assets/Tuning` のファイル名になるので変えない。種別どうしの名前が大文字と小文字の違いだけのときと、英数字・`_`・`-` 以外を含む種別名の扱いは、このタスクでは変えない。
+
+## G18-GR99-TUNING-GROUPS-P1-P1: 保存済みの「時刻を止める」「天候を固定する」を反映する通知の中で環境を無効にしたり有効にし直したりしても、雨としぶきの調整項目を登録簿に残さない
+- status: todo
+- done-when: (1) 開発ビルドで「時刻を止める」か「天候を固定する」をオンにして保存した状態で `EnvironmentSystem::Enable` を呼び、調整項目の登録から届く `OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`Enable` から戻ったときに `environment`・`rain`・`rain_splash` のどれも登録簿に残らない。
+  (2) 同じ通知の中で `Enable` を一度だけ呼び直すと、内側の `Enable` が登録した 3 つがそのまま残り、外側の `Enable` は登録し直さず、`m_Tuning` のポインタも上書きしない。その後の `Disable` で 3 つとも登録簿から外れ、次の `Enable` で 3 つとも登録できる。
+  (3) (1) と (2) のどちらでも、通知から戻った後の外側の処理は、解除済みの `TuningGroup` を読み書きせず、時刻と天候の固定をもう一度反映しない。時計が動かない設定で両方の固定をオンにして保存し、天候の固定の通知の中で `Disable` を呼んだ場合も同じ。
+  (4) 通知の中で `Enable` も `Disable` も呼ばない普通の使い方では、3 つのグループの並び・見出し・項目・保存先と、`Enabled` が `OverridePushed` より先に届く順番を変えない。`Enabled` の通知の中で `Enable`・`Disable` を呼んだときの動きと、Release の動きも変えない。
+  (5) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(4) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Environment/EnvironmentTuning.h, Library/Core/Private/Environment/EnvironmentSystem.cpp, Library/Core/Public/Environment/EnvironmentSystem.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS-P1
+- notes: コードを追って確かめた不具合（起動はしていない）。今のリポジトリに `OnChanged` の購読者は無く、公開の口を使う側が通知の中で `Enable`・`Disable` を呼ぶと起きる。
+  - 原因: `EnvironmentTuning.h:230` が `environment` の変更時の処理を設定すると、`TuningRegistry.cpp:780–796` がその場で保存済みの値を反映し、`HoldClock` か `PushOverride` が `OverridePushed` を通知する。この時点で `rain`（234 行）と `rain_splash`（268 行）は未登録なので、通知の中の `Disable` では外れず、戻った後に登録される。通知の中で `Enable` を呼ぶと、内側が登録した名前と重なって `RegisterGroup` が null を返し、外側が `pRain`・`pSplash` を null で上書きする。
+  - 直し方の案: 3 つのグループと項目の登録、`rain`・`rain_splash` の変更時の処理の設定を先に済ませ、`environment` の `SetChangedHandler` を `RegisterTuning` の最後に呼ぶ。`rain` と `rain_splash` は専用の JSON を保存先に持つグループなので、登録中に変更の通知を出さない（`TuningRegistry.cpp:742–751`）。グループを登録する順番は変えないので、画面の並びも変わらない。
+  - (3) の理由: 時計が動かない設定では `HoldClock` が false を返し、`ApplyEnvironmentTuning` の戻り値も false になる。天候の固定の通知の中で `Disable` が呼ばれると、`NotifyChanged` が解除済みのグループの `m_LastResult` に書き込む。案は、`m_EnableSerial` を `Disable` でも進め、`ApplyEnvironmentTuning` が `HoldClock`・`ReleaseClock`・`PushOverride` から戻るたびに番号を比べ、変わっていれば残りを行わず true を返すこと。グループのポインタの比較は、同じ番地が使い回されると見分けられないので使わない。
+  - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `TuningRegistry` の変更、画面の「再読込」やファイルの監視による再読込の途中でグループが解除される場合の扱い、通知のたびに `Enable` を呼び続ける購読者への対策、試験の追加、Game の起動。
