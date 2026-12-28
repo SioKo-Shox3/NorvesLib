@@ -22406,3 +22406,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 元データが変わった出し直しでは、`provenance` と `metadata` を引き継がず、警告も出さない。記録が無いことの警告は G17-GR97-COOK-INPUT の範囲。
   - 1 資産だけの新しいマニフェストを書く経路（raw・テクスチャ・画像を含まないモデルの単体の cook）は、前と同じく既存のマニフェストを読まずに書き直すので、2 つの欄も残らない。
   - 型つきの `provenance`（G17-GR97-MANIFEST）が統合ブランチに入った。このブランチと `AssetManifest.h`・`AssetManifest.cpp`・`AssetCookOutput.cpp` がぶつかる。取り込むときは `ProvenanceJson` を型つきの `Provenance` に置き換え、引き継ぎの条件（`source_hash` が同じ）は型つきの欄に移す。`LoadFromDocument` は `metadata` の原文を取り出すため、元の JSON の文も受け取る。
+- U6 計測の道具で、旧と新を同じ範囲で比べ、資産 1 件の内訳を 1 回の処理の中で測る: 着地(直し 0 回)

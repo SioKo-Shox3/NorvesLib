@@ -1,6 +1,8 @@
 ﻿// 合成したマニフェストと NVPKG v1 を使い、登録・解決・読み込み・起動の時間を測る。
 #include "Asset/AssetSystem.h"
 #include "Asset/PackageIndex.h"
+#include "Asset/PackageSource.h"
+#include "Container/UnorderedMap.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/BuildInfo.h"
 #include "Platform/PlatformFile.h"
@@ -105,8 +107,8 @@ namespace
     double Median(VariableArray<double>& values)
     {
         std::sort(values.begin(), values.end());
-        const size_t mid = values.size() / 2;
-        return values.size() % 2 ? values[mid] : (values[mid - 1] + values[mid]) * 0.5;
+        // 偶数回でも実測した一回を返す。中央の二回のうち長い方を使う。
+        return values[values.size() / 2];
     }
 
     AssetBlob::ByteSpan AsBytes(const String& text)
@@ -336,7 +338,9 @@ namespace
                a.EntryType == b.EntryType && a.EntryTypeText == b.EntryTypeText &&
                a.SourceHash == b.SourceHash && a.SourceHashHex == b.SourceHashHex &&
                a.CookedHash == b.CookedHash && a.CookedHashHex == b.CookedHashHex &&
-               a.CookedVersion == b.CookedVersion && a.bHasSkeletalMetadata == b.bHasSkeletalMetadata;
+               a.CookedVersion == b.CookedVersion && a.bHasSkeletalMetadata == b.bHasSkeletalMetadata &&
+               a.bHasRigSplitMetadata == b.bHasRigSplitMetadata && a.bHasVideoMetadata == b.bHasVideoMetadata &&
+               a.PreservedMetadataJson == b.PreservedMetadataJson && a.ProvenanceJson == b.ProvenanceJson;
     }
 
     AssetManifest MeasureManifest(JsonWriter& json, const char* key, const String& text,
@@ -388,14 +392,70 @@ namespace
         return key;
     }
 
-    double RegisterLinear(const References& refs, const AssetManifest& manifest, References& registered)
+    String ManifestString(const JsonValue& object, const char* key)
     {
-        const size_t count = manifest.GetReferenceCount();
-        // 旧方式では追加のたびに、登録済みの全件について文字列のキーを作り直す。
-        Timer timer;
-        for (size_t i = 0; i < count; ++i)
+        const auto value = object.FindMember(key);
+        Require(value.IsString(), "マニフェストの文字列の欄が不正です。");
+        const auto& text = value.AsString();
+        for (const auto character : text)
         {
-            const auto& ref = refs[i];
+            Require(character >= 0x20 && character <= 0x7e, "マニフェストに印字できない文字があります。");
+        }
+        return text;
+    }
+
+    uint32_t ManifestNumber(const JsonValue& object, const char* key)
+    {
+        const auto value = object.FindMember(key);
+        const uint32_t number = value.AsUInt32(UINT32_MAX);
+        Require(value.IsNumber() && value.AsNumber(-1.0) == number, "マニフェストの数値の欄が不正です。");
+        return number;
+    }
+
+    String LogicalPath(const String& input)
+    {
+        const auto path = AssetPath::Normalize(input);
+        Require(path.IsValid() && !path.IsAbsolute() && path.HasLogicalPath(), "論理パスが不正です。");
+        return path.GetLogicalPath();
+    }
+
+    // 合成データの必須欄を旧版と同じ順に読み、追加のたびに登録済みの全件のキーを作り直す。
+    References LoadLinear(const String& text)
+    {
+        JsonDocument document;
+        Require(JsonDocument::TryParse(text, document), "旧方式で JSON を解析できません。");
+        const auto root = document.GetRoot();
+        Require(root.IsObject() && ManifestNumber(root, "version") == 1, "マニフェストの形式が不正です。");
+        const auto assets = root.FindMember("assets");
+        Require(assets.IsArray(), "マニフェストに資産の一覧がありません。");
+        References registered;
+        for (size_t i = 0; i < assets.GetArraySize(); ++i)
+        {
+            const auto item = assets.GetArrayElement(i);
+            Require(item.IsObject(), "マニフェストの項目が不正です。");
+            AssetCookedReference ref;
+            const String path = ManifestString(item, "logical_path");
+            const String kind = ManifestString(item, "kind");
+            const String sourceHash = ManifestString(item, "source_hash");
+            ref.Variant = ManifestString(item, "variant");
+            ref.Format = ManifestString(item, "format");
+            const String package = ManifestString(item, "cooked_package");
+            const String name = ManifestString(item, "entry_name");
+            ref.EntryTypeText = ManifestString(item, "entry_type");
+            const String cookedHash = ManifestString(item, "cooked_hash");
+            ref.CookedVersion = ManifestNumber(item, "cooked_version");
+
+            ref.LogicalPath = LogicalPath(path);
+            ref.CookedPackage = LogicalPath(package);
+            ref.EntryName = LogicalPath(name);
+            Require(TryParseAssetKind(kind, ref.Kind) && ref.Kind != AssetKind::Unknown &&
+                    TryParseAssetHashHex(sourceHash, ref.SourceHash) && TryParseAssetHashHex(cookedHash, ref.CookedHash) &&
+                    !ref.Variant.empty() && !ref.Format.empty() &&
+                    TryParseAssetPackageFourCCText(ref.EntryTypeText, ref.EntryType),
+                    "旧方式でマニフェストの項目を変換できません。");
+            ref.SourceHashHex = sourceHash;
+            ref.CookedHashHex = cookedHash;
+
             const String key = DuplicateKey(ref);
             for (const auto& existing : registered)
             {
@@ -403,20 +463,35 @@ namespace
             }
             registered.push_back(ref);
         }
-        const double elapsed = timer.ElapsedMs();
-        for (size_t i = 0; i < registered.size(); ++i)
+        return registered;
+    }
+
+    References MeasureLinearLoad(JsonWriter& json, const String& text, const AssetManifest& manifest, uint32_t repeat)
+    {
+        VariableArray<double> loads;
+        References registered;
+        for (uint32_t r = 0; r < repeat; ++r)
         {
-            Require(SameReference(registered[i], manifest.GetReference(i)), "旧方式と新方式で登録結果が異なります。");
+            Timer timer;
+            auto refs = LoadLinear(text);
+            loads.push_back(timer.ElapsedMs());
+            Require(refs.size() == manifest.GetReferenceCount(), "旧方式と新方式で登録件数が異なります。");
+            for (size_t i = 0; i < refs.size(); ++i)
+            {
+                Require(SameReference(refs[i], manifest.GetReference(i)), "旧方式と新方式で登録結果が異なります。");
+            }
+            registered = std::move(refs);
         }
-        return elapsed;
+        json.WriteNumber("linear_load_ms", Median(loads));
+        return registered;
     }
 
     AssetManifestResolveResult ResolveLinear(const References& refs, const AssetCookedReference& request)
     {
-        const auto path = AssetPath::Normalize(request.LogicalPath);
+        const auto path = LogicalPath(request.LogicalPath);
         for (const auto& ref : refs)
         {
-            if (ref.LogicalPath == path.GetLogicalPath() && ref.Kind == request.Kind && ref.Variant == request.Variant)
+            if (ref.LogicalPath == path && ref.Kind == request.Kind && ref.Variant == request.Variant)
             {
                 return {AssetManifestResolveStatus::CookedReferenceFound, ref};
             }
@@ -457,207 +532,396 @@ namespace
 
     struct ReadSample
     {
-        double Total = 0;
-        double Read = 0;
-        double Copy = 0;
-        double Hash = 0;
-        double Parse = 0;
+        int64_t Total = 0;
+        int64_t Lookup = 0;
+        int64_t Read = 0;
+        int64_t Copy = 0;
+        int64_t Hash = 0;
+        int64_t Parse = 0;
+        int64_t AssetSystemTicks = 0;
         uint64_t Bytes = 0;
         uint64_t HashedBytes = 0;
     };
 
-    // 各方式の戻り値を同じ生成元と直接照合する。照合時間は合計に含めず、戻り値は一件ごとに手放す。
-    ReadSample MeasureReads(const DataSet& data, const AssetManifest& manifest,
+    // 直前の区間の終点を次の始点にする。全体も同じ時計の最初と最後の差で測る。
+    struct StageTimer
+    {
+        ReadSample& Sample;
+        int64_t Start = FrameTimeline::NowTicks();
+        int64_t Boundary = Start;
+        int64_t* Current = &Sample.Lookup;
+
+        void SwitchTo(int64_t& next)
+        {
+            const auto now = FrameTimeline::NowTicks();
+            *Current += now - Boundary;
+            Boundary = now;
+            Current = &next;
+        }
+
+        void Finish()
+        {
+            const auto end = FrameTimeline::NowTicks();
+            *Current += end - Boundary;
+            Sample.Total += end - Start;
+        }
+    };
+
+    template<typename T>
+    T ReadField(const uint8_t* bytes, size_t offset)
+    {
+        static_assert(std::endian::native == std::endian::little);
+        T value;
+        std::memcpy(&value, bytes + offset, sizeof(value));
+        return value;
+    }
+
+    using PackageEntries = VariableArray<NorvesLib::FileStream::PackageEntry>;
+
+    // ヘッダと表の範囲だけを公開関数で検査し、索引を作らずに記録を先頭から読む。
+    PackageEntries ParseWholeFile(const AssetBlob& copy, StageTimer& timer)
+    {
+        using namespace AssetPackageFormatV1;
+        const auto* bytes = copy.GetData();
+        const auto payload = PackageIndex::GetRequiredPrefixSize(copy.GetSpan());
+        Require(payload != 0 && ReadField<uint64_t>(bytes, HeaderOffset::PackageSize) == copy.GetSize(),
+                "パックのヘッダが不正です。");
+        const auto count = ReadField<uint32_t>(bytes, HeaderOffset::EntryCount);
+        const auto table = ReadField<uint64_t>(bytes, HeaderOffset::EntryTableOffset);
+        const auto names = ReadField<uint64_t>(bytes, HeaderOffset::NameTableOffset);
+        const auto namesEnd = names + ReadField<uint64_t>(bytes, HeaderOffset::NameTableSize);
+        const auto alignment = ReadField<uint32_t>(bytes, HeaderOffset::Alignment);
+        PackageEntries entries;
+        entries.reserve(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto* record = bytes + table + i * EntryRecordSize;
+            const auto nameOffset = ReadField<uint64_t>(record, EntryOffset::NameOffset);
+            const auto nameSize = ReadField<uint32_t>(record, EntryOffset::NameSize);
+            const auto type = ReadField<AssetPackageFourCC>(record, EntryOffset::Type);
+            const auto compression = ReadField<AssetPackageCompression>(record, EntryOffset::Compression);
+            const auto flags = ReadField<uint32_t>(record, EntryOffset::Flags);
+            const auto offset = ReadField<uint64_t>(record, EntryOffset::DataOffset);
+            const auto size = ReadField<uint64_t>(record, EntryOffset::StoredSize);
+            const auto unpacked = ReadField<uint64_t>(record, EntryOffset::UncompressedSize);
+            const auto hash = ReadField<uint64_t>(record, EntryOffset::PayloadHash);
+            Require(nameSize && compression == AssetPackageCompression::None && flags == 0 &&
+                    ReadField<uint64_t>(record, EntryOffset::Reserved0) == 0 && size == unpacked &&
+                    offset % alignment == 0 && offset >= payload && offset <= copy.GetSize() &&
+                    size <= copy.GetSize() - offset && nameOffset >= names && nameOffset <= namesEnd &&
+                    nameSize <= namesEnd - nameOffset, "パックの記録が不正です。");
+
+            String name;
+            name.reserve(nameSize);
+            for (uint32_t j = 0; j < nameSize; ++j)
+            {
+                const char c = static_cast<char>(bytes[nameOffset + j]);
+                Require(c != 0, "エントリ名にヌル文字があります。");
+                name.push_back(c);
+            }
+            for (const auto& previous : entries)
+            {
+                Require(previous.Name != name || previous.Type != type, "パック内に同じ名前と種別の記録があります。");
+            }
+            timer.SwitchTo(timer.Sample.Hash);
+            Require(HashAssetPayloadForVerify(bytes + offset, size) == hash, "パック内の資産のハッシュが一致しません。");
+            timer.SwitchTo(timer.Sample.Parse);
+            entries.push_back({name, type, compression, offset, size, unpacked, hash});
+        }
+        return entries;
+    }
+
+    AssetBlob ReadWholeFile(const AssetFileReader& reader, const References& refs,
+                            const AssetCookedReference& request, StageTimer& timer)
+    {
+        const auto resolved = ResolveLinear(refs, request);
+        Require(resolved.ShouldUseCooked(), "線形走査で資産を解決できません。");
+        const auto& ref = resolved.Reference;
+        timer.SwitchTo(timer.Sample.Read);
+        const auto file = reader.Read(ref.CookedPackage);
+        Require(file.Succeeded(), "パック全体を読み込めません。");
+        timer.Sample.Bytes += file.BytesRead;
+        timer.SwitchTo(timer.Sample.Copy);
+        const auto copy = AssetBlob::CopyBytes(file.Blob.GetSpan());
+        Require(copy.IsValid() && copy.GetSize() == file.Blob.GetSize(), "パックを複製できません。");
+        timer.SwitchTo(timer.Sample.Parse);
+        const auto entries = ParseWholeFile(copy, timer);
+        timer.SwitchTo(timer.Sample.Lookup);
+        for (const auto& entry : entries)
+        {
+            if (entry.Name == ref.EntryName && entry.Type == ref.EntryType)
+            {
+                Require(entry.PayloadHash == ref.CookedHash, "パックのハッシュがマニフェストと異なります。");
+                auto blob = copy.TryCreateSubBlob(entry.DataOffset, entry.StoredSize);
+                timer.Finish();
+                return blob;
+            }
+        }
+        throw "パック内に指定された資産がありません。";
+    }
+
+    struct PathHash
+    {
+        size_t operator()(const String& path) const noexcept
+        {
+            return ComputeAssetPackagePayloadHash(reinterpret_cast<const uint8_t*>(path.data()), path.size());
+        }
+    };
+
+    struct EntryKey
+    {
+        Container::AnsiStringView Name;
+        AssetPackageFourCC Type;
+
+        bool operator==(const EntryKey&) const = default;
+
+        struct Hash
+        {
+            size_t operator()(const EntryKey& key) const noexcept
+            {
+                return ComputeAssetPackagePayloadHash(reinterpret_cast<const uint8_t*>(key.Name.data()),
+                                                      key.Name.size()) ^ key.Type;
+            }
+        };
+    };
+
+    struct CachedIndex
+    {
+        Platform::FileInfo Info;
+        PackageIndex Index;
+        // キーの名前は、このパックの索引が所有する。
+        Container::UnorderedMap<EntryKey, bool, EntryKey::Hash> Verified{0};
+    };
+
+    // 生成したパックは計測中に更新しない。属性が変わった場合は計測を中止する。
+    struct IndexCache
+    {
+        FilePackageSourceCache Sources;
+        Container::UnorderedMap<String, CachedIndex, PathHash> Packages{0};
+
+        auto Open(const String& path, const Platform::FileInfo& info)
+        {
+            auto source = Sources.Acquire(path);
+            Require(source && source->GetSize() == info.Size && source->GetLastWriteTime() == info.LastWriteTime,
+                    "計測開始時と同じパックを開けません。");
+            return source;
+        }
+
+        CachedIndex& Acquire(const String& path, StageTimer& timer)
+        {
+            using namespace AssetPackageFormatV1;
+            timer.SwitchTo(timer.Sample.Read);
+            Platform::FileInfo info;
+            Require(Platform::GetFileInfo(path, info).bSuccess, "パックの属性を取得できません。");
+            timer.SwitchTo(timer.Sample.Lookup);
+            const auto [it, inserted] = Packages.try_emplace(path);
+            auto& cached = it->second;
+            if (!inserted)
+            {
+                Require(cached.Info.Size == info.Size && cached.Info.LastWriteTime == info.LastWriteTime,
+                        "計測中にパックが更新されました。");
+                return cached;
+            }
+            cached.Info = info;
+            timer.SwitchTo(timer.Sample.Read);
+            auto source = Open(path, info);
+            uint8_t header[HeaderSize];
+            Require(source->ReadRange(0, HeaderSize, header) && std::memcmp(header, Magic, MagicSize) == 0,
+                    "パックのヘッダを読み込めません。");
+            const auto size = PackageIndex::GetRequiredPrefixSize({header, HeaderSize});
+            Require(size >= HeaderSize && size <= info.Size, "パックの先頭部分の大きさが不正です。");
+            uint8_t* bytes = nullptr;
+            const auto prefix = AssetBlob::AllocateUninitialized(size, bytes);
+            Require(prefix.IsValid(), "パックの先頭部分の領域を確保できません。");
+            std::memcpy(bytes, header, HeaderSize);
+            Require(source->ReadRange(HeaderSize, size - HeaderSize, bytes + HeaderSize),
+                    "パックの先頭部分を読み込めません。");
+            timer.Sample.Bytes += size;
+            source.reset();
+
+            timer.SwitchTo(timer.Sample.Parse);
+            Require(PackageIndex::Build(prefix.GetSpan(), info.Size, cached.Index) == PackageIndexBuildStatus::Success,
+                    "パックの索引を作成できません。");
+            cached.Verified.reserve(cached.Index.GetEntryCount());
+            for (size_t i = 0; i < cached.Index.GetEntryCount(); ++i)
+            {
+                const auto& entry = *cached.Index.GetEntry(i);
+                cached.Verified.emplace(EntryKey{entry.Name, entry.Type}, false);
+            }
+            timer.SwitchTo(timer.Sample.Lookup);
+            return cached;
+        }
+
+        AssetBlob ReadIndexed(const AssetFileReader& reader, const AssetManifest& manifest,
+                              const AssetCookedReference& request, AssetVerifyMode verify, StageTimer& timer)
+        {
+            const auto resolved = manifest.Resolve(request.LogicalPath, request.Kind, request.Variant);
+            Require(resolved.ShouldUseCooked(), "マニフェストの索引で資産を解決できません。");
+            const auto& ref = resolved.Reference;
+            AssetReadRequest file;
+            file.InputPath = ref.CookedPackage;
+            file.bAllowAbsolutePath = false;
+            const auto path = reader.ResolvePath(file);
+            Require(path.Status == AssetReadStatus::Success, "パックのパスを解決できません。");
+            const auto& absolute = path.Path.GetResolvedPath();
+            auto& cached = Acquire(absolute, timer);
+            PackageIndexEntry entry;
+            Require(cached.Index.Find(ref.EntryName, ref.EntryType, entry), "索引に指定された資産がありません。");
+            bool* verified = nullptr;
+            if (verify == AssetVerifyMode::IndexOnly)
+            {
+                verified = &cached.Verified.at(EntryKey{entry.Name, entry.Type});
+            }
+            Require(entry.PayloadHash == ref.CookedHash, "索引のハッシュがマニフェストと異なります。");
+
+            timer.SwitchTo(timer.Sample.Read);
+            auto source = Open(absolute, cached.Info);
+            uint8_t* bytes = nullptr;
+            auto blob = AssetBlob::AllocateUninitialized(entry.StoredSize, bytes);
+            Require(blob.IsValid() && source->ReadRange(entry.DataOffset, entry.StoredSize, bytes),
+                    "索引で指定された範囲を読み込めません。");
+            source.reset();
+            timer.Sample.Bytes += entry.StoredSize;
+            if (verified && !*verified)
+            {
+                timer.SwitchTo(timer.Sample.Hash);
+                Require(HashAssetPayloadForVerify(bytes, entry.StoredSize) == entry.PayloadHash,
+                        "読み込んだ資産のハッシュが索引と異なります。");
+                *verified = true;
+            }
+            timer.Finish();
+            return blob;
+        }
+    };
+
+    ReadSample MeasureReads(const DataSet& data, const References& refs, const AssetManifest& manifest,
                             AssetPackageReadMode mode, AssetVerifyMode verify)
     {
         AssetSystem system(data.Root);
         system.SetManifest(manifest);
         system.SetPackageReadMode(mode);
         system.SetVerifyMode(verify);
+        AssetFileReader reader(data.Root);
+        IndexCache cache;
         ReadSample sample;
-        ResetAssetVerifyHashedBytesOnThisThread();
         size_t i = 0;
         for (const auto& pack : data.Packs)
         {
             for (size_t j = 0; j < pack.Index.GetEntryCount(); ++j)
             {
                 const auto& ref = data.Refs[i++];
-                Timer timer;
+                ResetAssetVerifyHashedBytesOnThisThread();
+                const auto start = FrameTimeline::NowTicks();
                 const auto result = system.ResolveAsset(ref.LogicalPath, ref.Kind, ref.Variant);
-                sample.Total += timer.ElapsedMs();
+                sample.AssetSystemTicks += FrameTimeline::NowTicks() - start;
+                const auto hashed = GetAssetVerifyHashedBytesOnThisThread();
+
+                const auto before = sample.Bytes;
+                ResetAssetVerifyHashedBytesOnThisThread();
+                StageTimer timer{sample};
+                const auto blob = mode == AssetPackageReadMode::WholeFile
+                    ? ReadWholeFile(reader, refs, ref, timer)
+                    : cache.ReadIndexed(reader, manifest, ref, verify, timer);
+
                 const auto& entry = *pack.Index.GetEntry(j);
-                Require(result.UsedCooked(), "パックから資産を読み込めません。");
-                Require(result.Blob.GetSize() == entry.StoredSize &&
-                        std::memcmp(result.Blob.GetData(), pack.Bytes.data() + entry.DataOffset, entry.StoredSize) == 0,
-                        "読み込んだバイト列が生成した資産と一致しません。");
-                sample.Bytes += result.PackageBytesRead;
+                Require(result.UsedCooked() && blob.IsValid() && result.Blob.GetSize() == entry.StoredSize &&
+                        blob.GetSize() == entry.StoredSize &&
+                        std::memcmp(blob.GetData(), result.Blob.GetData(), entry.StoredSize) == 0 &&
+                        std::memcmp(blob.GetData(), pack.Bytes.data() + entry.DataOffset, entry.StoredSize) == 0,
+                        "段ごとの処理、ResolveAsset、生成した資産の中身が一致しません。");
+                Require(sample.Bytes - before == result.PackageBytesRead &&
+                        GetAssetVerifyHashedBytesOnThisThread() == hashed,
+                        "段ごとの処理と ResolveAsset で読み込みまたは検証のバイト数が異なります。");
+                sample.HashedBytes += hashed;
             }
         }
-        sample.HashedBytes = GetAssetVerifyHashedBytesOnThisThread();
+        Require(i == refs.size() && sample.Total == sample.Lookup + sample.Read + sample.Copy + sample.Hash + sample.Parse,
+                "資産の件数または計測区間の合計が一致しません。");
+        if (mode == AssetPackageReadMode::Indexed)
+        {
+            Require(cache.Packages.size() == data.Packs.size() &&
+                    sample.HashedBytes == (verify == AssetVerifyMode::None ? 0 : data.PayloadBytes),
+                    "パックの索引数または検証バイト数が一致しません。");
+        }
         return sample;
     }
 
-    void MeasureWholeFileStages(const DataSet& data, ReadSample& sample)
+    void MeasureMode(JsonWriter& json, const char* key, const DataSet& data, const References& refs,
+                     const AssetManifest& manifest, AssetPackageReadMode mode, AssetVerifyMode verify, uint32_t repeat)
     {
-        AssetFileReader reader(data.Root);
-        size_t i = 0;
-        uint64_t hashed = 0;
-        double load = 0;
-        for (const auto& pack : data.Packs)
-        {
-            const size_t count = pack.Index.GetEntryCount();
-            for (size_t j = 0; j < count; ++j)
-            {
-                const auto& ref = data.Refs[i++];
-                Timer readTimer;
-                const auto file = reader.Read(ref.CookedPackage);
-                sample.Read += readTimer.ElapsedMs();
-                Require(file.Succeeded() && file.Blob.GetSize() == pack.Bytes.size(), "パック全体を読み込めません。");
-
-                Timer copyTimer;
-                const auto copy = AssetBlob::CopyBytes(file.Blob.GetSpan());
-                sample.Copy += copyTimer.ElapsedMs();
-                Require(copy.GetSize() == file.Blob.GetSize(), "パックを複製できません。");
-
-                for (size_t k = 0; k < count; ++k)
-                {
-                    const auto& entry = *pack.Index.GetEntry(k);
-                    Timer hashTimer;
-                    const auto hash = ComputeAssetPackagePayloadHash(file.Blob.GetData() + entry.DataOffset, entry.StoredSize);
-                    sample.Hash += hashTimer.ElapsedMs();
-                    Require(hash == entry.PayloadHash, "パック内の資産のハッシュが一致しません。");
-                    hashed += entry.StoredSize;
-                }
-
-                NorvesLib::FileStream::Package package;
-                Timer loadTimer;
-                const bool parsed = package.LoadFromMemory(file.Blob.GetSpan());
-                load += loadTimer.ElapsedMs();
-                Require(parsed, "パック全体を解析できません。");
-            }
-        }
-        Require(hashed == sample.HashedBytes, "パック全体の検証バイト数が一致しません。");
-        sample.Parse = (std::max)(0.0, load - sample.Copy - sample.Hash);
-    }
-
-    void MeasureIndexedStages(const DataSet& data, const AssetManifest& manifest, AssetVerifyMode verify,
-                              ReadSample& sample)
-    {
-        AssetSystem system(data.Root);
-        system.SetManifest(manifest);
-        system.SetPackageReadMode(AssetPackageReadMode::Indexed);
-        system.SetVerifyMode(verify);
-        ResetAssetVerifyHashedBytesOnThisThread();
-        for (size_t i = 0; i < manifest.GetReferenceCount(); ++i)
-        {
-            const auto& ref = manifest.GetReference(i);
-            const auto before = GetAssetVerifyHashedBytesOnThisThread();
-            const auto opened = system.OpenCookedEntry(ref);
-            Require(opened.Succeeded(), "索引を使って資産を開けません。");
-            sample.Parse += opened.PackageParseMs;
-            const auto hashed = GetAssetVerifyHashedBytesOnThisThread() - before;
-            if (hashed != 0)
-            {
-                Require(hashed == opened.Blob.GetSize(), "検証したバイト数が資産の大きさと異なります。");
-                Timer timer;
-                const auto hash = ComputeAssetPackagePayloadHash(opened.Blob.GetData(), opened.Blob.GetSize());
-                sample.Hash += timer.ElapsedMs();
-                Require(hash == ref.CookedHash, "索引から読み込んだ資産のハッシュが一致しません。");
-            }
-        }
-        Require(sample.HashedBytes == GetAssetVerifyHashedBytesOnThisThread() &&
-                sample.HashedBytes == (verify == AssetVerifyMode::None ? 0 : data.PayloadBytes),
-                "索引を使った読み込みで検証バイト数が一致しません。");
-        sample.Read = (std::max)(0.0, sample.Total - sample.Hash - sample.Parse);
-    }
-
-    void MeasureMode(JsonWriter& json, const char* key, const DataSet& data, const AssetManifest& manifest,
-                     AssetPackageReadMode mode, AssetVerifyMode verify, uint32_t repeat)
-    {
-        const bool whole = mode == AssetPackageReadMode::WholeFile;
-        VariableArray<double> total, read, copy, hash, parse;
-        uint64_t bytes = 0, hashed = 0;
+        VariableArray<ReadSample> samples;
         for (uint32_t r = 0; r < repeat; ++r)
         {
-            auto sample = MeasureReads(data, manifest, mode, verify);
-            if (whole)
-            {
-                MeasureWholeFileStages(data, sample);
-            }
-            else
-            {
-                MeasureIndexedStages(data, manifest, verify, sample);
-            }
-            Require(r == 0 || (bytes == sample.Bytes && hashed == sample.HashedBytes),
+            const auto sample = MeasureReads(data, refs, manifest, mode, verify);
+            Require(r == 0 || (samples.front().Bytes == sample.Bytes && samples.front().HashedBytes == sample.HashedBytes),
                     "繰り返しの途中で読み込みまたは検証のバイト数が変わりました。");
-            bytes = sample.Bytes;
-            hashed = sample.HashedBytes;
-            total.push_back(sample.Total);
-            read.push_back(sample.Read);
-            copy.push_back(sample.Copy);
-            hash.push_back(sample.Hash);
-            parse.push_back(sample.Parse);
+            samples.push_back(sample);
         }
+        // 偶数回では中央の二回のうち長い方を選び、参考値も含めて同じ回の値を使う。
+        std::sort(samples.begin(), samples.end(), [](const ReadSample& a, const ReadSample& b)
+        {
+            return a.Total < b.Total;
+        });
+        const auto& sample = samples[samples.size() / 2];
+        const double scale = 1000.0 / FrameTimeline::TicksPerSecond() / refs.size();
         json.BeginObject(key);
-        json.WriteNumber("total_ms", Median(total));
-        json.WriteUInt64("read_bytes", bytes);
-        json.WriteUInt64("hashed_bytes", hashed);
-        json.WriteNumber("read_ms", Median(read));
-        json.WriteNumber("copy_ms", Median(copy));
-        json.WriteNumber("hash_ms", Median(hash));
-        json.WriteNumber("parse_ms", Median(parse));
-        json.BeginObject("method");
-        json.WriteString("total", "measured");
-        json.WriteString("read", whole ? "measured" : "total_minus_hash_minus_parse");
-        json.WriteString("copy", whole ? "measured" : "none");
-        json.WriteString("hash", verify == AssetVerifyMode::None ? "none" : "measured");
-        json.WriteString("parse", whole ? "load_from_memory_minus_copy_minus_hash" : "measured");
+        json.WriteUInt64("asset_count", refs.size());
+        json.WriteUInt64("read_bytes", sample.Bytes);
+        json.WriteUInt64("hashed_bytes", sample.HashedBytes);
+        json.WriteString("timing_scope", "tool_stages_in_resolve_order_and_separate_asset_system_timing");
+        json.BeginObject("per_asset");
+        json.WriteNumber("total_ms", sample.Total * scale);
+        json.WriteNumber("lookup_ms", sample.Lookup * scale);
+        json.WriteNumber("read_ms", sample.Read * scale);
+        json.WriteNumber("copy_ms", sample.Copy * scale);
+        json.WriteNumber("hash_ms", sample.Hash * scale);
+        json.WriteNumber("parse_ms", sample.Parse * scale);
         json.EndObject();
+        json.WriteNumber("asset_system_per_asset_ms", sample.AssetSystemTicks * scale);
         json.EndObject();
     }
 
-    double Startup(const DataSet& data, uint32_t count, bool share)
+    String ReadManifest(const AssetFileReader& reader)
     {
-        AssetFileReader reader(data.Root);
-        Timer timer;
         const auto file = reader.Read(ManifestName);
         Require(file.Succeeded(), "起動時にマニフェストを読み込めません。");
         String text;
         text.append(reinterpret_cast<const char*>(file.Blob.GetData()), file.Blob.GetSize());
-        AssetSystem first(data.Root), second(data.Root);
-        AssetManifest manifest;
-        if (share)
-        {
-            Require(manifest.LoadFromJsonText(text), "起動時に共有するマニフェストを解析できません。");
-            first.SetManifest(manifest);
-            second.SetManifest(manifest);
-        }
-        else
-        {
-            Require(first.LoadManifestFromJsonText(text) && second.LoadManifestFromJsonText(text),
-                    "起動時にマニフェストを個別に解析できません。");
-        }
-        const double elapsed = timer.ElapsedMs();
-        Require(first.GetAssetCount() == count && second.GetAssetCount() == count,
-                "起動時のマニフェストの登録件数が異なります。");
-        return elapsed;
+        return text;
     }
 
-    void MeasureStartup(JsonWriter& json, const Options& options, const DataSet& data, double registration)
+    void MeasureStartup(JsonWriter& json, const Options& options, const DataSet& data)
     {
+        AssetFileReader reader(data.Root);
         VariableArray<double> separate, shared;
         for (uint32_t r = 0; r < options.Repeat; ++r)
         {
-            separate.push_back(Startup(data, options.Assets, false));
-            shared.push_back(Startup(data, options.Assets, true));
+            Timer oldTimer;
+            const auto oldText = ReadManifest(reader);
+            const auto oldFirst = LoadLinear(oldText);
+            const auto oldSecond = LoadLinear(oldText);
+            separate.push_back(oldTimer.ElapsedMs());
+
+            AssetSystem first(data.Root), second(data.Root);
+            AssetManifest manifest;
+            Timer sharedTimer;
+            const auto sharedText = ReadManifest(reader);
+            Require(manifest.LoadFromJsonText(sharedText), "起動時に共有するマニフェストを解析できません。");
+            first.SetManifest(manifest);
+            second.SetManifest(manifest);
+            shared.push_back(sharedTimer.ElapsedMs());
+
+            Require(oldFirst.size() == options.Assets && oldSecond.size() == options.Assets &&
+                    first.GetAssetCount() == options.Assets && second.GetAssetCount() == options.Assets,
+                    "起動時のマニフェストの登録件数が異なります。");
+            for (size_t i = 0; i < options.Assets; ++i)
+            {
+                Require(SameReference(oldFirst[i], first.GetAssetReference(i)) &&
+                        SameReference(oldSecond[i], second.GetAssetReference(i)), "起動時の登録結果が異なります。");
+            }
         }
-        // 個別に解析する二つのシステムに、旧方式の登録時間を一回ずつ加える。
-        const double measured = Median(separate);
         json.BeginObject("startup");
-        json.WriteNumber("old_ms", measured + 2 * registration);
-        json.WriteString("old_method", "two_parses_plus_two_linear_registrations");
-        json.WriteNumber("two_parses_ms", measured);
-        json.WriteNumber("added_registration_ms", 2 * registration);
+        json.WriteNumber("old_ms", Median(separate));
         json.WriteNumber("shared_ms", Median(shared));
         json.EndObject();
     }
@@ -689,19 +953,16 @@ namespace
         json.BeginObject("registration");
         const auto manifest = MeasureManifest(json, "assets", data.ManifestText, data.Refs, options.Assets, options.Repeat);
         MeasureManifest(json, "manifest_refs", data.ExtraText, data.Refs, options.ManifestRefs, options.Repeat);
-        References registered;
-        const double registration = RegisterLinear(data.Refs, manifest, registered);
-        json.WriteNumber("linear_registration_ms", registration);
-        json.WriteUInt64("linear_registration_runs", 1);
+        const auto registered = MeasureLinearLoad(json, data.ManifestText, manifest, options.Repeat);
         json.EndObject();
 
         MeasureResolve(json, registered, manifest, options.Repeat);
         json.BeginObject("load");
-        MeasureMode(json, "whole_file", data, manifest, AssetPackageReadMode::WholeFile, AssetVerifyMode::Full, options.Repeat);
-        MeasureMode(json, "indexed_none", data, manifest, AssetPackageReadMode::Indexed, AssetVerifyMode::None, options.Repeat);
-        MeasureMode(json, "indexed_index_only", data, manifest, AssetPackageReadMode::Indexed, AssetVerifyMode::IndexOnly, options.Repeat);
+        MeasureMode(json, "whole_file", data, registered, manifest, AssetPackageReadMode::WholeFile, AssetVerifyMode::Full, options.Repeat);
+        MeasureMode(json, "indexed_none", data, registered, manifest, AssetPackageReadMode::Indexed, AssetVerifyMode::None, options.Repeat);
+        MeasureMode(json, "indexed_index_only", data, registered, manifest, AssetPackageReadMode::Indexed, AssetVerifyMode::IndexOnly, options.Repeat);
         json.EndObject();
-        MeasureStartup(json, options, data, registration);
+        MeasureStartup(json, options, data);
         json.EndObject();
 
         Require(files.Cleanup(), "作業ファイルが残っています。");

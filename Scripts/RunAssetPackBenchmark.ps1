@@ -11,12 +11,35 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function New-BenchmarkRow {
-    param([string]$Item, [string]$Method, [double]$Milliseconds, $Bytes = $null)
+    param([string]$Item, [double]$Old, [double]$New)
     [pscustomobject]@{
         '項目' = $Item
+        '旧 (ms)' = '{0:G7}' -f $Old
+        '新 (ms)' = '{0:G7}' -f $New
+    }
+}
+
+function New-LoadRow {
+    param([string]$Method, $Timing)
+    [pscustomobject]@{
         '方式' = $Method
-        '時間 (ms)' = '{0:F4}' -f $Milliseconds
-        '読み込み (バイト)' = $Bytes
+        '合計' = '{0:G5}' -f $Timing.total_ms
+        '検索' = '{0:G5}' -f $Timing.lookup_ms
+        '読み込み' = '{0:G5}' -f $Timing.read_ms
+        '複製' = '{0:G5}' -f $Timing.copy_ms
+        'ハッシュ' = '{0:G5}' -f $Timing.hash_ms
+        '解析' = '{0:G5}' -f $Timing.parse_ms
+    }
+}
+
+function New-ReferenceRow {
+    param([string]$Method, $Load)
+    [pscustomobject]@{
+        '方式' = $Method
+        '資産数' = $Load.asset_count
+        '読み込み' = $Load.read_bytes
+        '検証' = $Load.hashed_bytes
+        'ResolveAsset (ms/件)' = '{0:G7}' -f $Load.asset_system_per_asset_ms
     }
 }
 
@@ -61,19 +84,29 @@ try {
     }
 
     $result = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $load = $result.load
     $rows = @(
-        New-BenchmarkRow '登録' '旧（重複の確認と追加のみ）' $result.registration.linear_registration_ms
-        New-BenchmarkRow '登録' '新（JSON の解析を含む）' $result.registration.assets.load_from_json_text_ms
-        New-BenchmarkRow '解決' '旧（線形走査）' $result.resolve.linear_ms
-        New-BenchmarkRow '解決' '新（索引）' $result.resolve.indexed_ms
-        New-BenchmarkRow '読み込み' '旧（パック全体）' $load.whole_file.total_ms $load.whole_file.read_bytes
-        New-BenchmarkRow '読み込み' '新（索引、None）' $load.indexed_none.total_ms $load.indexed_none.read_bytes
-        New-BenchmarkRow '読み込み' '新（索引、IndexOnly）' $load.indexed_index_only.total_ms $load.indexed_index_only.read_bytes
-        New-BenchmarkRow '起動' '旧（登録時間を加算）' $result.startup.old_ms
-        New-BenchmarkRow '起動' '新（マニフェストを共有）' $result.startup.shared_ms
+        New-BenchmarkRow '登録' $result.registration.linear_load_ms $result.registration.assets.load_from_json_text_ms
+        New-BenchmarkRow '起動' $result.startup.old_ms $result.startup.shared_ms
+        New-BenchmarkRow '解決' $result.resolve.linear_ms $result.resolve.indexed_ms
     )
     $rows | Format-Table -AutoSize
+
+    $load = $result.load
+    $times = @(
+        New-LoadRow '旧（全体）' $load.whole_file.per_asset
+        New-LoadRow '新（None）' $load.indexed_none.per_asset
+        New-LoadRow '新（IndexOnly）' $load.indexed_index_only.per_asset
+    )
+    '読み込みの内訳（資産1件あたりの平均、単位はミリ秒）'
+    $times | Format-Table -AutoSize -Wrap
+
+    $details = @(
+        New-ReferenceRow '旧（全体）' $load.whole_file
+        New-ReferenceRow '新（None）' $load.indexed_none
+        New-ReferenceRow '新（IndexOnly）' $load.indexed_index_only
+    )
+    '全件の読み込み・検証バイト数と ResolveAsset の平均時間（別計測）'
+    $details | Format-Table -AutoSize -Wrap
 }
 finally {
     Pop-Location
