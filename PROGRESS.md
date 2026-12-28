@@ -23459,3 +23459,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 3 回目の「既知の限界」に書いた 2 点(群れが glTF を自分で開く、資産プレビューの監視が元のファイルを開く)は、4 回目の直しで解消した。`CookedOnly` では、群れは表示されず、監視も始まらない。
 - Notes: 試験は作らない・回さない決まりなので、`AssetFallbackCookedOnlyTest` は作らず、verify の ctest も回していない。アプリも起動していないので、失敗の動きはコードを読んで確かめただけである。
 - Notes: 人が見るときの見どころ。`--scene=rendering3dtest --asset-fallback=cooked-only` で、クック済みの資産がそろっていれば大きな球・地面・岩が今までどおり出ること。クック済みの球が無ければ、ログに `COOKED_BIG_SPHERE_LOAD_FAILED` が出て、粗い仮の球のまま残ること。`--scene=asset-preview --asset-fallback=cooked-only` では、ログに `ASSET_VIEWER_RELOAD_DISABLED reason=cooked_only` が出ること。
+- U9 非圧縮のテクスチャを一覧から焼けるようにし、地表の分類の地図の配置用バリアントを足す: 着地(直し 0 回)
