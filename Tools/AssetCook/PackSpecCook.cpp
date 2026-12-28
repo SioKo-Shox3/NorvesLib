@@ -7,6 +7,7 @@
 #include "NativeCookArguments.h"
 #include "NativeCookPath.h"
 #include "TextureAssetSetCook.h"
+#include "Asset/PackageSource.h"
 #include "Container/Map.h"
 #include <cstdio>
 
@@ -17,6 +18,7 @@ namespace NorvesLib::Tools::AssetCook
         namespace fs = std::filesystem;
         namespace Paths = Detail::CookOutputPaths;
         using Core::Asset::AssetCookedReference;
+        using Core::Asset::AssetPackageCompression;
         using Core::Container::VariableArray;
         using Text = Core::Container::AnsiString;
         using View = Core::Container::AnsiStringView;
@@ -162,7 +164,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             fs::path Target, Temporary;
             uint64_t Size = 0;
-            VariableArray<uint64_t> Offsets;
+            VariableArray<Core::Asset::AssetPackageEntryLocation> Locations;
 
             bool Stage(Text& error)
             {
@@ -334,23 +336,31 @@ namespace NorvesLib::Tools::AssetCook
         // 既に書いたパックは、重複した資産の範囲だけを読み戻して比較する。
         bool Matches(const Output& file, size_t entry, const VariableArray<uint8_t>& bytes)
         {
-            FILE* input = nullptr;
-            if (_wfopen_s(&input, file.Temporary.c_str(), L"rb") != 0)
+            const auto source = Core::Asset::FilePackageSource::Open(Describe(file.Temporary));
+            const auto input = Core::Asset::PackageEntrySource::Open(source, file.Locations[entry]);
+            if (Core::Container::IsNull(input) || input->GetSize() != bytes.size())
             {
                 return false;
             }
-            bool bEqual = _fseeki64(input, file.Offsets[entry], SEEK_SET) == 0;
-            uint8_t buffer[16384];
-            for (size_t offset = 0; bEqual && offset < bytes.size();)
+            VariableArray<uint8_t> buffer(std::min<size_t>(Core::Asset::AssetPackageZstdFormat::DefaultChunkSize, bytes.size()));
+            for (size_t offset = 0; offset < bytes.size();)
             {
-                const auto count = std::min(sizeof(buffer), bytes.size() - offset);
-                bEqual = std::fread(buffer, 1, count, input) == count &&
-                         std::memcmp(buffer, bytes.data() + offset, count) == 0;
+                const auto count = std::min(buffer.size(), bytes.size() - offset);
+                if (!input->ReadRange(offset, count, buffer.data()) ||
+                    std::memcmp(buffer.data(), bytes.data() + offset, count) != 0)
+                {
+                    return false;
+                }
                 offset += count;
             }
-            std::fclose(input);
-            return bEqual;
+            return true;
         }
+
+        struct PackPayload
+        {
+            CookedAssetPayload Asset;
+            AssetPackageCompression Compression;
+        };
 
         struct GeneratedAsset
         {
@@ -363,10 +373,11 @@ namespace NorvesLib::Tools::AssetCook
             PackSpec Spec;
             Outputs Destinations;
             VariableArray<AssetCookedReference> References;
+            VariableArray<uint64_t> UncompressedHashes; // References と同じ順で自己検査に使う。
             Core::Container::Map<Text, GeneratedAsset> Generated;
 
             bool AddGenerated(size_t packIndex, const PackAsset& asset, size_t imageIndex, CookedAssetPayload& item,
-                              VariableArray<CookedAssetPayload>& payloads, Text& error)
+                              VariableArray<PackPayload>& payloads, Text& error)
             {
                 auto& ref = item.Reference;
                 const auto key = PackAssetKey(ref.LogicalPath, Core::Asset::GetAssetKindName(ref.Kind), ref.Variant);
@@ -378,7 +389,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         const auto& first = previous->second;
                         if (ref.Format != first.Format || item.Bytes.size() != first.Size ||
-                            !(first.Pack == packIndex ? payloads[first.Entry].Bytes == item.Bytes
+                            !(first.Pack == packIndex ? payloads[first.Entry].Asset.Bytes == item.Bytes
                                                      : Matches(Destinations.Files[first.Pack], first.Entry, item.Bytes)))
                         {
                             error = asset.Location + " 同じ資産の形式または内容が一致しません。 " + ref.LogicalPath;
@@ -407,14 +418,16 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 Generated.emplace(key, GeneratedAsset{packIndex, payloads.size(), item.Bytes.size(), ref.Format});
-                payloads.push_back(std::move(item));
+                const auto compression = ref.Kind == Core::Asset::AssetKind::Collision
+                                             ? AssetPackageCompression::Zstd : AssetPackageCompression::None;
+                payloads.push_back({std::move(item), compression});
                 return true;
             }
 
             bool CookPack(size_t index, Text& error)
             {
                 const auto& pack = Spec.Packs[index];
-                VariableArray<CookedAssetPayload> payloads;
+                VariableArray<PackPayload> payloads;
                 for (const auto& asset : pack.Assets)
                 {
                     AssetPayloadCookResult result;
@@ -431,7 +444,7 @@ namespace NorvesLib::Tools::AssetCook
                             return false;
                         }
                     }
-                    payloads.push_back(std::move(result.Payloads.front()));
+                    payloads.push_back({std::move(result.Payloads.front()), asset.Compression});
                     for (size_t i = 1; i < result.Payloads.size(); ++i)
                     {
                         if (!AddGenerated(index, asset, i - 1, result.Payloads[i], payloads, error))
@@ -441,9 +454,9 @@ namespace NorvesLib::Tools::AssetCook
                     }
                 }
                 VariableArray<PackWriterEntry> entries;
-                for (const auto& item : payloads)
+                for (const auto& [item, compression] : payloads)
                 {
-                    entries.push_back({item.Reference.EntryName, item.Reference.EntryType, item.Bytes});
+                    entries.push_back({item.Reference.EntryName, item.Reference.EntryType, item.Bytes, compression});
                 }
                 PackLayout layout;
                 auto& output = Destinations.Files[index];
@@ -454,13 +467,16 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 output.Size = layout.PackageSize;
-                output.Offsets = std::move(layout.DataOffsets);
+                output.Locations = std::move(layout.Locations);
                 for (size_t i = 0; i < payloads.size(); ++i)
                 {
-                    auto& ref = payloads[i].Reference;
+                    auto& ref = payloads[i].Asset.Reference;
                     ref.CookedPackage = pack.RelativePath;
                     ref.CookedHash = layout.PayloadHashes[i];
                     ref.CookedHashHex = Core::Asset::FormatAssetHashHex(ref.CookedHash);
+                    const auto& entry = entries[i];
+                    UncompressedHashes.push_back(entry.Compression == AssetPackageCompression::None
+                        ? ref.CookedHash : Core::Asset::ComputeAssetPackagePayloadHash(entry.Payload.data(), entry.Payload.size()));
                     References.push_back(std::move(ref));
                 }
                 return true;
@@ -479,11 +495,12 @@ namespace NorvesLib::Tools::AssetCook
                     error = "書き出したマニフェストを読み取れないか、参照数が一致しません。";
                     return false;
                 }
-                for (const auto& ref : References)
+                for (size_t i = 0; i < References.size(); ++i)
                 {
+                    const auto& ref = References[i];
                     const auto result = system.ResolveAsset(ref.LogicalPath, ref.Kind, ref.Variant);
                     if (result.Status != Core::Asset::AssetResolveStatus::SuccessCooked || !result.UsedCooked() ||
-                        Core::Asset::ComputeAssetPackagePayloadHash(result.Blob.GetData(), result.Blob.GetSize()) != ref.CookedHash)
+                        Core::Asset::ComputeAssetPackagePayloadHash(result.Blob.GetData(), result.Blob.GetSize()) != UncompressedHashes[i])
                     {
                         error = "焼いた資産を読み込めないか、ハッシュが一致しません。 " + ref.LogicalPath;
                         return false;
@@ -568,8 +585,16 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     const auto& pack = Spec.Packs[i];
                     const auto& file = Destinations.Files[i];
-                    std::fprintf(stdout, "PACK_COOK pack=%s/%s entries=%zu bytes=%llu\n", pack.Unit.c_str(),
-                                 pack.Name.c_str(), file.Offsets.size(), static_cast<unsigned long long>(file.Size));
+                    size_t compressed = 0;
+                    uint64_t payloadBytes = 0;
+                    for (const auto& location : file.Locations)
+                    {
+                        compressed += location.Compression == AssetPackageCompression::Zstd;
+                        payloadBytes += location.UncompressedSize;
+                    }
+                    std::fprintf(stdout, "PACK_COOK pack=%s/%s entries=%zu bytes=%llu compressed=%zu payload_bytes=%llu\n",
+                                 pack.Unit.c_str(), pack.Name.c_str(), file.Locations.size(),
+                                 static_cast<unsigned long long>(file.Size), compressed, static_cast<unsigned long long>(payloadBytes));
                 }
                 std::fprintf(stdout, "PACK_COOK_DONE packs=%zu references=%zu manifest=%s\n", Spec.Packs.size(),
                              References.size(), Describe(options.Manifest).c_str());

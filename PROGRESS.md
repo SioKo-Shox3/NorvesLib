@@ -22771,3 +22771,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 `PackWriter` がエントリごとに圧縮を選べる: 着地(直し 0 回)
 - U6 `--verify-pack` が、圧縮したエントリの表と全チャンクの展開を確かめる: 着地(直し 0 回)
 - U5 資産の解決・`Package`・範囲読みが、圧縮したエントリを展開して返す: 着地(直し 0 回)
+- U7 `--pack-spec` がエントリごとに圧縮を選び、種別の既定を使う。全体を通して確かめる: 着地(直し 0 回)

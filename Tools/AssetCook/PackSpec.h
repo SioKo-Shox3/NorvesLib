@@ -11,6 +11,7 @@ namespace NorvesLib::Tools::AssetCook
     {
         Core::Container::AnsiString Location;
         SingleAssetCookRequest Request;
+        Core::Asset::AssetPackageCompression Compression = Core::Asset::AssetPackageCompression::None;
     };
 
     struct PackDefinition

@@ -249,17 +249,29 @@ namespace NorvesLib::Tools::AssetCook
                     fields.Fail("model_external_images", "reference を指定してください。"));
         }
 
-        bool ReadAsset(Fields& fields, const fs::path& root, SingleAssetCookRequest& request)
+        bool ReadAsset(Fields& fields, const fs::path& root, PackAsset& asset)
         {
+            auto& request = asset.Request;
+            Text compression;
             if (!fields.String("kind", request.Kind, true) || !fields.String("logical_path", request.LogicalPath, true) ||
                 !fields.String("entry_name", request.EntryName, true) || !fields.String("variant", request.Variant) ||
-                !fields.String("entry_type", request.EntryTypeText) || !fields.String("format", request.Format))
+                !fields.String("entry_type", request.EntryTypeText) || !fields.String("format", request.Format) ||
+                !fields.String("compression", compression))
             {
                 return false;
             }
             if (request.Kind != "raw" && request.Kind != "texture" && request.Kind != "model" && request.Kind != "audio")
             {
                 return fields.Fail("kind", "raw、texture、model、audio のいずれかを指定してください。");
+            }
+            if (!compression.empty() && compression != "none" && compression != "zstd")
+            {
+                return fields.Fail("compression", "none か zstd を指定してください。");
+            }
+            const bool bDefaultZstd = request.Kind == "model" || request.Kind == "raw";
+            if (compression == "zstd" || (compression.empty() && bDefaultZstd))
+            {
+                asset.Compression = Core::Asset::AssetPackageCompression::Zstd;
             }
             const bool bSeparate = request.Kind == "texture" && fields.Values.contains("orm_sources");
             if (!fields.Path("source_path", root, request.InputPath, !bSeparate) ||
@@ -439,7 +451,7 @@ namespace NorvesLib::Tools::AssetCook
             request.Variant = variant;
             request.ManifestPath = manifest;
             request.PackagePath = manifest.parent_path() / pack.RelativePath.c_str();
-            if (!ReadAsset(fields, sourceRoot, request))
+            if (!ReadAsset(fields, sourceRoot, asset))
             {
                 return false;
             }

@@ -692,6 +692,8 @@ namespace
             << "         version は 1。packs に name と unit（world_cell、terrain_tile、character、shared）を指定します。\n"
             << "         assets に pack、kind（raw、texture、model、audio）、source_path、logical_path、format、entry_name を指定します。\n"
             << "         variant を省略すると default_variant（既定は default）を使います。entry_type は省略できます。\n"
+            << "         assets の各行で本体の compression に none か zstd を指定できます。既定は model と raw が zstd、texture と audio が none です。\n"
+            << "         モデルから生成する画像は常に none、衝突形状は常に zstd です。\n"
             << "         texture は usage があれば format を省略できます。別々の元画像には source_path の代わりに orm_sources を使います。\n"
             << "         texture の任意項目は quality、flip_normal_y、height_range、require_16bit です。\n"
             << "         model には generate、fallback_min_triangles、dag_root_max_clusters、model_textures、model_external_images も指定できます。\n"
