@@ -298,7 +298,7 @@ namespace NorvesLib::Core::Environment
         void SyncEnvironmentTuning();
         bool ApplyEnvironmentTuning();
 
-        uint64_t m_EnableSerial = 0;
+        uint64_t m_TuningRegistrationSerial = 0;
         TuningState m_Tuning;
         bool m_bClockHeld = false;
         float m_HeldClockHours = 0.0f;

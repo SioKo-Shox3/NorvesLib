@@ -24200,3 +24200,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存した状態で `Enable` を呼び、`OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`environment` の登録の途中で登録が外された後も `RegisterTuning` が続き、無効なのに `rain` と `rain_splash` が登録されたまま残る。同じ通知の中で `Enable` を呼ぶと、外側が `pRain`・`pSplash` を null で上書きし、`Disable` で外せなくなる（`EnvironmentTuning.h` の `RegisterTuning`、`TuningRegistry.cpp:780–796`。コードで追っただけで、起動はしていない）。
 
 - G18-GR99-TUNING-GROUPS-P1 要起票: 開発ビルドで「時刻を止める」をオンにして保存し、時計が動く設定で `Enable` を呼ぶ。登録中の最初の `OverridePushed` 通知で `Disable` を呼ぶと、無効化後も `rain` と `rain_splash` が登録される。同じ通知で `Enable` を一度だけ呼び直すと、その後の `Disable` で両方を解除できない（`EnvironmentTuning.h:230–268`、変更前からの不具合）。
+- U1 保存済みの固定の反映を登録の最後に回し、途中で無効化・再有効化されたら残りを止める: 着地(直し 0 回)

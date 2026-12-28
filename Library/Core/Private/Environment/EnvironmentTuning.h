@@ -176,18 +176,25 @@ namespace NorvesLib::Core::Environment
 
     bool EnvironmentSystem::ApplyEnvironmentTuning()
     {
+        const uint64_t registrationSerial = m_TuningRegistrationSerial;
         bool bAccepted = true;
         if (m_Tuning.bClockHeld)
         {
-            if (!HoldClock(m_Tuning.ClockHours))
-            {
-                m_Tuning.bClockHeld = false;
-                bAccepted = false;
-            }
+            bAccepted = HoldClock(m_Tuning.ClockHours);
         }
         else
         {
             ReleaseClock();
+        }
+
+        // 通知中に登録が解除されたら、NotifyChanged が古いグループに書き込まないよう true を返す。
+        if (registrationSerial != m_TuningRegistrationSerial)
+        {
+            return true;
+        }
+        if (!bAccepted)
+        {
+            m_Tuning.bClockHeld = false;
         }
 
         if (m_Tuning.bWeatherHeld)
@@ -200,6 +207,10 @@ namespace NorvesLib::Core::Environment
         else
         {
             PopOverride(TuningWeatherOverrideScope);
+        }
+        if (registrationSerial != m_TuningRegistrationSerial)
+        {
+            return true;
         }
         return bAccepted;
     }
@@ -227,7 +238,6 @@ namespace NorvesLib::Core::Environment
             group->Float("windGust", &weather.WindGustStrength, 0.0f, 1.0f, {}, "突風の強さ");
             group->Float("fogDensity", &weather.FogDensityAtBaseHeight, 0.0f, 0.2f, "1/m", "基準高度での霧の密度");
             group->Float("wetness", &weather.Wetness, 0.0f, 1.0f, {}, "地面の濡れ具合");
-            group->SetChangedHandler([this] { return ApplyEnvironmentTuning(); });
         }
 
         m_Tuning.Rain = m_RainTuning;
@@ -290,6 +300,12 @@ namespace NorvesLib::Core::Environment
                 m_RainSplashBudget = m_Tuning.Splash;
                 return true;
             });
+        }
+
+        // 保存済みの固定を反映する通知中に Disable や Enable が呼ばれるため、最後に設定する。
+        if (auto* group = m_Tuning.pEnvironment)
+        {
+            group->SetChangedHandler([this] { return ApplyEnvironmentTuning(); });
         }
     }
 
