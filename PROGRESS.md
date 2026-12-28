@@ -22381,3 +22381,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 検査が目録を JSON の項目名で見分ける: 着地(直し 0 回)
 - U7 `--pack-spec` が、検査できない名前の目録と、読み込めない目録を置き換えの前に断る: 着地(直し 0 回)
 - U8 地形の焼きが読んだ画像を入力の一覧に入れ、形式の誤りの説明を日本語にする: 着地(直し 0 回)
+
+### G12-GR111-PACK-WRITER 反復 4: 評価の指摘 5 点を直した（run 20261228-042208）
+- Done:
+  - `--verify-pack` は、フォルダの下の `.json` を全部 JSON として解析し、項目名でマニフェストかどうかを決める。項目名が `"cooked\u005fpackage"` のように書かれていても、参照を照合する。
+  - `--pack-spec` の `--manifest` は、拡張子が `.json` の名前だけを受ける。
+  - `--pack-spec` は、出力を置き換える前に、作ったマニフェストを Core の `AssetManifest` で読み、参照の数まで確かめる。読めなければ前の出力をそのまま残して失敗する。
+  - 地形の区画の焼きは、設定が指す画像（高さ・外周の高さ・塗り分け）も読んだ入力として返す。`--pack-spec` は、出力先がその画像と同じなら何も書かずに断る。DEM と遠景の記述、遠景のメッシュも同じ一覧に入れた。
+  - 引数の組み合わせの誤りの説明（`ValidateCookOptionsImpl`）に残っていた英語の文 9 件を日本語にした。引数の名前と値、終了コードは変えていない。
+- 証拠（`.harness/runs/20261228-042208/`）:
+  - `verify4-debug-G12-GR111-PACK-WRITER.txt`: 全部を取り込んだ後の Debug の AssetCook のビルド。exit=0、エラー・警告 0。
+  - `G12-GR111-PACK-WRITER-U8-verify.txt`: 同じソースでの RelWithDebInfo と Debug の AssetCook、Debug の ImpostorBaker と Game のビルドが exit=0。RelWithDebInfo の AssetCook を wine で動かした結果も入っている。
+    - 出力先を高さ・外周の高さ・塗り分けの画像と同じにした 4 件は、どれも exit=1 で、画像は変わらない。
+    - 地形（近景・外周・DEM・遠景 1 件）を単発の CLI で焼いた結果は、変更前の exe とバイト単位で一致した。そのほかの単発の CLI の 47 件も、日本語にした文の 3 件を除いて一致した。
+    - `--verify-pack` の 54 件（前からの 45 件と追加の 9 件）は想定どおり。リポジトリの `Assets` の JSON 99 件を混ぜても失敗にならない。
+  - `G12-GR111-PACK-WRITER-U7-verify.txt`: `.json` 以外のマニフェスト名の拒否と、読めないマニフェストになる spec で前の出力が変わらないこと。
+  - 台本は `pack-writer-scripts/fix4/`。
+- 回していないもの: 試験と、撮影・計測（回さない決まり）。`Scripts/VerifyDistribution.ps1`（この PC に PowerShell が無い）。DEM・遠景の入力と出力先が重なる場合と、遠景の段全体を読む焼きは動かしていない。
+- Next: ランナーの評価。続きは G12-GR111-MANIFEST-INDEX と G12-GR111-ZSTD-CHUNKS。見た目に関わる変更は無いので、画面で見る所は無い。
+- Notes:
+  - 採った判断: JSON として解析できない `.json` が配布のフォルダにあれば、`--verify-pack` は失敗にする。壊れたマニフェストと見分けられないため。注釈入りの JSON のような厳密でないファイルを配布に入れると失敗する。
+  - 要起票: 単発の AssetCook で地形の区画を焼くとき、`--out` を高さの画像と同じパスにすると、画像がパックで上書きされて失われる。手順: `AssetCook --kind model --generate terrain-tile:nvtrn:0,0 --input terrain.json --out height.png …`（`terrain.json` の `height_source.path` が `height.png`）。exit=0 で、528 バイトの PNG が 9096 バイトの NVPKG になる。今回の変更より前の exe でも同じ（`G12-GR111-PACK-WRITER-U8-verify.txt` の `ref-nvtrn-base`）。
