@@ -49,6 +49,201 @@ Windows では地形、草の配置、散布、ナビゲーションの cook 中
 
 `output_hash` には主ファイルの全バイトから計算した FNV-1a64 を書く。`--orm-*` で元画像を分けて渡す場合も、計算に使うのは主ファイルの画像 1 枚だけである。`--provenance` で記録を指定した場合も同じ主ファイルと照合する。glTF では `.gltf` または `.glb` 本体だけを使い、外部の `.bin` や画像は含めない。マニフェストの `source_hash` には外部ファイルや取り込み設定も反映されることがあるため、`output_hash` と一致するとは限らない。
 
+## 画像の生成記録から cook まで
+
+[Scripts/Provenance](../../Scripts/Provenance/) の道具は Python 3.10 以上の標準ライブラリだけで動く。`normalize` は生成時の JSON から `provenance` に入れる記録（ブロック）を作る。`register` は加工の各段で使った入力と出力を記録する。両方を同じ登録簿に保存すると、`chain` で最後のファイルから元の画像までさかのぼれる。
+
+### ファイルを用意する
+
+例では `Scripts` があるフォルダからコマンドを実行する。`AssetCook.exe` はコマンド名で呼び出せるようにしておく。`work/` に画像 `image.png`、その画像から作った `mesh.glb`、間引き後の `small.glb`、骨格を付けた `rigged.glb` を置く。道具はすでにあるファイルを読み、生成や加工は行わない。
+
+次の 3 ファイルを同じ `work/` に置く。名前や設定値は記入例である。
+
+画像の記録 `image.json`
+
+```json
+{"created":"2026-04-12","image":"image.png","models":[{"name":"ImageTool","version":"2.1","license":"Custom"}],"pipeline":"ImageFlow","seed":17,"settings":{"steps":20,"cfg":6}}
+```
+
+3D の記録 `record.json`
+
+```json
+{"created":"2026-04-13","input_image":"image.png","model":"Hunyuan3D","models":[{"file":"Hunyuan3D.safetensors","page":"https://example.org/Hunyuan3D","license":"unknown"}],"files":{"mesh":"mesh.glb"},"seeds":{"shape":23}}
+```
+
+UniRig の記録 `report.json`
+
+```json
+{"created_at":"2026-04-14","input_path":"small.glb","output_path":"rigged.glb","model_name":"UniRig","random_seed":31}
+```
+
+### 登録して cook する
+
+`--artifact` には生成物を、`normalize --input` にはその生成時の記録を指定する。`register` の `--input` と `--output` には加工前と加工後のファイルを指定する。
+
+```text
+python -B Scripts/Provenance/provenance.py normalize --format image --input work/image.json --artifact work/image.png --registry work/registry.json
+python -B Scripts/Provenance/provenance.py normalize --format model3d --input work/record.json --artifact work/mesh.glb --registry work/registry.json
+python -B Scripts/Provenance/provenance.py register --stage decimate --tool Blender --input work/mesh.glb --output work/small.glb --args ratio=0.5 --registry work/registry.json
+python -B Scripts/Provenance/provenance.py register --stage unirig --tool UniRig --input work/small.glb --output work/rigged.glb --args mode=auto --registry work/registry.json
+python -B Scripts/Provenance/provenance.py normalize --format unirig-report --input work/report.json --artifact work/rigged.glb --registry work/registry.json
+python -B Scripts/Provenance/provenance.py chain --input work/rigged.glb --registry work/registry.json
+python -B Scripts/Provenance/provenance.py verify --registry work/registry.json
+AssetCook.exe --input work/rigged.glb --out work/rigged.nvpkg --manifest work/manifest.json --logical Models/rigged.glb --kind raw --entry rigged.glb --entry-type Raw --format raw.v0 --variant default --require-provenance --strict-provenance
+```
+
+`chain` が作った `work/rigged.glb.prov.json` を AssetCook が読み、`work/manifest.json` の `assets[0].provenance` に写す。この例では `raw` でファイルをそのまま格納する。末尾の 2 つの指定で、記録がないときと出力のハッシュが合わないときに cook を中止する。
+
+### provenance.py の引数と終了コード
+
+| コマンド | 必須の引数 | 任意の引数 |
+|---|---|---|
+| `normalize` | `--format`（`image`、`model3d`、`unirig-report` のいずれか）と `--input <記録>` | `--artifact <生成物>`、`--registry <登録簿>`（指定時は `--artifact` 必須）、`--base <基準フォルダ>`、`--out <保存先>`、`--dry-run`、下表の項目 |
+| `register` | `--registry`、`--stage`（`decimate` 間引き、`rebuild` 張り直し、`unirig` 骨格と重み付け、`retarget` 動きの移し替え、`bake` 焼き込み）、`--tool <名前>`、`--input <入力>...`、`--output <出力>` | `--tool-version`、`--script <ファイル>`、`--args <文字列>`、`--input-kind <種類>`。種類は既定で `model3d`。全入力に共通なら 1 回、異なるなら入力順に 1 件ずつ指定する。 |
+| `chain` | `--registry`、`--input <cook の入力>` | `--out <保存先>`、`--dry-run`、下表の資産のライセンス欄 |
+| `verify` | `--registry` | なし |
+
+| 補う情報 | 引数と記録先 |
+|---|---|
+| 資産のライセンス（`normalize` と `chain`） | `--license-id`、`--commercial`（`yes`、`no`、`unknown`）、`--attribution`、`--notes-ref` が `license` の各欄になる。1 つでも指定するとその指定で資産のライセンスを作り、未指定の `id` と `commercial` は `unknown` になる。 |
+| 生成日時と道具（`normalize` のみ） | `--created` は記録の日時より優先する。`--tool-name` は道具を補い、`--tool-version` はその名前の道具に版を付ける。名前の指定がなければ全モデルに版を付ける。 |
+| 道具のライセンス（`normalize` のみ） | `--tool-license-file <本文>` のパスとハッシュを `records` に加える。本文からライセンスを 1 つに絞れたときだけ、空いている `tools[].license` を補う。 |
+| 学習データ（`normalize` のみ） | `--training-data NAME=STATUS[=REF]` を繰り返せる。`STATUS` は `clear`、`terms-apply`、`unverified`。`training_data` に記録し、同名のデータでは `known_models.json` の値より優先する。 |
+
+`normalize` は `--out` を省くと登録時も標準出力に JSON を出す。`chain` は既定で入力のファイル名に `.prov.json` を足して保存する。どちらも `--dry-run` を付けると登録簿や出力ファイルを書き換えず、JSON を標準出力に出す。
+
+```text
+python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input work/report.json --artifact work/rigged.glb --registry work/registry.json
+python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.glb --registry work/registry.json
+```
+
+標準エラーの内容は異なる。`normalize` は保存の有無にかかわらず、転記した欄、欠けた欄、写せなかった欄、ライセンスの判定が要る所を示す。`chain` は入力の登録がないときやライセンスが異なるときなどに個別に警告する。上の例では `chain` の標準エラーは空になる。
+
+| 終了コード | `provenance.py` の意味 |
+|---|---|
+| 0 | 処理が完了した。欠けた欄や警告があっても 0 の場合がある。 |
+| 1 | ファイルの読み書きや記録の検査に失敗した、生成元までたどれなかった、または `verify` で末端のファイルがないか内容が違った。 |
+| 2 | 引数が不正。登録時の `--artifact` の指定漏れや `--input-kind` の件数違いも含む。 |
+
+### 生成時の JSON と転記先
+
+`normalize` は最上位がオブジェクトの JSON を読み、`schema` を 1、`origin` を `ai_generated` にする。元の JSON は `records[0]` にパスとハッシュだけを残す。`graph` やプロンプトの本文は複製しない。記録内の相対パスは JSON のあるフォルダ、コマンドを実行したフォルダの順に探す。
+
+| `--format` | 入力と生成物 | 道具と設定 |
+|---|---|---|
+| `image` | `input_image` があれば `inputs` に種類 `image` で入れる。生成物は `image`。 | `models` を `tools` に入れ、役割を `image` にする。モデルを読めた場合、`pipeline` は `postprocess[0].args` に `pipeline=…` として残す。モデルを読めなければ `pipeline` も `tools` に加える。 |
+| `model3d` | `input_image` は種類 `image`。生成物は `files` の `model`、`output`、`mesh`、`path` の順に探す。配列なら 1 件だけのファイルか、3D ファイルを 1 件に絞れる場合に使う。 | `models` の役割は `shape`。`model` は処理名 `postprocess[0].tool` になり、モデル一覧に該当するものがなければ `tools` にも加わる。`model` 自体が `.glb` などのファイル名なら生成物として優先する。 |
+| `unirig-report` | `input_path` などの入力は種類 `model3d`。`output_path` などが生成物。 | `model_name` などから 1 モデルにつき `rig` と `weights` の 2 件を作る。`created_at` は `created`、`random_seed` は `seed` として扱う。 |
+
+`models` はモデル名、オブジェクト、その配列、またはモデル名をキーにした表で指定できる。`name`、`file`、`page`、`license`、`version` は `tools[]` の同名の欄に入る。`name` がなければ配布ページのパスの末尾、次にファイル名を使う。モデルのライセンスと資産の `license` は別に記録する。
+
+`created` は生成日時になる。`seed` は各ブロックの `postprocess` の先頭行の `args` に `seed=17` のように入る。`seeds` があればそちらを優先し、配列の順序や段の名前を保つ。`steps` と `cfg` も同じ行に入る。画像と 3D では最上位にない場合に `settings` から読む。
+
+`unirig-report` は最上位とその直下のオブジェクトで[候補のキー名](../../Scripts/Provenance/provenance_normalize.py)を順に探す。大文字と小文字、`-` と `_` の違いは無視する。例えば `input_file`、`output_file`、`checkpoint`、`num_steps`、`cfg_scale` も候補になる。見つからない欄は `--artifact`、`--created`、`--tool-name`、`--tool-version` などで補う。元の入力ファイルや seed を直接指定する引数はない。入力との対応は `register` で、既知の seed は `--args` で記録できる。
+
+入力の実ファイルが見つかると `inputs[]` にパスとハッシュが入り、同じ値が `postprocess[0].input_hash` に入る。生成物は `--artifact` を優先し、全バイトから計算した FNV-1a64 を `output_hash` と `postprocess[0].output_hash` に入れる。元の JSON にあるハッシュは流用しない。
+
+### 登録簿の形と追記の決まり
+
+`normalize --registry` と `register` は登録簿がなければ次の形から始める。`schema` は整数の 1 で、`blocks` と `steps` は空でも両方必要になる。
+
+```json
+{"schema":1,"blocks":[],"steps":[]}
+```
+
+| 配列 | 各行の欄 | 意味 |
+|---|---|---|
+| `blocks[]` | `path`、`output_hash`、`provenance` | 生成物のパスとハッシュ、`normalize` で作った[ブロック](#記入例)。ブロック内にも `output_hash` があれば行の値と一致する必要がある。 |
+| `steps[]` | `stage`、`tool`、任意の `tool_version` | 加工の種類、使った道具の名前と版。 |
+| `steps[]` | `inputs[]` | 各入力の `kind`（種類）、`path`、`hash`。1 件以上必要で、先頭が主入力になる。 |
+| `steps[]` | `output_path`、`output_hash` | 加工後のパスとハッシュ。どの入力ともハッシュが異なる必要がある。 |
+| `steps[]` | 任意の `script` と `script_hash`、任意の `args` | スクリプトのパスとハッシュは対で記録する。`args` は加工時の引数をまとめた文字列。 |
+
+登録簿に記録するファイルのパスは、登録簿のあるフォルダ内ならそこからの相対パス、外なら絶対パスになる。区切りは `/` を使う。絶対パスには利用者名が入ることがある。配る記録に含めたくないときは、素材、生成物、記録、スクリプトを同じフォルダの下に集め、その最上位に登録簿を置く。登録簿を使わない `normalize` では `--base` が基準になり、省略時は実行したフォルダになる。
+
+- `blocks` では同じ `output_hash` の行を置き換えて末尾に置く。同じパスでもハッシュが変われば古い行を残す。そのパスの最後の行と同じ内容なら何もしない。
+- `steps` には新しい処理を追記する。同じ行を再登録しても件数は増えない。その行より後に同じ出力パスか同じ出力ハッシュの行があれば、再登録した行を末尾に移す。
+
+### chain がまとめる内容
+
+`chain` は cook の入力から求めたハッシュで登録簿の出力を探し、各入力のハッシュをたどる。同じ出力に異なる入力が登録されていれば警告し、最後の段を使う。途中に未登録の入力があればその旨を知らせる。生成元のブロックが 1 件も見つからなければ記録を作れない。
+
+`inputs`、`records`、`tools` は同じ内容を重複させずにまとめる。`register` で登録した道具は `postprocess` に残る。`script` にはパスの後ろに `#fnv1a64=` とハッシュが付く。加工後のファイルに生成元のブロックがない場合だけ、次の道具を `tools` にも補う。
+
+- `unirig` の段では `rig` と `weights` の 2 件。
+- ほかの段では道具の名前が `known_models.json` に一致するもの。役割は `retarget` なら `motion`、それ以外なら `other`。
+
+例の Blender は `postprocess` だけに残り、申告の一覧には出ない。UniRig は `register --stage unirig` と `normalize --format unirig-report --registry` の両方を使う。主入力と出力のハッシュの組が同じなら `postprocess` では 1 行になり、`args` は `mode=auto seed=31` になる。合わせて 1,024 文字を超える場合は警告し、段の引数だけを残す。
+
+| UniRig で片方だけを使った場合 | 欠ける情報 |
+|---|---|
+| `register` だけ | 道具と役割は残るが、報告ファイルへの参照や、そこにある seed、生成日時、モデルのライセンスは転記されない。 |
+| `normalize` だけ | 報告ファイルから読める入力はたどれるが、段に指定するスクリプトや追加の引数は残らない。入力を読めなければ、その前の段までたどれない。 |
+
+`origin` が異なるブロックをまとめると `mixed` になる。`created` には出力側からたどって最初に見つかる日時を使う。資産のライセンスを指定しない場合、全ブロックで一致すればその値を使い、違えば警告して `id` と `commercial` を `unknown` にする。同名の学習データは `unverified`、`terms-apply`、`clear` の順に優先する。
+
+### verify が照合する範囲
+
+`verify` が調べるのは末端の出力だけである。登録した出力のハッシュが別のブロックや段の入力に使われていれば、その出力は照合しない。同じパスに対して `blocks` の最後の行と `steps` の最後の行があれば、現在のファイルのハッシュがどちらか一方と一致すればよい。ファイルがなければ `PROVENANCE_REGISTRY_MISSING`、一致しなければ `PROVENANCE_REGISTRY_STALE` を標準エラーに出す。
+
+途中の段だけをやり直し、後の段の出力が古いままでも検出できない。例えば `small.glb` だけを作り直しても、`rigged.glb` が登録時と同じなら、両者の組み合わせが古いことは分からない。
+
+## マニフェストから申告と監査の一覧を作る
+
+[provenance_report.py](../../Scripts/Provenance/provenance_report.py) に `version` が 1 のマニフェストを 1 つ以上、空白で区切って渡す。`--out-md` を省けば Markdown が標準出力に出る。`--out-json` で同じ内容を JSON にも保存できる。入力と各出力には別々のファイルを指定する。
+
+```text
+python -B Scripts/Provenance/provenance_report.py work/manifest.json --out-md work/report.md --out-json work/audit.json
+```
+
+申告の一覧（`disclosure`）には資産ごとの生成元、生成日、ライセンス、モデルや道具の名前、版、ライセンス、用途が並ぶ。用途は `tools[].role` から、美術（`image`、`texture`）、3D（`shape`、`rig`、`weights`）、モーション（`motion`）、音（`audio`）、その他（`other`）に分ける。申告先の書式には担当者が書き直す。
+
+監査の一覧（`audit`）では資産と道具のライセンス別に件数と資産を示す。確認が必要な項目には旗を付け、同じ資産で同じ旗に当たる欄は `flags[].reasons` にまとめる。上の例では利用条件が不明なため `unknown-license`、Hunyuan3D を使っているため `territory` が付き、一覧を書き出して終了コード 1 を返す。
+
+### 旗の付く条件
+
+| 旗 | 意味と条件 |
+|---|---|
+| `noncommercial` | 商用利用の制限。`license.commercial` が `no`、または非商用や研究限定などの規則に一致する。RMBG-1.4 も対象。 |
+| `unknown-license` | 条件が不明。`license.commercial` が `unknown`、ライセンス名が `unknown` などの規則に一致、または `ai_generated`・`mixed` で `tools` がないかライセンス未記載の道具がある。 |
+| `territory` | 利用地域の条項を要確認。Hunyuan3D、MiniMax H3、Hunyuan のコミュニティライセンスなどの規則に一致する。 |
+| `attribution-required` | 著作者名などの表示を要確認。`license.attribution` に内容があるか、CC BY などの規則に一致する。 |
+| `training-unverified` | 学習データの条件が未確認。`training_data[].status` が `unverified`。 |
+| `training-terms-apply` | 学習データに利用条件がある。状態が `terms-apply`、または MoCapAnything・UniMate の Truebones などの規則に該当する。 |
+| `missing-provenance` | 資産に `provenance` がない。不正なブロックは読み込みエラーになる。 |
+
+### 許可リストと終了コード
+
+確認を済ませた項目は `--allow` で指定できる。例えば `work/allow.json` に次のように書く。
+
+```json
+{"schema":1,"allow":[{"logical_path":"Models/rigged.glb","flag":"territory","reason":"対象地域を確認済み"}]}
+```
+
+```text
+python -B Scripts/Provenance/provenance_report.py work/manifest.json --allow work/allow.json --out-md work/reviewed.md --out-json work/reviewed.json
+```
+
+`logical_path` と `flag` の組は重複できない。`reason` は任意の文字列。同じ論理パスならマニフェストや種類、バリアントが違っても許可が適用される。許可した旗も一覧に残り、未許可の件数から外れる。例では `unknown-license` が 1 件残る。該当する旗がない許可は標準エラーに警告が出る。
+
+| 終了コード | `provenance_report.py` の意味 |
+|---|---|
+| 0 | 未許可の旗がない。 |
+| 1 | 一覧を出力し、未許可の旗が 1 件以上残った。 |
+| 2 | 引数、入力の形式、ファイルの読み書きなどに誤りがある。 |
+
+### モデルやライセンスの規則を追加する
+
+[known_models.json](../../Scripts/Provenance/known_models.json) の配列に、次の欄を持つオブジェクトを 1 件加える。複数の規則に一致するとすべてが適用される。
+
+| 欄 | 書き方 |
+|---|---|
+| `fields` | `name`、`file`、`page`、`license` から照合する欄を 1 つ以上選んだ配列。`file` はファイル名だけ、`page` は URL のパーセント符号化を解いて調べる。一覧では資産の `license.id` も `license` として照合する。 |
+| `pattern` | Python の正規表現。ASCII の大文字と小文字を区別せず、指定した欄のどれかで部分一致すれば該当する。 |
+| `flags` | 上表の旗の符号を並べた配列。旗を付けない規則なら空配列にする。 |
+| `description` | 確認する内容を説明する空でない文字列。旗のある規則に道具が一致すると `normalize` が表示する。 |
+| `training_data` | 任意。`name`、`status`、任意の `ref` を持つ行の配列。`normalize` が学習データを補う。一覧では同名のデータに状態の記載があれば、規則の対応する学習データの旗を外し、記録の状態から判定する。 |
+
 ## 記入例
 
 次の例はエントリの `provenance` 欄だけを抜き出して改行したもの。
