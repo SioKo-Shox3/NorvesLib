@@ -42,13 +42,15 @@ namespace NorvesLib::Core::Component
         /// OnAttached は Attach が成立した直後、OnDetached は Detach が状態を片付けた直後に旧装着先の情報で通知する。
         /// GameThread で同期に呼び、受け手の中で同じ部品の Attach・Detach を呼んでよい。
         /// 持ち主か World から外れるときは、持ち主とのつながりが残っている間に OnDetached が届く。
-        /// このとき受け手が同じ部品の Attach を呼ぶと false を返す。
+        /// このとき、解除中の部品と、同じ操作で先に World から外れた部品の Attach は false を返す。
         /// 受け手は別の Entity の取り付けを解除してよい。その保持も解除時にその場で返る。
-        /// OnDetached と HoldSlotComponent の OnAcquired・OnReleased の受け手は、次の対象を外したり破棄したりしてはいけない。
-        /// - 解除中の部品とその持ち主
-        /// - 同じ操作で World から外れるほかの Entity と部品
-        /// - 付け先の Entity
-        /// - 通知を配っている HoldSlotComponent
+        /// OnDetached と HoldSlotComponent の OnAcquired・OnReleased の受け手は、次の操作をしてはいけない。
+        /// - 解除中の部品やその持ち主を外す、または破棄する
+        /// - 同じ操作で World から外れるほかの Entity や部品を外す、または破棄する
+        /// - 付け先の Entity を外す、または破棄する
+        /// - 通知を配っている HoldSlotComponent を外す、または破棄する
+        /// - 同じ操作で World から外れる Entity を別の親へ付け替える
+        /// - 同じ操作で World から外れる Entity に部品や子を足す
         MulticastDelegate<const SocketAttachmentEvent&> OnAttached, OnDetached;
         /// 最後の追従更新が成功した付け先を返す。
         [[nodiscard]] Entity* GetRenderTarget() const;
@@ -128,6 +130,7 @@ namespace NorvesLib::Core::Component
         bool* m_SlotCallbackDestroyed = nullptr;
         void OnEcsRowDetaching() override;
         void OnRemovingFromOwnerOutsideWorld() override;
+        bool HasEcsRowOrReservation() const;
         bool UpdateAttachment(float, uint64_t, uint32_t depth);
         Entity* FindBoundTarget() const;
         Entity* ResolveTarget() const;

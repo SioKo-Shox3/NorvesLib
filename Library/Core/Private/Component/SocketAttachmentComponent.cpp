@@ -11,6 +11,8 @@ namespace NorvesLib::Core::Component
 {
     namespace
     {
+        constexpr uint32_t kNoEntityCreateSlot = 0xFFFFFFFFu;
+
         struct ScopedFlag
         {
             bool& Flag;
@@ -197,10 +199,15 @@ namespace NorvesLib::Core::Component
         if (slots && m_Slot.IsValid() && GetOwner())
             (void)slots->SetTransitioning(m_Slot, GetOwner()->GetObjectId(), value);
     }
+    bool SocketAttachmentComponent::HasEcsRowOrReservation() const
+    {
+        // 行を外した後も、親を切り離すまでは GetWorld() が有効なため。
+        return !m_EcsEntity.IsNull() || m_EcsCreateSlot != kNoEntityCreateSlot;
+    }
     bool SocketAttachmentComponent::Attach(uint64_t targetId, Identity socket, Identity slot, float seconds,
                                            Container::Span<const Identity> tags, float mass)
     {
-        if (m_bRemoving || m_bAcquiring)
+        if (m_bRemoving || m_bAcquiring || !HasEcsRowOrReservation())
         {
             return false;
         }
@@ -248,7 +255,8 @@ namespace NorvesLib::Core::Component
             {
                 return false;
             }
-            if (acquiring.bDestroyed || GetOwner() != owner || owner->GetWorld() != world)
+            if (acquiring.bDestroyed || GetOwner() != owner || owner->GetWorld() != world ||
+                !HasEcsRowOrReservation())
             {
                 (void)slots->ReleaseInternal(slot, ownerId, true);
                 return false;
@@ -524,7 +532,7 @@ namespace NorvesLib::Core::Component
         if (m_State == AttachState::Detached)
             return;
         auto* world = GetOwner() ? GetOwner()->GetWorld() : nullptr;
-        if (!world || !UpdateAttachment(dt, world->GetTickSerial(), 0))
+        if (!world || !HasEcsRowOrReservation() || !UpdateAttachment(dt, world->GetTickSerial(), 0))
             Detach();
     }
     void SocketAttachmentComponent::EndPlay()
