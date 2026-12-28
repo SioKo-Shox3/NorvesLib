@@ -154,7 +154,8 @@ function Get-RawFiles($Rule) {
                     Assert-NoLink $file.FullName
                     $relative = $file.FullName.Substring($repo.Length + 1).Replace('\', '/')
                     Add-TestOnlyProblem $relative 'raw'
-                    if ($relative -match '^Assets/(Cooked/|Shaders/|manifest\.json$)|\.nvpkg$|\.pdb$') {
+                    if ($relative -match '^Assets/(Cooked/|Shaders/|manifest\.json$)|\.nvpkg$' -or
+                        $relative -match '\.(pdb|vert|frag|comp|geom|tesc|tese|glsl|slang|rgen|rmiss|rchit|rahit|rint|rcall)$') {
                         $inputProblems.Add("raw に指定できないファイルです。$relative")
                     }
                     $relative
@@ -198,11 +199,15 @@ function Get-SetKeys($Spec) {
             $null = Get-RelativePath $item.package_name
             $logical = Get-RelativePath $item.logical_path
             Add-TestOnlyProblem $logical "$($Spec.name) の logical_path" -Logical
-            # 複数の画像をまとめる場合は、各チャンネルの元画像も調べる。
-            foreach ($source in @('source_path', 'orm_ao', 'orm_roughness', 'orm_metallic')) {
-                if ($item.PSObject.Properties[$source]) {
+            if ($item.PSObject.Properties['audio_path']) {
+                Add-TestOnlyProblem $item.audio_path "$($Spec.name) の audio_path" -Logical
+            }
+            foreach ($source in @('source_path', 'orm_ao', 'orm_roughness', 'orm_metallic', 'orm_occlusion',
+                                  'extra_sources', 'skeleton_path', 'role_profile')) {
+                if (-not $item.PSObject.Properties[$source]) { continue }
+                foreach ($value in @($item.$source)) {
                     # 元ファイルは絶対パスや . を含む指定でもリポジトリからの相対パスで比べる。
-                    $path = $item.$source.Replace('\', '/')
+                    $path = $value.Replace('\', '/')
                     $full = [IO.Path]::GetFullPath([IO.Path]::Combine($repo, $path))
                     if ($full.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
                         $path = $full.Substring($repo.Length + 1)

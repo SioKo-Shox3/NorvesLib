@@ -106,6 +106,9 @@ function Read-Directory([IO.DirectoryInfo]$Directory, [string]$Prefix) {
             }
             else {
                 Add-TestOnlyProblem $path '配布ファイル'
+                if ($path -match '\.(pdb|vert|frag|comp|geom|tesc|tese|glsl|slang|rgen|rmiss|rchit|rahit|rint|rcall)$') {
+                    $problems.Add("PDB とシェーダーのソースは配布できません（$path）。")
+                }
                 if ($files.ContainsKey($path)) {
                     $problems.Add("大文字と小文字だけが異なるファイルがあります（$path）。")
                 }

@@ -67,7 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 
 | 段 | 処理 |
 |---|---|
-| 1 | 配布一覧の形式、資産セットの定義、音声ファイル、`raw` の対象、出力先を確認します。試験用の資産があれば、`test_only` に一致したパスをすべて表示して止まります。 |
+| 1 | 配布一覧の形式、資産セットの定義、音声ファイル、`raw` の対象、出力先を確認します。`test_only` に一致する資産か、`raw` でコピーできないファイル（PDB やシェーダーのソースなど）があれば、該当するパスをすべて表示して止まります。 |
 | 2 | CMake に `-DNORVES_DISTRIBUTION_BUILD=ON` と `-DNORVES_DISTRIBUTION_NAME=<製品名>` を渡し、Game と AssetCook をビルドします。 |
 | 3 | 指定したセットをクックします。音声は同じクリップへの重複した参照をまとめ、1 つのパックにします。 |
 | 4 | 変換対象の一覧と各マニフェストを照合します。項目の重複、パックの有無、コピー先の重複を調べ、マニフェストを 1 つにまとめます。 |
@@ -111,6 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 - 検査用の一覧にある MSVC ランタイムのうち、`Game.exe` の中で名前が見つかった DLL を必須とします。
 - マニフェストの `cooked_package` が `Cooked/` 以下の `.nvpkg` を指し、配布物の `Assets/` 以下にそのファイルがあるかを調べます。
 - `raw` で指定した必須ファイルと、`include` が空の項目のフォルダがあるかを確認します。
+- 配布フォルダ内の全ファイルの拡張子を調べます。デバッグ情報のファイル（PDB）とシェーダーのソースは、`raw` で許可されていても他の条件で必須になっていても報告します。
 - 配布フォルダ内の全ファイルの相対パスと、マニフェストの各行の `logical_path` に `Assets/` を付けたパスを `test_only` と照合します。他の条件で許可されたファイルでも、一致すれば問題として報告します。
 - 許可していないファイル、リンクやジャンクション、大文字と小文字だけが異なるファイルを報告します。
 - 各ファイルの中から検査を実行したリポジトリの絶対パスを探します。UTF-8 と UTF-16LE で、区切り文字や大文字と小文字の違いも調べます。別の場所でビルドした場合、その場所のパスは検出できないことがあります。
@@ -146,10 +147,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 組み立ての段 1 では次のパスを調べます。
 
 - `raw` の条件に合うすべてのファイル
-- 資産セットの JSON と、各項目の論理パス（`logical_path`）と元ファイル（`source_path`）。複数の画像をまとめる場合は `orm_ao`、`orm_roughness`、`orm_metallic` の元画像も調べます。
+- 資産セットの JSON と、各項目の論理パス（`logical_path`）、動画が参照する音声の論理パス（`audio_path`）
+- 各項目の元ファイル（`source_path`、`skeleton_path`、`role_profile`）と、`extra_sources` に並べたすべてのファイル
+- 画像をまとめるときに使う元画像（`orm_ao`、`orm_roughness`、`orm_metallic`、`orm_occlusion`）
 - 音声バンクの JSON と、各バンクが参照する音声ファイル
 
-論理パスと音声のパスで先頭の `Assets/` を省いた場合は、補ってから照合します。既定では `Test/` 以下のほか、`Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、色変換の検査に使う `Assets/Textures/LookLuts/Identity.lut3d` も試験用です。
+リポジトリ内の元ファイルや元画像は、絶対パスや `.` を含むパスでもリポジトリの先頭からの相対パスにそろえて照合します。論理パスと音声バンクのクリップで先頭の `Assets/` を省いた場合は、補ってから照合します。
+
+既定では `Test/` 以下のほか、`Assets/Scenes/M6AngelScriptDemo.scene.json`、`Assets/Scripts/M6Mover.as`、色変換の検査に使う `Assets/Textures/LookLuts/Identity.lut3d` も試験用です。
 
 ### `raw` に指定する名前と必須条件
 
@@ -168,7 +173,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1
 - 項目全体で 1 ファイル以上が一致すれば、ワイルドカードごとに一致する必要はありません。上の例なら `.ttf` が 1 つあれば、`.otf` と `.txt` がなくても通ります。名前とワイルドカードを混ぜた場合も、名前で指定したファイルはすべて必要です。そのファイルも一致数に含みます。
 - `"optional": true` の項目はどちらの必須条件も外れます。一致するファイルがあればコピーします。
 
-`Assets/Cooked/`、`Assets/Shaders/`、`Assets/manifest.json`、拡張子が `.nvpkg` や `.pdb` のファイルは `raw` でコピーできません。
+`Assets/Cooked/` と `Assets/Shaders/` の中のファイル、`Assets/manifest.json`、パック（`.nvpkg`）、PDB（`.pdb`）、シェーダーのソースは `raw` でコピーできません。
+組み立てとフォルダの検査では次の 14 種類の拡張子をシェーダーのソースとして扱います。拡張子の大文字と小文字は区別しません。
+
+`.vert`、`.frag`、`.comp`、`.geom`、`.tesc`、`.tese`、`.glsl`、`.slang`、`.rgen`、`.rmiss`、`.rchit`、`.rahit`、`.rint`、`.rcall`
 
 ## 実行に必要な DLL
 
@@ -231,12 +239,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 
 ## 既知の制限
 
+- 段 1 では資産セットの各項目に直接書いたパスだけを `test_only` と照合します。元ファイルの中にある参照はたどりません。セットを追加するときは元ファイルを開き、glTF が読み込む画像や `.bin`、材質や地形の定義が指す画像などに試験用のファイルがないか確認してください。
 - ランチャーには `scenes` に書いていないシーンも並びます。配布の構成では、シーンが必要とするモデル（`.gltf`、`.glb`）と画像（`.png`、`.jpg`）について、論理パス、種別、既定のバリアント（`default`）の組を `Assets/manifest.json` で探します。登録がないかマニフェストを読めなければ「資産が足りません」と表示します。この判定では元のモデルや画像の有無もパックの中身も調べません。それ以外の必要な資産は元のファイルの有無で判定します。
 - 場所や天候に応じた画面の後処理の設定（`Assets/PostProcess/`）は同梱しますが、配布の構成では読み込まれない見込みです。`PostProcessLayers` のコンストラクタは `AssetFileReader::GetCompiledDefaultAssetRoot()` から読み込み元を取得します。配布時は `NORVES_ASSET_DIR` を定義しないので、呼び出し先の `RuntimePaths::GetDevelopmentAssetDirectory()` は空の文字列を返します。`Game` と `Library` に `PostProcessLayers::SetAssetRoot` を呼んで設定し直す箇所はありません。
 - 反射の計算に使う重み `Assets/Data/disney.ns.bin` は既定の配布一覧に含めていません。`--raster-direct-brdf=neural` を指定したときだけ `Data/disney.ns.bin` を読み、読めなければ数式による計算に切り替えます。
 - Slang SDK を使えない環境では、シェーダーの変換時に警告が出て `neural_material_decode.slang` が `Shaders/shaders.nvspv` に入りません。
 
 ## 確認できた範囲
+
+一時フォルダでの確認では、段 1 が `orm_occlusion`、`extra_sources` の 2 件目、`skeleton_path`、`role_profile`、`audio_path` に指定した試験用のパスを検出しました。`include` を `["*"]` にした場合も段 1 と `-ContentOnly` の両方が PDB と 14 種類のシェーダーのソースを検出しました。
 
 Linux で PowerShell 7.7.1 と clang-cl を使い、Windows 向けに Release でビルドしました。クックの対象は画像 1 枚と既定の音声バンクで、`raw` と `test_only` は既定のままです。再頒布用 DLL がない環境のため、段 8 の確認だけを省きました。段 9 では 2 パックの 37 項目を検査してエラーはなく、段 10 で ZIP を作成できました。
 

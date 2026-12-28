@@ -23786,3 +23786,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断。試験用の資産が `raw` のワイルドカードに当たったときは、黙って除かず失敗にする。そのフォルダでは、要るファイルを 1 つずつ名前で書く。
 - Notes: `Docs/Architecture/Distribution.md` の「ランチャーの資産が足りないの判定」は、統合ブランチに入っている実装(`Game/Scenes/SceneAssetAvailability.cpp`)に合わせて書いてある。このタスクのブランチだけを見ると、まだ元のファイルの有無で判定している。統合すると文書とコードがそろうので、直していない。
 - Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。`skeletal` のセットは、この PC の wine で `AssetCook --asset-set` が動かないため、本物の AssetCook の 1 件ずつのクックで作ったパックとマニフェストで確かめた。残りは 2 回目の Notes のとおり。
+- U9 資産セットの元ファイルの照合漏れと、`raw` で PDB とシェーダーのソースが通る穴をふさぐ: 着地(直し 0 回)
