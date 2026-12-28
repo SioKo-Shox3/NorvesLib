@@ -7,6 +7,7 @@
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Component/FurCoatComponent.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
+#include "Core/Public/Debug/TuningRegistry.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeContext.h"
@@ -19,6 +20,10 @@
 #include "Core/Public/Resource/SkinnedMeshResource.h"
 #include "Gameplay/Weather/RainShelterVolume.h"
 #include "Physics/ColliderComponent.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Private/Asset/FurMaterialJson.h"
+#endif
 
 #include <cmath>
 #include <utility>
@@ -157,6 +162,10 @@ namespace Game::GameModes
     bool FurDebugScene::Prepare(GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
                                 Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness)
     {
+        if (m_World)
+        {
+            Stop();
+        }
         if (!fallback.IsValid())
         {
             return false;
@@ -238,6 +247,7 @@ namespace Game::GameModes
         }
 #endif
         m_FixedShellCount = fixedShellCount;
+        RegisterCoatTuning(*coat);
         m_bMaterialPending = true;
         m_Material.Load(ctx.RenderResourcesRef, assets, "Assets/Materials/Fur/phantom.furmat.json");
         UpdateMaterial(*skin);
@@ -271,6 +281,171 @@ namespace Game::GameModes
         }
     }
 
+    void FurDebugScene::RegisterCoatTuning(const Component::FurCoatComponent& coat)
+    {
+        if (!Engine::GEngine)
+        {
+            return;
+        }
+        auto* group = Engine::GEngine->GetTuningRegistry().RegisterGroup("fur_coat");
+        if (!group)
+        {
+            return;
+        }
+        m_CoatGroup = group;
+        group->SetLabel("毛の力");
+        auto& values = m_CoatValues;
+        values = {coat.getStiffness(), coat.getGravityScale(), coat.getInertiaScale(),
+                  coat.getFrequencyHz(), coat.getDampingRatio(), coat.getMaxForce()};
+        const auto initial = values;
+        group->Float("stiffness", &values.Stiffness, 1.0f, 1000.0f, "m/s²", "毛の硬さ");
+        group->Float("gravityScale", &values.GravityScale, 0.0f, 4.0f, "倍", "重力の倍率");
+        group->Float("inertiaScale", &values.InertiaScale, 0.0f, 4.0f, "倍", "慣性の倍率");
+        group->Float("frequencyHz", &values.FrequencyHz, 0.01f, 60.0f, "Hz", "ばねの周波数");
+        group->Float("dampingRatio", &values.DampingRatio, 0.05f, 1.0f, {}, "減衰比");
+        group->Float("maxForce", &values.MaxForce, 0.0f, Rendering::FurCoatMaxForce, {}, "毛の力の上限");
+        group->SetChangedHandler([this, previous = initial]() mutable
+        {
+            auto* target = GetCylinderCoat();
+            if (!target || !Rendering::IsValidFurCoatDynamicsParams(m_CoatValues))
+            {
+                m_CoatValues = previous;
+                return false;
+            }
+            target->getStiffness() = m_CoatValues.Stiffness;
+            target->getGravityScale() = m_CoatValues.GravityScale;
+            target->getInertiaScale() = m_CoatValues.InertiaScale;
+            target->getFrequencyHz() = m_CoatValues.FrequencyHz;
+            target->getDampingRatio() = m_CoatValues.DampingRatio;
+            target->getMaxForce() = m_CoatValues.MaxForce;
+            previous = m_CoatValues;
+            return true;
+        });
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void FurDebugScene::SyncMaterialTuning()
+    {
+        m_MaterialValues = m_Material.GetDesc().Params;
+        const auto& color = m_MaterialValues.UndercoatColor;
+        m_UndercoatColor = {color[0], color[1], color[2]};
+    }
+
+    void FurDebugScene::RegisterMaterialTuning()
+    {
+        if (!Engine::GEngine)
+        {
+            return;
+        }
+        NorvesLib::Debug::TuningSource source;
+        source.Path = m_Material.GetSourceJsonPath();
+        if (source.Path.empty())
+        {
+            return;
+        }
+        source.Validate = [](Container::Span<const uint8_t> bytes)
+        {
+            Asset::FurMaterialDesc parsed;
+            Container::AnsiString error;
+            return Asset::ParseFurMaterialJson(bytes, parsed, error);
+        };
+        source.Reload = [this]()
+        {
+            if (!m_Material.ReloadJsonValues(m_FixedShellCount != 0))
+            {
+                return false;
+            }
+            SyncMaterialTuning();
+            return true;
+        };
+        auto* group = Engine::GEngine->GetTuningRegistry().RegisterGroup("fur", std::move(source));
+        if (!group)
+        {
+            return;
+        }
+        m_MaterialGroup = group;
+        SyncMaterialTuning();
+        group->SetLabel("ファー材質");
+
+        // 登録と反映で同じ欄を使い、密度や起動時に固定した殻数、距離ごとの段は書き換えない。
+        using Params = Rendering::FurParams;
+        struct Field
+        {
+            const char* Name;
+            float Params::*Member;
+            float Min;
+            float Max;
+            const char* Label;
+            const char* Unit = "";
+        };
+        static constexpr Field fields[] = {
+            {"maxLengthMeters", &Params::MaxLengthMeters, 0.001f, 0.2f, "毛の最大長", "m"},
+            {"lengthScale", &Params::LengthScale, 0.0f, 4.0f, "長さの倍率", "倍"},
+            {"clumpSize", &Params::ClumpSize, 0.0001f, 1.0f, "毛束の幅"},
+            {"clumpStrength", &Params::ClumpStrength, 0.0f, 1.0f, "束ねる強さ"},
+            {"rootRadius", &Params::RootRadius, 0.0001f, 1.0f, "根元の半径"},
+            {"tipRadius", &Params::TipRadius, 0.0f, 1.0f, "毛先の半径"},
+            {"thicknessExponent", &Params::ThicknessExponent, 0.0001f, 16.0f, "細りの指数"},
+            {"undercoatAlbedoMix", &Params::UndercoatAlbedoMix, 0.0f, 1.0f, "下毛に地色を混ぜる割合"},
+            {"aoRoot", &Params::AoRoot, 0.0f, 1.0f, "根元の明るさ"},
+            {"aoExponent", &Params::AoExponent, 0.0001f, 16.0f, "遮蔽の指数"},
+            {"tilt", &Params::Tilt, 0.0f, 1.0f, "毛の傾き"},
+            {"windResponse", &Params::WindResponse, 0.0f, 1.0f, "風への応答"},
+            {"wetDarken", &Params::WetDarken, 0.0f, 1.0f, "濡れたときの暗さの増加"},
+            {"wetDesaturate", &Params::WetDesaturate, 0.0f, 1.0f, "濡れたときの彩度の低下"},
+            {"wetRoughness", &Params::WetRoughness, 0.0f, 1.0f, "濡れたときの粗さの低下"},
+            {"wetGloss", &Params::WetGloss, 0.0f, 1.0f, "濡れたときの光沢の増加"},
+            {"wetLengthCollapse", &Params::WetLengthCollapse, 0.0f, 1.0f, "濡れたときの長さの縮み"},
+            {"wetThicken", &Params::WetThicken, 0.0f, 4.0f, "濡れたときの半径の増加率"},
+            {"wetClump", &Params::WetClump, 0.0f, 1.0f, "濡れたときの束ねる強さの増加"},
+            {"wetSag", &Params::WetSag, 0.0f, 1.0f, "濡れたときの垂れ下がり"},
+        };
+        for (const auto& field : fields)
+        {
+            group->Float(field.Name, &(m_MaterialValues.*field.Member), field.Min, field.Max, field.Unit, field.Label)
+                .Key(Container::String("fur.") + field.Name);
+        }
+        group->Color("undercoatColor", &m_UndercoatColor, "下毛の色").Key("fur.undercoatColor");
+        group->SetChangedHandler([this]()
+        {
+            const auto& desc = m_Material.GetDesc();
+            auto params = desc.Params;
+            for (const auto& field : fields)
+            {
+                params.*field.Member = m_MaterialValues.*field.Member;
+            }
+            params.UndercoatColor[0] = m_UndercoatColor.x;
+            params.UndercoatColor[1] = m_UndercoatColor.y;
+            params.UndercoatColor[2] = m_UndercoatColor.z;
+            if (!m_Material.SetValues(params, desc.Regions, desc.RegionCount))
+            {
+                SyncMaterialTuning();
+                return false;
+            }
+            return true;
+        });
+    }
+#endif
+
+    void FurDebugScene::UnregisterTuning()
+    {
+        const auto unregister = [](NorvesLib::Debug::TuningGroup*& group)
+        {
+            if (group && Engine::GEngine)
+            {
+                Engine::GEngine->GetTuningRegistry().UnregisterGroup(group);
+            }
+            group = nullptr;
+        };
+#if NORVES_BUILD_DEVELOPMENT
+        unregister(m_MaterialGroup);
+        m_MaterialValues = {};
+        m_UndercoatColor = {};
+#endif
+        unregister(m_CoatGroup);
+        m_CoatValues = {};
+    }
+
     void FurDebugScene::UpdateMaterial(Component::SkinnedMeshComponent& skin)
     {
         const auto state = m_Material.GetState();
@@ -279,13 +454,13 @@ namespace Game::GameModes
             return;
         }
         m_bMaterialPending = false;
-        if (state == Rendering::FurMaterialAssetState::Failed)
-        {
-            LOG_ERROR("FUR_DEBUG ファー材質を読み込めないため石畳を使います。%s", m_Material.GetError().c_str());
-            return;
-        }
         if (state != Rendering::FurMaterialAssetState::Ready)
         {
+            UnregisterTuning();
+            if (state == Rendering::FurMaterialAssetState::Failed)
+            {
+                LOG_ERROR("FUR_DEBUG ファー材質を読み込めないため石畳を使います。%s", m_Material.GetError().c_str());
+            }
             return;
         }
         if (m_FixedShellCount != 0)
@@ -297,14 +472,20 @@ namespace Game::GameModes
             params.LodLevels[0] = {0.0f, m_FixedShellCount};
             if (!m_Material.SetValues(params, desc.Regions, desc.RegionCount))
             {
+                UnregisterTuning();
                 LOG_ERROR("FUR_DEBUG 殻数を固定できないため石畳を使います");
                 return;
             }
         }
         if (!skin.SetMaterial(0u, m_Material.GetMaterial()))
         {
+            UnregisterTuning();
             LOG_ERROR("FUR_DEBUG ファー材質を円筒に割り当てられないため石畳を使います");
+            return;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        RegisterMaterialTuning();
+#endif
     }
 
     void FurDebugScene::Tick(float deltaTime, const Engine::DeterministicCapture& capture)
@@ -333,6 +514,7 @@ namespace Game::GameModes
 
     void FurDebugScene::Stop()
     {
+        UnregisterTuning();
         if (m_RenderWorld)
         {
             m_RenderWorld->SetWindParameters(m_PreviousWind);

@@ -3,6 +3,7 @@
 
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Container/PointerTypes.h"
+#include "Debug/DebugConfig.h"
 #include "Rendering/RenderResourcesFwd.h"
 
 namespace NorvesLib::Core::Asset
@@ -47,6 +48,12 @@ namespace NorvesLib::Core::Rendering
 
         // Ready のときだけ編集できる。検査か更新に失敗したら以前の値を保つ。
         [[nodiscard]] bool SetValues(const FurParams& params, const FurRegion* regions, uint32_t regionCount);
+#if NORVES_BUILD_DEVELOPMENT
+        // 元の JSON の絶対パスを返す。読み込み前や保存先を特定できない場合は空にする。
+        [[nodiscard]] Container::AnsiString GetSourceJsonPath() const;
+        // テクスチャを保ち、元の JSON から数値だけを読み直す。殻数を固定中は距離ごとの段も保つ。
+        [[nodiscard]] bool ReloadJsonValues(bool bKeepShellLevels = false);
+#endif
         // 開発ビルドで元の .furmat.json に保存し、成功時に保存先のパスを返す。
         [[nodiscard]] bool SaveJson(Container::AnsiString& outPath, Container::AnsiString& outError) const;
 

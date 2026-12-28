@@ -367,6 +367,56 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    Container::AnsiString FurMaterialAsset::GetSourceJsonPath() const
+    {
+        if (GetState() != State::Ready)
+        {
+            return {};
+        }
+        // AssetFileReader と同じく、ルートの指定がなければ実行時の資産ルートを使う。
+        const auto& looseRoot = m_State->Assets->GetLooseAssetRoot();
+        const auto& root = looseRoot.empty() ? GEngine.GetRuntimePaths().GetAssetRoot() : looseRoot;
+        const auto path = Asset::AssetPath::Normalize(m_State->LogicalPath, root);
+        const auto& joined = path.GetResolvedPath();
+        const auto absolute = Asset::AssetPath::Normalize(joined);
+        if (!path.HasLogicalPath() || !absolute.IsAbsolute() || joined.find("/../") != joined.npos ||
+            (root.size() == 2 && root[1] == ':'))
+        {
+            return {};
+        }
+        return absolute.GetResolvedPath();
+    }
+
+    bool FurMaterialAsset::ReloadJsonValues(bool bKeepShellLevels)
+    {
+        const auto path = GetSourceJsonPath();
+        Container::VariableArray<uint8_t> bytes;
+        if (path.empty() || !Platform::ReadFileBytes(path, bytes).bSuccess)
+        {
+            return false;
+        }
+
+        Asset::FurMaterialDesc loaded;
+        Container::AnsiString error;
+        if (!Asset::ParseFurMaterialJson(bytes, loaded, error))
+        {
+            return false;
+        }
+        if (bKeepShellLevels)
+        {
+            const auto& current = GetDesc().Params;
+            loaded.Params.LayerCount = current.LayerCount;
+            loaded.Params.LodLevelCount = current.LodLevelCount;
+            for (uint32_t i = 0; i < FurMaxLodLevelCount; ++i)
+            {
+                loaded.Params.LodLevels[i] = current.LodLevels[i];
+            }
+        }
+        return SetValues(loaded.Params, loaded.Regions, loaded.RegionCount);
+    }
+#endif
+
     bool FurMaterialAsset::SaveJson(Container::AnsiString& outPath, Container::AnsiString& outError) const
     {
         outPath.clear();
@@ -382,19 +432,12 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // AssetFileReader と同じく、ルートの指定がなければ実行時の資産ルートを使う。
-        const auto& looseRoot = m_State->Assets->GetLooseAssetRoot();
-        const auto& root = looseRoot.empty() ? GEngine.GetRuntimePaths().GetAssetRoot() : looseRoot;
-        const auto path = Asset::AssetPath::Normalize(m_State->LogicalPath, root);
-        const auto& joined = path.GetResolvedPath();
-        const auto absolute = Asset::AssetPath::Normalize(joined);
-        if (!path.HasLogicalPath() || !absolute.IsAbsolute() || joined.find("/../") != joined.npos ||
-            (root.size() == 2 && root[1] == ':'))
+        const auto file = GetSourceJsonPath();
+        if (file.empty())
         {
             outError = "ファー材質の保存先を特定できませんでした。";
             return false;
         }
-        const auto& file = absolute.GetResolvedPath();
         if (!Platform::CreateDirectories(Platform::GetParentPath(file)).bSuccess)
         {
             outError = "ファー材質の保存先のディレクトリを作成できませんでした。";
