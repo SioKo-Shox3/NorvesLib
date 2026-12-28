@@ -205,6 +205,7 @@ namespace Game::GameModes
                 const char* Code;
                 const char* Label;
             } reasons[] = {
+                {"cooked_only", "クック済みのデータだけを読む設定です"},
                 {"watcher_unavailable", "ファイルの変更を監視できません"},
                 {"assetcook_missing", "AssetCook が見つかりません"},
                 {"source_missing", "元のファイルが見つかりません"},

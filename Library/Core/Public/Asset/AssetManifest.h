@@ -95,6 +95,11 @@ namespace NorvesLib::Core::Asset
         return policy.bOverrideRequests ? policy.Mode : requested;
     }
 
+    [[nodiscard]] constexpr bool IsCookedOnly(const AssetFallbackPolicy &policy, AssetKind kind) noexcept
+    {
+        return SelectAssetFallbackMode(policy, kind, AssetFallbackMode::FailOnCookedFailure) == AssetFallbackMode::CookedOnly;
+    }
+
     enum class AssetCookedFailureKind : uint8_t
     {
         Unknown,

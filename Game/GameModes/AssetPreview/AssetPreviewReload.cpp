@@ -6,6 +6,7 @@
 #include "Core/Public/Animation/AnimationClipResource.h"
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Container/Set.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformString.h"
@@ -126,8 +127,11 @@ namespace Game::GameModes
     {
         Shutdown();
         String tried;
-        const bool bWatcherAvailable = Core::Asset::FileChangeWatcher::IsEnabled();
-        if (!bWatcherAvailable)
+        if (Core::Asset::IsCookedOnly(Core::GEngine.GetAssetFallbackPolicy(), Core::Asset::AssetKind::Model))
+        {
+            m_DisabledReason = "cooked_only";
+        }
+        else if (!Core::Asset::FileChangeWatcher::IsEnabled())
         {
             m_DisabledReason = "watcher_unavailable";
         }
@@ -140,7 +144,7 @@ namespace Game::GameModes
         {
             C::StringBuilder line(Keys::ReloadDisabled);
             AppendField(line, Keys::Reason, m_DisabledReason);
-            if (bWatcherAvailable)
+            if (m_DisabledReason == "assetcook_missing")
             {
                 AppendField(line, Keys::Tried, tried);
             }
