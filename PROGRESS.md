@@ -22356,3 +22356,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 開発構成の既定（`IndexOnly`）では、大きさも更新の時刻も変えずに中身だけを直したファイルは、`Full` で成功した後でも失敗のままになる。ファイルの大きさか更新の時刻が変わるか、マニフェストを読み直すと元に戻る。
 - U1 AssetManifest の参照の表を共有できる不変のデータにし、ハッシュの索引で重複の検出と解決をする: 着地(直し 0 回)
 - U2 TextureAssetResolver のスナップショットの作成で JSON を読み直さない: 着地(直し 0 回)
+- 反復 1（G12-GR111-MANIFEST-INDEX）:
+  - `AssetManifest` は、読み込んだ参照の配列とハッシュの索引を、書き換えない 1 つの表として持つ。複製した `AssetManifest` は同じ表を共有する。重複の検出と `Resolve` は、正規化した logical_path・kind・variant の FNV-1a64 で索引を引き、ハッシュが同じときは 3 つとも比べる。衝突したら次の枠へ進む。
+  - `AssetManifest::ComputeIndexStats` は、全参照を 1 回ずつ引いたときに見る枠の数の合計と最大を返す。呼んだときだけ集計する。
+  - `TextureAssetResolver` は JSON の文の代わりに解析済みのマニフェストを持つ。資産のルートが変わって `AssetSystem` を作り直すとき、JSON を解析し直さない。解析に失敗した状態も今までどおり引き継ぐ。
+- Done: 完了条件の (1) と (2)。
+- 証拠（`.harness/relay/`）:
+  - `G12-GR111-MANIFEST-INDEX-U1-verify.txt`: Debug の Game・AssetCook のビルド。exit=0。`AssetManifest.cpp` のコンパイルと `Game.exe`・`AssetCook.exe` のリンクの行がある。途中の `exit=143` は、並列数を 16 に固定する `cmake` の包みを、ビルドの開始前に止めた記録。
+  - `G12-GR111-MANIFEST-INDEX-U2-verify.txt`: Debug の Core のビルド。exit=0。
+- まだ確かめていないこと: 2 つを合わせた後のビルドと、ImpostorBaker のビルド（最後の単位でまとめて回す）。索引の動きはコードを読んで確かめただけで、動かしてはいない。
+- Next: U3（種別の表、メタデータの読み手の表、読み手の無いメタデータと出所の欄の保持・書き戻し）、U4（計測の道具と `Scripts/RunAssetPackBenchmark.ps1`）、仕上げのビルド。
+- Notes:
+  - 出所・ライセンスの欄（`provenance`）は、別のブランチの G17-GR97-MANIFEST が型つきで実装している途中。先に統合されていればその型を使い、まだなら JSON のまま保持するだけにする。
+  - 完了条件 (5) の計測の口は、置き場だった試験の束が `Test/` ごと無くなっている。試験としては作らず、Core だけに依存する CPU の計測の道具として `Tools/PackageBenchmark` に置く。このため `Tools/PackageBenchmark` と `Tools/CMakeLists.txt` が paths の外の変更になる。
