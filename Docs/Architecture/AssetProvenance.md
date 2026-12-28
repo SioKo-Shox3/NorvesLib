@@ -118,6 +118,10 @@ AssetCook.exe --input work/rigged.glb --out work/rigged.nvpkg --manifest work/ma
 
 `normalize` は `--out` を省くと登録時も標準出力に JSON を出す。`chain` は既定で入力のファイル名に `.prov.json` を足して保存する。どちらも `--dry-run` を付けると登録簿や出力ファイルを書き換えず、JSON を標準出力に出す。
 
+`normalize` の `--out` には読み込むファイルや登録簿とは別のファイルを指定する。読み込むファイルには `--input`、`--artifact`、`--tool-license-file` で指定したファイルのほか、生成記録にある名前から見つけた入力画像、入力モデル、生成物も含む。
+
+`--out` がいずれかと同じファイルを指していれば、登録簿も含めて何も書き込まず、終了コード 1 で中止する。相対パスと絶対パスで表記が違う場合や、シンボリックリンクを経由する場合も同じファイルかどうかを調べる。`--dry-run` ではこの判定をしない。
+
 ```text
 python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input work/report.json --artifact work/rigged.glb --registry work/registry.json
 python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.glb --registry work/registry.json
@@ -176,16 +180,23 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 
 `order` は 1 から始め、新しい行には `blocks` と `steps` を通した最大値に 1 を足した番号を付ける。読み込み時に、各配列の中で番号が昇順に並び、両方の配列を通して重複がないことを確かめる。`order` は登録簿の行だけに記録する。
 
-再登録するときは `order` を除いて行の内容を比べる。同じ内容の行があり、その出力パスに最後に登録した行の `output_hash` も同じなら、登録簿を書き換えない。段の場合は前回その段を登録した後に、同じ出力パスか同じ出力ハッシュの段を登録していないことも条件になる。
+出力パスを比べるときは、登録簿のあるフォルダを基準に相対パスを絶対パスに直す。登録簿を読み込むときは、`blocks` に同じ `output_hash` の行が複数あっても出力パスが違えば受け付ける。出力パスと `output_hash` が両方とも同じブロックが 2 件以上あればエラーになる。
+
+再登録するときは `order` を除いて行の内容を比べる。同じ内容の行があり、その出力パスに最後に登録した行の `output_hash` も同じで、次の条件を満たすときは登録簿を書き換えない。
+
+- ブロックの場合はその行より後に同じ `output_hash` のブロックがない。
+- 段の場合はその行より後に同じ出力パスか同じ `output_hash` の段がない。
 
 それ以外の場合は新しい番号を付けて、次のように登録する。
 
-- `blocks` では同じ `output_hash` の行を置き換えて末尾に置く。同じ中身のファイルを別のパスで登録すると、前のパスの行が置き換わる。同じパスでもハッシュが変われば古い行を残す。
+- `blocks` では出力パスと `output_hash` が両方とも同じ行だけを置き換え、番号を振り直して末尾に移す。同じ中身のファイルを別のパスで登録しても、前のパスの行は残る。同じパスでもハッシュが変われば古い行を残す。
 - `steps` には新しい処理を追記する。同じ内容の段を再登録するときは、行を増やさずに番号を振り直して末尾に移す。
+
+ファイルを移動または改名して新しいパスで登録し直すと、`blocks` でも `steps` でも前のパスの行が残る。`verify` は前のパスについて `PROVENANCE_REGISTRY_MISSING` を出す。ただし、その行の `output_hash` が登録簿で別の処理の入力に使われていれば、前のパスは照合しない。
 
 ### chain がまとめる内容
 
-`chain` は cook の入力から求めたハッシュで登録簿の出力を探し、各入力のハッシュをたどる。同じ出力に異なる入力が登録されていれば警告し、最後の段を使う。途中に未登録の入力があればその旨を知らせる。生成元のブロックが 1 件も見つからなければ記録を作れない。
+`chain` は cook の入力から求めたハッシュで登録簿の出力を探し、各入力のハッシュをたどる。同じ `output_hash` のブロックが複数あれば、最後に登録したブロックを使う。同じ `output_hash` の段に異なる入力が登録されていれば警告し、最後の段を使う。途中に未登録の入力があればその旨を知らせる。生成元のブロックが 1 件も見つからなければ記録を作れない。
 
 `inputs`、`records`、`tools` は同じ内容を重複させずにまとめる。`register` で登録した道具は `postprocess` に残る。`script` にはパスの後ろに `#fnv1a64=` とハッシュが付く。加工後のファイルに生成元のブロックがない場合や、そのブロックに `tools` がない場合は、段の記録から次の道具を `tools` にも補う。
 
