@@ -21686,3 +21686,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 環境は `World::Tick` の後の `PostTick` で更新され、`PostPhysics` はその後の `World::LateTick` で走る。毛は同じフレームで更新された雨量を使い、1 フレームの遅れは無い。
 - U2 毛が使う環境の雨量の時期の説明を、実際の更新順に合わせる: 着地(直し 0 回)
 - U1 覚えた割り当てが有効かを、スロットの個別設定で調べる: 着地(直し 0 回)
+
+## 2026-12-28 G6-GR91-FUR-MATERIAL-ASSET-P1-P1（run 20261228-011211 の反復 1。完了）
+
+- Done: 「ファー材質の編集」の画面が覚えている割り当てを使ってよいかを、スロットの個別設定そのものと比べて決めるようにした。`DrawSlot` と `RestoreAndReset` の両方で `TryGetSlotMaterialOverride` を使う。個別設定が無いか、画面で割り当てた材質と違えば、`DrawSlot` は記録を捨てて「元に戻す」を押せなくし、`RestoreAndReset` はそのスロットを戻さない。
+- コードを追って確かめた 4 通り（実行はしていない）:
+  1. スロット 1 に A を個別に設定し、画面で 0 と 1 に B を割り当てた後、外部が `SetMaterial(1, {})` を呼ぶ: 1 の個別設定は 0（無し）になり、`TryGetSlotMaterialOverride(1)` は false を返す。`DrawSlot` は 1 の記録を捨て、「元に戻す」は押せない。1 は個別設定が無いままなので、0 の材質に従い続ける。
+  2. 同じ解除の後にシーンを離れる: `RestoreAndReset` でも 1 は条件に合わず、`SetMaterial(1, A)` は呼ばれない。0 は個別設定が B のままなので元に戻り、1 は戻した後の 0 に従う。画面で 1 を表示し直していなくても同じ。
+  3. 画面で 0 に B を割り当てた後、外部がスロット番号なしの `SetMaterial(B)` を呼ぶ: `ClearSlotZeroOverride` が 0 の個別設定を消す。共通材質が B なので `GetMaterial(0)` は B を返すが、個別設定は無いと判定され、「元に戻す」でもシーンを離れるときでも古い個別設定は戻らない。
+  4. 外部が何も変えていない: 個別設定は `Assigned` と同じなので記録は残り、「元に戻す」とシーンを離れるときの復元は、これまでと同じく `Original` を設定する（`Original` が空なら個別設定を消す）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: Rendering3DTest の「ファー材質の編集」で、材質を割り当てて「元に戻す」を押すと、割り当てる前の見た目に戻るか。
+- Next: ランナーの評価。
+- Notes: 外部が個別設定を解除した後に、同じ材質を個別に設定し直した場合は見分けられない（タスクで対象外）。
