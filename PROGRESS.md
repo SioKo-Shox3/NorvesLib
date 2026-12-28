@@ -23672,3 +23672,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 試験と fixture（done-when の (4)(5)）は、試験を作らない決まりにより作らない。確かめに使った AOM のストリームの名前・出所・sha256 は、U5 で `Docs/ThirdParty/Dav1d.md` に書く。
 - Notes: 未確認: Visual Studio（本物の MSVC）でのビルド。この PC は clang-cl だけ。
 - U3 IVideoDecoder の dav1d の実装を足し、動画の module の既定にする: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-DAV1D（run 20261228-101411 の反復 2、途中）
+- Done: `IVideoDecoder` を dav1d で実装した（ターゲット `NorvesVideoDecoder_Dav1d`、公開の関数は `CreateDav1dVideoDecoder`）。10bit・4:2:0 を 16bit の器のまま返す。動画の module は、`VideoModuleOptions::CreateDecoder` が未指定ならこれを使う。
+- 確かめ（`.harness/runs/20261228-101411/G14-GR127-DAV1D-U3-verify.txt`）: Debug の `NorvesVideoDecoder_Dav1d`・`NorvesModule_Video`・`Game` と、RelWithDebInfo の `NorvesVideoDecoder_Dav1d` のビルドが終了コード 0。この実装での実際の復号はまだ確かめていない（U5 の cook で確かめる）。
+- Next: U5（cook で全フレームを復号して検査し、ハッシュを package に残す。AOM のストリームでの照合と、タスクの verify）。指示書は書いてある。残りの単位はこれだけ。
+- Notes: 採った判断: 受け付けるのは、10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。8bit・12bit・白黒・途中で寸法が変わる映像と、AV1 の中の表示寸法が符号化の寸法と違う映像は、復号の失敗にする。一度失敗したデコーダは、作り直すまで失敗を返し続ける。
