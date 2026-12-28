@@ -260,7 +260,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CollectThirdPartyLic
 
 - 段 1 では資産セットの各項目に直接書いたパスだけを `test_only` と照合します。元ファイルの中にある参照はたどりません。セットを追加するときは元ファイルを開き、glTF が読み込む画像や `.bin`、材質や地形の定義が指す画像などに試験用のファイルがないか確認してください。
 - ランチャーには `scenes` に書いていないシーンも並びます。配布の構成では、シーンが必要とするモデル（`.gltf`、`.glb`）と画像（`.png`、`.jpg`）について、論理パス、種別、既定のバリアント（`default`）の組を `Assets/manifest.json` で探します。登録がないかマニフェストを読めなければ「資産が足りません」と表示します。この判定では元のモデルや画像の有無もパックの中身も調べません。それ以外の必要な資産は元のファイルの有無で判定します。
-- 場所や天候に応じた画面の後処理の設定（`Assets/PostProcess/`）は同梱しますが、配布の構成では読み込まれない見込みです。`PostProcessLayers` のコンストラクタは `AssetFileReader::GetCompiledDefaultAssetRoot()` から読み込み元を取得します。配布時は `NORVES_ASSET_DIR` を定義しないので、呼び出し先の `RuntimePaths::GetDevelopmentAssetDirectory()` は空の文字列を返します。`Game` と `Library` に `PostProcessLayers::SetAssetRoot` を呼んで設定し直す箇所はありません。
 - 反射の計算に使う重み `Assets/Data/disney.ns.bin` は既定の配布一覧に含めていません。`--raster-direct-brdf=neural` を指定したときだけ `Data/disney.ns.bin` を読み、読めなければ数式による計算に切り替えます。
 - Slang SDK を使えない環境では、シェーダーの変換時に警告が出て `neural_material_decode.slang` が `Shaders/shaders.nvspv` に入りません。
 
