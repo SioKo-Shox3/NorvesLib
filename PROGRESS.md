@@ -23266,3 +23266,84 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 
 - G12-GR111-MANIFEST-INDEX-P1-P1 要起票: 同じフォルダに既存ファイル `a.nvpkg` とディレクトリ `m.json` を用意し、正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを書き換えた後でマニフェストを開けずに失敗します（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:408,436`）。変更前からある別件です。
+
+- U1 生成元の記録を検査・整形する共通部品と、注意が要るモデルの表を作る: 着地(直し 2 回)
+- U2 マニフェストから申告の一覧と監査の一覧を出す: 着地(直し 0 回)
+- U3 生成の記録 3 種類から provenance を作る normalize: 着地(直し 1 回)
+- U4 登録簿の register・chain・verify: 着地(直し 1 回)
+- U5 道具の使い方と登録簿の形を文書に書き、AssetCook まで通して確かめる: 着地(直し 0 回)
+- U6 文字コードの混在や NaN を含む生成の記録も normalize で読めるようにする: 着地(直し 1 回)
+## 2026-12-28 G17-GR97-REPORT 申告と監査の一覧、生成の記録の変換、工程の登録簿の道具（run 20261228-081354 の反復 1）
+- Done: `Scripts/Provenance/` に道具を置き、使い方と登録簿の形を `Docs/Architecture/AssetProvenance.md` に書いた。
+  - `provenance_report.py`: マニフェストから、生成 AI の使用の申告の一覧とライセンスの監査の一覧を Markdown と JSON で出す。旗は 7 種類。許可していない旗が残れば終了コード 1、入力の誤りは 2。
+  - `provenance.py`: `normalize`（画像・3D・UniRig の記録の変換）、`register`（工程の登録）、`chain`（cook の入力からさかのぼって `.prov.json` を書く）、`verify`（末端のファイルと登録の照合）。
+  - `known_models.json`: 注意が要るモデルとライセンスの表。
+  - 文書に、UniRig の記録の候補のキー名が実物と未照合であることと、値があるのに「欠けた欄」に出たときに名前を足す場所（`provenance_normalize.py` の `_REPORT_KEYS`）を書いた。
+- 判断役の判断に従い、`Y:` の実物の確かめと試験をこの項目から外した。統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ（`.harness/runs/20261228-081354/`）:
+  - `G17-GR97-REPORT-verify-1.txt`〜`3.txt`: 取り込みの後の verify の 3 行がどれも exit=0。Debug の `AssetCook` は最初からビルドして、エラーは 0 件（CMake の非推奨の警告が FreeType に 1 件）。
+  - `G17-GR97-REPORT-rerun.txt`: 文書の例のコマンドを合成のファイルで、登録から一覧まで回し直した。許可していない旗が 3 件で exit=1、許可すると exit=0。末端のファイルを差し替えると `verify` が exit=1。cook は回さず、手で組んだマニフェストを使った。途中の exit=2 の 2 回は、そのマニフェストの鍵を書き誤ったもので、直して回し直した。
+  - `prev-20261228-070719-U1〜U6-verify.txt`: 取り込みの前の記録の写し。3 つの形の記録、文字コードの混在や NaN、登録簿の輪・複数の入力・作り直しのほか、wine の `AssetCook`（RelWithDebInfo）を使った cook まで通してある。
+- 採った判断と限界:
+  - UniRig の記録は、ありそうなキー名の表で探す。見つからない欄は推測で埋めず「欠けた欄」に出す。
+  - 資産のライセンスは、モデルのライセンスから決めない。指定が無ければ `unknown` にして旗を残す。
+  - Blender のような道具は工程の記録にだけ残し、申告の一覧には出さない。
+  - `verify` が見るのは末端のファイルだけ。途中の段だけを作り直して後の段が古いままでも見つけない。
+  - 取り込みの後の `AssetCook` では、記録付きの cook を回し直していない。
+- 人が Windows で確かめること（`Y:` ドライブのある PC で、リポジトリの直下から回す。ファイルは書き換えない）:
+  1. `python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input Y:/AI/UniRig/outputs/dog_rigged_s12345_report.json --tool-license-file Y:/AI/UniRig/LICENSE`
+     - 見る点: 標準エラーの「欠けた欄」「写せなかった欄」「ライセンスの判定が要る所」。記録に値があるのに「欠けた欄」に出ていれば、不具合として起票する（足す場所は上の `_REPORT_KEYS`）。
+  2. `python -B Scripts/Provenance/provenance.py normalize --dry-run --format unirig-report --input Y:/AI/UniRig/outputs/dog_rigged_s12345_report.json --tool-license-file Y:/AI/MoCapAnything/LICENSE`
+     - 見る点: ライセンスを判別できるかだけ。「ライセンスの判定が要る所」に出れば、本文を人が読んで決める。
+  - 済むまでは、実物の UniRig の記録を正しく読めるかと、Windows の Python で動くかは未確認のまま。`G19-GR122-AI-DISCLOSURE` の一覧を実際の申告に使う前に済ませる。
+- Next: ランナーの評価。実装の残りは無い。
+- G17-GR97-REPORT 要起票: 生成の側の道具（DogGame の `generate.py`・`make3d.py`・`make_video.py`）が書く記録に、出力ファイルのハッシュを足す（ロードマップ 3118 行の「最小の変更」）。このリポジトリに無い道具なので、ここでは変えていない。
+- U7 文書に、UniRig の記録の候補のキー名が実物と未照合であることと、候補を足す場所を書く: 着地(直し 0 回)
+- U8 登録簿の verify と chain が、段とブロックの片方だけを見て食い違いや道具を落とさないようにする: 着地(直し 0 回)
+- U9 空白だけのライセンスを、監査で不明のライセンスとして扱う: 着地(直し 0 回)
+- U10 normalize が、分からない道具名を形式名で埋めず、空白だけの値を転記しないようにする: 着地(直し 0 回)
+- U11 直した動きを文書に書き、仕上げの確かめを回す: 着地(直し 0 回)
+## 2026-12-28 G17-GR97-REPORT の評価の指摘への対応（run 20261228-081354 の反復 2、完了）
+- Done: 評価で見つかった 3 点と、同じ形の箇所を直した。
+  - `provenance.py verify`: 同じパスの出力が `blocks` と `steps` の両方にあるとき、片方が別の処理の入力に使われていると、もう片方の食い違いも見逃していた。行ごとに末端かどうかを決めるようにした。差し替えは `PROVENANCE_REGISTRY_STALE`、削除は `PROVENANCE_REGISTRY_MISSING` で、どちらも終了コード 1。
+  - `provenance.py chain`: 同じ形の抜け。モデル名の無い UniRig の記録があると、`register --stage unirig` で登録した UniRig が `tools` から消え、申告の一覧に出なかった。段の記録から補うようにした。
+  - `provenance_report.py`: 空白だけのライセンス名を記載なしとして扱い、`unknown-license` を付ける。前後に空白のある名前は、除いた名前と同じ行に数える。
+  - `provenance.py normalize`: 道具名が分からないとき、形式名（`unirig-report`・`image`・`model3d`）を書くのをやめた。引数やハッシュが残るなら `tool` を `unknown` にし、残す情報が無ければ行を作らない。どちらも「欠けた欄」に出る。空白だけの値は転記せず「写せなかった欄」に出す。指定の無い資産のライセンスを「転記した欄」に出すのもやめた。
+  - `Docs/Architecture/AssetProvenance.md` の説明を、直した動きに合わせた。
+- 確かめ（`.harness/runs/20261228-081354/`）:
+  - `G17-GR97-REPORT-review-fix.txt`: 指摘 3 点の再現手順を取り込んだ後のコードで回し、3 点とも直っている。
+  - `G17-GR97-REPORT-U8-verify.txt`〜`U11-verify.txt`: 変更前の道具と同じ入力で比べた記録。モデル名やライセンスのそろった記録の変換と、空白の無いマニフェストの一覧は、変更前とバイト単位で同じ。
+  - `G17-GR97-REPORT-verify-iter2-1.txt`〜`-3.txt`: 直した後の verify の 3 行がどれも exit=0。Debug の `AssetCook` のビルドはエラーも警告も 0 件。
+- 採った判断と限界:
+  - `verify` は、ファイルが同じパスの末端でない行と一致したときも合格にする。`blocks` と `steps` のどちらを後に登録したかが登録簿に残らず、末端でない行のほうが新しい場合があるため。
+  - 人が Windows で確かめる 2 つのコマンドと見る点は、反復 1 の記録のとおりで変わらない。実物の UniRig の記録と Windows の Python での動作は未確認のまま。
+- Next: ランナーの評価。実装の残りは無い。
+
+
+
+
+
+- U12 登録簿の各行に登録順の番号を持たせ、verify が最後に登録した行だけと照合するようにする: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-REPORT 登録簿に登録順の番号を足し、verify の照合先を直す（run 20261228-085215 の反復 1。完了）
+
+- Done:
+  - 登録簿の `blocks` と `steps` の各行に、両方を通した登録順の番号 `order` を足した。無い・1 未満・整数でない・配列の中で昇順でない・重複している登録簿は、欄の位置を出して終了コード 1 で断る。`order` は `.prov.json` には出ない。
+  - `provenance.py verify` は、出力のパスごとに最後に登録した行だけと照合する。古い版に戻したファイルは `PROVENANCE_REGISTRY_STALE` で終了コード 1。最後の行が別の処理の入力に使われているパスは照合しない。
+  - 同じ内容を再登録したとき、間に別の版が登録されていれば番号を振り直して最新の行にする。最新のままなら登録簿を書き換えない。
+  - `Docs/Architecture/AssetProvenance.md` の登録簿の形・再登録の決まり・照合する範囲・終了コードの説明を合わせた。
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 採った判断:
+  - 反復 2（run 20261228-081354）に書いた「末端でない行と一致したときも合格にする」はやめた。登録の前後が `order` で分かるようになったため。
+  - 評価で勧められた「照合先を末端の候補だけに変える」直しは採らなかった。段で A、ブロックで B を登録して B をベイクに使うと、正しい B を食い違いと判定する。どちらも入力に使っていなければ、A に戻しても見逃す。
+- 確かめ（`.harness/runs/20261228-085215/`）:
+  - `G17-GR97-REPORT-order.txt`: 段とブロックの登録順を変えた 5 通りを、取り込んだ後の道具で回した。終了コードはどれも期待どおり。
+  - `G17-GR97-REPORT-U12-verify.txt`: 番号の検査、再登録で登録簿が変わらないこと、`chain` の結果が変更前とバイト単位で同じこと。
+  - `G17-GR97-REPORT-verify-1.txt`〜`-3.txt`: verify の 3 行がどれも exit=0。Debug の `AssetCook` のビルドはエラー 0 件（CMake の非推奨の警告が FreeType に 1 件）。
+- 限界:
+  - 同じ中身のファイルを別のパスで `normalize --registry` に登録すると、前のパスのブロックの行が置き換わる（以前からの決まり）。前のパスにそれより古い行が残っていれば、`verify` はその行と比べて食い違いと判定する。前のパスを登録し直せば直るが、今度は新しいパスの行が置き換わる。
+  - 人が Windows で確かめる 2 つのコマンドと見る点は、run 20261228-081354 の反復 1 の記録のとおりで変わらない。実物の UniRig の記録と Windows の Python での動作は未確認のまま。
+- Next: ランナーの評価。実装の残りは無い。
+
+- G17-GR97-REPORT 要起票: `p.glb` の旧版を `register`、新版を `normalize --registry` で登録し、新版をコピーした `q.glb` も登録すると、`p.glb` の新版の行が消えます。変更していない `p.glb` を `verify` が旧版と比べて `STALE` と判定します（`G17-GR97-REPORT-order.txt:51–56`）。
+- G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
