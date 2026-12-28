@@ -2,7 +2,11 @@
 #include "Physics/StaticColliderPayloadHandler.h"
 
 #include "Asset/AssetFileReader.h"
+#include "Asset/CollisionAsset.h"
+#include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
+#include "Physics/ColliderSetBuilder.h"
 #include "Physics/ColliderShapeTransform.h"
 #include "Physics/PhysicsSurfaceName.h"
 #include "Scatter/ScatterSystem.h"
@@ -316,6 +320,15 @@ namespace NorvesLib::Modules::Physics
     {
     }
 
+    void ScatterColliderBinding::SetEngine(Core::Engine::Engine* engine)
+    {
+        m_Engine = engine;
+        if (engine == nullptr)
+        {
+            m_SpeciesAssets.clear();
+        }
+    }
+
     bool ScatterColliderBinding::MakeChunkKey(Core::Scatter::ScatterHandle scatter, uint32_t chunk,
         StaticColliderChunkKey& outKey)
     {
@@ -325,6 +338,64 @@ namespace NorvesLib::Modules::Physics
         }
         outKey.Value = (kScatterColliderKeyTag << 56) | (uint64_t(scatter) << 32) | chunk;
         return true;
+    }
+
+    const Core::Asset::CollisionAssetResource* ScatterColliderBinding::ResolveCollisionAsset(
+        Core::Scatter::ScatterHandle scatter, const Core::Scatter::ScatterColliderSpecies& species)
+    {
+        const uint64_t key = (uint64_t(scatter) << 32) | species.Species;
+        auto& entry = m_SpeciesAssets[key];
+        if (entry.Asset && entry.Asset->IsValid())
+        {
+            return entry.Asset.get();
+        }
+        if (entry.bFailed)
+        {
+            return nullptr;
+        }
+
+        const auto unavailable = [&](const char* reason, bool bFailed)
+        {
+            entry.Asset.reset();
+            entry.bFailed = bFailed;
+            if (!entry.bWarned)
+            {
+                entry.bWarned = true;
+                LOG_WARNING("SCATTER_COLLISION_ASSET_UNAVAILABLE scatter=%u species=%u path=%.*s reason=%s "
+                    "衝突形状の資産を使えないため、この種には当たりを付けません",
+                    scatter, species.Species, static_cast<int>(species.CollisionAsset.size()), species.CollisionAsset.data(), reason);
+            }
+            return nullptr;
+        };
+
+        if (m_Engine == nullptr)
+        {
+            return unavailable("NoEngine", false);
+        }
+        const auto assets = m_Engine->GetTerrainSystem().GetAssetSystem();
+        if (!assets)
+        {
+            return unavailable("NoAssetSystem", false);
+        }
+
+        auto loaded = Core::Asset::LoadCollisionAsset(Core::GEngine.GetResourceRegistry(), *assets, species.CollisionAsset);
+        if (!loaded.Succeeded())
+        {
+            return unavailable(Core::Asset::GetCollisionAssetLoadStatusName(loaded.Status), true);
+        }
+        if (loaded.Resource->GetShapes().empty())
+        {
+            return unavailable("NoShapes", true);
+        }
+        Core::Container::VariableArray<StaticColliderDesc> probe;
+        if (!BuildStaticColliderDescs(*loaded.Resource, Math::Transform::Identity, Core::Scene::DefaultPhysicsLayer,
+            Core::Scene::AllPhysicsLayers, 0, probe))
+        {
+            return unavailable("InvalidShape", true);
+        }
+
+        entry.Asset = std::move(loaded.Resource);
+        return entry.Asset.get();
     }
 
     void ScatterColliderBinding::OnScatterColliderChunk(const Core::Scatter::ScatterColliderChunkEvent& event)
@@ -357,6 +428,24 @@ namespace NorvesLib::Modules::Physics
         size_t invalidCount = 0;
         for (const auto& species : event.Species)
         {
+            if (!species.CollisionAsset.empty())
+            {
+                const auto* asset = ResolveCollisionAsset(event.Scatter, species);
+                if (asset == nullptr)
+                {
+                    continue;
+                }
+                for (const auto& instance : species.Instances)
+                {
+                    if (!BuildStaticColliderDescs(*asset, instance.Transform, Core::Scene::DefaultPhysicsLayer,
+                        Core::Scene::AllPhysicsLayers, instance.Index, m_Colliders))
+                    {
+                        invalidCount += asset->GetShapes().size();
+                    }
+                }
+                continue;
+            }
+
             for (const auto& instance : species.Instances)
             {
                 for (const auto& shape : species.Shapes)
@@ -391,8 +480,24 @@ namespace NorvesLib::Modules::Physics
         }
     }
 
+    void ScatterColliderBinding::OnScatterUnloaded(Core::Scatter::ScatterHandle scatter)
+    {
+        for (auto it = m_SpeciesAssets.begin(); it != m_SpeciesAssets.end();)
+        {
+            if ((it->first >> 32) == scatter)
+            {
+                it = m_SpeciesAssets.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+
     void ScatterColliderBinding::Reset()
     {
+        // Initialize で受け手を付け直しても同じ警告を繰り返さないよう、種ごとの控えは残す。
         m_RegisteredKeys.clear();
         m_Colliders.clear();
     }

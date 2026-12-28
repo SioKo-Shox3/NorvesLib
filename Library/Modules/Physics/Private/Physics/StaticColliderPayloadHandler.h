@@ -1,15 +1,21 @@
 ﻿// セルの静的コライダーを準備し、物理への登録・休眠・解放を管理する。
-// 散布のチャンクの当たりを物理へ登録・解除する。
+// 散布では種ごとに手で指定した形か衝突形状の資産を使い、チャンクごとに当たりを登録・解除する。
 // JSON は format: "norves.static-colliders.v1" と、省略可能な colliders / scatter の配列を持つ。
 // colliders は形状と変換、scatter は散布名・種名と球またはカプセルの寸法を指定する。
 #pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/UnorderedMap.h"
 #include "Container/UnorderedSet.h"
 #include "Physics/IPhysicsModule.h"
 #include "Scatter/ScatterSystem.h"
 #include "Streaming/IStreamingPayloadHandler.h"
 #include "Thread/Mutex.h"
+
+namespace NorvesLib::Core::Asset
+{
+    class CollisionAssetResource;
+} // namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Scatter
 {
@@ -25,12 +31,26 @@ namespace NorvesLib::Modules::Physics
     {
     public:
         explicit ScatterColliderBinding(IPhysicsModule& physics);
+        void SetEngine(Core::Engine::Engine* engine);
         static bool MakeChunkKey(Core::Scatter::ScatterHandle scatter, uint32_t chunk, StaticColliderChunkKey& outKey);
         void OnScatterColliderChunk(const Core::Scatter::ScatterColliderChunkEvent& event) override;
+        void OnScatterUnloaded(Core::Scatter::ScatterHandle scatter) override;
         void Reset();
 
     private:
+        struct SpeciesAsset
+        {
+            Core::Container::TSharedPtr<Core::Asset::CollisionAssetResource> Asset;
+            bool bFailed = false;
+            bool bWarned = false;
+        };
+
+        const Core::Asset::CollisionAssetResource* ResolveCollisionAsset(Core::Scatter::ScatterHandle scatter,
+            const Core::Scatter::ScatterColliderSpecies& species);
+
         IPhysicsModule& m_Physics;
+        Core::Engine::Engine* m_Engine = nullptr;
+        Core::Container::UnorderedMap<uint64_t, SpeciesAsset> m_SpeciesAssets;
         Core::Container::UnorderedSet<uint64_t> m_RegisteredKeys;
         Core::Container::VariableArray<StaticColliderDesc> m_Colliders;
     };

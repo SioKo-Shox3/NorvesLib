@@ -23653,3 +23653,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。実装の残りは無い。
 - U1 散布の種に衝突形状の資産の論理パスを足し、チャンクの通知に載せる: 着地(直し 0 回)
 - U2 衝突形状の資産を個体の変換どおりの StaticColliderDesc にする関数を足す: 着地(直し 0 回)
+- U3 物理の散布の受け手が資産を読み、チャンクの当たりに登録する: 着地(直し 0 回)
