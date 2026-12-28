@@ -22565,3 +22565,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。
 - U8 照合した主ファイルと違う中身を cook したら、公開する前に中止する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR97-COOK-INPUT の評価の指摘への対応（run 20261228-045828 の反復 5、完了）
+
+- Done: 生成元の記録の `output_hash` と照合した後に主ファイルの中身が変わったら、`--strict-provenance` の有無によらず終了コード 1 で中止し、パッケージとマニフェストを公開しないようにした。
+  - 単体の cook は、変換に使うバイト列そのもののハッシュを、照合した時の値と比べる（raw・テクスチャ・静的モデル・骨格モデル・材質・音声・動画・リグ単体・骨格の分割・リターゲット。BVH と役割の指定は依存の採取と読み直しの照合で比べる）。
+  - 地形・草の配置・散布・ナビと、地形の spec から作る静的モデルは、内側の関数が主ファイルをパスから読み直す。cook の間は主ファイルを書き込み禁止で開いたままにし、開いた後の中身で照合する。
+  - 一括 cook は、依存を採取するたびに主ファイルのハッシュも照合した時の値と比べる。計画・判定・公開前の再確認の全部に効く。
+  - `CookManagedUpdate.cpp` で、計画の失敗の理由が `texture_v1_only` に書き換わるのをやめ、元の理由を返す。
+  - `AssetProvenance.md` と `ManagedTextureAssetSetCli.md` に、この中止の条件とレポートの表示を書いた。
+- 確かめ:
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-verify-iter5.txt`: verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が exit=0、エラーと警告は 0 件。
+  - `.harness/runs/20261228-045828/G17-GR97-COOK-INPUT-U8-verify.txt`: RelWithDebInfo の `AssetCook` を wine で動かした。384 MiB の raw を照合した後、cook の読み直しの途中で末尾の 1 バイトを書き換えると、strict の有無の両方で exit=1・出力なし。差し替えなしの 9 種類は、一致する記録で成功し、パッケージの SHA-256 が記録なしと同じ。地形の cook 中の書き込みは共有違反になり、終わった後は書ける。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、一括 cook の途中の差し替えはコードとの照合だけ。
+- 採った判断と限界:
+  - 主ファイルを書き込み禁止で開く形にしたのは、`TerrainSpec`・`ScatterSpec`・`GrassFieldCooker` の結果にハッシュを足す形が `paths` の外の変更になるため。書き込みを禁じるのは Windows だけで、ほかの環境では開いた時の照合だけになる。
+  - 記録が無い入力と `output_hash` の無い記録では主ファイルを照合しないので、途中で変わっても中止しない。
+  - 一括 cook の公開前の再確認で見つけた場合のエラーは、依存が変わったことを示す今ある符号（`dependencies_changed` など）のままになる。
+- Next: ランナーの評価。実装の残りは無い。
