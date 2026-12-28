@@ -24,7 +24,7 @@ def validate_config(raw):
     return config
 
 
-def check_version():
+def check_version(static=False):
     """Blender の版と演算子のオプション名を照合する。"""
     version = tuple(bpy.app.version)
     version_text = ".".join(map(str, version))
@@ -40,7 +40,7 @@ def check_version():
         "table": ".".join(map(str, table)),
     })
     properties = bpy.ops.export_scene.gltf.get_rna_type().properties.keys()
-    missing = sorted(set(rig_core.gltf_export_option_names(version)) - set(properties))
+    missing = sorted(set(rig_core.gltf_export_option_names(version, static=static)) - set(properties))
     if missing:
         raise bpy_stage.StageError(
             f"Blender {version_text} の書き出し演算子にオプションがありません: "

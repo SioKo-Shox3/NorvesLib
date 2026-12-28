@@ -1,11 +1,14 @@
 ﻿"""Blender の資産を段階的に処理し、入出力のハッシュを記録する。
 
-使い方:
+使い方
     python -B Scripts/Blender/pipeline.py --out DIR [--config PATH]
         [--input PATH] [--logical STEM] [--stages NAMES] [--spec PATH]
-        [--blender PATH] [--assetcook PATH] [--python PATH] [--settings PATH] [--dry-run]
+        [--blender PATH] [--assetcook PATH] [--python PATH] [--settings PATH]
+        [--texture-formats rgba8|bc] [--dry-run]
 
-段は rebuild、weights、export、validate、cook の順に実行する。
+段を省略すると rebuild、weights、export、validate、cook の順に実行する。
+静的モデルを低ポリに焼くには、--stages bake または設定の "stages": ["bake"] で
+bake だけを指定する。--texture-formats を指定すると settings.bake.texture_formats を上書きする。
 終了コードは、0 が成功、1 が実行前の確認または処理の失敗、2 が引数の誤り。
 """
 
@@ -13,7 +16,9 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -38,6 +43,7 @@ STAGES = (
     Stage("export", "blender", "export_gltf.py", "export/{stem}{extension}", True),
     Stage("validate", "python", "validate_rig.py", "validate/report.json", False),
     Stage("cook", "assetcook", None, "cooked", False),
+    Stage("bake", "blender", "bake_lowpoly.py", "bake/{stem}.gltf", True),
 )
 
 
@@ -71,6 +77,7 @@ def parse_arguments():
     parser.add_argument("--out")
     parser.add_argument("--logical")
     parser.add_argument("--stages")
+    parser.add_argument("--texture-formats", choices=("rgba8", "bc"))
     parser.add_argument("--spec")
     parser.add_argument("--blender", default=common.DEFAULT_BLENDER)
     parser.add_argument(
@@ -137,6 +144,11 @@ def read_config(path: str) -> dict:
     return config
 
 
+def pipeline_record_path(out: str, stage: Stage | None = None) -> str:
+    directory = out if stage is None else os.path.join(out, stage.name)
+    return absolute_path(os.path.join(directory, "record.json"))
+
+
 def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[Invocation]:
     invocations = []
     current_input = args.input
@@ -151,7 +163,7 @@ def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[In
                 "input": current_input,
                 "output": output,
                 "spec": args.spec,
-                "record": absolute_path(os.path.join(args.out, stage.name, "record.json")),
+                "record": pipeline_record_path(args.out, stage),
                 "settings": settings.get(stage.name, {}),
             }
             argv = [
@@ -197,8 +209,47 @@ def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[In
     return invocations
 
 
+def can_write_record(path: str, stage: Stage | None) -> bool:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        # Windows では途中にファイルがあっても FileNotFoundError になる場合がある。
+        for parent in Path(path).parents:
+            if os.path.lexists(parent):
+                return parent.is_dir()
+        return False
+    except OSError:
+        return False
+
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    try:
+        record = common.read_json(path)
+    except (OSError, ValueError, RecursionError):
+        return False
+
+    if not isinstance(record, dict):
+        return False
+    version = record.get("record_version")
+    if type(version) is not int or version != 1:
+        return False
+    if stage is None:
+        return isinstance(record.get("stages"), list)
+    return record.get("stage") == stage.name
+
+
 def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
     errors = []
+
+    def check_record(stage: Stage | None = None) -> None:
+        path = pipeline_record_path(args.out, stage)
+        if not can_write_record(path, stage):
+            errors.append(
+                f"{path} がこの道具の書いた記録かどうかを確認できません。"
+                "別の --out を選ぶか、そのファイルを退けてください。"
+            )
+
+    check_record()
     if not (os.path.isfile(args.input) or os.path.isdir(args.input)):
         errors.append(f"入力の資産がありません: {args.input}")
     if not os.path.isfile(args.spec):
@@ -207,6 +258,7 @@ def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
     for invocation in invocations:
         stage = invocation.stage
         if stage.kind == "blender":
+            check_record(stage)
             script = absolute_path(os.path.join(common.SCRIPT_DIR, stage.script))
             if not os.path.isfile(script):
                 errors.append(f"{stage.name} 段のスクリプトがまだありません: {script}")
@@ -218,6 +270,11 @@ def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
                 donor = settings["weights"]["donor"]
                 if not os.path.isfile(donor):
                     errors.append(f"weights 段の転送元ファイルがありません: {donor}")
+            if stage.name == "bake":
+                for key in ("low", "profile"):
+                    path = settings["bake"][key]
+                    if path is not None and not os.path.isfile(path):
+                        errors.append(f"bake.{key} のファイルがありません: {path}")
         elif stage.kind == "python":
             script = absolute_path(os.path.join(common.SCRIPT_DIR, stage.script))
             if not os.path.isfile(script):
@@ -266,7 +323,7 @@ def run_pipeline(args, invocations: list[Invocation], settings: dict) -> int:
             stage_input = common.path_entry(invocation.input_path)
             os.makedirs(os.path.dirname(invocation.output_path), exist_ok=True)
             if stage.kind == "blender":
-                version_path = absolute_path(os.path.join(args.out, stage.name, "record.json"))
+                version_path = pipeline_record_path(args.out, stage)
                 try:
                     os.remove(version_path)
                 except FileNotFoundError:
@@ -329,7 +386,7 @@ def run_pipeline(args, invocations: list[Invocation], settings: dict) -> int:
             break
 
     record["status"] = "ok" if succeeded else "failed"
-    record_path = absolute_path(os.path.join(args.out, "record.json"))
+    record_path = pipeline_record_path(args.out)
     try:
         common.write_json(record_path, record)
     except OSError as error:
@@ -379,7 +436,7 @@ def main() -> int:
 
     names = {stage.name for stage in STAGES}
     selected = (
-        config.get("stages", [stage.name for stage in STAGES])
+        config.get("stages", [stage.name for stage in STAGES if stage.name != "bake"])
         if args.stages is None
         else args.stages.split(",")
     )
@@ -388,15 +445,30 @@ def main() -> int:
         return argument_error(f"不明な段があります: {', '.join(unknown)}")
     if len(set(selected)) != len(selected):
         return argument_error("同じ段を複数回指定できません。")
+    if "bake" in selected and len(selected) != 1:
+        return argument_error(
+            "bake は単独で指定してください。テクスチャと材質を作り直し、骨格とアニメーションを"
+            "出力しないため、骨格用の検査や cook には渡せません。"
+        )
+    if args.texture_formats is not None and "bake" not in selected:
+        return argument_error("--texture-formats は bake を選んだときだけ指定できます。")
     stages = tuple(stage for stage in STAGES if stage.name in selected)
 
     for name in ("input", "out", "spec", "blender", "assetcook", "python"):
         setattr(args, name, absolute_path(getattr(args, name)))
     try:
         settings = dict(settings)
+        if args.texture_formats is not None:
+            settings["bake"] = {**settings.get("bake", {}), "texture_formats": args.texture_formats}
         for name in rig_core.STAGE_NAMES:
+            if name == "bake" and name not in selected:
+                continue
             if name in settings or name in selected:
                 settings[name] = rig_core.validate_stage_settings(name, settings.get(name, {}), base_dir)
+    except ImportError as error:
+        if error.name != "numpy":
+            raise
+        return argument_error("bake の設定を検査するには、pipeline.py を実行する Python に numpy が必要です。")
     except ValueError as error:
         return argument_error(str(error))
 
