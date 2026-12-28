@@ -1,13 +1,17 @@
 ﻿#include "Asset/AssetManifest.h"
 
 #include "Asset/AssetPath.h"
+#include "Container/VariableArray.h"
 #include "Text/JsonDocument.h"
 #include "Resource/SkeletalLimits.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdio>
+#include <new>
 #include <string>
+#include <utility>
 
 namespace NorvesLib::Core::Asset
 {
@@ -201,14 +205,27 @@ namespace NorvesLib::Core::Asset
             return !outNormalized.empty();
         }
 
-        Container::AnsiString MakeDuplicateKey(const AssetCookedReference &reference)
+        uint64_t HashReferenceKey(Container::AnsiStringView logicalPath, AssetKind kind, Container::AnsiStringView variant)
         {
-            Container::AnsiString key = reference.LogicalPath;
-            key += "|";
-            key += GetAssetKindName(reference.Kind);
-            key += "|";
-            key += reference.Variant;
-            return key;
+            uint64_t hash = AssetPackageFormatV1::Fnv1a64OffsetBasis;
+            const auto mix = [&hash](uint8_t byte)
+            {
+                hash ^= byte;
+                hash *= AssetPackageFormatV1::Fnv1a64Prime;
+            };
+
+            for (char byte : logicalPath)
+            {
+                mix(static_cast<uint8_t>(byte));
+            }
+            mix(0);
+            mix(static_cast<uint8_t>(kind));
+            mix(0);
+            for (char byte : variant)
+            {
+                mix(static_cast<uint8_t>(byte));
+            }
+            return hash;
         }
 
         AssetManifestResolveResult MakeResolveResult(AssetManifestResolveStatus status)
@@ -368,13 +385,121 @@ namespace NorvesLib::Core::Asset
         return Container::AnsiString(text);
     }
 
+    struct AssetManifest::ReferenceTable
+    {
+        Container::VariableArray<AssetCookedReference> References;
+        Container::VariableArray<uint64_t> Hashes;
+        // 0 は空き枠。使用中の枠には JSON 順の参照番号に 1 を足して格納する。
+        Container::VariableArray<uint32_t> Slots;
+
+        // キーが一致する枠か、探索中に最初に見つかった空き枠を返す。
+        size_t FindSlot(uint64_t hash, Container::AnsiStringView logicalPath, AssetKind kind,
+                        Container::AnsiStringView variant) const
+        {
+            const size_t mask = Slots.size() - 1;
+            size_t slot = hash & mask;
+            while (Slots[slot] != 0)
+            {
+                const size_t index = Slots[slot] - 1;
+                if (Hashes[index] == hash)
+                {
+                    const auto& reference = References[index];
+                    if (Container::AnsiStringView(reference.LogicalPath) == logicalPath &&
+                        reference.Kind == kind && Container::AnsiStringView(reference.Variant) == variant)
+                    {
+                        break;
+                    }
+                }
+                slot = (slot + 1) & mask;
+            }
+            return slot;
+        }
+
+        void Reserve(size_t count)
+        {
+            if (count <= Slots.size() / 2)
+            {
+                return;
+            }
+            // 参照番号と、件数の 2 倍以上の枠数が表現できる範囲に限る。
+            if (count > UINT32_MAX || count > Slots.max_size() / 2)
+            {
+                throw std::bad_alloc();
+            }
+
+            References.reserve(count);
+            Hashes.reserve(count);
+            Slots.assign(std::bit_ceil(count * 2), 0);
+            for (size_t index = 0; index < References.size(); ++index)
+            {
+                const auto& reference = References[index];
+                const size_t slot = FindSlot(Hashes[index], reference.LogicalPath, reference.Kind, reference.Variant);
+                Slots[slot] = static_cast<uint32_t>(index + 1);
+            }
+        }
+
+        bool AddReference(AssetCookedReference&& reference)
+        {
+            Reserve(References.size() + 1);
+            const uint64_t hash = HashReferenceKey(reference.LogicalPath, reference.Kind, reference.Variant);
+            const size_t slot = FindSlot(hash, reference.LogicalPath, reference.Kind, reference.Variant);
+            if (Slots[slot] != 0)
+            {
+                return false;
+            }
+
+            References.push_back(std::move(reference));
+            Hashes.push_back(hash);
+            Slots[slot] = static_cast<uint32_t>(References.size());
+            return true;
+        }
+    };
+
+    size_t AssetManifest::GetReferenceCount() const noexcept
+    {
+        return m_ReferenceTable ? m_ReferenceTable->References.size() : 0;
+    }
+
+    const AssetCookedReference& AssetManifest::GetReference(size_t index) const noexcept
+    {
+        return m_ReferenceTable->References[index];
+    }
+
+    AssetManifestIndexStats AssetManifest::ComputeIndexStats() const
+    {
+        AssetManifestIndexStats stats;
+        if (!m_ReferenceTable || m_ReferenceTable->Slots.empty())
+        {
+            return stats;
+        }
+
+        const auto& table = *m_ReferenceTable;
+        stats.ReferenceCount = table.References.size();
+        stats.SlotCount = table.Slots.size();
+        const size_t mask = stats.SlotCount - 1;
+        for (size_t slot = 0; slot < stats.SlotCount; ++slot)
+        {
+            if (table.Slots[slot] == 0)
+            {
+                continue;
+            }
+
+            // 線形探索では開始枠から格納枠までの距離に 1 を足すと、調べる枠の数になる。
+            const size_t start = table.Hashes[table.Slots[slot] - 1] & mask;
+            const size_t probes = ((slot - start) & mask) + 1;
+            stats.TotalProbes += probes;
+            stats.MaxProbes = (std::max)(stats.MaxProbes, probes);
+        }
+        return stats;
+    }
+
     void AssetManifest::Reset()
     {
         m_ParseStatus = AssetManifestParseStatus::ParseError;
         m_ParseError.clear();
         m_bLoadAttempted = false;
         m_bLoaded = false;
-        m_References.clear();
+        m_ReferenceTable.reset();
     }
 
     bool AssetManifest::LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName)
@@ -425,15 +550,16 @@ namespace NorvesLib::Core::Asset
             return MakeManifestMissingFallback(normalizedLogicalPath, kind, variant);
         }
 
-        for (const AssetCookedReference &reference : m_References)
+        if (m_ReferenceTable && !m_ReferenceTable->Slots.empty())
         {
-            if (reference.LogicalPath == normalizedLogicalPath &&
-                reference.Kind == kind &&
-                Container::AnsiStringView(reference.Variant) == variant)
+            const auto& table = *m_ReferenceTable;
+            const uint64_t hash = HashReferenceKey(normalizedLogicalPath, kind, variant);
+            const size_t slot = table.FindSlot(hash, normalizedLogicalPath, kind, variant);
+            if (table.Slots[slot] != 0)
             {
                 AssetManifestResolveResult result;
                 result.Status = AssetManifestResolveStatus::CookedReferenceFound;
-                result.Reference = reference;
+                result.Reference = table.References[table.Slots[slot] - 1];
                 return result;
             }
         }
@@ -495,6 +621,8 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
+        auto table = Container::MakeShared<ReferenceTable>();
+        table->Reserve(assetsValue.GetArraySize());
         for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
         {
             const JsonValue assetValue = assetsValue.GetArrayElement(index);
@@ -623,32 +751,18 @@ namespace NorvesLib::Core::Asset
             reference.SourceHashHex = sourceHashText;
             reference.CookedHashHex = cookedHashText;
 
-            if (!AddReference(reference))
+            if (!table->AddReference(std::move(reference)))
             {
                 SetParseFailure(AssetManifestParseStatus::DuplicateAsset, Container::AnsiStringView("asset entry duplicates logical_path, kind, and variant"));
                 return false;
             }
         }
 
+        m_ReferenceTable = std::move(table);
         m_ParseStatus = AssetManifestParseStatus::Success;
         m_ParseError.clear();
         m_bLoadAttempted = true;
         m_bLoaded = true;
-        return true;
-    }
-
-    bool AssetManifest::AddReference(const AssetCookedReference &reference)
-    {
-        const Container::AnsiString newKey = MakeDuplicateKey(reference);
-        for (const AssetCookedReference &existing : m_References)
-        {
-            if (MakeDuplicateKey(existing) == newKey)
-            {
-                return false;
-            }
-        }
-
-        m_References.push_back(reference);
         return true;
     }
 
@@ -658,6 +772,6 @@ namespace NorvesLib::Core::Asset
         m_ParseError = ToAnsiString(message);
         m_bLoadAttempted = true;
         m_bLoaded = false;
-        m_References.clear();
+        m_ReferenceTable.reset();
     }
 }

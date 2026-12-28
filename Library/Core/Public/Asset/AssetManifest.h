@@ -1,9 +1,9 @@
 ﻿#pragma once
 
 #include "Asset/AssetPackageFormat.h"
+#include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
-#include "Container/VariableArray.h"
 #include <cstdint>
 
 namespace NorvesLib::Core
@@ -184,6 +184,14 @@ namespace NorvesLib::Core::Asset
     [[nodiscard]] bool TryParseAssetPackageFourCCText(Container::AnsiStringView text, AssetPackageFourCC &outFourCC);
     [[nodiscard]] Container::AnsiString FormatAssetPackageFourCCText(AssetPackageFourCC fourCC);
 
+    struct AssetManifestIndexStats
+    {
+        size_t ReferenceCount = 0;
+        size_t SlotCount = 0;
+        uint64_t TotalProbes = 0;
+        size_t MaxProbes = 0;
+    };
+
     class AssetManifest
     {
     public:
@@ -197,8 +205,10 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] AssetManifestParseStatus GetParseStatus() const noexcept { return m_ParseStatus; }
         [[nodiscard]] const Container::AnsiString &GetParseError() const noexcept { return m_ParseError; }
         [[nodiscard]] bool IsLoaded() const noexcept { return m_bLoaded; }
-        [[nodiscard]] size_t GetReferenceCount() const noexcept { return m_References.size(); }
-        [[nodiscard]] const AssetCookedReference &GetReference(size_t index) const noexcept { return m_References[index]; }
+        [[nodiscard]] size_t GetReferenceCount() const noexcept;
+        [[nodiscard]] const AssetCookedReference& GetReference(size_t index) const noexcept;
+        // 全参照を一度ずつ検索したときに調べる枠の数を集計する。
+        [[nodiscard]] AssetManifestIndexStats ComputeIndexStats() const;
 
         [[nodiscard]] AssetManifestResolveResult Resolve(Container::AnsiStringView logicalPath,
                                                          AssetKind kind,
@@ -215,13 +225,13 @@ namespace NorvesLib::Core::Asset
 
     private:
         bool LoadFromDocument(const JsonDocument &document);
-        bool AddReference(const AssetCookedReference &reference);
         void SetParseFailure(AssetManifestParseStatus status, Container::AnsiStringView message);
 
         AssetManifestParseStatus m_ParseStatus = AssetManifestParseStatus::ParseError;
         Container::AnsiString m_ParseError;
         bool m_bLoadAttempted = false;
         bool m_bLoaded = false;
-        Container::VariableArray<AssetCookedReference> m_References;
+        struct ReferenceTable;
+        Container::TSharedPtr<const ReferenceTable> m_ReferenceTable;
     };
 }
