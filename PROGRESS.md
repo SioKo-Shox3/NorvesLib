@@ -23758,3 +23758,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 配布物を組み立てる台本を書く: 着地(直し 1 回)
 - U5 配布物の中身を許可の一覧で検査する台本を書く: 着地(直し 1 回)
 - U6 配布の文書を書き、仕上げのビルドを回す: 着地(直し 0 回)
+
+## G19-GR110-DIST-PACKAGE 完了(2026-12-28、run 20261228-110830、2 回目)
+
+- Done: U4(直し 1 回)・U5(直し 1 回)・U6(直し 0 回)。これで 6 単位すべてが着地した。
+  - `Scripts/BuildDistribution.ps1` を足した。配布用のビルド、資産のクック、音声のパック、マニフェストの統合、シェーダーの変換、ライセンスの収集、`build_info.json`、配置、パックの検査、ZIP の作成を順に行う。元の画像やモデルが無い、`raw` で名指ししたファイルが無い、再頒布の DLL が無い、出力先に別のフォルダがある、のどれでも失敗で止まる。
+  - `Scripts/TestDistribution.ps1 -DistDir <dir> -ContentOnly` を足した。許可した以外のファイル、足りないファイル、開発機のソースツリーの絶対パスを調べる。起動の確かめは入っていない(G19-GR110-DIST-CHECK で足す)。
+  - `Docs/Architecture/Distribution.md` を足した。準備、組み立て方、止まったときの見方、シーンの足し方、依存する DLL 25 件、ライセンスの台帳の足し方、既知の制限、別の PC での確かめ方を書いた。
+  - 証拠: `.harness/relay/G19-GR110-DIST-PACKAGE-U4-verify.txt`〜`-U6-verify.txt` と、着地後の版で回した `.harness/relay/G19-GR110-DIST-PACKAGE.verify/verify-1.txt`(Debug の AssetCook と Game のビルドが exit=0)。画像 1 件と既定の音声・`raw` だけの一覧で、組み立てから ZIP まで exit=0(段 8 の DLL の確かめだけ省いた写し)。できたフォルダの検査で出た問題は、この PC に無い再頒布の DLL 4 件だけ。
+- Next: G19-GR110-DIST-CHECK(別の場所へ写して起動する確かめ)。
+- Notes: 未確認(Windows で人が確かめる): verify の 3・4 行目。Windows PowerShell 5.1 での実行、`cl` でのビルドと `/d1trimfile:` の効き、再頒布の DLL の収集、モデルを含む既定の一覧での通し、できた配布物の起動。
+- Notes: 採った判断。`param` の既定値で `$PSScriptRoot` を使わない(Windows PowerShell 5.1 で空になるおそれがあるため、本文で組み立てる)。`raw` でワイルドカードを使わずに書いた名前は、1 つずつ全部あることを求める。
+- Notes: done-when の `ThirdPartyLicenseManifestTest` は、試験を作らない決まりなので作っていない。同じ検査は `Scripts/CollectThirdPartyLicenses.ps1 -CheckOnly` でできる(31 件、exit=0)。
+- Notes: 人が見るときの見どころ。Windows で文書のとおりに組み立て、別の場所へ写した `Game.exe` でランチャーが開き、`rendering3dtest`(天球・地面・球・岩)に入って戻れること。
