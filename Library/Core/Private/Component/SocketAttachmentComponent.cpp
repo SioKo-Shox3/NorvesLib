@@ -15,12 +15,26 @@ namespace NorvesLib::Core::Component
         {
             bool& Flag;
             bool Previous;
-            explicit ScopedFlag(bool& flag) : Flag(flag), Previous(flag)
+            bool** DestructionNotice;
+            bool bDestroyed = false;
+            explicit ScopedFlag(bool& flag, bool** notice = nullptr) : Flag(flag), Previous(flag), DestructionNotice(notice)
             {
                 Flag = true;
+                if (DestructionNotice)
+                {
+                    *DestructionNotice = &bDestroyed;
+                }
             }
             ~ScopedFlag()
             {
+                if (bDestroyed)
+                {
+                    return;
+                }
+                if (DestructionNotice)
+                {
+                    *DestructionNotice = nullptr;
+                }
                 Flag = Previous;
             }
         };
@@ -61,6 +75,10 @@ namespace NorvesLib::Core::Component
     }
     SocketAttachmentComponent::~SocketAttachmentComponent()
     {
+        if (m_SlotCallbackDestroyed)
+        {
+            *m_SlotCallbackDestroyed = true;
+        }
         if (Container::IsValid(m_AnimatorSubscription))
             m_AnimatorSubscription->Target = nullptr;
     }
@@ -182,8 +200,10 @@ namespace NorvesLib::Core::Component
     bool SocketAttachmentComponent::Attach(uint64_t targetId, Identity socket, Identity slot, float seconds,
                                            Container::Span<const Identity> tags, float mass)
     {
-        if (m_bRemoving)
+        if (m_bRemoving || m_bAcquiring)
+        {
             return false;
+        }
         auto* owner = GetOwner();
         auto* world = owner ? owner->GetWorld() : nullptr;
         if (!world || !Active(owner) || IsPendingDestroy() || !IsActive() || m_State != AttachState::Detached ||
@@ -215,19 +235,31 @@ namespace NorvesLib::Core::Component
         };
         if (!validDependency(validDependency, target, 0))
             return false;
+        const auto ownerId = owner->GetObjectId();
         if (slot.IsValid())
         {
             auto* slots = target->GetComponent<HoldSlotComponent>();
             if (!slots || slots->IsPendingDestroy() || !slots->IsActive())
                 return false;
-            const auto result = slots->TryAcquire(slot, owner->GetObjectId(), tags, mass, seconds > 0);
+            // 取得や期限切れの通知から同じ部品を取り付けると、先に成立した取り付けが上書きされる。
+            ScopedFlag acquiring(m_bAcquiring, &m_SlotCallbackDestroyed);
+            const auto result = slots->TryAcquire(slot, ownerId, tags, mass, seconds > 0);
             if (result != HoldAcquireResult::Granted && result != HoldAcquireResult::AlreadyHeld)
+            {
                 return false;
-            if (!slots->SetTransitioning(slot, owner->GetObjectId(), seconds > 0))
+            }
+            if (acquiring.bDestroyed || GetOwner() != owner || owner->GetWorld() != world)
+            {
+                (void)slots->ReleaseInternal(slot, ownerId, true);
                 return false;
+            }
+            if (!slots->SetTransitioning(slot, ownerId, seconds > 0))
+            {
+                return false;
+            }
         }
         m_BoundWorld = world;
-        m_BoundOwner = owner->GetObjectId();
+        m_BoundOwner = ownerId;
         m_Target = targetId;
         m_Socket = socket;
         m_Slot = slot;
@@ -244,6 +276,10 @@ namespace NorvesLib::Core::Component
     }
     void SocketAttachmentComponent::Detach()
     {
+        if (m_bReleasing)
+        {
+            return;
+        }
         if (m_State == AttachState::Detached)
         {
             UnbindEvents();
@@ -253,8 +289,17 @@ namespace NorvesLib::Core::Component
         m_ReleaseVelocity = m_Velocity;
         auto* target = UnbindEvents();
         if (target && m_Slot.IsValid())
+        {
             if (auto* slots = target->GetComponent<HoldSlotComponent>())
+            {
+                ScopedFlag releasing(m_bReleasing, &m_SlotCallbackDestroyed);
                 (void)slots->ReleaseInternal(m_Slot, m_BoundOwner, true);
+                if (releasing.bDestroyed)
+                {
+                    return;
+                }
+            }
+        }
         m_State = AttachState::Detached;
         m_Target = 0;
         m_BoundWorld = nullptr;
@@ -373,6 +418,11 @@ namespace NorvesLib::Core::Component
     }
     bool SocketAttachmentComponent::UpdateAttachment(float dt, uint64_t frame, uint32_t depth)
     {
+        // 返却の通知から追従を更新しても、外した購読を登録し直さない。
+        if (m_bReleasing)
+        {
+            return true;
+        }
         m_bRenderUpdateRejected = false;
         if (m_State == AttachState::Detached)
             return true;

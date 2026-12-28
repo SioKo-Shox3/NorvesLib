@@ -21972,3 +21972,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断: World から外れる途中に届く `OnDetached` の受け手が同じ部品の `Attach` を呼ぶと、false を返す。許すと、購読と保持を残したまま World から外れるため。ヘッダの説明にも書いた。
 - Next: ランナーの評価。
 - 要起票: `TerrainComponent` も `m_World` を覚え、`EndPlay`（`TerrainComponent.cpp` 1051 行）で `FindEntityByObjectId` を呼ぶ。World から外れるときに `m_World` を消す処理が無いので、`ObjectHeap` が持つ `TerrainComponent` を `BeginPlay` の後に `RemoveComponent` で外し、部品の回収より先に World を破棄すると、解放済みの World に触る（コードを読んで確かめた。実行はしていない）。
+- U2 保持の通知の途中で同じ部品の解除が重なっても、解除の通知を 1 回にする: 着地(直し 1 回)

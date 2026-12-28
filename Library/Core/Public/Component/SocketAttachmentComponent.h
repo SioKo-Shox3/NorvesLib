@@ -43,6 +43,8 @@ namespace NorvesLib::Core::Component
         /// GameThread で同期に呼び、受け手の中で同じ部品の Attach・Detach を呼んでよい。
         /// 持ち主か World から外れるときは、持ち主とのつながりが残っている間に OnDetached が届く。
         /// このとき受け手が同じ部品の Attach を呼ぶと false を返す。
+        /// 取り外しがまだ終わっていないため、このときの OnDetached と同じ解除で届く HoldSlotComponent::OnReleased の
+        /// どちらの受け手も、この部品や持ち主を外したり破棄したりしてはいけない。
         MulticastDelegate<const SocketAttachmentEvent&> OnAttached, OnDetached;
         /// 最後の追従更新が成功した付け先を返す。
         [[nodiscard]] Entity* GetRenderTarget() const;
@@ -117,6 +119,9 @@ namespace NorvesLib::Core::Component
         // 同一フレーム用の成功値を変えず、早期失敗だけを描画用に記録する。
         bool m_bRenderUpdateRejected = false;
         bool m_bRemoving = false;
+        bool m_bAcquiring = false, m_bReleasing = false;
+        // 保持の通知中にこの部品が破棄されたら、呼び出し元の印に書き込む。
+        bool* m_SlotCallbackDestroyed = nullptr;
         void OnEcsRowDetaching() override;
         void OnRemovingFromOwnerOutsideWorld() override;
         bool UpdateAttachment(float, uint64_t, uint32_t depth);
