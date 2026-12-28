@@ -11887,7 +11887,7 @@ TASK にした理由（判断の根拠）:
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
 
 ## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
-- status: todo
+- status: done
 - done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md

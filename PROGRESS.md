@@ -21716,3 +21716,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: この PC に PowerShell が無いので、スクリプトは実行していない。直す前のスクリプトで行が重複した `manifest.json` は、`-OnlyLogicalPath` を付けない全件の cook で作り直す。
 - U1 持ち主から外れる直前の通知で Animator の購読を外す: 着地(直し 0 回)
+
+## G6-GR35-WETNESS-STATE-P5（2026-12-28）
+
+- Done: `HitboxComponent` と `FootSplashComponent` を Entity から外すとき、持ち主とのつながりが切れる直前の通知（World の中は `OnEcsRowDetaching`、World の外は `OnRemovingFromOwnerOutsideWorld`）で `AnimatorComponent` の `OnEvent` から購読を外すようにした。`FootSplashComponent` は、World の中で ECS の行がまだ無い間は購読せず、行が付いたとき（`OnEcsRowAttached`）に購読する。
+- コードを追って確かめた結果（実行はしていない）:
+  1. World の外での付け外し: `AddComponent` → `Initialize` で購読が 1 件増える。`RemoveComponent` → `Entity::RemoveInner` は Outer を切る前に `OnRemovingFromOwnerOutsideWorld` を呼び、`DetachAnimator` が `GetOwner()` から Animator を見つけて外す。件数は付ける前に戻り、繰り返しても増えない。
+  2. World の中と、Tick の途中に作った Entity: 行ができた後は、`World::ReleaseComponentRow` が Outer を切る前に `OnEcsRowDetaching` を呼ぶ。購読したときの `EntityHandle` が無効でも、`GetOwner()` から外せる。
+  3. `FootSplashComponent` だけを外す: 同じ通知の中で `UnbindEvents` が購読を外す。イベントの配送中に外れても、`MulticastDelegate` は外した受け手をその配送の残りで呼ばない。行の作成待ちの間に外れると通知は来ないが、その間は購読していないので残らない。
+  4. World の外で付けた `HitboxComponent`: World に加わると `BeginPlay` が `BindAnimator` を呼び、前の購読を外してから 1 件足す。イベントを受け取る処理は変えていない。World の中で親を付け替えても行は切れないので、開いている攻撃の区間は閉じない。
+  5. Animator が先に外れた場合: 今ある部品の一覧から探して見つからないので、覚えたポインタの先には触らない（`FootSplashComponent` は id だけを覚える）。Entity ごと破棄する場合: World の中は `UnbindEntitySubtreeRows`、World の外は部品ごとの `RemoveInner` で、部品を破棄する前に購読が外れる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、2 つの `.cpp` のコンパイルと `Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE-P5.verify/verify-1.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。
+- Next: ランナーの評価。
+- Notes: World の外で `HitboxComponent` を付けた Entity を Tick の途中に World へ加え、行ができる前に部品を外した場合は、通知が来ないので購読が 1 件残りうる。中身は無効にしてあるので、イベントが届いても何も起きない（完了条件は行ができた後の取り外し）。
