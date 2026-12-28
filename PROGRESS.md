@@ -21670,3 +21670,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `verify` の `git grep` は終了コード 0。突き合わせの結果と合わせて `.harness/runs/20261228-003450/verify.txt` に保存した。
 - ビルド: 変更は帳簿だけで、ビルドは回していない。
 - Next: ランナーの評価。
+- U1 毛の濡れ度の雨量を、手動の指定が無ければ環境の状態から取る: 着地(直し 0 回)

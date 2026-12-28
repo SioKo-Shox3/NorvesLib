@@ -111,7 +111,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 毎 Tick、`PostPhysics` で `FurCoatComponent` が同じ Entity の最初のスキンに `W` を渡す。濡れ度を固定していなければ、渡す前に `AdvanceCoatWetness` で `W` を更新する。スキンがないときや毛の力を計算できないときも濡れ度は進む。更新に失敗したときは直前の値を使う。
 
-雨量 `RainRate`（既定 0）、雨の当たり方 `RainExposure`（既定 1）、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。当たり方が 0 なら雨は当たらず、1 ならすべて当たる。GameThread で `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
+雨量 `RainRate`、雨の当たり方 `RainExposure`（既定 1）、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。当たり方が 0 なら雨は当たらず、1 ならすべて当たる。手動で指定するときは GameThread でそれぞれ `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
 
 濡れる速さ `a` と乾く速さ `b` の単位は毎秒で、係数はどちらも仮の値である。雨の条件が一定なら、濡れ度は平衡値 `Weq` に近づく。経過時間 `dt` は秒で表す。
 
@@ -133,11 +133,15 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 | 持ち主からの取り外し | 保つ | 1 に戻す | 未指定（−1） |
 | `EndPlay` | 0 に戻す | 1 に戻す | 未指定（−1） |
 
-どの操作でも雨量と固定の設定は保つ。再開時は停止中の時間を加えない。
+どの操作でも雨量の手動指定と濡れ度の固定設定は保つ。再開時は停止中の時間を加えない。
 
 ### 雨量と雨の当たり方の渡し方
 
-環境の雨量を自動で渡す処理はまだない。環境の状態を使う側が GameThread で `GEngine->GetEnvironment()` の `IsEnabled()` を確認する。有効なら `GetState().RainIntensity` をそのまま `SetRainRate` に渡す。どちらも 0〜1 なので換算は要らない。
+濡れ度を固定していないときは、毎 Tick の `PostPhysics` で `FurCoatComponent` が雨量を決める。`SetRainRate` で指定した雨量を環境の雨量より優先し、`SetRainRate(0)` も手動の指定として扱う。手動の指定がない場合は、環境が有効なら `GetState().RainIntensity` をそのまま使い、`GEngine` がないか環境が無効なら 0 を使う。
+
+`ClearRainRateOverride()` で手動の指定を解除すると、環境の雨量に戻る。`GetRainRate()` は呼び出した時点で使う雨量を返す。
+
+環境は `PostPhysics` より後の `PostTick` で更新される。そのため、時間とともに雨量が変わる場合、毛の濡れ度の計算には 1 フレーム前の雨量を使う。
 
 ### 雨宿りの体積
 
