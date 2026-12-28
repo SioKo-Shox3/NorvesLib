@@ -110,11 +110,31 @@ namespace NorvesLib::Core::Component
         /** @brief スキンの不透明度を取得する */
         float GetOpacity() const;
 
+        /**
+         * @brief 世界空間の毛の力（毛先の変位の比）を設定する。ファーの材質を付けた slot にだけ効く。
+         * いずれかの成分が有限でなければ、全成分を 0 にする。
+         */
+        void SetFurForce(const Math::Vector3& force);
+        /** @brief 世界空間の毛の力を取得する。未設定なら全成分が 0。 */
+        const Math::Vector3& GetFurForce() const;
+
+        /**
+         * @brief Fur の材質を付けたスロットだけに毛の濡れ度を設定する。1 を超える値は 1 に収める。
+         * 指定すると、そのスロットでは SetShadingParams の P0 と材質の P0 より優先する。
+         * 負の値と NaN は未指定とし、従来どおり SetShadingParams の P0、材質の P0 の順に使う。
+         */
+        void SetFurWetness(float wetness);
+        /** @brief 毛の濡れ度を取得する。未指定なら -1 を返す。 */
+        float GetFurWetness() const;
+
         uint32_t GetMaterialSlotCount() const;
         int32_t FindMaterialSlot(Container::StringView name) const;
         [[nodiscard]] bool SetSlotMaterial(uint32_t slot, Rendering::MaterialHandle material);
         [[nodiscard]] bool SetSlotMaterial(Container::StringView name, Rendering::MaterialHandle material);
         [[nodiscard]] bool TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const;
+        // 描画 lease の現在の世代で、指定スロットに個別設定があるときだけ材質を返す。
+        // それ以外は false を返し、out を変更しない。
+        [[nodiscard]] bool TryGetSlotMaterialOverride(uint32_t slot, Rendering::MaterialHandle& out) const;
         void SetCastShadow(bool bCastShadow);
         bool CastsShadow() const;
 
@@ -235,6 +255,8 @@ namespace NorvesLib::Core::Component
         Rendering::MaterialHandle m_OwnedMaterial;
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
         float m_Opacity = 1.0f;
+        Math::Vector3 m_FurForce{};
+        float m_FurWetness = -1.0f;
         uint32_t m_MinLod = 0;
         int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;

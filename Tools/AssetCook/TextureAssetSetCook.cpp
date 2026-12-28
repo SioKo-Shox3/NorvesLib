@@ -9,7 +9,15 @@
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
 #include "CookPathIdentity.h"
+#include "MeshCooker.h"
+#include "Asset/AssetManifest.h"
+#include "Asset/AssetPackageFormat.h"
+#include "Asset/FurMaterialJson.h"
 #include "Text/JsonDocument.h"
+#include "Text/UnicodeText.h"
+#include <algorithm>
+#include <charconv>
+#include <cstring>
 #include <fstream>
 #include <exception>
 #include <utility>
@@ -21,17 +29,25 @@ namespace NorvesLib::Tools::AssetCook
         using Bytes = Core::Container::VariableArray<uint8_t>;
         using Result = TextureAssetSetCookResult;
         namespace Paths = Detail::CookOutputPaths;
+        constexpr char ErrorPrefix[] = "texture_asset_set: ";
+
+        Text WithoutErrorPrefix(const Text& reason)
+        {
+            constexpr size_t length = sizeof(ErrorPrefix) - 1;
+            return std::strncmp(reason.c_str(), ErrorPrefix, length) == 0 ? reason.substr(length) : reason;
+        }
+
         Result Fail(Text& error, const char* code)
         {
-            error = "texture_asset_set: ";
+            error = ErrorPrefix;
             error.append(code);
             return Result::Error;
         }
-        bool ReadSpecBytes(const std::filesystem::path& path, Bytes& bytes)
+        bool ReadBytes(const std::filesystem::path& path, Bytes& bytes, uint64_t maxSize)
         {
             std::ifstream file(path, std::ios::binary | std::ios::ate);
             const auto size = file.tellg();
-            if (!file || size <= 0 || static_cast<uintmax_t>(size) > MaximumCookStateBytes)
+            if (!file || size <= 0 || static_cast<uintmax_t>(size) > maxSize)
             {
                 return false;
             }
@@ -54,11 +70,307 @@ namespace NorvesLib::Tools::AssetCook
                 return Result::Error;
             }
         }
-        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error)
+        struct CookReportSource
+        {
+            uint64_t Size = 0, ContentHash = 0;
+            Core::Container::VariableArray<uint32_t> CookedImages;
+        };
+        struct CookReportContext
+        {
+            std::filesystem::path Manifest;
+            Core::Container::VariableArray<SingleAssetCookRequest> Assets;
+            Core::Container::VariableArray<CookReportSource> Sources;
+            Core::Container::VariableArray<Text> AvailableTextures;
+
+            void AddTexture(const Core::Asset::AssetCookedReference& reference)
+            {
+                if (reference.Kind == Core::Asset::AssetKind::Texture)
+                {
+                    AvailableTextures.push_back(reference.LogicalPath);
+                }
+            }
+        };
+
+        void PrepareTextureReport(CookReportContext& context, const std::filesystem::path& manifest,
+                                  Core::Container::Span<const CookPreparedPlan> plans)
+        {
+            try
+            {
+                context.Sources.resize(plans.size());
+                for (size_t i = 0; i < plans.size(); ++i)
+                {
+                    const auto& files = plans[i].Context.Dependencies.Files;
+                    if (!files.empty() && files[0].Role == CookDependencyRole::Source && files[0].bPresent)
+                    {
+                        context.Sources[i] = {files[0].Size, files[0].ContentHash, plans[i].CookedImages};
+                    }
+                    for (const auto& output : plans[i].Outputs)
+                    {
+                        context.AddTexture(output.ExpectedIdentity);
+                    }
+                }
+                context.Manifest = manifest;
+            }
+            catch (...)
+            {
+                // 計画の一部しか読めなかった場合は照合しない。
+                context.Manifest.clear();
+            }
+        }
+
+        bool ReadVerifiedReportSource(const std::filesystem::path& path, const CookReportSource& source, Bytes& bytes)
+        {
+            return ReadBytes(path, bytes, source.Size) && bytes.size() == source.Size &&
+                   Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size()) == source.ContentHash;
+        }
+
+        void PopulateMissingTextures(CookReportContext& context, CookBatchReport& report)
+        {
+            auto& available = context.AvailableTextures;
+            try
+            {
+                if (context.Manifest.empty())
+                {
+                    return;
+                }
+                // 初回の予算超過では runtime ごと未作成なので、計画の出力だけで照合する。
+                if (std::filesystem::exists(context.Manifest))
+                {
+                    Bytes bytes;
+                    Core::Asset::AssetManifest manifest;
+                    Text error;
+                    if (!ReadBytes(context.Manifest, bytes, MaximumCookStateBytes) ||
+                        !Detail::ManagedTransaction::LoadManifest({bytes.data(), bytes.size()}, manifest, error))
+                    {
+                        return;
+                    }
+                    for (size_t i = 0; i < manifest.GetReferenceCount(); ++i)
+                    {
+                        context.AddTexture(manifest.GetReference(i));
+                    }
+                }
+                std::sort(available.begin(), available.end());
+            }
+            catch (...)
+            {
+                // 公開済みの manifest を確認できなければ全行を不明のままにする。
+                return;
+            }
+            for (size_t i = 0; i < report.Assets.size(); ++i)
+            {
+                auto& row = report.Assets[i];
+                auto& anomalies = row.Metrics.Anomalies;
+                if (!anomalies.bAnalyzed)
+                {
+                    continue;
+                }
+                try
+                {
+                    const auto& asset = context.Assets[i];
+                    Bytes bytes;
+                    if (!ReadVerifiedReportSource(asset.InputPath, context.Sources[i], bytes))
+                    {
+                        continue;
+                    }
+                    if (asset.Format == "nvmesh.v0.mesh3d.pnt.u32.clustered" ||
+                        IsSupportedSkeletalCookFormat(asset.Format))
+                    {
+                        Text error;
+                        anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
+                            bytes, row.LogicalPath, context.Sources[i].CookedImages, anomalies.ReferencedTextures, error);
+                    }
+                    if (!anomalies.bTextureReferencesKnown)
+                    {
+                        continue;
+                    }
+                    Core::Container::VariableArray<Text> missing;
+                    for (const auto& texture : anomalies.ReferencedTextures)
+                    {
+                        if (!std::binary_search(available.begin(), available.end(), texture))
+                        {
+                            missing.push_back(texture);
+                        }
+                    }
+                    row.MissingTextures = std::move(missing);
+                    row.bMissingTexturesKnown = true;
+                }
+                catch (...)
+                {
+                    // この行だけを不明のままにして、ほかの行の照合を続ける。
+                }
+            }
+        }
+
+        bool ResolveEntrySource(const TextureAssetSetEntry& entry, const std::filesystem::path& sourceRoot,
+                                std::filesystem::path& path, Text& error)
+        {
+            const auto rawSource = std::filesystem::u8path(entry.SourcePath.begin(), entry.SourcePath.end());
+            return Detail::ResolveTextureCliPath(rawSource, sourceRoot, path, error);
+        }
+
+        bool CollectMaterialTextures(const TextureAssetSetSpec& spec, const std::filesystem::path& sourceRoot,
+                                     SingleAssetCookRequest& single, Text& error)
+        {
+            Bytes json;
+            if (!ReadBytes(single.InputPath, json, SIZE_MAX))
+            {
+                error = "材質の JSON を読み込めません。材質=" + single.LogicalPath;
+                return false;
+            }
+            Core::Asset::FurMaterialDesc material;
+            Text reason;
+            if (!Core::Asset::ParseFurMaterialJson(json, material, reason))
+            {
+                error = "材質の JSON が不正です。材質=" + single.LogicalPath + " " + reason;
+                return false;
+            }
+            for (const auto& reference : material.Textures)
+            {
+                if (reference.LogicalPath.empty())
+                {
+                    continue;
+                }
+                // spec と材質の JSON はどちらも読み込み時に論理パスを正規化する。
+                const auto found = std::find_if(spec.Textures.begin(), spec.Textures.end(),
+                                                [&](const TextureAssetSetEntry& entry)
+                {
+                    return entry.Kind == "texture" && entry.Variant == single.Variant &&
+                           entry.LogicalPath == reference.LogicalPath;
+                });
+                if (found == spec.Textures.end())
+                {
+                    error = "同じ asset-set に参照先のテクスチャがありません。材質=" + single.LogicalPath +
+                            " 参照先=" + reference.LogicalPath + " variant=" + single.Variant;
+                    return false;
+                }
+                MaterialTextureInput input;
+                input.LogicalPath = found->LogicalPath;
+                input.Format = found->Format;
+                if (!ResolveEntrySource(*found, sourceRoot, input.SourcePath, reason))
+                {
+                    error = "元画像のパスが不正です。材質=" + single.LogicalPath +
+                            " 参照先=" + reference.LogicalPath + " " + WithoutErrorPrefix(reason);
+                    return false;
+                }
+                single.MaterialTextures.push_back(std::move(input));
+            }
+            return true;
+        }
+
+        Result InvalidSpecField(const TextureAssetSetResult& parsed, Text& error)
+        {
+            error = ErrorPrefix;
+            error.append("invalid spec field ");
+            error.append(parsed.Field);
+            if (!parsed.UnknownKeyPath.empty())
+            {
+                error.push_back(' ');
+                error.append(parsed.UnknownKeyPath);
+            }
+            if (parsed.TextureIndex != SIZE_MAX)
+            {
+                char digits[32];
+                const auto converted = std::to_chars(digits, digits + sizeof(digits), parsed.TextureIndex);
+                error.append(" index=");
+                error.append(digits, static_cast<size_t>(converted.ptr - digits));
+            }
+            return Result::Error;
+        }
+
+        bool ReplaceOutOfRangeNumbers(Bytes& bytes, size_t cursor)
+        {
+            using Core::TextDetail::IsJsonDigit;
+            bool replaced = false;
+            while (cursor < bytes.size())
+            {
+                const auto ch = bytes[cursor++];
+                if (ch == '"')
+                {
+                    while (cursor < bytes.size())
+                    {
+                        const auto unit = bytes[cursor++];
+                        if (unit == '"')
+                        {
+                            break;
+                        }
+                        if (unit == '\\' && cursor < bytes.size())
+                        {
+                            ++cursor;
+                        }
+                    }
+                    continue;
+                }
+                if (ch != '-' && !IsJsonDigit(ch))
+                {
+                    continue;
+                }
+
+                const size_t start = cursor - 1;
+                const size_t integer = ch == '-' ? cursor : start;
+                // from_chars が受け付ける先頭の余分な 0 や小数部のない小数点は JSON では不正。
+                if (integer == bytes.size() || !IsJsonDigit(bytes[integer]) ||
+                    (bytes[integer] == '0' && integer + 1 < bytes.size() && IsJsonDigit(bytes[integer + 1])))
+                {
+                    return false;
+                }
+                while (cursor < bytes.size())
+                {
+                    const auto unit = bytes[cursor];
+                    if (unit == '.' && (cursor + 1 == bytes.size() || !IsJsonDigit(bytes[cursor + 1])))
+                    {
+                        return false;
+                    }
+                    if (!IsJsonDigit(unit) && unit != '.' && unit != 'e' && unit != 'E' && unit != '+' && unit != '-')
+                    {
+                        break;
+                    }
+                    ++cursor;
+                }
+                const auto* begin = reinterpret_cast<const char*>(bytes.data() + start);
+                const auto* end = begin + (cursor - start);
+                double value = 0;
+                const auto parsed = std::from_chars(begin, end, value, std::chars_format::general);
+                if (parsed.ec == std::errc::result_out_of_range && parsed.ptr == end && cursor - start >= 2)
+                {
+                    // 割合の検査で必ず拒否される値にし、後続の文字の位置を保つ。
+                    bytes[start] = '-';
+                    bytes[start + 1] = '2';
+                    std::fill(bytes.data() + start + 2, bytes.data() + cursor, ' ');
+                    replaced = true;
+                }
+            }
+            return replaced;
+        }
+
+        Result DiagnoseInvalidSpecJson(const Bytes& bytes, size_t bom, Text& error)
+        {
+            // 写しは診断だけに使う。読み直せても元の spec は必ず拒否する。
+            Bytes copy = bytes;
+            Core::JsonDocument document;
+            if (ReplaceOutOfRangeNumbers(copy, bom) &&
+                Core::JsonDocument::TryParseUtf8({copy.data() + bom, copy.size() - bom}, document))
+            {
+                TextureAssetSetSpec discarded;
+                const auto parsed = ParseTextureAssetSetSpec(document.GetRoot(), discarded, true);
+                // settings 以外の欄での桁あふれは従来どおり JSON のエラーとして扱う。
+                const Core::Container::AnsiStringView field = parsed.Field;
+                const bool settings = field.compare("settings") == 0 || field.find("settings.") == 0 ||
+                                      !parsed.UnknownKeyPath.empty();
+                if (!parsed.Succeeded() && settings)
+                {
+                    return InvalidSpecField(parsed, error);
+                }
+            }
+            return Fail(error, "invalid_spec_json");
+        }
+
+        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error,
+                        CookReportContext& reportContext)
         {
 #if !defined(_WIN32)
             (void)request;
             (void)out;
+            (void)reportContext;
             return Fail(error, "windows_required");
 #else
             if (request.SpecPath.empty() || request.RuntimeRoot.empty())
@@ -96,7 +408,7 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "source_root_missing_or_reparse");
             }
             Bytes bytes;
-            if (!ReadSpecBytes(specPath, bytes))
+            if (!ReadBytes(specPath, bytes, MaximumCookStateBytes))
             {
                 return Fail(error, "spec_read_or_size");
             }
@@ -104,15 +416,13 @@ namespace NorvesLib::Tools::AssetCook
             Core::JsonDocument document;
             if (!Core::JsonDocument::TryParseUtf8({bytes.data() + bom, bytes.size() - bom}, document))
             {
-                return Fail(error, "invalid_spec_json");
+                return DiagnoseInvalidSpecJson(bytes, bom, error);
             }
             TextureAssetSetSpec spec;
             const auto parsed = ParseTextureAssetSetSpec(document.GetRoot(), spec, true);
             if (!parsed.Succeeded())
             {
-                error = "texture_asset_set: invalid spec field ";
-                error.append(parsed.Field);
-                return Result::Error;
+                return InvalidSpecField(parsed, error);
             }
             if (spec.Version == 1 && request.bWarnBudget)
             {
@@ -159,14 +469,15 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (!succeeded)
                 {
-                    error = "texture_asset_set: ";
-                    error.append(runError);
+                    error = ErrorPrefix;
+                    error.append(WithoutErrorPrefix(runError));
                     return Result::Error;
                 }
                 records = std::move(ran.Records);
             }
             Core::Container::VariableArray<CookAssetBudget> budgets;
-            Core::Container::VariableArray<SingleAssetCookRequest> assets;
+            // managed が借りる配列を、結果にかかわらずレポートの照合まで保持する。
+            auto& assets = reportContext.Assets;
             Core::Container::VariableArray<uint64_t> revisions;
             Core::Container::VariableArray<CookPreparedPlan> plans;
             for (const auto& entry : spec.Textures)
@@ -177,8 +488,7 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "unknown_cooker_kind");
                 }
                 SingleAssetCookRequest single;
-                const auto rawSource = std::filesystem::u8path(entry.SourcePath.begin(), entry.SourcePath.end());
-                if (!Detail::ResolveTextureCliPath(rawSource, sourceRoot, single.InputPath, error))
+                if (!ResolveEntrySource(entry, sourceRoot, single.InputPath, error))
                 {
                     return Result::Error;
                 }
@@ -198,6 +508,12 @@ namespace NorvesLib::Tools::AssetCook
                 single.EntryTypeText = entry.EntryType;
                 single.Format = entry.Format;
                 single.Variant = entry.Variant;
+                if (single.Kind == "material" && !CollectMaterialTextures(spec, sourceRoot, single, error))
+                {
+                    return Result::Error;
+                }
+                single.Video = entry.Video;
+                single.SkeletalDecode = entry.SkeletalDecode;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())
                 {
@@ -264,21 +580,25 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (spec.Version == 2)
             {
+                PrepareTextureReport(reportContext, manifest, plans);
                 managed.Budgets = budgets;
                 managed.TotalBudget = spec.TotalBudget;
                 managed.Report = request.Report;
             }
             CookManagedBootstrapOutcome candidate;
+            const auto finish = [&](Result result)
+            {
+                out = std::move(candidate);
+                return result;
+            };
             if (observation.Owner.bFinalRuntimeRootPresent && observation.bRuntimeRootClaimed)
             {
                 switch (UpdateCookManagedAssetSet(managed, candidate, error))
                 {
                 case CookManagedUpdateResult::NoChange:
-                    out = std::move(candidate);
-                    return Result::NoChange;
+                    return finish(Result::NoChange);
                 case CookManagedUpdateResult::Updated:
-                    out = std::move(candidate);
-                    return Result::Updated;
+                    return finish(Result::Updated);
                 case CookManagedUpdateResult::NeedsRecovery:
                     return Result::NeedsRecovery;
                 case CookManagedUpdateResult::CommittedButError:
@@ -298,8 +618,7 @@ namespace NorvesLib::Tools::AssetCook
             switch (BootstrapCookManagedAssetSet(managed, candidate, error))
             {
             case CookManagedBootstrapResult::Created:
-                out = std::move(candidate);
-                return Result::Created;
+                return finish(Result::Created);
             case CookManagedBootstrapResult::NeedsRecovery:
                 return Result::NeedsRecovery;
             case CookManagedBootstrapResult::CommittedButError:
@@ -381,9 +700,14 @@ namespace NorvesLib::Tools::AssetCook
             auto selected = request;
             selected.Report = request.Report ? request.Report : &local;
             *selected.Report = {};
-            auto result = CookImpl(selected, out, error);
+            CookReportContext reportContext;
+            auto result = CookImpl(selected, out, error, reportContext);
             auto& report = *selected.Report;
             const bool succeeded = result == Result::Created || result == Result::Updated || result == Result::NoChange;
+            if (report.bEnabled && reportContext.Assets.size() == report.Assets.size())
+            {
+                PopulateMissingTextures(reportContext, report);
+            }
             report.bFailed = !succeeded;
             report.Error = error;
             if (!succeeded && report.BudgetErrors && !report.bWarnBudget)

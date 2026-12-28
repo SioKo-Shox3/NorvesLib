@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "Container/String.h"
+#include "VideoCooker.h"
 #include "SkeletalRoleFileRequest.h"
+#include "SkeletalImportReport.h"
 #include "ClipOptimizeCliOptions.h"
 #include "Resource/SkeletalImportOptions.h"
 #include "Resource/MaterialImportPolicy.h"
@@ -9,6 +11,13 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 同じ asset-set と variant に属する、材質が参照するテクスチャの入力。
+    struct MaterialTextureInput
+    {
+        Core::Container::AnsiString LogicalPath, Format;
+        std::filesystem::path SourcePath;
+    };
+
     // argvに依存しない単体cook要求。CLIの明示指定有無はCLI解析側で検査する。
     struct SingleAssetCookRequest
     {
@@ -26,13 +35,20 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t FallbackMinTriangles = 0;
         uint32_t DagRootMaxClusters = 0;
         std::filesystem::path InputPath, PackagePath, ManifestPath;
+        Core::Container::VariableArray<std::filesystem::path> ReferenceManifestPaths;
+        Core::Container::VariableArray<MaterialTextureInput> MaterialTextures;
         Core::Container::AnsiString LogicalPath, Kind, EntryName, EntryTypeText, Format, Variant;
         std::filesystem::path ImportSettingsOverridePath;
         bool bNoSidecar = false;
         bool bRequireSidecar = false;
+        // モデルの材質画像を無圧縮の RGBA8 で焼く。
+        bool bUncompressedModelTextures = false;
+        // lodgraph で外部画像を別に焼く場合は、元の論理パスを材質に残す。
+        bool bReferenceExternalModelImages = false;
         bool bSkipIfUnchanged = false;
         Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
         ClipOptimizeCookOptions ClipOptimize;
+        VideoCookSettings Video;
         SkeletalRoleFileRequest RoleProfile;
         Core::AssetImport::EmissiveScale AssetSetEmission;
         Core::Container::VariableArray<uint32_t> ClipJointNodes;
@@ -41,7 +57,17 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
     };
-    // 従来の単体cook・manifest・出力検証を再利用する。batch集約や新しい増分判定は追加しない。
-    // errorは呼出結果で置換する。診断streamの出力規則は従来通り。
-    [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error);
+    struct AudioCookDiagnostics
+    {
+        bool bAvailable = false;
+        uint64_t ClippedSamples = 0, TrimmedFrames = 0;
+    };
+    struct SingleAssetCookDiagnostics
+    {
+        SkeletalCookDiagnostics Skeletal;
+        AudioCookDiagnostics Audio;
+    };
+    // 単体の cook と出力の検証を行う。診断は呼び出しごとに初期化する。
+    [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error,
+                                       SingleAssetCookDiagnostics* outDiagnostics = nullptr);
 }

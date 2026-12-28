@@ -85,8 +85,9 @@ namespace NorvesLib::Modules::Cinematic
         return m_bHasPostSource && bSameSource && m_AppliedPost.bValid && post == m_AppliedPost;
     }
 
-    void CameraDirector::RestoreHeldInputPost(CameraProxy& camera) const
+    void CameraDirector::RestoreCameraInput(CameraProxy& camera) const
     {
+        RestoreAppliedSample(camera);
         if (IsHeldPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess))
         {
             camera.PostProcess = m_InputPost;
@@ -128,14 +129,75 @@ namespace NorvesLib::Modules::Cinematic
                 camera.PostProcess = m_InputPost;
             }
         }
-        renderWorld.SetMainCamera(camera);
-        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
+        m_PostMainCameraId = PublishCamera(camera, renderWorld);
         return bHeld;
+    }
+
+    bool CameraDirector::RestoreAppliedSample(CameraProxy& camera) const
+    {
+        if (m_AppliedSample.MainCameraId == 0 || camera.CameraId != m_AppliedSample.MainCameraId
+            || camera.SourceCameraId != m_AppliedSample.SourceCameraId
+            || camera.ProjectionJitterNdcX != m_AppliedSample.JitterNdcX
+            || camera.ProjectionJitterNdcY != m_AppliedSample.JitterNdcY)
+        {
+            return false;
+        }
+        camera.ProjectionJitterNdcX = 0.0f;
+        camera.ProjectionJitterNdcY = 0.0f;
+        if (camera.AntiAliasing == Core::Rendering::CameraAntiAliasingMode::FXAA)
+        {
+            camera.AntiAliasing = m_AppliedSample.InputAntiAliasing;
+        }
+        return true;
+    }
+
+    uint64_t CameraDirector::PublishCamera(CameraProxy& camera, Core::Rendering::RenderWorld& renderWorld)
+    {
+        const auto inputAntiAliasing = camera.AntiAliasing;
+        if (m_bAccumulationSampleEnabled)
+        {
+            camera.ProjectionJitterNdcX = m_SampleJitterNdcX;
+            camera.ProjectionJitterNdcY = m_SampleJitterNdcY;
+            camera.AntiAliasing = Core::Rendering::CameraAntiAliasingMode::FXAA;
+        }
+        else if (m_AppliedSample.MainCameraId != 0)
+        {
+            camera.ProjectionJitterNdcX = 0.0f;
+            camera.ProjectionJitterNdcY = 0.0f;
+            m_AppliedSample = {};
+        }
+
+        renderWorld.SetMainCamera(camera);
+        const auto& main = renderWorld.GetRenderingCoordinator().GetMainCamera();
+        if (m_bAccumulationSampleEnabled)
+        {
+            m_AppliedSample = {main.CameraId, main.SourceCameraId, m_SampleJitterNdcX, m_SampleJitterNdcY, inputAntiAliasing};
+        }
+        return main.CameraId;
+    }
+
+    const Core::Rendering::PostProcessSettings* CameraDirector::ResolveMainCameraPost(const CameraProxy& current)
+    {
+        if (!m_PostProcessLayers)
+        {
+            return nullptr;
+        }
+        // 主カメラの SourceCameraId は解決済みなので、0 でも登録 ID で補わない。
+        const bool bHeld = CaptureInputPost(current.SourceCameraId, 0, current.PostProcess);
+        const auto& post = m_PostProcessLayers->GetOutput();
+        if (post.bValid)
+        {
+            m_AppliedPost = post;
+            return current.PostProcess == post ? nullptr : &post;
+        }
+        m_AppliedPost.bValid = false;
+        return bHeld ? &m_InputPost : nullptr;
     }
 
     void CameraDirector::ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld)
     {
-        if (!m_PostProcessLayers)
+        const bool bUpdateSample = m_bAccumulationSampleEnabled || m_AppliedSample.MainCameraId != 0;
+        if (!m_PostProcessLayers && !bUpdateSample)
         {
             return;
         }
@@ -146,32 +208,29 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
 
-        // 主カメラの SourceCameraId は解決済みなので、0 でも登録 ID で補わない。
-        const bool bHeld = CaptureInputPost(current.SourceCameraId, 0, current.PostProcess);
-        const auto& post = m_PostProcessLayers->GetOutput();
-        if (post.bValid)
+        const auto* replacement = ResolveMainCameraPost(current);
+        if (!replacement && !bUpdateSample)
         {
-            m_AppliedPost = post;
-            if (current.PostProcess == post)
-            {
-                return;
-            }
+            return;
         }
-        else
-        {
-            m_AppliedPost.bValid = false;
-            if (!bHeld)
-            {
-                return;
-            }
-        }
-
         CameraProxy camera = current;
+        const bool bRestored = RestoreAppliedSample(camera);
+        if (!replacement && !m_bAccumulationSampleEnabled && !bRestored)
+        {
+            m_AppliedSample = {};
+            return;
+        }
         // CameraId を 0 にして SourceCameraId を保ち、TAA の履歴を切らない。
         camera.CameraId = 0;
-        camera.PostProcess = post.bValid ? post : m_InputPost;
-        renderWorld.SetMainCamera(camera);
-        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
+        if (replacement)
+        {
+            camera.PostProcess = *replacement;
+        }
+        const auto mainCameraId = PublishCamera(camera, renderWorld);
+        if (replacement)
+        {
+            m_PostMainCameraId = mainCameraId;
+        }
     }
 
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
@@ -192,7 +251,7 @@ namespace NorvesLib::Modules::Cinematic
         CameraProxy camera = proxy;
         // 据え置きの再提出は、受け取った時点で控えた入力に戻す。
         // 補間の目標、遷移の起点、次の起点となる m_LastOutput に Director が書いた値を持ち込まない。
-        RestoreHeldInputPost(camera);
+        RestoreCameraInput(camera);
         m_GameCamera = camera;
         m_bGameCameraSubmitted = true;
         m_bHasGameCamera = true;
@@ -226,7 +285,7 @@ namespace NorvesLib::Modules::Cinematic
         }
         const bool bFromPassThrough = m_Shots.empty() && !IsBlending();
         CameraShotState shotState = state;
-        RestoreHeldInputPost(shotState.Camera);
+        RestoreCameraInput(shotState.Camera);
         Shot& shot = m_Shots.emplace_back();
         shot.Handle.Id = m_NextShotId++;
         shot.State = shotState;
@@ -245,7 +304,7 @@ namespace NorvesLib::Modules::Cinematic
         }
         const bool hadOverride = shot->State.bOverridePost;
         CameraShotState shotState = state;
-        RestoreHeldInputPost(shotState.Camera);
+        RestoreCameraInput(shotState.Camera);
         shot->State = shotState;
         // 上書きなしのままなら、ショット切り替えで始めた解除を続ける。
         if (shot->Handle == m_Shots.back().Handle && (hadOverride || state.bOverridePost))
@@ -304,6 +363,18 @@ namespace NorvesLib::Modules::Cinematic
     {
         m_SequenceFrame = frame;
         m_SequenceFrameDurationSeconds = frameDurationSeconds;
+    }
+
+    void CameraDirector::SetAccumulationSample(float projectionJitterNdcX, float projectionJitterNdcY)
+    {
+        m_SampleJitterNdcX = projectionJitterNdcX;
+        m_SampleJitterNdcY = projectionJitterNdcY;
+        m_bAccumulationSampleEnabled = true;
+    }
+
+    void CameraDirector::ClearAccumulationSample()
+    {
+        m_bAccumulationSampleEnabled = false;
     }
 
     CameraProxy CameraDirector::EvaluateShot(Shot& shot, float dt, bool bRepeatSequenceFrame)
@@ -474,7 +545,10 @@ namespace NorvesLib::Modules::Cinematic
         const auto postSourceCameraId = m_PostSourceCameraId;
         const auto postMainCameraId = m_PostMainCameraId;
         const bool bHasPostSource = m_bHasPostSource;
+        // 主カメラを次の Commit で元に戻すため、書き込み済みの試料だけを引き継ぐ。
+        const auto appliedSample = m_AppliedSample;
         *this = CameraDirector{};
+        m_AppliedSample = appliedSample;
         m_NextShotId = nextId;
         m_PostProcessLayers = layers;
         m_InputPost = inputPost;

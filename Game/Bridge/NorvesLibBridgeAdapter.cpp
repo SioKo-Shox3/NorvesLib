@@ -3234,7 +3234,7 @@ namespace Game::Bridge
             text += R"({"logicalPath":")";
             AppendJsonString(text, ViewOfAnsi(ref.LogicalPath));
             text += R"(","kind":")";
-            // kind は GetAssetKindName（texture/model/raw/unknown）を流用（AnsiString 返し→ViewOfAnsi で借用）。
+            // kind は GetAssetKindName（texture/model/raw/audio/skeleton/animation/world/material/collision/video/unknown）を流用（AnsiString 返し→ViewOfAnsi で借用）。
             const NorvesLib::Core::Container::AnsiString kindName = GetAssetKindName(ref.Kind);
             AppendJsonString(text, ViewOfAnsi(kindName));
             text += '"';

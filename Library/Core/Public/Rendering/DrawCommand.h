@@ -80,6 +80,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t ShellCount = 1; // GBuffer で描く殻数。1 は体の面だけ。Fur の slot にだけ設定し、影では使わない。
         float LastShellFraction = 1.0f; // 最後の殻を残す割合（0 より大きく 1 以下）。断片シェーダーの間引きに使う。
         Container::TSharedPtr<const FurMaterialData> Fur; // Fur の slot の材質の写し。ほかの slot は null。
+        Math::Vector3 FurForce{}; // 世界空間の毛の力（毛先の変位の比）。
         Container::TSharedPtr<const SkinnedMeshFrameLease> FrameLease;
         Container::VariableArray<Math::Matrix4x4> BonePalette;
         // 姿勢から求めた AnimatedBounds。WorldMatrix を掛けると世界の境界になる。

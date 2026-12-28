@@ -44,6 +44,22 @@ namespace NorvesLib::Tools::AssetCook
             return input.peek()==std::char_traits<char>::eof() && !input.bad();
         }
 
+        bool LoadCacheManifest(const std::filesystem::path& manifestPath, AssetManifest& manifest)
+        {
+            VariableArray<uint8_t> bytes;
+            if (!ReadCacheFile(manifestPath,bytes))
+            {
+                return false;
+            }
+            Core::Container::String text;
+            text.reserve(bytes.size());
+            for (const uint8_t value : bytes)
+            {
+                text.push_back(static_cast<Core::Container::String::value_type>(value));
+            }
+            return manifest.LoadFromJsonText(text);
+        }
+
         bool MatchesCacheEntry(const AssetManifest& manifest, const std::filesystem::path& manifestPath,
             const std::filesystem::path& expectedPackage, AnsiStringView logicalPath, AssetKind kind,
             AnsiStringView variant, AnsiStringView format, AnsiStringView entryName,
@@ -93,16 +109,92 @@ namespace NorvesLib::Tools::AssetCook
                 const auto skeletal = ParseCookedSkeletal(payload);
                 return skeletal.Succeeded() && skeletal.Data.VersionMinor == CookedSkeletalFormatV02::VersionMinor;
             }
+            if (entryType == CookedCollisionFormatV0::PackageEntryType)
+            {
+                return ParseCookedCollision(payload.GetSpan()).Succeeded();
+            }
             const auto texture=ParseCookedTexture(payload);
             if (!texture.Succeeded())
             {
                 return false;
             }
-            const auto color=format==AnsiStringView("nvtex.v0.rgba8.srgb") ?
-                CookedTextureColorSpace::SRGB : CookedTextureColorSpace::Linear;
-            return texture.Texture.PixelFormat==CookedTexturePixelFormat::RGBA8UNorm && texture.Texture.ColorSpace==color;
+            CookedTexturePixelFormat pixel = CookedTexturePixelFormat::RGBA8UNorm;
+            CookedTextureColorSpace color = CookedTextureColorSpace::Linear;
+            if (format == AnsiStringView("nvtex.v0.rgba8.srgb"))
+            {
+                color = CookedTextureColorSpace::SRGB;
+            }
+            else if (format == AnsiStringView("nvtex.v0.rgba8.linear"))
+            {
+            }
+            else if (format == AnsiStringView("nvtex.v0.rg8.linear"))
+            {
+                pixel = CookedTexturePixelFormat::RG8UNorm;
+            }
+            else if (format == AnsiStringView("nvtex.v0.r8.linear"))
+            {
+                pixel = CookedTexturePixelFormat::R8UNorm;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc7.srgb"))
+            {
+                pixel = CookedTexturePixelFormat::BC7;
+                color = CookedTextureColorSpace::SRGB;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc5.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC5;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc7.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC7;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.bc4.linear"))
+            {
+                pixel = CookedTexturePixelFormat::BC4;
+            }
+            else if (format == AnsiStringView("nvtex.v0.2.r16.linear"))
+            {
+                pixel = CookedTexturePixelFormat::R16UNorm;
+            }
+            else
+            {
+                return false;
+            }
+            return texture.Texture.PixelFormat == pixel && texture.Texture.ColorSpace == color;
         }
     } // namespace
+
+    std::filesystem::path MakeModelCollisionPackagePath(std::filesystem::path modelPackage)
+    {
+        modelPackage += ".collision.nvpkg";
+        return modelPackage;
+    }
+
+    AssetCookedReference MakeModelCollisionReference(AnsiStringView logicalPath, AnsiStringView variant, uint64_t sourceHash)
+    {
+        AssetCookedReference reference;
+        FillCollisionReference(logicalPath, sourceHash, reference);
+        reference.Variant = AnsiString(variant);
+        reference.EntryName = "__collision__";
+        return reference;
+    }
+
+    bool IsModelCollisionCacheCurrent(const std::filesystem::path& manifestPath,
+        const std::filesystem::path& modelPackage, const AssetCookedReference& collision, bool bRequested)
+    {
+        AssetManifest manifest;
+        if (!LoadCacheManifest(manifestPath, manifest))
+        {
+            return !bRequested;
+        }
+        if (!bRequested)
+        {
+            return !manifest.Resolve(collision.LogicalPath, collision.Kind, collision.Variant).ShouldUseCooked();
+        }
+        return MatchesCacheEntry(manifest, manifestPath, MakeModelCollisionPackagePath(modelPackage),
+            collision.LogicalPath, collision.Kind, collision.Variant, collision.Format, collision.EntryName,
+            collision.EntryType, collision.SourceHash);
+    }
 
     bool IsModelCookCacheCurrent(const std::filesystem::path& manifestPath,
         const std::filesystem::path& packagePath, Core::Container::AnsiStringView logicalPath,
@@ -114,19 +206,8 @@ namespace NorvesLib::Tools::AssetCook
         {
             return false;
         }
-        VariableArray<uint8_t> bytes;
-        if (!ReadCacheFile(manifestPath,bytes))
-        {
-            return false;
-        }
-        Core::Container::String text;
-        text.reserve(bytes.size());
-        for (const uint8_t value : bytes)
-        {
-            text.push_back(static_cast<Core::Container::String::value_type>(value));
-        }
         AssetManifest manifest;
-        if (!manifest.LoadFromJsonText(text))
+        if (!LoadCacheManifest(manifestPath, manifest))
         {
             return false;
         }

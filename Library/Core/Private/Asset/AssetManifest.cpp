@@ -245,6 +245,12 @@ namespace NorvesLib::Core::Asset
             return true;
         }
 
+        if (text == Container::AnsiStringView("video"))
+        {
+            outKind = AssetKind::Video;
+            return true;
+        }
+
         if (text == Container::AnsiStringView("skeleton"))
         {
             outKind = AssetKind::Skeleton;
@@ -258,6 +264,16 @@ namespace NorvesLib::Core::Asset
         if (text == Container::AnsiStringView("world"))
         {
             outKind = AssetKind::World;
+            return true;
+        }
+        if (text == Container::AnsiStringView("material"))
+        {
+            outKind = AssetKind::Material;
+            return true;
+        }
+        if (text == Container::AnsiStringView("collision"))
+        {
+            outKind = AssetKind::Collision;
             return true;
         }
         outKind = AssetKind::Unknown;
@@ -274,6 +290,10 @@ namespace NorvesLib::Core::Asset
             return Container::AnsiString("animation");
         case AssetKind::World:
             return Container::AnsiString("world");
+        case AssetKind::Material:
+            return Container::AnsiString("material");
+        case AssetKind::Collision:
+            return Container::AnsiString("collision");
         case AssetKind::Texture:
             return Container::AnsiString("texture");
         case AssetKind::Model:
@@ -282,6 +302,8 @@ namespace NorvesLib::Core::Asset
             return Container::AnsiString("audio");
         case AssetKind::Raw:
             return Container::AnsiString("raw");
+        case AssetKind::Video:
+            return Container::AnsiString("video");
         default:
             return Container::AnsiString("unknown");
         }
@@ -551,6 +573,21 @@ namespace NorvesLib::Core::Asset
                                     Container::AnsiStringView("分離骨格v1のrole/数量metadataが不正です"));
                     return false;
                 }
+            }
+            else if (reference.Kind == AssetKind::Video)
+            {
+                // fps と duration は人や外部ツール向けの値なので、読み込まずにフレーム数と分数から求め直す。
+                auto &video = reference.VideoMetadata;
+                if (!metadata.IsObject() ||
+                    !TryReadUInt32Member(metadata, "frame_count", video.FrameCount) || video.FrameCount == 0 ||
+                    !TryReadUInt32Member(metadata, "fps_numerator", video.FpsNumerator) || video.FpsNumerator == 0 ||
+                    !TryReadUInt32Member(metadata, "fps_denominator", video.FpsDenominator) || video.FpsDenominator == 0)
+                {
+                    SetParseFailure(AssetManifestParseStatus::InvalidField,
+                                    Container::AnsiStringView("動画のフレーム数またはフレームレートのmetadataが不正です"));
+                    return false;
+                }
+                reference.bHasVideoMetadata = true;
             }
             else if (reference.Kind == AssetKind::Model && metadata.IsValid())
             {

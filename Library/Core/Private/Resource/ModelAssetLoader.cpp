@@ -5,6 +5,7 @@
 #include "Container/StringView.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#include "Rendering/RenderResources.h"
 #include "Resource/ModelAssetResolver.h"
 #include <utility>
 
@@ -42,6 +43,14 @@ namespace NorvesLib::Core::ResourceIO
         ModelStaging::ModelStagingData& outStaging)
     {
         outStaging = {};
+        if (!cooked.VertexExtras.empty() && cooked.VertexExtras.size() != cooked.Vertices.size())
+        {
+            NORVES_LOG_ERROR("ModelAsset",
+                             "NVMESH の拡張頂点数と頂点数が一致しません。asset=%s extra_vertices=%zu vertices=%zu",
+                             debugName.c_str(), cooked.VertexExtras.size(), cooked.Vertices.size());
+            return false;
+        }
+
         // 手組みv0の空表互換を保ち、v1は対応する1材質subsetだけを受理する。
         if (cooked.VersionMajor > 1 || cooked.Layout == Asset::CookedMeshLayout::LodGraphV1 ||
             cooked.Submeshes.size() > 1 || cooked.Materials.size() > 1)
@@ -96,6 +105,7 @@ namespace NorvesLib::Core::ResourceIO
             outStaging.Vertices.push_back(vertex);
         }
 
+        outStaging.VertexExtras = cooked.VertexExtras;
         outStaging.ClusterizedIndices = cooked.Indices;
         outStaging.Clusters.reserve(cooked.Clusters.size());
         for (const Asset::CookedMeshCluster& cookedCluster : cooked.Clusters)
@@ -145,6 +155,7 @@ namespace NorvesLib::Core::ResourceIO
         const Container::String& logicalPath,
         Rendering::ModelLoadResourceContext resources)
     {
+        const bool bUseMaterialVirtualTexture = resources.Textures.IsMaterialVirtualTextureEnabled();
         Asset::AssetResolveResult resolveResult;
         {
             NORVES_STAT_SCOPE_CATEGORY("ModelAsset.Resolve", "AssetLoad");
@@ -194,7 +205,7 @@ namespace NorvesLib::Core::ResourceIO
             return Rendering::ModelHandle::Invalid();
         }
 
-        return ModelStaging::FinalizeModelStaging(staging, resources, "main_render", 0);
+        return ModelStaging::FinalizeModelStaging(staging, resources, "main_render", 0, bUseMaterialVirtualTexture);
     }
 
     bool LoadCookedModelForWorker(const CookedModelLoadPlan& plan,

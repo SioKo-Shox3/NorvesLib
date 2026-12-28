@@ -149,6 +149,10 @@ namespace NorvesLib::Tools::AssetCook
             entries.push_back(std::move(cooked.Skeleton));
             entries.push_back(std::move(cooked.Mesh));
             entries.push_back(std::move(cooked.Bank));
+            if (cooked.Collision.bRequested)
+            {
+                entries.push_back(std::move(cooked.CollisionEntry));
+            }
             // 既存package codecのstd error境界だけを使う。所有データは独自型のまま。
             std::string legacyError;
             for (const auto& image : cooked.TexturePlans)
@@ -170,6 +174,7 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                Detail::PrintModelTextureReport(image, texture);
                 RigSplitCookEntry entry;
                 entry.Payload = std::move(texture.NvtexBytes);
                 auto& r = entry.Reference;
@@ -201,7 +206,7 @@ namespace NorvesLib::Tools::AssetCook
             candidate.SourceHash = cooked.SourceHash;
             candidate.JointCount = entries[0].Reference.RigSplitMetadata.JointCount;
             candidate.ClipCount = entries[2].Reference.RigSplitMetadata.ClipCount;
-            candidate.TextureCount = uint32_t(entries.size() - 3);
+            candidate.TextureCount = uint32_t(cooked.TexturePlans.size());
             if (!SerializeRigSplitManifest(references, candidate.ManifestJson, error))
             {
                 return false;

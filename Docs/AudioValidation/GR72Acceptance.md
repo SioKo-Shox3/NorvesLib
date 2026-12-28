@@ -62,7 +62,7 @@ SoundSystem の時刻は `Update(dt)` に渡された dt の和だけで進む�
 
 ### バリエーション
 
-clips が 2 つ以上なら、直前に選んだ clip を除いた中から一様に選ぶ（no-repeat）。乱数は注入した `Random::Generator`（固定のシードで決定的）を使う。音量の揺らぎは [−volume_jitter_db, +volume_jitter_db]、ピッチの揺らぎは [−pitch_jitter_semitones, +pitch_jitter_semitones] の一様とする。
+clips が 2 つ以上なら、直前の clip として記録したものを除いた中から一様に選ぶ（no-repeat）。記録は、再生が成功したときに選んだ clip へ更新する。選んだ clip 自体が使えずに失敗したとき（無効な clip、再生できない voice の設定、3D でステレオ）も更新する。そうしないと、2 つのうち片方が使えない定義で、使えない方だけを選び続ける。この場合は、使える方の clip が続けて鳴ることを認める。ピッチの上限の超過や voice の作成の失敗など、ほかの失敗では更新しない。乱数は注入した `Random::Generator`（固定のシードで決定的）を使う。音量の揺らぎは [−volume_jitter_db, +volume_jitter_db]、ピッチの揺らぎは [−pitch_jitter_semitones, +pitch_jitter_semitones] の一様とする。
 
 ### バンク
 

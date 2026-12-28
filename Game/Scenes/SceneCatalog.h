@@ -574,6 +574,22 @@ namespace Game::Scenes
         return nullptr;
     }
 
+    // --fur-debug のときだけ、起動と撮影に使う視点を差し替える。
+    inline constexpr SceneViewDescriptor kRendering3DTestFurDebugViews[] = {
+        {"overview", SceneViewKind::SceneDefault, 0.0f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-near", SceneViewKind::SpringArm, 0.0f, 5.0f, 1.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-mid", SceneViewKind::SpringArm, 0.0f, 5.0f, 3.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-far", SceneViewKind::SpringArm, 0.0f, 5.0f, 10.0f, {0.0f, 0.0f, 0.0f}},
+    };
+
+    inline constexpr SceneDescriptor kRendering3DTestFurDebugScene = []()
+    {
+        auto scene = *FindScene("rendering3dtest");
+        scene.Views = kRendering3DTestFurDebugViews;
+        scene.ViewCount = sizeof(kRendering3DTestFurDebugViews) / sizeof(kRendering3DTestFurDebugViews[0]);
+        return scene;
+    }();
+
     /// シーンの名前付き視点を探す。無ければ nullptr。
     /// "default" は先頭の視点（起動時の既定）の別名として受け付ける
     inline constexpr const SceneViewDescriptor *FindSceneView(const SceneDescriptor &scene, const char *name)

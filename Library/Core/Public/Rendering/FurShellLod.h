@@ -71,7 +71,7 @@ namespace NorvesLib::Core::Rendering
 
     /**
      * @brief per-object UBO の FurMaterialGpuParams の後ろに置く、描画ごとの std140 定数。
-     * Force の xyz は世界空間の毛の力（この項目では常に 0、風と重力は後の項目が設定）、w は 0。
+     * Force の xyz はスキンの部品に設定した世界空間の毛の力（未設定は 0）、w は 0。
      * Shell の x は殻数、y は最後の殻の割合、z は連続の殻数、w は皮膚と毛の粗さ。
      */
     struct FurShellDrawGpuParams

@@ -8,6 +8,7 @@
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "RHI/RHIErrors.h"
 #include "Thread/Mutex.h"
 
 #include <algorithm>
@@ -831,25 +832,34 @@ namespace NorvesLib::Core::Rendering
             ringDesc.bExcludeDeviceLocal = true;
             try
             {
-                m_Ring = m_Device->CreateBuffer(ringDesc);
+                auto ring = m_Device->CreateBuffer(ringDesc);
+                if (!ring)
+                {
+                    LOG_ERROR("TileUploader: ステージングのリングを作れなかった bytes=%llu",
+                              static_cast<unsigned long long>(m_Config.RingBytes));
+                    return false;
+                }
+                // 写像に成功したリングだけを次の書き込みでも使う。
+                void *mapped = ring->Map(0, 0);
+                if (mapped == nullptr)
+                {
+                    LOG_ERROR("TileUploader: ステージングのリングを写像できなかった");
+                    return false;
+                }
+                m_Ring = std::move(ring);
+                m_Mapped = mapped;
+            }
+            catch (const RHI::DeviceLostError &)
+            {
+                throw;
             }
             catch (const std::exception &exception)
             {
-                LOG_ERROR("TileUploader: ステージングのリングの作成が例外で失敗した: %s", exception.what());
-                m_Ring.reset();
-            }
-            if (!m_Ring)
-            {
-                LOG_ERROR("TileUploader: ステージングのリングを作れなかった bytes=%llu",
-                          static_cast<unsigned long long>(m_Config.RingBytes));
-                return false;
-            }
-            // 常時写像する（host-coherent なので flush は要らない。区画ごとの Map/Unmap を避ける）
-            m_Mapped = m_Ring->Map(0, 0);
-            if (m_Mapped == nullptr)
-            {
-                LOG_ERROR("TileUploader: ステージングのリングを写像できなかった");
-                m_Ring.reset();
+                if (m_Device->IsDeviceLost())
+                {
+                    throw;
+                }
+                LOG_ERROR("TileUploader: ステージングのリングを作成または写像できません reason=%s", exception.what());
                 return false;
             }
             return true;

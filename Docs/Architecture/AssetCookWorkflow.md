@@ -30,6 +30,258 @@ The final manifest defaults to:
 
 未所有の既存runtime rootは拒否する。新しいrootの初期化時には、その親に管理情報の `.norves-assetcook` が作られる。同じ入力での再実行は `unchanged` となり、runtimeのbytesと更新時刻を変えない。包みはnativeの標準出力を転送しないため、結果表示は直接呼び出して確認する。復旧が必要な場合は `AssetCook --recover --runtime-root <root>` を実行し、その親workspaceにある保留中の処理を復旧する。
 
+## 一括 cook のレポート
+
+spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算・異常を `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に記録する。`cooked` と `skipped` のどちらでも、nvmesh v0/v1、骨格 v0（nvskel v0）、骨格 v1（nvskel v1 の skinmesh）のパッケージを解析する。対象外の種別や解析できなかった行の `anomalies` は `null` になる。
+
+`cook_report.json` の各行には `audio` 欄がある。音声以外の行や音声を解析できなかった行では `null` になる。解析できた v0・v1 の音声では、次の 6 項目を JSON と Markdown の両方に記録する。
+
+- `duration_s`（再生秒数）、`peak_dbfs`（ピーク）、`lufs`（統合ラウドネス）、`seam_diff_rms`（ループの継ぎ目の差分 RMS）は、`cooked` と `skipped` のどちらでもパッケージ内の音声から求める。Vorbis は PCM16 に復号して測る。測れない値やループのない音の `seam_diff_rms` は `null` になる。
+- `clipped_samples`（クリップ数）と `trimmed_frames`（トリムしたフレーム数）は WAV の cook 中に数える。WAV の `skipped` 行では出力から復元できないため、両方とも `null` になる。Vorbis では常に両方とも `null` になる。各項目の測り方は [音声のログ](#音声のログ) を参照。
+
+`anomalies` の各欄は次のとおり。件数は対象となる頂点・三角形または texel を数え、利用できない属性の欄は `null` になる。
+
+- `invalid_normals`: 長さが 1 から外れた、または非有限の法線を持つ頂点数。
+- `zero_area_triangles`: 面積が 0、または非有限の座標を含む三角形数。面積 0 の判定は、座標の差の丸めと頂点の並び順に左右されない。
+- `uv_out_of_range`: UV が `[0,1]` の範囲外または非有限である頂点数。UV がないときは `null`。
+- `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
+- `weight_sum_off` は重みの合計と 1 の差が許容差を超える頂点と、非有限の重みを含む頂点を数える。`zero_influence` は正の重みがない頂点を数える。両者は独立に判定するため、正の重みがない頂点は両方に含まれる。影響データがないときは両方 `null`。
+- `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
+- `lost_weight_sum` と `lost_weight_max` は縮約で失った重みの割合を頂点ごとに求めたときの合計と最大値を示す。骨格 v0・v1 の `cooked` の行に記録する値は、spec v2 の [`settings.skin.influences`](TextureAssetSetSpec.md#spec-v2-の-assetssettings) で決まる。`"reduce"` では実際の cook で求めた値が入り、既定の `"strict"`（`Strict`）では両方とも 0 になる。予算超過で終わっても値は残る。`skipped` の行と nvmesh の行では両方とも `null`。`animation` の行ではリターゲットで頂点を読んだ場合も `anomalies` 自体が `null` になる。
+
+`cook_report.json` の各行には `repair` 欄があり、今回の cook で静的メッシュを修復した結果を記録する。`skipped` の行、修復を指定していない行、対象外の種別では `null` になる。
+
+`repair.input`（修復前）と `repair.output`（修復後）は同じ項目を持つ。成分と辺を数えるときは、UV が異なっても同じ位置の頂点を同一点として扱う。
+
+| `input` と `output` の項目 | 意味 |
+|---|---|
+| `triangles`、`vertices` | 三角形数と頂点数 |
+| `components` | 頂点を共有してつながる成分の数 |
+| `boundary_edges` | 三角形が 1 枚だけ接する境界辺の数 |
+| `non_manifold_edges` | 三角形が 3 枚以上接する非多様体辺の数 |
+
+| `repair` 直下の項目 | 意味 |
+|---|---|
+| `rebuilt_normals` | 法線を作り直した頂点数。`unresolved_normals` も含む |
+| `unresolved_normals` | 面積のある面が接しておらず、法線に `(0, 1, 0)` を使った頂点数 |
+| `removed_degenerate_triangles`、`removed_duplicate_triangles` | 除去した縮退三角形と重複三角形の数 |
+| `removed_triangle_area` | 除去した縮退三角形と重複三角形の合計面積 |
+| `removed_components` | 除去した小さな成分の数 |
+| `removed_component_triangles`、`removed_component_area` | 除去した成分に含まれる三角形の総数と合計面積 |
+
+`cook_report.json` の各行の `simplify` 欄には今回の cook で静的メッシュを[簡略化した結果](#静的メッシュを簡略化してから焼く)を記録する。`skipped` の行、簡略化を行わなかった行、モデル以外の行では `null` になる。
+
+| `simplify` 直下の項目 | 意味 |
+|---|---|
+| `input`、`output` | 簡略化の前後の値。各項目は上の `repair` の `input` と `output` の表を参照 |
+| `target_triangles`、`reached_target` | 目標の三角形数と、`output.triangles` が目標以下になったかどうか |
+| `error_absolute`、`error_relative` | 頂点座標と同じ単位で表した簡略化の誤差と、入力の境界ボックスの対角の長さに対する比 |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `crack` | 同じ位置の頂点を溶接して数えた境界辺が増えたかどうか |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
+`cook_report.json` の `collision` 欄には今回の cook で[モデルに衝突形状を当てはめた結果](#モデルから衝突形状の資産を作る)を記録する。`skipped` の行、衝突形状を作らなかった行、モデル以外の行では `null` になる。
+
+| `collision` 直下の項目 | 意味 |
+|---|---|
+| `mode`、`shape_count` | 指定した形状の種類と、実際に作った形の数 |
+| `shapes` | 形ごとの種類（`kind`）、[3 成分の寸法](NVCOLv0.md#座標と寸法)（`dimensions`）、凸包の頂点数（`convex_vertices`）と平面数（`convex_planes`）、関節名（`joint`、関節がなければ空文字列）を並べた配列 |
+| `solid_volume`、`shape_volume`、`volume_ratio`、`hull_volume_retained`、`milliseconds` | ログ `COLLISION_FIT` と同じ体積、比率、処理時間 |
+
+`cook_report.md` でも形状の種類、数、寸法、凸包の頂点数と平面数、体積、比率、処理時間を確認できる。骨ごとの形に付いた関節名は JSON の `shapes` で確認する。
+
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの cook で出力する texture（埋め込み画像や外部画像から作るもの、合成した ORM を含む）、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+
+nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
+
+計画時と一致した行では、材質の参照を集める。nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも照合で読んだ入力の glTF から、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。どちらの v0 でも、参照は照合で読んだ glTF/GLB 本体だけから求め、外部の `.bin` は読み直さない。そのため、cook の計画を立てた後に `.bin` だけが短くなったり、なくなったり、中身が変わったりしても、一覧は `.bin` が変わらないときと同じになる。参照を読めない場合も、その行だけ `null` になる。
+
+nvmesh v0 では出力に使った画像を glTF の画像番号で判別し、欠落に数えない。外部画像、1 枚の ORM にまとめた AO と金属度・粗さの画像、用途ごとに名前を分けて出力した画像も含む。
+
+nvmesh v0 の cook は発光（emissive）だけに使う埋め込み画像や外部画像からは texture を作らない。骨格 v0 ではどの画像からも texture を作らない。出力に使わなかった画像は論理パスで照合する。外部画像はモデルの論理パスのフォルダに URI をつなぎ、埋め込み画像はモデルの論理パスに `.img<画像番号>.png` または `.img<画像番号>.jpg` を付ける。一致する texture がなければ欠落として並ぶ。
+
+予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
+
+外部画像の source ファイル自体がない場合は依存関係の収集で cook が失敗し、その画像は `missing_textures` に報告されない。
+
+法線の長さと重みの合計の許容差はそれぞれ `1e-3`、UV ラスタは `1024×1024`、重みの量子化は 8 bit。これらは要件の設計案における**仮の値**である。異常の検出は警告として扱い、終了コードを変えない。予算超過時の終了コード `2` とは別である。
+
+## 音声の cook
+
+AssetCook は WAV と Ogg Vorbis を [NVAUD](NVAUDv1.md) に格納する。単体の cook では `--kind audio` とともに、入力と出力先に合わせて次の組を指定する。
+
+| `--format` | `--entry-type` | 用途 |
+| --- | --- | --- |
+| `nvaud.v0.pcm16` | `Aud0` | 44.1 または 48 kHz のモノラル・ステレオの PCM16 をそのまま収める。ループは記録しない。 |
+| `nvaud.v1.pcm16` | `Aud1` | ビット数やサンプルレートを変換する場合や、WAV のループを残す場合に使う。 |
+| `nvaud.v1.vorbis` | `Aud1` | Ogg Vorbis を再エンコードせずに収める。 |
+
+単体の cook では、未対応の形式は `audio_unsupported_format`、形式とエントリ種別の不一致は `audio_entry_type_mismatch` で拒否する。
+
+asset-set の spec v2 では `kind` に `audio` を指定し、`format` に上表の形式名を書く。`source_path` の拡張子が `.ogg`（大文字と小文字を区別しない）なら、`format` を省略すると `nvaud.v1.vorbis` になる。`entry_type` を省略すると `nvaud.v1.` で始まる形式には `Aud1`、それ以外には `Aud0` を使う。明示する場合も表の組に合わせる。
+
+入力ファイルの隣に `<入力名>.wav.import.json` または `<入力名>.ogg.import.json` を置き、[audio 節](ImportSettings.md#audio-節) に設定を書く。単体の cook では `--import-settings <file>` で別のファイルを選び、`--require-sidecar` で設定ファイルを必須にできる。`--no-sidecar` は設定を読まず、ほかの 2 引数とは併用できない。
+
+### Vorbis の cook
+
+44.1 kHz または 48 kHz のモノラルかステレオで、音声ストリームが 1 本の Ogg Vorbis を受け付ける。AssetCook は全フレームを PCM16 に復号してフレーム数を確かめ、音量などを測る。NVAUD の payload にはコメントを含む元の Ogg ファイルをそのまま書く。
+
+次のいずれかに当たると cook に失敗し、パッケージもマニフェストも書き出さない。
+
+| エラー名 | 原因 |
+|---|---|
+| `audio_vorbis_not_ogg` | 入力の先頭に `OggS` がない |
+| `audio_vorbis_open_failed` | Ogg Vorbis を開けない。ページの破損や欠落、複数のストリーム、末尾の余分なバイト、未対応の符号化方式などがある |
+| `audio_vorbis_channels` | 開いた音声のチャンネル数が 1 でも 2 でもない |
+| `audio_vorbis_sample_rate` | 開いた音声のサンプルレートが 44100 Hz でも 48000 Hz でもない |
+| `audio_vorbis_start_offset` | 音声の開始位置が 0 でない。最初の音声ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない |
+| `audio_vorbis_page_position` | 2 ページ目以降の音声ページか最終ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない。最終ページでは、最後の音声パケットに収まる末尾の切り詰めだけを認める |
+| `audio_vorbis_packet_invalid` | 音声パケットのブロックの種類を読み取れないか、前後のパケットと食い違う |
+| `audio_vorbis_decode_failed` | 全フレームを復号できないか、復号したサンプル数が配列の上限を超える |
+| `audio_vorbis_out_of_memory` | 復号または NVAUD の作成に必要なメモリを確保できない |
+| `audio_size_overflow` | ヘッダを含む NVAUD のサイズが配列の上限を超える |
+| `audio_self_validation_failed` | 作成した NVAUD v1 を読み直した結果が書き込んだ内容と一致しない |
+
+#### 取り込み設定とループ
+
+`audio` の `category` と `gain_db` は NVAUD ヘッダに記録する。`gain_db` は波形に掛けない。`meta.source` と `meta.conversion` には元のファイルと変換手順を記録できる。
+
+波形を変更する `trim`、`normalize`、`mono_downmix: true`、正の `loop.crossfade_ms` は `audio_vorbis_waveform_settings` で拒否する。`mono_downmix` は `false`、`loop.crossfade_ms` は `0` なら指定できる。
+
+設定ファイルを読むときに [audio 節の共通の規則](ImportSettings.md#audio-節) を先に確認する。たとえば `none` と正の `crossfade_ms` の組み合わせはこの段階で `InvalidValue` になる。
+
+| `loop.mode` | ループの扱い |
+|---|---|
+| `loop` 節を省略 | Vorbis コメントの [`LOOPSTART` と `LOOPLENGTH`](NVAUDv1.md#vorbis-コメントで使うループの札) から範囲を決める。両方ともなければループしない |
+| `none` | ループの札を読まず、ループしない |
+| `manual` | 入力の `[start_frames, end_frames)` を使う。終了位置が総フレーム数を超えると `audio_loop_manual_range`、コメントの範囲と異なると `audio_vorbis_loop_conflict` で失敗する |
+| `smpl` | Ogg には WAV の `smpl` チャンクがないため `audio_loop_smpl_missing` で失敗する |
+| `auto` | Vorbis ではループを自動検出できないため `audio_vorbis_loop_auto` で失敗する |
+
+`loop` を省いた場合と `manual` の場合はコメントを検査する。コメントヘッダを読み取れないと `audio_vorbis_comment_invalid`、ループの札に重複や値の誤りがあると `audio_vorbis_loop_comment` で失敗する。ループの設定に必要なメモリを確保できない場合は `audio_vorbis_loop_memory` になる。
+
+#### ログとレポート
+
+Vorbis ではクリップ数とトリムしたフレーム数を数えず、正規化もしない。`AUDIO_COOK` の `clipped_samples`、`trimmed_frames`、`normalize_gain_db` は `none` になる。asset-set の JSON と Markdown のレポートでは `clipped_samples` と `trimmed_frames` が `cooked`、`skipped` ともに `null` になる。`normalize_gain_db` はログだけにある。
+
+### WAV の cook
+
+FLAC・MP3 は外部ツールで WAV に変換してから `nvaud.v1.pcm16` の cook に渡し、元のファイルを `audio.meta.source` に、変換手順を `audio.meta.conversion` に記録する。
+
+v0 は RIFF のサイズが正しく、`fmt ` が 16 バイトの整数 PCM（形式タグ `1`）であることを求める。ブロックの大きさや毎秒のバイト数が合わない場合も拒否する。v0 では波形を加工しない。`audio` に設定があれば `audio_settings_require_v1` で拒否する。
+
+#### v1 の処理順
+
+1. WAV を読み、`smpl` のループを検査する。
+2. 入力 WAV のフレーム番号で `loop.mode` の指定を反映する。
+3. 44.1 kHz と 48 kHz はそのまま使い、ほかのレートは 48 kHz に変換する。
+4. `mono_downmix` が `true` ならステレオの左右を平均し、`(L + R) / 2` でモノラルにする。
+5. `trim` があれば前後の無音を切り取る。ループが有効な場合と `auto` の場合は切り取らない。
+6. `normalize` があれば統合ラウドネスを測り、波形の音量を補正する。
+7. `auto` ならループを探す。続いて `crossfade_ms` の指定に従ってクロスフェードを掛ける。
+8. 必要に応じてディザを加え、PCM16 に変換する。
+
+#### v1 で受け付ける WAV
+
+モノラルまたはステレオの RIFF WAVE を受け付ける。サンプルレートは 0 Hz を除くすべての値に対応する。整数 PCM（タグ `1`）は 16・24・32 bit、浮動小数点（タグ `3`）は 32・64 bit に対応する。`WAVE_FORMAT_EXTENSIBLE`（タグ `0xFFFE`）では `SubFormat` の GUID でこの 2 形式を識別する。`LIST`・`cue `・`fact` などは読み飛ばす。
+
+RIFF のサイズ欄の値にかかわらず、入力の末尾までチャンクを調べる。宣言された末尾を過ぎても、チャンクの範囲と `fmt `・`data` の重複を確認し、`smpl` を読み取る。
+
+次のチャンクヘッダを読むときに残りが 1〜7 バイトなら、原則としてエラーとする。RIFF のサイズが実際と異なり、かつ `fmt ` と `data` を両方とも読み終えた場合に限り、警告を出して残りを読み飛ばす。
+
+次の場合は変換に失敗し、パッケージもマニフェストも書き出さない。
+
+- 8 bit PCM、A-law、μ-law、Microsoft ADPCM、IMA ADPCM などの未対応形式である。
+- チャンネル数が 1 でも 2 でもないか、サンプルレートが 0 Hz である。
+- 変換時のフレーム位置が整数の上限を超えるか、変換後のフレーム数やフィルターの係数の総数が配列の上限を超える。
+- 変換に必要なメモリを確保できない。
+- `fmt ` または `data` がないか重複している。チャンクがファイルの末尾を超える。`data` が空かフレームの途中で終わる。
+- `fmt ` が 16 バイト未満、ブロックの大きさが不正、EXTENSIBLE の拡張部の長さが不正、または有効ビット数が格納幅を超える。
+- 読み込み時かレート変換後に単精度で表したサンプルが NaN または無限大になる。
+- `smpl` のループ数や最初のループ情報が途中で切れている、または前向きループの範囲が不正。
+
+次の場合は警告を標準エラーに 1 件ずつ出して変換を続ける。
+
+- RIFF のサイズが実際の長さと合わない（`0` と `0xFFFFFFFF` を含む）。
+- 毎秒のバイト数がサンプルレートとブロックの大きさの積に合わない。
+- 最後のチャンクが奇数長で、末尾に詰める 1 バイトがない。
+
+#### v1 のレート変換と量子化
+
+44.1 kHz と 48 kHz ではレート変換を省く。それ以外は Kaiser 窓（β = 10.06）を使った多相 sinc フィルターで 48 kHz に変換する。入力レートを Hz で表すと、トリム前のフレーム数は `ceil(入力フレーム数 × 48000 / 入力レート)` になる。
+
+入力が PCM16 で、レート変換もクロスフェードも行わず、モノラル化・フェード・正規化でサンプルの値が変わらなければディザを加えない。それ以外は PCM16 の最小の刻み幅を 1 LSB とし、2 つの一様乱数の差から作った三角分布のディザ（±1 LSB）を加えて丸める。値は −32768〜32767 に収める。量子化前の振幅の絶対値が 1.0 を超えた場合は、該当するサンプル数を警告する。
+
+[AudioImporter.cpp](../../Tools/AssetCook/AudioImporter.cpp) はファイルごとに乱数のシードとストリーム番号を固定し、フィルターの積和も決まった順序で計算する。同じビルドで入力と設定が同じなら、並列数によらず同じバイト列のパッケージを出力する。
+
+#### v1 のトリムと正規化
+
+`trim` を指定しても、ループが有効な場合や `loop.mode` が `auto` の場合は警告を出してトリムを省く。それ以外では、いずれかのチャンネルでサンプルの絶対値が `10^(threshold_db / 20)` を超える最初と最後のフレームを探す。該当するフレームがなければ、警告を出して波形をそのまま残す。
+
+先頭は最初の該当フレームの手前に `fade_ms` 分の余白を残し、末尾は最後の該当フレームまで残す。長さが `min_keep_ms` に満たなければ、まず末尾を延ばし、足りない分だけ先頭を前に戻す。元の長さを超えて延ばすことはない。時間は出力レートでフレーム数に換算し、四捨五入する。
+
+実際に切った側にだけ、端の振幅がゼロになるように直線的なフェードを掛ける。先頭は余白の範囲でフェードインし、末尾は残した長さの半分を上限にフェードアウトする。どちらも最長で `fade_ms` 分とし、0 なら掛けない。
+
+`normalize` では、`target_lufs` から統合ラウドネスの測定値を引いた値をゲインとする。そのまま補正すると true peak が `true_peak_db` を超える場合は、上限に収まるようゲインを下げ、補正後のラウドネスの見込みを警告に出す。
+
+統合ラウドネスを測れない場合は警告を出し、増幅はしない。true peak が `true_peak_db` を超えた分だけ音量を下げる。上限以下なら音量を変えない。
+
+`gain_db` は `category` とともに [NVAUD v1 ヘッダ](NVAUDv1.md#v1-ヘッダ) に記録し、波形には掛けない。
+
+#### v1 のループ
+
+最初の `smpl` チャンクの最初のループだけを使う。追加のチャンクやループがあれば警告する。前向き以外なら警告してループを無効にする。繰り返し回数が 0 以外なら警告して回数を無視し、無限に繰り返す。
+
+WAV の終点は最後に再生するフレームを指す。終点に 1 を足して、終了位置を含まない `[開始, 終了)` に直す。終点が入力フレーム数と等しい場合は警告し、入力フレーム数を終了位置にする。開始が終点より後、開始が入力フレーム数以上、または終点が入力フレーム数を超える場合は拒否する。
+
+WAV を検査した後、`loop` の指定に応じて範囲を決める。
+
+| `loop.mode` | ループの扱い |
+|---|---|
+| `loop` 節を省略 | WAV の有効なループを使う。なければループしない |
+| `none` | WAV のループを無効にする |
+| `smpl` | WAV のループを使う。有効なループがなければ `audio_loop_smpl_missing` で失敗する |
+| `manual` | 入力 WAV の `[start_frames, end_frames)` を使う。終了位置が入力のフレーム数を超えると `audio_loop_manual_range` で失敗する |
+| `auto` | WAV のループを無効にし、波形の加工後に開始と終了を探す。候補の組が見つからなければ `audio_loop_auto_not_found` で失敗する |
+
+レートを変えるときは `smpl` や `manual` で決まった両端にそれぞれ `48000 / 入力レート` を掛け、四捨五入して出力フレーム数を上限とする。両端が重なった場合は変換に失敗する。
+
+`auto` では全チャンネルのサンプルの合計が負から 0 以上に変わる位置を探す。開始候補は先頭の 10 ms 後から波形全体の 3 分の 1 まで、終了候補は全体の 3 分の 2 から末尾の 10 ms 手前までの範囲で探す。
+
+クロスフェードの長さを N フレームとする。フレーム N 以降の開始候補と終了候補をそれぞれ最大 512 個選ぶ。フレーム N より前に開始候補があれば、そのうち最後の 1 個を別に残し、開始位置をフレーム N まで後ろに移して比べる。
+
+開始位置を決めた後、終了までに N フレーム以上残る組だけを比較する。開始と終了の前後 10 ms ずつを全チャンネルで比べ、波形が最もよく似た組を選ぶ。同点なら移動後のループが長い組を、長さも同じなら開始が早い組を優先する。
+
+#### v1 のクロスフェード
+
+`crossfade_ms` を出力レートでフレーム数に換算し、四捨五入した長さを N とする。N が 0 なら何もしない。ループを `[S, E)` とし、`S < N` なら警告して開始位置を N に移す。移動後も含めて `E − S < N` なら `audio_loop_crossfade_too_long` で失敗する。
+
+末尾 `[E−N, E)` に開始直前の `[S−N, S)` を等パワーで混ぜ、末尾に書き戻す。先頭から n 番目（1〜N）の角度を `θ = nπ / (2N)` とし、末尾側に `cos(θ)`、開始直前の側に `sin(θ)` を掛けて足す。最後のサンプルには開始直前の値をそのまま使う。
+
+クロスフェードは正規化の後に掛かる。継ぎ目付近で振幅が上がり、true peak が `true_peak_db` を超えることがある。16 bit に変換する直前に絶対値が 1.0 を超えたサンプルは、クリップ数（`clipped_samples`）に含まれる。
+
+### 音声のログ
+
+標準エラーの `AssetCook wrote audio package=` で始まる成功時の行には、ループがある場合だけ `loop=[開始,終了)` を付ける。
+
+音声の cook が成功すると、標準エラーに `AUDIO_COOK` で始まる 1 行を出す。文字列は JSON の形式で引用し、値がない欄は `none` とする。再生時間、ピーク、統合ラウドネス、継ぎ目の差分 RMS はレポートと同じく、WAV では書き出した PCM16、Vorbis では復号した PCM16 から求める。
+
+| 項目 | 内容 |
+|---|---|
+| `path` | 音声の論理パス |
+| `duration_s` | 出力フレーム数をサンプルレートで割った再生秒数 |
+| `peak_dbfs` | サンプルの絶対値の最大を dBFS で表した値。すべて 0 なら `none` |
+| `lufs` | 統合ラウドネス（LUFS）。測れなければ `none` |
+| `clipped_samples` | ディザを加える前に絶対値が 1.0 を超えたサンプル数。チャンネルごとに数えて合計する |
+| `trimmed_frames` | 出力レートで前後から切り落としたフレーム数の合計 |
+| `seam_diff_rms` | ループの末尾と先頭を各最大 64 フレームずつ再生順につなぎ、隣り合う値の差から全チャンネルで求めた二乗平均平方根。ループがなければ `none` |
+| `normalize_gain_db` | 正規化で波形に掛けたゲイン（dB）。ラウドネスを測れず true peak の上限に合わせて音量を下げた場合も負の値を記録する。`normalize` を省いた場合やラウドネスを測れず音量を変えなかった場合は `none` |
+| `gain_db` | v1 ヘッダのゲイン（dB）。省略時は 0、v0 は `none` |
+| `category` | 分類名。未指定なら `none` |
+| `loop` | 出力のフレーム番号で表す `[開始,終了)`。ループがなければ `none` |
+| `sidecar` | 読み込んだ設定ファイルのパス |
+| `meta_source`・`meta_conversion` | `audio.meta.source` と `audio.meta.conversion` に記録した元のファイルと変換手順 |
+
 ## Current Silver Texture Formats
 
 The direct Rendering3DTest Silver asset set cooks these five textures from
@@ -49,7 +301,16 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 
 `CookedTextureFormatV0`（`Library/Core/Public/Asset/CookedTextureFormat.h`）の VersionMinor 1 は、v0.0 の上位互換で PixelFormat を足した版。
 ヘッダ・ミップ表のレイアウトと、ミップを全段（フルチェーン）必須とする規則は v0.0 と同じ。ローダーは v0.0 と v0.1 のどちらも読む。
-`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16・RGBA16F・RG16）は v0.2（下記）で書く。
+
+テクスチャのクックで `--usage` を付けずに `--format` だけを指定すると、形式名によって NVTEX の出力バージョンが決まる。
+`--asset-set` の spec で画像の `format` に指定した形式名も同じように扱う。
+
+| NVTEX の出力バージョン | 指定できる形式名 |
+| --- | --- |
+| v0.0（非圧縮の 4 形式） | `nvtex.v0.rgba8.srgb`・`nvtex.v0.rgba8.linear`・`nvtex.v0.rg8.linear`・`nvtex.v0.r8.linear` |
+| v0.2（BC と R16 の 5 形式） | `nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear` |
+
+`--usage` を指定すると、どの用途でも v0.2 で書く。
 
 | PixelFormat | 値 | 1 ブロック | ColorSpace |
 | --- | --- | --- | --- |
@@ -61,22 +322,34 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | R16UNorm | 8 | 1x1 画素・2 バイト | Linear のみ |
 | RGBA16F | 9 | 1x1 画素・8 バイト | Linear のみ（v0.1 以降） |
 | RG16UNorm | 10 | 1x1 画素・4 バイト | Linear のみ（v0.1 以降） |
+| BC3 | 11 | 4x4 画素・16 バイト | Linear / sRGB（v0.2 以降） |
+| BC6H | 12 | 4x4 画素・16 バイト | Linear のみ（v0.2 以降） |
 
 - BC1/BC4/BC5/BC7/R16UNorm/RGBA16F/RG16UNorm は VersionMinor 1 以降で有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
+- BC3 と BC6H は VersionMinor 2 以降でのみ有効。v0.0・v0.1 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
 - BC 形式のミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
-- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
+- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC3_UNORM`/`BC3_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC6H_UFLOAT`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
-- glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は RGBA8 のときだけ通す。BC は理由（`unsupported pixel format`）を返して失敗する。
+- nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
+  BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
+  1 層の RGBA8 は設定を適用した後の色空間が Linear なら、mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。読み替えが有効なら RGBA8 sRGB も分割できる。
+- 分割に失敗したときに `DebugAllowLooseFallback` が有効なら、どちらの経路でも元画像を読み、3 枚の R8 に分ける。nvmesh v0 は論理パスしか持たないため、ばらのファイルのルートを基準に元画像の場所を決める。
+  元画像がないか、読めないときはモデルの読み込みに失敗する。代用が無効なら分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+- v1 の clustered と骨格モデルは設定を適用した後の色空間で判定し、1 層の RGBA8 Linear か BC7 Linear だけを ORM として受け付ける。読み替えが有効なら BC7 sRGB も受け付ける。条件に合わない場合は `texture_profile` で読み込みに失敗し、元画像で代用しない。
 
 ## NVTEX v0.2（タイル配置）
 
 VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイル（64 KiB）ずつをファイルの範囲読みで取り出せるように、
 段のデータを標準ブロック形状のタイル単位に並べ、タイルの表を持つ。v0.0・v0.1 も引き続き読む。
-`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。
+`AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。前節の BC と R16 の 5 形式を `--format` だけで指定した場合も v0.2 で書く。
 用途は `albedo`・`normal`・`orm`・`single`・`height16`・`hdr`・`rg16` を指定できる。
 
-- `--usage hdr`: EXR・HDR の浮動小数の入力を `nvtex.v0.2.rgba16f.linear` へ焼く。無圧縮で全ミップを持ち、ミップは線形の平均で作る。
+- `--usage albedo` に `--format bc3` を付けると `nvtex.v0.2.bc3.srgb` へ焼く。
+- `--usage orm` に `--format bc3` を付けると `nvtex.v0.2.bc3.linear` へ焼く。
+- `--usage hdr` は既定で EXR・HDR の浮動小数点データを BC6H（`nvtex.v0.2.bc6h.linear`）に圧縮する。
+  BC6H では入力に負の値が含まれるとクックに失敗する。RGB だけを保存するため、アルファは残らない。
+  `--format rgba16f` を付けたときだけ、無圧縮の `nvtex.v0.2.rgba16f.linear` へ焼く。どちらの形式でも全ミップを出力し、各ミップは線形空間で平均を取って作る。
 - `--usage rg16`: R・G を 16bit で保ち、`nvtex.v0.2.rg16.linear` へ焼く。
 - `--usage height16`: `nvtex.v0.2.r16.linear` へ焼く。浮動小数の入力には `--height-range <min>,<max>` が必須。
   2 数は有限で `min < max` とし、この範囲を 0..65535 へ正規化する。範囲外の入力は失敗する。
@@ -95,7 +368,7 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   | 4 | 128x128 | RGBA8 / RG16 | 128x128 |
   | 8 | 128x64 | BC1 / BC4 | 512x256 |
   | 8 | 128x64 | RGBA16F | 128x64 |
-  | 16 | 64x64 | BC5 / BC7 | 256x256 |
+  | 16 | 64x64 | BC3 / BC5 / BC6H / BC7 | 256x256 |
 
   どれも 64 KiB。デバイスが標準ブロック形状でないタイルを返す形式は、結び付けの側が VT を使わず全常駐で描く
   （`DeviceCapabilities` の `bStandardBlockShape`）。クックの形状を実行時に変える必要はない。
@@ -150,13 +423,13 @@ Prepared cooked loads must not produce `gltf_image_read`, `gltf_image_decode`, o
 
 ## Cooked Model Opt-In And Four-Entry Fixture
 
-`Scripts/RunCookedModelGameProfile.ps1` turns the model-local Silver fixture into one
-runtime root. It first uses `CookTextureAssetSet.ps1` for the three texture packages,
-then invokes `AssetCook` for the glTF model and aggregates the model fragment with the
-texture manifest. Before Game starts, the runner checks schema version `1` as a
-mathematical integer, exactly four entries, unique `logical_path|kind|variant` keys,
-normalized non-traversing package paths contained under the runtime root, package
-existence, exact model fields, and the exact three glTF image URI/logical-path matches.
+`Scripts/RunCookedModelGameProfile.ps1` は Silver のモデルと付属の画像を実行時に使う 1 つのルートディレクトリにまとめる。
+まず `CookTextureAssetSet.ps1` で画像 3 枚をそれぞれパッケージに焼く。次に `AssetCook` に `--model-external-images=reference` を付けて glTF モデルを焼く。
+この指定により、モデルのマニフェストにはモデル 1 件だけが入り、材質は先に焼いた 3 枚の論理パス（`Models/Rendering3DTestSilverGltf/textures/silver_*.png`）をそのまま参照する。
+画像のマニフェストにモデルの 1 件を加えると、合計 4 件になる。
+Game の起動前に、スクリプトはスキーマのバージョンが数値として整数の `1` で、項目がちょうど 4 件あり、`logical_path|kind|variant` の組み合わせに重複がないことを確認する。
+各パッケージのパスを正規化し、`..` を含まず実行時のルート内に収まることと、ファイルが存在することを確かめる。
+モデルの各項目が所定の値と一致し、glTF の画像 URI から求めた 3 つの論理パスがマニフェストの画像の論理パスと過不足なく一致することも確認する。
 
 Cooked model loading is deliberately opt-in:
 
@@ -226,7 +499,7 @@ failures, or a non-shorter cooked median as failures and retains the evidence.
 
 生成したパッケージ・manifest・ログはビルド出力として `build/` などの管理外の場所に置き、コミットしない。
 
-## モデルの取込設定（GR78）
+## モデルの取込設定
 
 source隣の `<source>.import.json` をstatic/skeletalのcookとlooseで共有します。
 設定の意味・骨格での制約・hashの互換性は [ImportSettings.md](ImportSettings.md) を参照してください。
@@ -236,3 +509,137 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 診断のみの場合は `AssetCook --inspect <model.gltf|model.glb>` を使います。
 元のmesh-local形状、画像の8/16bit整数統計、材質係数を表示し、sourceや設定fileを変更しません。
 単一mesh/primitiveの現行static profileが対象です。表示されるforward候補の符号と実寸は手動で決めてください。
+
+### モデルを単体で焼くときの出力先
+
+元のモデルや、そこから参照する外部のバッファ・画像と同じファイルを出力先に指定すると、何も書き出さずに失敗します。
+親フォルダを指す `..` を含むなど、glTF の読み込み側が受け付けない URI の参照先は調べません。
+モデル・埋め込み画像・衝突形状のパッケージの出力先が重なる場合は `--out` に、マニフェストの出力先が重なる場合は `--manifest` に別のパスを指定してください。
+
+### 高密度の静的メッシュを修復してから焼く
+
+モデルの隣に `<source>.import.json` を置き、次のように書くと既定の設定で修復できます。
+
+```json
+{"version":1,"repair":{"weld":true}}
+```
+
+`repair` を省略するか `"repair": {}` と書くと修復しません。各キーの値と既定値は [ImportSettings.md の「repair 節」](ImportSettings.md#repair-節) を参照してください。
+
+AssetCook は次の順で処理します。
+
+1. 取り込み時の変換を適用します。
+2. 縮退した三角形と重複した三角形を除きます。
+3. `dropSmallComponents` を指定した場合は条件に合う成分をすべて除きます。三角形が 1 枚も残らなければ cook は失敗します。
+4. `weld` が `true` なら、全属性が一致する頂点を溶接します。作り直す法線も元の値で比べます。その後、残った三角形が使う頂点だけを詰め直します。
+5. 無効な法線を作り直します。継ぎ目の両側で同じ位置の法線を作り直すときは、両側の面を使って向きを求めます。
+6. `lod` で目標を指定した場合は簡略化します。その後、`clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
+
+静的モデルをソースから直接読み込む場合（loose）は修復しません。`repair` にキーがあると、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` と 1 回警告します。骨格モデルの cook では中身のある `repair` を指定するとエラーになります。
+
+修復すると標準エラー出力に `MESH_REPAIR` が 1 行出ます。`asset` はモデルの論理パスです。
+
+- `triangles_in` と `triangles_out` は修復前後の三角形数です。`vertices`（頂点数）、`components`（連結成分数）、`boundary_edges`（境界辺数）、`non_manifold_edges`（非多様体辺数）にも同じように `_in` と `_out` が付きます。
+- `rebuilt_normals` は法線を作り直した頂点数、`unresolved_normals` はそのうち面から向きを求められなかった頂点数です。
+- `removed_degenerate` は除去した縮退三角形の数、`removed_duplicate` は除去した重複三角形の数です。`removed_triangle_area` は両者の合計面積です。
+- `removed_components` は除去した小さな成分の数です。その成分に含まれる三角形の総数が `removed_component_triangles`、合計面積が `removed_component_area` です。
+
+[一括 cook のレポート](#一括-cook-のレポート)では修復前後の値を `input` と `output` に分け、`removed_degenerate` と `removed_duplicate` の末尾に `_triangles` を付けます。
+
+### 静的メッシュを簡略化してから焼く
+
+モデルの隣に `<source>.import.json` を置き、次のように書くと、簡略化前の三角形数の 15% を目標にします。
+
+```json
+{"version":1,"lod":{"targetRatio":0.15}}
+```
+
+枚数で指定する場合は `targetRatio` の代わりに `targetTriangles` を使います。`lod` を省略するか `"lod": {}` と書くと簡略化しません。各キーの範囲と既定値は [ImportSettings.md の「lod 節」](ImportSettings.md#lod-節) を参照してください。
+
+AssetCook は取り込み時の変換を適用し、`repair` の指定があれば修復してから簡略化します。この場合、`targetRatio` の基準は修復後の三角形数です。`clustered` では簡略化したメッシュをクラスタに分けます。`lodgraph` では簡略化したメッシュを最も細かい段として LOD の階層を焼き込みます。
+
+数十万枚の三角形を持つ高密度のメッシュには `--format nvmesh.v1.mesh3d.pnt.u32.lodgraph` を使います。読み込み時に、焼き込んだ階層のうち常駐するフォールバックの段を最も粗い段として追加します。影とレイトレーシングにはこの段の索引範囲を使うので、影専用のメッシュを別に用意する必要はありません。
+
+中身のある `lod` を指定すると、骨格モデルの cook と実行時の読み込みはエラーになります。静的モデルをソースから直接読み込む場合（loose）は、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=lod path=<設定ファイルのパス>` と 1 回警告し、簡略化しません。
+
+誤差の上限などで三角形数が目標まで減らなくても cook は成功します。閉じた形のメッシュにごく小さい目標を指定した場合など、簡略化で三角形がすべて消えるときは、1 枚以上残るまで目標の枚数を増やしてやり直します。標準エラー出力の `MESH_SIMPLIFY` の行で、実際に残った三角形数と誤差を確認できます。項目名が `_in` で終わる値は簡略化前、`_out` で終わる値は簡略化後のものです。
+
+| 項目 | 意味 |
+|---|---|
+| `asset` | モデルの論理パス |
+| `target`、`reached` | 目標の三角形数。`triangles_out` が目標以下なら `reached=1`、超えていれば `reached=0` |
+| `triangles_in`、`triangles_out` | 三角形数 |
+| `vertices_in`、`vertices_out` | 頂点数 |
+| `components_in`、`components_out` | 頂点を共有してつながる成分の数 |
+| `boundary_edges_in`、`boundary_edges_out` | 三角形が 1 枚だけ接する境界辺の数 |
+| `non_manifold_edges_in`、`non_manifold_edges_out` | 三角形が 3 枚以上接する非多様体辺の数 |
+| `error_absolute` | meshoptimizer が返す誤差。法線や UV の重みを反映し、頂点座標と同じ単位で表す。元の頂点から簡略化後の面までの最大距離とは異なる |
+| `error_relative` | `error_absolute` を境界ボックスの対角の長さで割った値。簡略化前の三角形が使う頂点から境界ボックスを求め、対角の長さが 0 なら 0 とする |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
+簡略化前の三角形が使う各頂点から簡略化後の各面への最近点を求め、最短距離との差が `error_absolute` ＋ 対角の長さ × `1e-6` 以内の面で、最近点の法線と UV0 を重心座標で補間します。頂点ごとに元の法線との角度と元の UV0 からの距離を別々に最小化し、それぞれ全頂点での最大値を報告します（元の法線がゼロなら角度の集計から除き、補間後の法線がゼロなら 180 度とします）。
+
+成分と辺を数えるときは、UV の継ぎ目でも同じ位置の頂点を溶接して扱います。境界辺が増えると、亀裂が生じた可能性を示す警告 `MESH_SIMPLIFY_CRACK` に `asset`、`boundary_edges_in`、`boundary_edges_out` が出ます。この警告だけで cook が失敗することはありません。
+
+### モデルから衝突形状の資産を作る
+
+たとえば `model.glb` に箱を当てはめるには、モデルの隣に取り込み設定ファイル（sidecar）`model.glb.import.json` を置きます。次の設定を書いてモデルを cook してください。
+
+```json
+{"version": 1, "collision": {"mode": "box", "box": {"yawOnly": true}}}
+```
+
+この例では箱の回転を上下方向の軸の周りに限ります。形状の種類と設定値は [ImportSettings.md の「collision 節」](ImportSettings.md#collision-節) を参照してください。`collision` を省くか、空のオブジェクトにするか、`mode` を `none` にすると衝突形状を作りません。実行時にソースを直接読み込む場合も作りません。
+
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめます。骨格つきのモデルでは、メッシュを骨格に結び付けたときの姿勢（バインド姿勢）で、LOD を追加する前に形を当てはめます。
+
+#### 出力先とマニフェスト
+
+衝突形状はモデルとは別のパッケージに保存します。一括 cook では出力 1 件につきパッケージを 1 個ずつ管理します。パッケージを分けておくと、単体の増分 cook では衝突形状だけを更新するときにモデルのパッケージを書き換えずに済みます。
+
+| cook の方法 | 衝突形状のパッケージ | エントリ名（`entry_name`） |
+|---|---|---|
+| 静的モデル（単体・`--asset-set`） | `<モデルのパッケージ>.collision.nvpkg` | `__collision__` |
+| `--asset-set` の骨格つきモデル（`nvskel.v1.skinmesh.pnujiw.u32`） | `<メッシュのパッケージ>.collision.nvpk` | `__collision__` |
+| `--rig-split` | 骨格・メッシュ・クリップと同じ `Cooked/Rigs/` に `<source_hash>-<cooked_hash>-4.nvpk` | `<--logical の値>.skinmesh.collision` |
+
+静的モデルと `--asset-set` の骨格つきモデルでは、拡張子を含むパッケージ名の末尾に表の接尾辞を付けます。マニフェストにはメッシュの論理パスに `.collision` を付けた行が加わります。次はその行から種類と形式を示す 3 項目を抜き出した例です。
+
+```json
+{"kind": "collision", "format": "nvcol.v0.shapes", "entry_type": "Col0"}
+```
+
+`Scripts/CookAssets.ps1` が読む一覧（`textures`・`models`・`worlds`）では、`package_name` の末尾に `.collision.nvpkg` と `.img<番号>.nvpkg` は使えません。
+これらはモデルから自動で作る衝突形状と埋め込み画像のパッケージに使うため、`collision` 節の有無にかかわらず、その項目を焼く前に処理が止まります。
+
+#### 設定を変えて再度 cook する
+
+静的モデルの単体 cook で `--skip-if-unchanged` を付けると、モデルと衝突形状を別々に判定します。既存の sidecar で `collision` だけを変更した場合は衝突形状だけを作り直します。衝突形状を無効にすると、マニフェストから古い行を取り除きます。パッケージのファイルは残ります。
+
+静的モデルに初めて sidecar を追加するときは、衝突形状だけを指定してもモデルの `source_hash` が一度変わります。設定ファイルの有無も判定に使うためです。
+
+`--asset-set` は入力一覧の行ごとに変更を判定します。既存の `collision` 節の値だけを変更しても、その行の出力をすべて作り直します。モデルの中身と `source_hash` は変わりません。骨格つきのモデルで節を空にする場合の扱いは [collision 節](ImportSettings.md#collision-節) を参照してください。
+
+`--asset-set` で `collision` 節を外して cook すると、マニフェストと cook の記録から衝突形状の行が消えますが、パッケージのファイルは残ります。そのまま節を書き戻すと、`new_output_requires_absence` で cook が止まります。[CookManagedUpdate.cpp](../../Tools/AssetCook/CookManagedUpdate.cpp) で記録にないファイルの上書きを防いでいるためです。上の表で出力先を確認し、**残っている衝突形状のパッケージだけを削除してから、もう一度 cook してください。**
+
+#### 当てはめの結果とエラー
+
+当てはめに成功すると、標準エラー出力に `COLLISION_FIT` が 1 行出ます。一括 cook では[レポート](#一括-cook-のレポート)にも結果が残ります。該当するモデルの行で `collision` 欄を確認してください。
+
+| 項目 | 意味 |
+|---|---|
+| `asset`、`mode`、`shapes` | 衝突形状の論理パス、指定した種類、実際に作った形の数 |
+| `dimensions` | 形ごとに `;` で区切った値。`box` は X・Y・Z 各辺の長さの半分、`sphere` は半径、`capsule` は半径と両端の半球の中心間距離の半分、`convex` は頂点数と平面数 |
+| `solid_volume` | メッシュを小さな立方体に区切って見積もった中身の体積 |
+| `shape_volume` | 当てはめた形の体積の合計。重なった部分も形ごとに数える |
+| `volume_ratio` | `solid_volume` を `shape_volume` で割った値。分母が 0 なら 0 |
+| `hull_volume_retained` | 凸包の頂点を減らした後の体積を減らす前の体積で割った値。上限は 1。凸包以外では 1 |
+| `milliseconds` | 形の当てはめから [NVCOL v0](NVCOLv0.md) の書き出しと読み戻しの確認までにかかった時間（ミリ秒） |
+
+次の場合は cook が失敗します。
+
+- 静的モデルに `per_bone_capsules` を指定した場合は、骨格を使わない形状を選んでください。
+- 旧 NVSKEL（v0）で衝突形状を指定した場合は、`--rig-split` または `--asset-set` の骨格つきモデル（v1）を使ってください。
+- 平らなメッシュで凸包がつぶれる場合は、`convex` から `box` などに変えてください。
+- 骨ごとの形が一つも作れない場合は、`perBone.minWeight` を下げてください。

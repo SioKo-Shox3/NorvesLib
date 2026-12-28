@@ -9,7 +9,11 @@
 #include "CookOutputPaths.h"
 #include "AssetCookLegacyOptions.h"
 #include "MeshCooker.h"
+#include "ModelCookCache.h"
+#include "VideoCooker.h"
 #include "Asset/AssetPath.h"
+#include "Asset/CookedAudioFormat.h"
+#include "Resource/ImportSettingsFile.h"
 #include <charconv>
 #include <algorithm>
 #include <cstring>
@@ -71,6 +75,7 @@ namespace NorvesLib::Tools::AssetCook
             CookDecisionContext Context;
             VariableArray<AssetCookedReference> Expected;
             VariableArray<std::filesystem::path> Packages;
+            VariableArray<uint32_t> CookedImages;
         };
         bool NoNul(const std::filesystem::path& path)
         {
@@ -226,6 +231,8 @@ namespace NorvesLib::Tools::AssetCook
                 settings.bDisabled = r.bNoSidecar;
                 settings.AssetSetEmission = r.AssetSetEmission;
                 settings.bRequired = r.bRequireSidecar;
+                settings.bUncompressedModelTextures = r.bUncompressedModelTextures;
+                settings.bReferenceExternalModelImages = r.bReferenceExternalModelImages;
                 const auto* decode = IsSupportedSkeletalCookFormat(r.Format) ? &r.SkeletalDecode : nullptr;
                 const bool bFingerprint = HasSkeletalRoleFileRequest(r.RoleProfile)
                     ? FingerprintSkeletalRoleFileSource(bytes.data(), bytes.size(), r, fingerprint, error)
@@ -235,8 +242,48 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
+                plan.CookedImages = std::move(fingerprint.CookedImages);
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
+            }
+            else if (primary.Kind == AssetKind::Audio &&
+                     (r.Format == CookedAudioFormatV1::ManifestFormatPcm16 ||
+                      r.Format == CookedAudioFormatV1::ManifestFormatVorbis))
+            {
+                Core::AssetImport::ImportSettingsFileOptions options;
+                options.OverridePath = r.ImportSettingsOverridePath;
+                options.bDisabled = r.bNoSidecar;
+                options.bRequired = r.bRequireSidecar;
+                Core::AssetImport::LoadedAudioImportSettings loaded;
+                const auto result = Core::AssetImport::LoadAudioImportSettings(r.InputPath, options, loaded);
+                if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                {
+                    error = "cook_dependencies: 音声の設定ファイル（sidecar）を使えません: ";
+                    error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
+                    return false;
+                }
+                // 依存の採取時と同じファイルの内容から設定を反映する。
+                if (!loaded.Path.empty())
+                {
+                    const auto path = std::filesystem::weakly_canonical(loaded.Path);
+                    const auto& raw = loaded.RawSourceBytes;
+                    const auto matches = [&](const CookDependencyFile& file)
+                    {
+                        return file.Role == CookDependencyRole::Sidecar && file.Path == path &&
+                               file.bPresent == loaded.bPresent && file.Size == raw.size() &&
+                               (!loaded.bPresent || file.ContentHash == ComputeAssetPackagePayloadHash(raw.data(), raw.size()));
+                    };
+                    if (!std::any_of(dependencies.Files.begin(), dependencies.Files.end(), matches))
+                    {
+                        return Fail(error, "audio_sidecar_changed_during_inventory");
+                    }
+                }
+                primary.SourceHash = Core::AssetImport::AppendAudioImportSettingsHash(primary.SourceHash, loaded.Settings);
+                primary.CookedVersion = CookedAudioFormatV1::VersionMajor;
+            }
+            else if (primary.Kind == AssetKind::Video)
+            {
+                primary.SourceHash = ComputeVideoCookSourceHash(bytes.data(), bytes.size(), r.Format, r.Video);
             }
             if (!AddExpected(plan, std::move(primary), r.PackagePath, error))
             {
@@ -270,6 +317,12 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return false;
                     }
+                }
+                if (fingerprint.bHasCollision &&
+                    !AddExpected(plan, MakeModelCollisionReference(r.LogicalPath, r.Variant, fingerprint.CollisionSourceHash),
+                                 MakeModelCollisionPackagePath(r.PackagePath), error))
+                {
+                    return false;
                 }
             }
             return true;
@@ -620,6 +673,7 @@ namespace NorvesLib::Tools::AssetCook
             CookPreparedPlan out;
             out.Context = current.Context;
             out.Context.Reason = CookDecisionReason::Forced;
+            out.CookedImages = current.CookedImages;
             out.Outputs.reserve(current.Expected.size());
             for (size_t i = 0; i < current.Expected.size(); ++i)
             {
@@ -734,7 +788,10 @@ namespace NorvesLib::Tools::AssetCook
                 !Equal(a.LogicalPath, b.LogicalPath) || !Equal(a.Kind, b.Kind) || !Equal(a.Format, b.Format) ||
                 !Equal(a.EntryName, b.EntryName) || !Equal(a.EntryTypeText, b.EntryTypeText) ||
                 !Equal(a.Variant, b.Variant) || a.bNoSidecar != b.bNoSidecar ||
-                a.bRequireSidecar != b.bRequireSidecar || a.ManifestPath.filename() != b.ManifestPath.filename() ||
+                a.bRequireSidecar != b.bRequireSidecar ||
+                a.bUncompressedModelTextures != b.bUncompressedModelTextures ||
+                a.bReferenceExternalModelImages != b.bReferenceExternalModelImages ||
+                a.ManifestPath.filename() != b.ManifestPath.filename() ||
                 finalPlan.Expected.size() != stagePlan.Expected.size() ||
                 !DisjointRoots(a.ManifestPath.parent_path(), stageRoot, error))
             {

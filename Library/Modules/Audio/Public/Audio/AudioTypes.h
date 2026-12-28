@@ -103,6 +103,9 @@ namespace NorvesLib::Modules::Audio
         uint64_t VirtualizeCount = 0; ///< 物理ボイスを手放して休眠に移った回数。
         uint64_t DevirtualizeCount = 0; ///< 休眠から物理ボイスへの復帰に成功した回数。
         uint64_t StreamUnderrunCount = 0; ///< ストリームの voice が再生中にキューを空にした回数(空になるたびに 1 回)。
+        /// GameThread がストリームのチャンクの復号に使った累計時間（ナノ秒）。ボイス作成時の初回充填を含む。
+        /// 前フレームとの差が 1 フレームの復号時間になる。開発ビルドでのみ計測し、Release では常に 0。
+        uint64_t StreamDecodeNanoseconds = 0;
     };
 
     // サービスがボイス作成時に受け付けるピッチの上限（半音）。周波数比は 1024。
@@ -112,9 +115,9 @@ namespace NorvesLib::Modules::Audio
     struct AudioVoiceDesc
     {
         bool bLoop = false;
-        uint32_t LoopBeginFrame = 0;
-        uint32_t LoopLengthFrames = 0;   // 0 はループ開始から末尾まで。
-        uint32_t StartFrame = 0;
+        uint64_t LoopBeginFrame = 0;
+        uint64_t LoopLengthFrames = 0;   // 0 はループ開始から末尾まで。
+        uint64_t StartFrame = 0;
         float MaxPitchSemitones = 12.0f; // 上げられるピッチの上限。12 半音は周波数比 2.0。
         AudioBusId OutputBus = AudioBusId::Se; ///< 作成時の送り先のバス。
         float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。作成時だけ使う。

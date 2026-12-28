@@ -247,6 +247,8 @@ namespace NorvesLib::Core::Asset
         uint32_t MipCount = 0;
         CookedTexturePixelFormat PixelFormat = CookedTexturePixelFormat::R8UNorm;
         CookedTextureColorSpace ColorSpace = CookedTextureColorSpace::Linear;
+        // NVTEX に記録された色空間。読み込み設定で ColorSpace を読み替えてもこの値は変わらない。
+        CookedTextureColorSpace StoredColorSpace = CookedTextureColorSpace::Linear;
         uint64_t PayloadHash = 0;
         Container::VariableArray<CookedTextureMip> Mips;
         uint16_t VersionMinor = 0;

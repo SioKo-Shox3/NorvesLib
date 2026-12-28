@@ -5,6 +5,7 @@ set(PHYSICS_PUBLIC_HEADERS
     Public/Physics/CharacterBodyTypes.h
     Public/Physics/CharacterBodyComponent.h
     Public/Physics/ColliderComponent.h
+    Public/Physics/ColliderSetBuilder.h
     Public/Physics/IPhysicsModule.h
     Public/Physics/PhysicsTypes.h
     Public/Physics/RigidBodyComponent.h
@@ -21,6 +22,7 @@ set(PHYSICS_PRIVATE_SOURCES
     Private/Physics/ColliderShapeTransform.h
     Private/Physics/ColliderShapeTransform.cpp
     Private/Physics/ColliderComponent.cpp
+    Private/Physics/ColliderSetBuilder.cpp
     Private/Physics/StaticAabbTree.h
     Private/Physics/StaticAabbTree.cpp
     Private/Physics/PhysicsBroadphase.cpp

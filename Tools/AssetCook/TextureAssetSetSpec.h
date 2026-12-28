@@ -1,7 +1,9 @@
 ﻿#pragma once
 #include "Container/Containers.h"
 #include "CookBatchReport.h"
+#include "VideoCooker.h"
 #include "Resource/MaterialImportPolicy.h"
+#include "Resource/SkeletalImportOptions.h"
 #include <cstddef>
 
 namespace NorvesLib::Core { class JsonValue; }
@@ -13,8 +15,10 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::AnsiString LogicalPath, SourcePath, Format, PackageName, EntryName, Variant;
         Core::Container::AnsiString Kind = "texture", EntryType = "Tex0";
         CookAssetBudget Budget;
+        VideoCookSettings Video;
         Core::Container::VariableArray<uint32_t> JointNodes;
         Core::Container::AnsiString SkeletonPath, RoleProfilePath, SourceClip, ClipName;
+        Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
     };
     inline constexpr size_t MaximumTextureAssetSetGenerators = 64;
     inline constexpr size_t MaximumTextureAssetSetGeneratorArguments = 256;
@@ -50,6 +54,7 @@ namespace NorvesLib::Tools::AssetCook
         TextureAssetSetError Code = TextureAssetSetError::None;
         size_t TextureIndex = static_cast<size_t>(-1);
         const char* Field = "";
+        Core::Container::AnsiString UnknownKeyPath{};
         [[nodiscard]] bool Succeeded() const { return Code == TextureAssetSetError::None; }
     };
     // 成功時だけoutを置換。sourceの存在や出力先とのaliasは実行層が検査する。

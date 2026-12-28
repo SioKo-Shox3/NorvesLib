@@ -424,6 +424,11 @@ namespace Game::GameModes
             "--entry", bSkeletal ? "model.nvskel" : "model.nvmesh", "--entry-type", bSkeletal ? "Skl0" : "Msh0",
             "--format", bSkeletal ? "nvskel.v0.skinned.pnujiw.u32" : "nvmesh.v0.mesh3d.pnt.u32.clustered"
         };
+        if (!bSkeletal)
+        {
+            // プレビューの再読み込みでは、静的モデルの画像から RGBA8 の画素を直接読む。
+            model.Arguments.push_back("--model-textures=rgba8");
+        }
         if (bSkeletal && source.bHasBvhSettings && source.BvhSettingsError.empty())
         {
             model.Arguments.insert(model.Arguments.end(), source.BvhCookArguments.begin(), source.BvhCookArguments.end());

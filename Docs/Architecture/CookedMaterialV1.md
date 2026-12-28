@@ -56,30 +56,32 @@ Metallic/Roughnessのfactor×textureとは別であり、ignore/constant/autoの
 
 ## 骨格つき資産の baseColorFactor の焼き込み(暫定)
 
-スキンのGBufferの頂点シェーダーは`Assets/Shaders/skinned_gbuffer.vert`で`fragObjectColor = vec3(1.0)`と物体色を固定するため、
-MATSのBaseColorはスキン描画に効かない。シェーダーは変えず、cookで色をアルベドへ移す暫定の規則とする。
+スキンの GBuffer 用頂点シェーダー `Assets/Shaders/skinned_gbuffer.vert` が読み込む `Common/SkinnedGBufferVertex.glsl` では、物体色を白に固定する（`fragObjectColor = vec3(1.0)`）。
+MATS の BaseColor の RGB が描画に反映されないため、暫定的に cook で基本色の画像に係数を焼き込む。
 
 - 対象はNVSKEL v1のsplit cook、`Tools/AssetCook/RigSplitCook.cpp`の`CookRigSplitV1NativePath`での材質の組み立て。
   `--rig-split`とasset-setの`skeletal`の両方がこの入口を通る。静的モデル(NVMESH v1)は`MegaMeshMaterial`がBaseColorを使うので焼かない。
-- 材質recordのBaseColorのRGBのどれかが1でないときだけ焼く。factorが(1,1,1)のときは、出力(texture・MATS・source hash)が
-  焼き込み導入前とバイト一致する。暗黙材質はfactorが常に1なので焼かれない。
+- BaseColor の RGB 係数が (1,1,1) のときだけ、係数の焼き込みを省く。暗黙材質の係数は常に (1,1,1) である。
+  係数が (1,1,1) でも、不透明（OPAQUE）な材質の基本色にアルファが 255 でない画素があれば、アルファをすべて 255 にした `<mesh>.img<番号>.opaque.rgba8` を別に焼く。
+  形式は係数を焼き込んだ基本色と同じ `nvtex.v0.2.bc7.srgb` である。
 - 各texelのRGBはsRGB → 線形 → ×factor → sRGBの順で計算する。byteへの丸めはARMの焼き込み(`BakeArmByte`)と同じ`floor(x+0.5)`。
-  alphaは変えない。画素の式は`MaterialImportPolicy`の`Core::AssetImport::BakeBaseColorByte`で定める。
+  画素の式は`MaterialImportPolicy`の`Core::AssetImport::BakeBaseColorByte`で定める。
+  OPAQUE 材質ではアルファをすべて 255 にそろえ、それ以外の材質では元の画像のアルファを残す。
   mipは焼いた基準の画素から既存のtexture cookが作るので、全mipにfactorが掛かる。
-- アルベドのtextureが無い材質は、4×4の単色のsRGBアルベドを作る。RGBはfactorをsRGBにした値、alphaは255とする。
-- 出力は材質ごとの別の論理パス`<mesh>.mat<N>.albedo.rgba8`、formatは`nvtex.v0.rgba8.srgb`とする。
-  既存のARMの`<mesh>.mat<N>.arm.rgba8`と同じ命名の規則で、Nは元のglTF材質番号。
-  材質のAlbedo参照をこのパスに差し替え、MATSのBaseColorのRGBを1にして二重に掛からないようにする。alphaは元のまま保持する。
+- 係数を焼き込むときに基本色の画像がなければ、4×4 の単色画像を作る。RGB は係数を sRGB に変換した値、アルファは 255 とする。
+- 係数を焼き込んだ基本色の形式は `nvtex.v0.2.bc7.srgb`、論理パスは `<mesh>.mat<N>.albedo.rgba8` とする。
+  ARM の `<mesh>.mat<N>.arm.rgba8` と同じく、N は元の glTF 材質番号を表す。`.albedo.rgba8`、`.arm.rgba8`、`.opaque.rgba8` は論理パスの末尾で、画素の形式を表さない。
+  材質の Albedo 参照を焼き込んだ基本色のパスに差し替え、係数が二重に掛からないように MATS の BaseColor の RGB を 1 にする。BaseColor のアルファは元のまま保持する。
   元の画像は、ほかの材質や役(発光など)が使っていなければ出力しない。
-- 焼いたアルベドのImageIndexは`2^34 + 材質番号`、暗黙材質は`3 × 2^33`を予約する。
+- 係数を焼き込んだ基本色の ImageIndex は `2^34 + 材質番号` とし、暗黙材質には `3 × 2^33` を予約する。
+  `.opaque.rgba8` の ImageIndex は `2^35 + 元画像番号` とする。
   元画像の32bit番号、ARMの`2^32 + 材質番号` / `2^33`と重ならない。
   asset-setのpackage名`<package>.img<ImageIndex>.nvpkg`もこの番号で決まる。
-- 焼いたtextureはcookの出力の在庫(manifestの参照)に入る。factorはglTFの本文にあるので、factorを変えると
-  source hashと焼いたtextureが変わって再cookされる。焼いたときだけsource hashに焼き込みの印とfactorを足す。
-- 焼いた材質があるときだけ、skeletalのimport_reportのrootに
+- 焼いた画像はマニフェストに載る。glTF の係数を変えるとモデルの source hash が変わり、再び cook する。係数を焼き込んだときだけ、モデルの source hash に焼き込みの印と係数を加える。
+- 係数を焼き込んだ材質があるときだけ、骨格モデルの `import_report` のルートに
   `"base_color_bakes":[{"material":N,"factor":[r,g,b],"albedo":"texture"|"solid"}]`を出す。暗黙材質は`"material":null`とする。
-  `--rig-split`とasset-setの骨格経路は、焼いた材質があるときだけstderrへ`import_report=`の1行を出す。
-  焼いた材質が無いときのimport_reportとログは変わらない。
+  `--rig-split` と asset-set の骨格モデルの cook では、係数を焼き込んだ材質があるときだけ標準エラー出力に `import_report=` の 1 行を出す。
+  アルファを 255 にそろえただけでは、この記録は出さない。
 
 スキンのシェーダーが材質の色を読むようになったら、この焼き込みを外し、MATSのBaseColorをそのまま使う。
 

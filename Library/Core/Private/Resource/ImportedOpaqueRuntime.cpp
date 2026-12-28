@@ -13,6 +13,26 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             reason += field;
             return false;
         }
+        bool MatchesTextureProfile(const Asset::CookedTextureData& texture, ImportedTextureRole role)
+        {
+            using Format = Asset::CookedTexturePixelFormat;
+            using ColorSpace = Asset::CookedTextureColorSpace;
+            const bool bLinear = texture.ColorSpace == ColorSpace::Linear;
+            const bool bRgba8 = texture.PixelFormat == Format::RGBA8UNorm;
+            switch (role)
+            {
+            case ImportedTextureRole::Albedo:
+            case ImportedTextureRole::Emissive:
+                // 読み込み設定によっては、準備時に sRGB が Linear に読み替えられる。
+                return (bLinear || texture.ColorSpace == ColorSpace::SRGB) &&
+                       (bRgba8 || texture.PixelFormat == Format::BC7);
+            case ImportedTextureRole::Normal:
+                return bLinear && (bRgba8 || texture.PixelFormat == Format::BC5);
+            case ImportedTextureRole::Arm:
+                return bLinear && (bRgba8 || texture.PixelFormat == Format::BC7);
+            }
+            return false;
+        }
         bool RuntimePath(const Container::AnsiString& text)
         {
             if (text.empty())
@@ -74,21 +94,16 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             return Fail(reason, "alphaMode_blend_unsupported");
         }
         // OPAQUE の factor alpha は仕様どおり無視する。
-        // 0 nits の発光画像は寄与 0 のため読み込まず、正の nits なら sRGB で読み込む。
+        // 発光画像は輝度が正のときだけ読み込む。
         // normalScale は法線マップの XY に掛ける。
         // MASKはテクスチャのα×factor alphaを被覆率としAlphaCutoffで切るが、MegaGeometryでは切り抜かない。
         return true;
     }
-    bool ValidateImportedTexture(const Asset::CookedTextureData& texture, Asset::CookedTextureColorSpace colorSpace,
+    bool ValidateImportedTexture(const Asset::CookedTextureData& texture, ImportedTextureRole role,
                                  bool bRequireOpaqueAlpha, Container::AnsiString& reason)
     {
         reason.clear();
-        if (colorSpace != Asset::CookedTextureColorSpace::Linear && colorSpace != Asset::CookedTextureColorSpace::SRGB)
-        {
-            return Fail(reason, "texture_color_space");
-        }
-        if (texture.LayerCount != 1 || texture.PixelFormat != Asset::CookedTexturePixelFormat::RGBA8UNorm ||
-            texture.ColorSpace != colorSpace)
+        if (texture.LayerCount != 1 || !MatchesTextureProfile(texture, role))
         {
             return Fail(reason, "texture_profile");
         }
@@ -100,18 +115,20 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         for (size_t i = 0; i < texture.Mips.size(); ++i)
         {
             const auto& mip = texture.Mips[i];
-            const uint64_t count = uint64_t(width) * height;
+            uint64_t rowBytes = 0, rowCount = 0;
             if (mip.Width != width || mip.Height != height ||
-                (count > std::numeric_limits<size_t>::max() / 4 || count > UINT32_MAX / 4))
+                !Asset::ComputeCookedTextureMipLayout(texture.PixelFormat, width, height, rowBytes, rowCount) ||
+                rowBytes > std::numeric_limits<size_t>::max() / rowCount || rowBytes > UINT32_MAX / rowCount)
             {
                 return Fail(reason, "texture_mip_dimensions");
             }
             const auto bytes = texture.GetMipBytes(i);
-            if (bytes.size() != static_cast<size_t>(count) * 4)
+            if (bytes.size() != rowBytes * rowCount)
             {
                 return Fail(reason, "texture_mip_bytes");
             }
-            if (bRequireOpaqueAlpha)
+            // BC は画素を直接読めないため、不透明な基本色のアルファは圧縮前に cook 側で 255 にそろえる。
+            if (bRequireOpaqueAlpha && texture.PixelFormat == Asset::CookedTexturePixelFormat::RGBA8UNorm)
             {
                 for (size_t pixel = 3; pixel < bytes.size(); pixel += 4)
                 {
@@ -142,13 +159,17 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         {
             return Fail(reason, "arm_mask");
         }
+        if (texture.PixelFormat != Asset::CookedTexturePixelFormat::RGBA8UNorm)
+        {
+            return Fail(reason, "texture_profile");
+        }
         ImportedArmChannels candidate;
         if (mask == 0)
         {
             out = std::move(candidate);
             return true;
         }
-        if (!ValidateImportedTexture(texture, Asset::CookedTextureColorSpace::Linear, false, reason))
+        if (!ValidateImportedTexture(texture, ImportedTextureRole::Arm, false, reason))
         {
             return false;
         }

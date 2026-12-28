@@ -162,6 +162,41 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 スキンのないフレームでは変形も BLAS の記録も行わず、パイプライン作成や障壁の記録も発生しない。この経路による描画結果の変更や GPU の描画時間の増加はない。以前にスキンを処理していれば、`SkinnedRtStore` の残りのエントリを解放する。
 ラスタの通常の影（CSM と VSM）は従来からスキンを含み、RT とは別の経路で描く。
 
+### 連番のパストレーサーの草
+
+主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外のときだけ、草の板を RT のシーンに加える。
+`RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::AppendGrassPathTracingCards` は番号ごとに `packet.GrassField` が null でない最初のパケットで板を作る。草の場が遅れて届いた場合も、そのパケットの主カメラ位置を基準にし、視界を確保する範囲（`ViewClearance`）、風、ゲーム時刻を同じパケットから取る。
+
+`GrassPathTracingCards.h` と `GrassPathTracingCards.cpp` の `BuildGrassPathTracingCards` は、根元が基準位置から半径 30 m 以内にある株を選び、1 株につき板 1 枚（三角形 2 枚）を作る。合計が 20 万三角形を超える分は遠い株から除く。
+`BuildGrassPathTracingAtlas` は種ごとの色と葉の輪郭を 1 枚の画像にまとめ、粗さも同じ配置で別の画像にまとめる。板の UV はこの 2 枚のアトラスの同じ区画を指す。
+草の場の基礎の枯れ度は色に反映する。世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増加、濡れ、草の動きぼけは反映しない。
+
+RenderThread は MegaGeometry の選別と並べ替えを終えてから、全ての板を 1 インスタンスとして末尾に加える。
+専用のマスク `0x40` はパストレーサーの主光線、影の光線、間接光の光線に含まれ、実時間の RT 影、RTGI、DDGI の光線には含まれない。
+`PathTracingPass.inl` は草があるときに `RayAlphaClip[0]` に切り抜きビットを加える。any-hit シェーダーは色のアトラスのアルファが 0.5 未満の部分に光線を通す。
+
+`BuildAccelerationStructures` は、各フレームの最初のサンプルから草を描けるよう、未構築の BLAS のうち草を先に作る。提出を取り消した場合は、記録だけの BLAS を次の回に作り直す。
+板を作った後は `SequenceFrame` が変わるまで、頂点バッファ、索引バッファ、アトラスを使い回す。草の場の参照先や `ContentRevision` が変わっても、`packet.GrassField` が null になっても、同じ板を加える。株がない場合や板の作成に失敗した場合も、その番号では再試行しない。
+番号が変わったとき、草の場の参照先と `ContentRevision` がどちらも板を作ったときと同じなら、アトラスを使い回して板だけを作り直す。どちらかが異なるか、`packet.GrassField` が null なら、アトラスを手放してキャッシュを空にする。
+
+### 連番のパストレーサーの毛
+
+主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外のときだけ、`ShadingModel::Fur` の体を毛の平均色と高い粗さで描く。
+毛の殻（シェル）は RT のシーンに加えない。照明や影、間接光が構図の中でどう見えるかを確認するための近似で、毛の長さによる輪郭の広がりや濡れは反映しない。
+
+平均色は `skinned_fur_gbuffer.frag` の色の式を根元（`h = 0`）から毛先（`h = 1`）まで積分して求める。
+`b0 = 1 - RootDarkness`、`b1 = 1 + TipBrightness`、`m = UndercoatAlbedoMix` とすると、アルベドに掛ける倍率は `(b0 + b1) / 2 - m * (b0 / 3 + b1 / 6)` になる。
+CPU からは領域の面積が分からないため、各領域の倍率を単純平均する。`RegionCount` が 0 なら既定の `FurRegion` を 1 つ使う。
+アルベドの最も粗いミップにこの倍率を掛け、下毛の色 `UndercoatColor * m / 2` を足す。インスタンスの色は掛けない。ミップが 1 段しかないときはアルベドの模様がそのまま残る。
+
+`MaterialCreateData::BaseColor` の RGB に既定の白（1, 1, 1）以外を指定すると、各成分を 0〜1 に収めた色を平均色として使う。
+粗さは `MaterialCreateData::Roughness` が 0 以上なら 0〜1 に収め、負なら `FurPathTracingDefaultRoughness`（暫定値 0.8）を使う。金属度は 0 とする。
+毛の殻をラスタで描くときは、この 2 つの指定を使わない。
+
+`RenderingCoordinator.cpp` では、通常のメッシュは `RayTracingSceneSubsystem::BuildFrameSnapshot`、スキンは `AppendRayTracingSkinnedInstances`、MegaGeometry は `AppendMegaInstance` で材質の写しを作る。
+いずれも `FurPathTracingMaterial.h` と `FurPathTracingMaterial.cpp` の `ApplyFurPathTracingMaterial` で写しに平均色と粗さを設定する。
+MegaGeometry では `MegaMeshMaterial` の `BaseColor` と `Roughness` で平均色と粗さを指定できる。毛の設定は持たないため、平均色を指定しない場合は既定の `FurMaterialData` と白のアルベドで計算する。
+
 ### 太陽の影とカスケードの絞り込み
 
 `ShadowMapPass` は CSM の各カスケードで、MegaGeometry に加え、スキンと通常のメッシュの影を落とす描画を絞り込む。スキンの境界は `BuildSkinnedShadowCasterWorldBounds`、通常のメッシュは `MeshProxy` の境界球から求める。インスタンシングでは、同じメッシュの影を落とす proxy の境界球を包む球を使う。`SelectCascadedShadowCasterDraws` は `CascadedShadowCascadeMayContainCaster` を使い、影の地図の XY にかからないカスケードには描画を出さない。境界を求められない描画はすべての有効なカスケードに残す。ログ有効時は描画数か候補数が変わったときに `CSM_CASTER_CULL c0=<描いた>/<候補> …` を出す。

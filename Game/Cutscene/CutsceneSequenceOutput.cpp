@@ -99,7 +99,7 @@ namespace Game::Cutscene
     bool WriteCutsceneSequenceManifest(const CutsceneSequenceManifest& manifest, String* outPath)
     {
         StringBuilder fileName;
-        fileName.AppendFormat("%s_manifest_frames%06lld-%06lld.txt", manifest.SceneName.c_str(),
+        fileName.AppendFormat("%s_manifest_frames%06lld-%06lld.txt", manifest.GetOutputName().c_str(),
                               manifest.FirstFrame, manifest.LastFrame);
         const String path = Platform::JoinPath(manifest.OutputDirectory, fileName.ToString());
         const uint64_t frameCount = static_cast<uint64_t>(manifest.LastFrame) -
@@ -107,12 +107,31 @@ namespace Game::Cutscene
 
         StringBuilder text;
         text.AppendFormat("scene=%s\ncutscene=%s\n", manifest.SceneName.c_str(), manifest.CutsceneId.c_str());
-        text.AppendFormat("width=%u\nheight=%u\nspp=%u\n", manifest.Width, manifest.Height, manifest.SamplesPerPixel);
-        text.AppendFormat("samples_per_frame=%u\n", manifest.SamplesPerFrame);
-        text.AppendFormat("first_frame=%lld\nframe_count=%llu\nseed=%u\n", manifest.FirstFrame, frameCount, manifest.Seed);
+        const bool bRaster = manifest.Mode == CutsceneSequenceMode::Raster;
+        if (manifest.Mode != CutsceneSequenceMode::Legacy)
+        {
+            text.AppendFormat("renderer=%s\n", bRaster ? "raster" : "pt");
+        }
+        text.AppendFormat("width=%u\nheight=%u\n", manifest.Width, manifest.Height);
+        if (bRaster)
+        {
+            text.AppendFormat("samples=%u\nsteps_per_frame=%u\n", manifest.RasterSamples, manifest.StepsPerFrame);
+        }
+        else
+        {
+            text.AppendFormat("spp=%u\nsamples_per_frame=%u\n", manifest.SamplesPerPixel, manifest.SamplesPerFrame);
+        }
+        text.AppendFormat("first_frame=%lld\nframe_count=%llu\n", manifest.FirstFrame, frameCount);
+        if (!bRaster)
+        {
+            text.AppendFormat("seed=%u\n", manifest.Seed);
+        }
         text.AppendFormat("frame_rate=%u\nframe_duration=1/%u\n", manifest.FrameRate, manifest.FrameRate);
-        text.AppendFormat("shutter=%s\naperture=%s\nfocus_distance=%s\n",
-                          manifest.Shutter.c_str(), manifest.Aperture.c_str(), manifest.FocusDistance.c_str());
+        text.AppendFormat("shutter=%s\n", manifest.Shutter.c_str());
+        if (!bRaster)
+        {
+            text.AppendFormat("aperture=%s\nfocus_distance=%s\n", manifest.Aperture.c_str(), manifest.FocusDistance.c_str());
+        }
         text.AppendFormat("ticks_per_frame=%lld\ncut_frames=", manifest.TicksPerFrame);
         for (size_t i = 0; i < manifest.CutFrames.size(); ++i)
         {
@@ -123,8 +142,13 @@ namespace Game::Cutscene
             text.AppendFormat("%lld", manifest.CutFrames[i]);
         }
         text.Append('\n');
-        if (!WriteSequenceText(path, FileMode::Write, text.ToString()))
+        const String contents = text.ToString();
+        const NorvesLib::Core::Container::Span<const uint8_t> bytes{
+            reinterpret_cast<const uint8_t*>(contents.data()), contents.size()};
+        const auto result = Platform::WriteFileAtomic(path, bytes, false);
+        if (!result.bSuccess)
         {
+            LOG_WARNING("CUTSCENE_SEQUENCE 連番の撮影条件を保存できません。 path=%s %s", path.c_str(), result.Message.c_str());
             return false;
         }
         if (outPath)
@@ -134,10 +158,10 @@ namespace Game::Cutscene
         return true;
     }
 
-    bool AppendCutsceneSequenceFrameLog(const String& outputDirectory, const String& sceneName,
+    bool AppendCutsceneSequenceFrameLog(const String& outputDirectory, const String& outputName,
                                         int64_t frame, uint32_t samples)
     {
-        const String path = Platform::JoinPath(outputDirectory, sceneName + "_frames.txt");
+        const String path = Platform::JoinPath(outputDirectory, outputName + "_frames.txt");
         StringBuilder line;
         line.AppendFormat("frame=%lld samples=%u\n", frame, samples);
         return WriteSequenceText(path, FileMode::Append, line.ToString());

@@ -203,6 +203,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t MotionInstanceCapacity = 0u;
             /** @brief このフレームの材質texture表。先頭4要素は既定texture。 */
             Container::VariableArray<RHI::TexturePtr> MaterialTextures;
+            bool bHasVirtualTexture = false;
             /** @brief 点・spot・方向光の表（ラスタのLightingPassと同じ詰め方） */
             RHI::BufferPtr LightBuffer;
             uint64_t LightBufferCapacity = 0u;
@@ -236,6 +237,8 @@ namespace NorvesLib::Core::Rendering
             uint64_t FogSignature = 0u;
             /** @brief 解決後の材質texture実体と各instanceの表番号の署名 */
             uint64_t MaterialTextureSignature = 0u;
+            uint64_t VirtualTextureTilesBound = 0u;
+            uint32_t VirtualTextureResetCount = 0u;
             uint64_t LightSignature = 0u;
             uint64_t EnvironmentSignature = 0u;
             PathTracingDebugOutput DebugOutput = PathTracingDebugOutput::None;
@@ -249,6 +252,12 @@ namespace NorvesLib::Core::Rendering
             {
                 SampleCount = 0u;
                 DispatchCount = 0u;
+            }
+
+            void ResetForInputChange()
+            {
+                ResetAccumulation();
+                VirtualTextureResetCount = 0u;
             }
         };
 

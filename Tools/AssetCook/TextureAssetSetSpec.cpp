@@ -1,7 +1,12 @@
 ﻿#include "TextureAssetSetSpec.h"
 #include "Text/JsonDocument.h"
+#include "Text/JsonUnicodeScalar.h"
 #include "Text/UnicodeText.h"
+#include "Asset/AssetManifest.h"
+#include "Asset/CookedAudioFormat.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedVideoFormat.h"
+#include "Resource/SkeletalImportPolicy.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -82,7 +87,7 @@ namespace NorvesLib::Tools::AssetCook
             size_t begin = 0, end = 0;
             return TrimBounds(out, begin, end) ? Error::None : Error::InvalidValue;
         }
-        bool OnlyKeys(const JsonValue& object, const char* const* keys, size_t count)
+        const Core::Container::String* FirstUnknownKey(const JsonValue& object, const char* const* keys, size_t count)
         {
             for (size_t i = 0; i < object.GetObjectSize(); ++i)
             {
@@ -96,10 +101,183 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (!known)
                 {
-                    return false;
+                    return &object.GetMemberName(i);
                 }
             }
-            return true;
+            return nullptr;
+        }
+        bool OnlyKeys(const JsonValue& object, const char* const* keys, size_t count)
+        {
+            return FirstUnknownKey(object, keys, count) == nullptr;
+        }
+        AnsiString UnknownKeyPath(const char* prefix, const Core::Container::String& key)
+        {
+            constexpr size_t MaximumEscapedKeyBytes = 128;
+            constexpr char hex[] = "0123456789ABCDEF";
+            AnsiString path = prefix;
+            const size_t limit = path.size() + MaximumEscapedKeyBytes;
+            bool truncated = false;
+            using Unit = Core::Container::String::value_type;
+            const bool valid = Core::TextDetail::ForEachUnicodeScalar<Unit>({key.data(), key.size()}, [&](uint32_t scalar)
+            {
+                if (truncated)
+                {
+                    return;
+                }
+                const bool printable = scalar >= 0x20 && scalar <= 0x7e;
+                const auto encoded = Core::TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
+                // 補助文字のサロゲートペアも途中で切らない。
+                if (path.size() + (printable ? 1 : 6 * encoded.Count) > limit)
+                {
+                    truncated = true;
+                    return;
+                }
+                if (printable)
+                {
+                    path.push_back(static_cast<char>(scalar));
+                    return;
+                }
+                for (size_t i = 0; i < encoded.Count; ++i)
+                {
+                    path.append("\\u");
+                    for (int shift = 12; shift >= 0; shift -= 4)
+                    {
+                        path.push_back(hex[(encoded.Units[i] >> shift) & 0xf]);
+                    }
+                }
+            });
+            if (truncated || !valid)
+            {
+                path.append("...");
+            }
+            return path;
+        }
+        Error DroppedWeightField(const JsonValue& skin, const char* key, Core::Skeletal::SkeletalInfluencePolicy policy,
+                                 double& out)
+        {
+            JsonValue value;
+            const auto error = Field(skin, key, value);
+            if (error == Error::MissingField)
+            {
+                return Error::None;
+            }
+            if (error != Error::None)
+            {
+                return error;
+            }
+            if (!value.IsNumber())
+            {
+                return Error::InvalidType;
+            }
+            if (policy != Core::Skeletal::SkeletalInfluencePolicy::ReduceToFour)
+            {
+                return Error::InvalidValue;
+            }
+            // 警告と拒否を同じ値にして、この欄だけの範囲を調べる。
+            Core::Skeletal::SkeletalGltfDecodeOptions individual;
+            individual.InfluencePolicy = policy;
+            individual.WarnDroppedWeight = value.AsNumber();
+            individual.FailDroppedWeight = value.AsNumber();
+            if (!Core::Skeletal::IsValidSkeletalGltfDecodeOptions(individual))
+            {
+                return Error::InvalidValue;
+            }
+            out = value.AsNumber();
+            return Error::None;
+        }
+        TextureAssetSetResult ParseSkinSettings(const JsonValue& skin, size_t index,
+                                                Core::Skeletal::SkeletalGltfDecodeOptions& decode)
+        {
+            using Core::Skeletal::SkeletalInfluencePolicy;
+            if (!skin.IsObject())
+            {
+                return {Error::InvalidType, index, "settings.skin"};
+            }
+            AnsiString influences;
+            const auto policyError = StringField(skin, "influences", influences);
+            if (policyError == Error::None)
+            {
+                if (influences == "reduce")
+                {
+                    decode.InfluencePolicy = SkeletalInfluencePolicy::ReduceToFour;
+                }
+                else if (influences != "strict")
+                {
+                    return {Error::InvalidValue, index, "settings.skin.influences"};
+                }
+            }
+            else if (policyError != Error::MissingField)
+            {
+                return {policyError, index, "settings.skin.influences"};
+            }
+
+            const auto warnError = DroppedWeightField(skin, "warn_dropped_weight", decode.InfluencePolicy,
+                                                      decode.WarnDroppedWeight);
+            if (warnError != Error::None)
+            {
+                return {warnError, index, "settings.skin.warn_dropped_weight"};
+            }
+            const auto failError = DroppedWeightField(skin, "fail_dropped_weight", decode.InfluencePolicy,
+                                                      decode.FailDroppedWeight);
+            if (failError != Error::None)
+            {
+                return {failError, index, "settings.skin.fail_dropped_weight"};
+            }
+            if (!Core::Skeletal::IsValidSkeletalGltfDecodeOptions(decode))
+            {
+                return {Error::InvalidValue, index, "settings.skin"};
+            }
+            return {};
+        }
+        TextureAssetSetResult ParseAssetSettings(const JsonValue& item, size_t index, TextureAssetSetEntry& entry)
+        {
+            JsonValue settings;
+            const auto error = Field(item, "settings", settings);
+            if (error != Error::None)
+            {
+                return {error, index, "settings"};
+            }
+            if (!settings.IsObject())
+            {
+                return {Error::InvalidType, index, "settings"};
+            }
+            const bool skeletalModel = (entry.Kind == "skeletal" || entry.Kind == "model") &&
+                                       entry.Format.find("nvskel.") == 0;
+            if (!skeletalModel && entry.Kind != "animation")
+            {
+                return {Error::InvalidValue, index, "settings"};
+            }
+            // 両方の階層に未知のキーがあっても、先に書かれたものを報告する。
+            const char* skinKeys[] = {"influences", "warn_dropped_weight", "fail_dropped_weight"};
+            constexpr size_t skinKeyCount = sizeof(skinKeys) / sizeof(skinKeys[0]);
+            for (size_t i = 0; i < settings.GetObjectSize(); ++i)
+            {
+                const auto& key = settings.GetMemberName(i);
+                if (!KeyEquals(key, "skin"))
+                {
+                    return {Error::InvalidValue, index, "unsupported_settings_field", UnknownKeyPath("settings.", key)};
+                }
+                const auto value = settings.GetMemberValue(i);
+                if (value.IsObject())
+                {
+                    if (const auto* unknown = FirstUnknownKey(value, skinKeys, skinKeyCount))
+                    {
+                        return {Error::InvalidValue, index, "unsupported_settings_skin_field",
+                                UnknownKeyPath("settings.skin.", *unknown)};
+                    }
+                }
+            }
+            JsonValue skin;
+            const auto skinError = Field(settings, "skin", skin);
+            if (skinError == Error::MissingField)
+            {
+                return {};
+            }
+            if (skinError != Error::None)
+            {
+                return {skinError, index, "settings.skin"};
+            }
+            return ParseSkinSettings(skin, index, entry.SkeletalDecode);
         }
         Error BudgetObject(const JsonValue& object, CookAssetBudget& out)
         {
@@ -199,6 +377,14 @@ namespace NorvesLib::Tools::AssetCook
                 if (left != right) return left < right ? -1 : 1;
             }
             return a.size() == b.size() ? 0 : (a.size() < b.size() ? -1 : 1);
+        }
+        bool HasOggExtension(AnsiStringView path)
+        {
+            constexpr AnsiStringView extension = ".ogg";
+            if (path.size() <= extension.size()) return false;
+            const size_t dot = path.size() - extension.size();
+            return path[dot - 1] != '/' && path[dot - 1] != '\\' &&
+                CompareIgnoreAsciiCase(path.substr(dot), extension) == 0;
         }
         Error GeneratorPaths(const JsonValue& item, const char* key,
                              Core::Container::VariableArray<AnsiString>& out, bool bRequireOutput)
@@ -501,8 +687,11 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (defaultBudgets.IsObject())
             {
-                const char* kinds[] = {"texture", "model", "skeletal", "animation", "audio", "raw"};
-                if (!OnlyKeys(defaultBudgets, kinds, 6))
+                const char* kinds[] =
+                {
+                    "texture", "model", "skeletal", "animation", "audio", "material", "video", "raw"
+                };
+                if (!OnlyKeys(defaultBudgets, kinds, sizeof(kinds) / sizeof(kinds[0])))
                 {
                     return {Error::InvalidValue, SIZE_MAX, "budgets.defaults"};
                 }
@@ -549,9 +738,13 @@ namespace NorvesLib::Tools::AssetCook
             TextureAssetSetEntry entry;
             if (candidate.Version == 2)
             {
-                const char* keys[] = {"kind",          "logical_path", "source_path", "format",   "package_name",
-                                      "entry_name",    "variant",      "entry_type",  "budget",   "joint_nodes",
-                                      "skeleton_path", "role_profile", "source_clip", "clip_name"};
+                const char* keys[] =
+                {
+                    "kind",          "logical_path", "source_path", "format",    "package_name",
+                    "entry_name",    "variant",      "entry_type",  "budget",    "joint_nodes",
+                    "skeleton_path", "role_profile", "source_clip", "clip_name", "audio_path", "audio_offset_us",
+                    "settings"
+                };
                 if (!OnlyKeys(item, keys, sizeof(keys) / sizeof(keys[0])))
                 {
                     return {Error::InvalidValue, index, "unsupported_asset_field"};
@@ -582,7 +775,16 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 else if (entry.Kind == "audio")
                 {
-                    entry.EntryType = "Aud0";
+                    entry.EntryType = Core::Asset::FormatAssetPackageFourCCText(
+                        Core::Asset::CookedAudioFormatV0::EntryType);
+                }
+                else if (entry.Kind == "video")
+                {
+                    entry.EntryType = "Vid0";
+                }
+                else if (entry.Kind == "material")
+                {
+                    entry.EntryType = "Mat0";
                 }
                 else if (entry.Kind == "raw")
                 {
@@ -604,6 +806,12 @@ namespace NorvesLib::Tools::AssetCook
             for (const auto& field : fields)
             {
                 error = StringField(item, field.Key, *field.Value, std::strcmp(field.Key, "variant") == 0 ? &candidate.DefaultVariant : nullptr);
+                if (error == Error::MissingField && field.Value == &entry.Format && candidate.Version == 2 &&
+                    entry.Kind == "audio" && HasOggExtension(entry.SourcePath))
+                {
+                    entry.Format = Core::Asset::CookedAudioFormatV1::ManifestFormatVorbis;
+                    continue;
+                }
                 if (error != Error::None) return {error, index, field.Key};
             }
             if (candidate.Version == 2 && (entry.Kind == "model" || entry.Kind == "skeletal") &&
@@ -611,8 +819,47 @@ namespace NorvesLib::Tools::AssetCook
             {
                 entry.EntryType = entry.Format == "nvskel.v1.skinmesh.pnujiw.u32" ? "Skm1" : "Skl0";
             }
+            if (candidate.Version == 2 && entry.Kind == "audio" &&
+                !item.HasMember("entry_type") && entry.Format.find("nvaud.v1.") == 0)
+            {
+                entry.EntryType = Core::Asset::FormatAssetPackageFourCCText(
+                    Core::Asset::CookedAudioFormatV1::EntryType);
+            }
             if (candidate.Version == 2)
             {
+                if (item.HasMember("settings"))
+                {
+                    const auto parsed = ParseAssetSettings(item, index, entry);
+                    if (!parsed.Succeeded())
+                    {
+                        return parsed;
+                    }
+                }
+                if (item.HasMember("audio_path") &&
+                    (entry.Kind != "video" || StringField(item, "audio_path", entry.Video.AudioLogicalPath) != Error::None))
+                {
+                    return {Error::InvalidValue, index, "audio_path"};
+                }
+                if (item.HasMember("audio_offset_us"))
+                {
+                    JsonValue offset;
+                    constexpr auto limit = Core::Asset::CookedVideoFormatV0::MaxAudioOffsetMicroseconds;
+                    if (entry.Kind != "video" || Field(item, "audio_offset_us", offset) != Error::None ||
+                        !offset.IsIntegerLiteral() || offset.AsNumber() < -limit || offset.AsNumber() > limit)
+                    {
+                        return {Error::InvalidValue, index, "audio_offset_us"};
+                    }
+                    entry.Video.AudioOffsetMicroseconds = static_cast<int64_t>(offset.AsNumber());
+                }
+                if (entry.Kind == "video")
+                {
+                    AnsiString videoError;
+                    if (!ValidateVideoCookSettings(entry.Video, videoError))
+                    {
+                        const char* field = entry.Video.AudioLogicalPath.empty() ? "audio_offset_us" : "audio_path";
+                        return {Error::InvalidValue, index, field};
+                    }
+                }
                 if (defaultBudgets.HasMember(entry.Kind.c_str()))
                 {
                     JsonValue value;

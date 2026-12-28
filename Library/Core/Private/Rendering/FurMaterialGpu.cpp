@@ -72,6 +72,7 @@ namespace NorvesLib::Core::Rendering
         out.Undercoat[3] = params.UndercoatAlbedoMix;
         out.Occlusion[0] = params.AoRoot;
         out.Occlusion[1] = params.AoExponent;
+        out.Occlusion[2] = params.WindResponse;
         out.WetGeometry[0] = params.WetLengthCollapse * w;
         out.WetGeometry[1] = params.WetThicken * w;
         out.WetGeometry[2] = params.WetClump * w;

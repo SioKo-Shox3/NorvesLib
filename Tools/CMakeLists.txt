@@ -1,2 +1,3 @@
 add_subdirectory(AssetCook)
 add_subdirectory(ImpostorBaker)
+add_subdirectory(ExrToDisplay)

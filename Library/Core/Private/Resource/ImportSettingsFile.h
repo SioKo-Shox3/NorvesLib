@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Resource/AudioImportSettings.h"
 #include "Resource/ImportSettings.h"
 #include "Resource/MaterialImportDocument.h"
 #include <filesystem>
@@ -12,6 +13,10 @@ namespace NorvesLib::Core::AssetImport
         bool bDisabled = false;
         bool bRequired = false;
         EmissiveScale AssetSetEmission;
+        // モデルの材質画像を BC 圧縮せず、無圧縮の RGBA8（NVTEX v0.0）で焼く。既定は BC とタイル配置。
+        bool bUncompressedModelTextures = false;
+        // lodgraph で外部画像を別に焼く場合は、元の論理パスを材質に残す。
+        bool bReferenceExternalModelImages = false;
     };
     struct LoadedImportSettings
     {
@@ -27,6 +32,14 @@ namespace NorvesLib::Core::AssetImport
         std::filesystem::path Path;
         bool bPresent = false;
         // 検証した同じreadの生byte。増分判定用であり、runtime SourceHashは従来通り設定値を使う。
+        Container::VariableArray<uint8_t> RawSourceBytes;
+    };
+    struct LoadedAudioImportSettings
+    {
+        AudioImportSettings Settings;
+        std::filesystem::path Path;
+        bool bPresent = false;
+        // 依存の変更を検出するため、検証に使ったファイルの全バイトを保持する。
         Container::VariableArray<uint8_t> RawSourceBytes;
     };
     enum class SettingsFileResult : uint8_t
@@ -54,4 +67,9 @@ namespace NorvesLib::Core::AssetImport
     // 新document用。旧LoadImportSettingsFileは幾何-onlyの拒否互換を保つ。
     [[nodiscard]] SettingsFileOutcome LoadImportSettingsDocument(const std::filesystem::path& source,
         const ImportSettingsFileOptions& options, LoadedImportSettingsDocument& outSettings);
+    [[nodiscard]] SettingsFileOutcome LoadAudioImportSettings(const std::filesystem::path& source,
+        const ImportSettingsFileOptions& options, LoadedAudioImportSettings& outSettings);
+
+    // 読み込み結果の列挙子名を返す。設定が不正なら検証結果の名前も付ける。
+    [[nodiscard]] Container::AnsiString DescribeSettingsFileOutcome(const SettingsFileOutcome& outcome);
 } // namespace NorvesLib::Core::AssetImport
