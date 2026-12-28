@@ -23347,6 +23347,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR97-REPORT 要起票: `p.glb` の旧版を `register`、新版を `normalize --registry` で登録し、新版をコピーした `q.glb` も登録すると、`p.glb` の新版の行が消えます。変更していない `p.glb` を `verify` が旧版と比べて `STALE` と判定します（`G17-GR97-REPORT-order.txt:51–56`）。
 - G17-GR97-REPORT 要起票: `normalize` で `--artifact` と `--out` に同じパスを指定すると、生成物を JSON で上書きします（`provenance_normalize.py:536–540`、`provenance_common.py:114`）。
+
 - U1 単発の cook の出力先を、書き出す前に調べて止める: 着地(直し 0 回)
 
 ## 2026-12-28 G12-GR111-MANIFEST-INDEX-P1-P1-P1 単発の cook の出力先を、書き出す前に調べて止める（run 20261228-093041 の反復 1。完了）
@@ -23374,3 +23375,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 出力のバイト列は変更前の版と比べていない。書き出す中身を作るコードには触れていない。
   - リンク先の親フォルダがまだ無いリンクは今回の条件に入らないので、今までどおり書き出しの途中で失敗することがある。
 - Next: ランナーの評価。実装の残りは無い。
+
+- G12-GR111-MANIFEST-INDEX-P1-P1-P1 要起票: Windows で既存の `a.nvpkg` を用意し、存在しない `missing` フォルダを参照するリンクを `mklink m.json missing\m.json` で作成する。正常な raw の cook に `--out a.nvpkg --manifest m.json` を指定すると、パッケージを上書きした後でマニフェストの作成に失敗する経路が残ります（`SingleAssetCook.cpp:258–259`、`AssetCookOutput.cpp:382–391,436`）。コード上で確認した変更前からの別件です。
