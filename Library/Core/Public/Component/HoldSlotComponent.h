@@ -37,6 +37,10 @@ namespace NorvesLib::Core::Component
         void Finalize() override;
         /// 毎フレームの本体。無効になった保持を外す（World の順序付きの系が PostPhysics の群で呼ぶ）
         void TickHolds(float deltaTime);
+        /// 保持状態に関係なく定義を検査する。失敗した場合は out を変更しない。
+        [[nodiscard]] static bool ParseSlotsJson(const Container::String& json,
+                                                 Container::VariableArray<HoldSlotDefinition>& out,
+                                                 Animation::SocketReport& report);
         [[nodiscard]] bool ApplySlotsJson(const Container::String&, Animation::SocketReport&);
         [[nodiscard]] bool ApplySlotsFile(const Container::String&, Animation::SocketReport&);
         [[nodiscard]] bool SetSlots(Container::Span<const HoldSlotDefinition>);
@@ -50,6 +54,8 @@ namespace NorvesLib::Core::Component
 
       private:
         friend class SocketAttachmentComponent;
+        bool CanSetSlots() const;
+        void SetValidatedSlots(Container::VariableArray<HoldSlotDefinition>&& slots);
         bool ReleaseInternal(Identity, uint64_t, bool force);
         struct Hold
         {

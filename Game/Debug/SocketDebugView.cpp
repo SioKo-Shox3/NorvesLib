@@ -5,6 +5,7 @@
 #include "Core/Public/Component/SocketAttachmentComponent.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Component/HoldSlotComponent.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include <algorithm>
@@ -68,13 +69,28 @@ namespace Game::Debug
         NorvesLib::Debug::TuningSource source;
         source.Path = path;
         source.MaximumBytes = MaximumBytes;
-        source.Validate = [](C::Span<const uint8_t> bytes)
+        source.Validate = [this](C::Span<const uint8_t> bytes)
         {
+            auto* owner = m_World ? m_World->FindEntityByObjectId(m_Owner) : nullptr;
+            auto* mesh = owner && !owner->IsPendingDestroy()
+                             ? owner->GetComponent<Component::SkinnedMeshComponent>()
+                             : nullptr;
+            const auto asset = mesh && !mesh->IsPendingDestroy() ? mesh->GetSkeletalAsset() : nullptr;
+            const auto skeleton = asset ? asset->GetSkeleton() : nullptr;
+            if (!skeleton)
+            {
+                return false;
+            }
+
+            C::VariableArray<Animation::SocketDefinition> sockets;
+            C::VariableArray<Component::HoldSlotDefinition> slots;
             C::VariableArray<Animation::AttachProfile> profiles;
             M::Transform grip;
             Animation::SocketReport report;
             const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-            return Animation::ParseAttachProfiles(json, profiles, grip, report);
+            return Animation::ParseSockets(json, *skeleton, sockets, report) &&
+                   Component::HoldSlotComponent::ParseSlotsJson(json, slots, report) &&
+                   Animation::ParseAttachProfiles(json, profiles, grip, report);
         };
         source.Reload = [this]()
         {

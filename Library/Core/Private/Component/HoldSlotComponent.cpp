@@ -51,27 +51,73 @@ namespace NorvesLib::Core::Component
                 ++count;
         return count;
     }
+    namespace
+    {
+        constexpr size_t MaxSlots = 64;
+        constexpr uint32_t MaxSlotCapacity = 32;
+        constexpr size_t MaxAcceptTags = 64;
+
+        bool ValidateSlotDefinitions(Container::Span<const HoldSlotDefinition> slots)
+        {
+            if (slots.size() > MaxSlots)
+            {
+                return false;
+            }
+            for (size_t i = 0; i < slots.size(); ++i)
+            {
+                const auto& slot = slots[i];
+                if (!slot.Name.IsValid() || slot.Capacity == 0 || slot.Capacity > MaxSlotCapacity ||
+                    slot.AcceptTags.size() > MaxAcceptTags)
+                {
+                    return false;
+                }
+                for (size_t j = 0; j < i; ++j)
+                {
+                    if (slot.Name == slots[j].Name)
+                    {
+                        return false;
+                    }
+                }
+                for (const auto& tag : slot.AcceptTags)
+                {
+                    if (!tag.IsValid())
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        bool InvalidSlots(Animation::SocketReport& report)
+        {
+            report.Error = Animation::SocketError::InvalidJson;
+            report.Detail = _T("hold_slots");
+            return false;
+        }
+    } // namespace
+
+    bool HoldSlotComponent::CanSetSlots() const
+    {
+        return !m_bNotifying && m_Holds.empty();
+    }
+    void HoldSlotComponent::SetValidatedSlots(Container::VariableArray<HoldSlotDefinition>&& slots)
+    {
+        uint32_t capacity = 0;
+        for (const auto& slot : slots)
+        {
+            capacity += slot.Capacity;
+        }
+        m_Slots = std::move(slots);
+        m_Holds.reserve(capacity);
+    }
     bool HoldSlotComponent::SetSlots(Container::Span<const HoldSlotDefinition> slots)
     {
-        if (m_bNotifying || !m_Holds.empty() || slots.size() > 64)
-            return false;
-        uint32_t capacity = 0;
-        for (size_t i = 0; i < slots.size(); ++i)
+        if (!CanSetSlots() || !ValidateSlotDefinitions(slots))
         {
-            const auto& s = slots[i];
-            if (!s.Name.IsValid() || s.Capacity == 0 || s.Capacity > 32 || s.AcceptTags.size() > 64)
-                return false;
-            capacity += s.Capacity;
-            for (size_t j = 0; j < i; ++j)
-                if (s.Name == slots[j].Name)
-                    return false;
-            for (const auto& tag : s.AcceptTags)
-                if (!tag.IsValid())
-                    return false;
+            return false;
         }
-        Container::VariableArray<HoldSlotDefinition> candidate(slots.begin(), slots.end());
-        m_Slots = std::move(candidate);
-        m_Holds.reserve(capacity);
+        SetValidatedSlots(Container::VariableArray<HoldSlotDefinition>(slots.begin(), slots.end()));
         return true;
     }
 
@@ -82,24 +128,42 @@ namespace NorvesLib::Core::Component
     }
     bool HoldSlotComponent::ApplySlotsJson(const Container::String& json, Animation::SocketReport& report)
     {
+        Container::VariableArray<HoldSlotDefinition> slots;
+        if (!ParseSlotsJson(json, slots, report))
+        {
+            return false;
+        }
+        if (!CanSetSlots())
+        {
+            return InvalidSlots(report);
+        }
+        SetValidatedSlots(std::move(slots));
+        return true;
+    }
+    bool HoldSlotComponent::ParseSlotsJson(const Container::String& json,
+                                           Container::VariableArray<HoldSlotDefinition>& out,
+                                           Animation::SocketReport& report)
+    {
         JsonDocument doc;
         if (!Animation::ParseSocketSettingsDocument(json, doc, report))
+        {
             return false;
-        auto fail = [&]() {
-            report.Error = Animation::SocketError::InvalidJson;
-            report.Detail = _T("hold_slots");
-            return false;
-        };
+        }
         const auto list = doc.GetRoot().FindMember("holdSlots");
-        if (!list.IsArray() || list.GetArraySize() > 64)
-            return fail();
+        if (!list.IsArray() || list.GetArraySize() > MaxSlots)
+        {
+            return InvalidSlots(report);
+        }
         Container::VariableArray<HoldSlotDefinition> candidate;
-        const auto name = [&](JsonValue value, Identity& out) {
+        const auto name = [&](JsonValue value, Identity& identity)
+        {
             if (!value.IsString() || value.AsString().empty() || value.AsString().size() > 1024)
+            {
                 return false;
-            out = Identity(value.AsString());
+            }
+            identity = Identity(value.AsString());
             Animation::SocketDefinition check;
-            check.Name = out;
+            check.Name = identity;
             check.ParentJoint = 0;
             return Animation::ValidateSockets({&check, 1}, 1, report);
         };
@@ -107,38 +171,57 @@ namespace NorvesLib::Core::Component
         {
             auto value = list.GetArrayElement(i);
             if (!value.IsObject() || value.GetObjectSize() > 64)
-                return fail();
+            {
+                return InvalidSlots(report);
+            }
             for (size_t a = 0; a < value.GetObjectSize(); ++a)
+            {
                 for (size_t b = 0; b < a; ++b)
+                {
                     if (value.GetMemberName(a) == value.GetMemberName(b))
-                        return fail();
+                    {
+                        return InvalidSlots(report);
+                    }
+                }
+            }
             HoldSlotDefinition slot;
             if (!name(value.FindMember("name"), slot.Name))
-                return fail();
+            {
+                return InvalidSlots(report);
+            }
             if (value.HasMember("capacity"))
             {
                 auto n = value.FindMember("capacity");
-                if (!n.IsIntegerLiteral() || n.AsNumber() < 1 || n.AsNumber() > 32)
-                    return fail();
+                if (!n.IsIntegerLiteral() || n.AsNumber() < 1 || n.AsNumber() > MaxSlotCapacity)
+                {
+                    return InvalidSlots(report);
+                }
                 slot.Capacity = n.AsUInt32();
             }
             if (value.HasMember("acceptTags"))
             {
                 auto tags = value.FindMember("acceptTags");
-                if (!tags.IsArray() || tags.GetArraySize() > 64)
-                    return fail();
+                if (!tags.IsArray() || tags.GetArraySize() > MaxAcceptTags)
+                {
+                    return InvalidSlots(report);
+                }
                 for (size_t j = 0; j < tags.GetArraySize(); ++j)
                 {
                     Identity tag;
                     if (!name(tags.GetArrayElement(j), tag))
-                        return fail();
+                    {
+                        return InvalidSlots(report);
+                    }
                     slot.AcceptTags.push_back(tag);
                 }
             }
             candidate.push_back(std::move(slot));
         }
-        if (!SetSlots(candidate))
-            return fail();
+        if (!ValidateSlotDefinitions(candidate))
+        {
+            return InvalidSlots(report);
+        }
+        out = std::move(candidate);
         return true;
     }
     void HoldSlotComponent::Prune()

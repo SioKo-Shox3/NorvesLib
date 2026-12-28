@@ -21698,3 +21698,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Grassland: `GrassSpecies.json` の `wet_grass` にだけ `"dryness": { "heightScale": 0.4 }` を書いて起動し、「草の枯れ方」の草丈の倍率を動かすと、`wet_grass` は変わらず、ほかの種別だけ変わる。
 - U18 名前や型で探す配列の要素が無いときも、キーが無いのと同じに扱う: 着地(直し 0 回)
 - U19 雨の設定の保存で、画面に出していない欄も照合する: 着地(直し 0 回)
+- U20 ソケットと保持のファイルの保存で、場面が開くときの 3 つの検査をすべて通す: 着地(直し 0 回)
