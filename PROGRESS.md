@@ -23740,3 +23740,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR110-COOKED-ONLY 要起票: Debug で既定のマニフェストがない状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定すると、元画像も glTF も開かないのに、両方を読むという警告が出ます（`GameApplicationHandler.cpp:3806–3809`、`Rendering3DTestRoutine.cpp:3439–3444,3504–3509`）。
 - U1 ライセンスの台帳と原文をそろえ、表記を作る台本を書く: 着地(直し 0 回)
 - U2 配布の一覧(入れるシーン・資産のセット・音・元のまま置くファイル)を書く: 着地(直し 0 回)
+- U3 配布の構成だけに install・CPack・ソースのパスを残さない指定を足す: 着地(直し 0 回)

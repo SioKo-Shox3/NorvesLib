@@ -46,6 +46,24 @@ function(norves_apply_app_manifest target)
     target_link_options(${target} PRIVATE /MANIFESTUAC:NO)
 endfunction()
 
+if(NORVES_DISTRIBUTION_BUILD)
+    # 部品を指定せずにインストールしたときも FreeType の開発用ファイルを除く。
+    set(SKIP_INSTALL_ALL ON)
+
+    if(MSVC)
+        string(APPEND CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO " /PDBALTPATH:${_norves_pdb_alt_path}")
+
+        # __FILE__ からソースツリーのパスを取り除く。MASM には渡さない。
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/clang:-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.>")
+        elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+            # 引用符の直前にバックスラッシュが来ないよう、末尾の区切りは付けない。
+            file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" _norves_source_path)
+            add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_norves_source_path}>")
+        endif()
+    endif()
+endif()
+
 # NorvesLibライブラリ
 add_subdirectory(Library)
 

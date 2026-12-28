@@ -80,3 +80,25 @@ if(NORVES_ENABLE_IMGUI)
     target_link_libraries(NorvesGameSources INTERFACE NorvesThirdParty_ImGui)
     target_compile_definitions(NorvesGameSources INTERFACE NORVES_ENABLE_IMGUI)
 endif()
+
+if(NORVES_DISTRIBUTION_BUILD)
+    install(TARGETS Game RUNTIME DESTINATION . COMPONENT NorvesDistribution)
+    install(DIRECTORY "${CMAKE_BINARY_DIR}/stage/" DESTINATION . COMPONENT NorvesDistribution)
+
+    # vulkan-1.dll は GPU ドライバがインストールするため同梱しない。
+    if(CMAKE_HOST_WIN32 AND MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT NorvesDistribution)
+        set(CMAKE_INSTALL_DEBUG_LIBRARIES OFF)
+        set(CMAKE_INSTALL_DEBUG_LIBRARIES_ONLY OFF)
+        include(InstallRequiredSystemLibraries)
+    endif()
+
+    set(NORVES_DISTRIBUTION_NAME "NorvesLib" CACHE STRING "配布する製品の名前")
+    set(CPACK_GENERATOR ZIP)
+    set(CPACK_PACKAGE_NAME "${NORVES_DISTRIBUTION_NAME}")
+    set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}")
+    # ZIP に FreeType のヘッダやライブラリを含めないよう、インストールする部品を指定する。
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};NorvesDistribution;/")
+    include(CPack)
+endif()
