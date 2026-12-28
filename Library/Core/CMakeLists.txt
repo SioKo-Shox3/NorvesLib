@@ -59,6 +59,7 @@ set(PRIVATE_SOURCES
     Private/Asset/TextAssetReloadTracker.cpp
     Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
+    Private/Asset/AssetProvenance.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
     Private/Asset/PackageIndex.cpp
@@ -767,6 +768,7 @@ set(PUBLIC_HEADERS
     Public/Asset/TextAssetReloadTracker.h
     Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
+    Public/Asset/AssetProvenance.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h
     Public/Asset/AssetResolveResult.h

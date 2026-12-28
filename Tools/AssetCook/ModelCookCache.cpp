@@ -44,7 +44,8 @@ namespace NorvesLib::Tools::AssetCook
             return input.peek()==std::char_traits<char>::eof() && !input.bad();
         }
 
-        bool LoadCacheManifest(const std::filesystem::path& manifestPath, AssetManifest& manifest)
+        bool LoadCacheManifest(const std::filesystem::path& manifestPath, AssetManifest& manifest,
+            AnsiString& provenanceError)
         {
             VariableArray<uint8_t> bytes;
             if (!ReadCacheFile(manifestPath,bytes))
@@ -57,7 +58,15 @@ namespace NorvesLib::Tools::AssetCook
             {
                 text.push_back(static_cast<Core::Container::String::value_type>(value));
             }
-            return manifest.LoadFromJsonText(text);
+            if (!manifest.LoadFromJsonText(text))
+            {
+                if (manifest.GetParseStatus() == AssetManifestParseStatus::InvalidProvenance)
+                {
+                    provenanceError = manifest.GetParseError();
+                }
+                return false;
+            }
+            return true;
         }
 
         bool MatchesCacheEntry(const AssetManifest& manifest, const std::filesystem::path& manifestPath,
@@ -180,12 +189,14 @@ namespace NorvesLib::Tools::AssetCook
     }
 
     bool IsModelCollisionCacheCurrent(const std::filesystem::path& manifestPath,
-        const std::filesystem::path& modelPackage, const AssetCookedReference& collision, bool bRequested)
+        const std::filesystem::path& modelPackage, const AssetCookedReference& collision, bool bRequested,
+        Core::Container::AnsiString& provenanceError)
     {
+        provenanceError.clear();
         AssetManifest manifest;
-        if (!LoadCacheManifest(manifestPath, manifest))
+        if (!LoadCacheManifest(manifestPath, manifest, provenanceError))
         {
-            return !bRequested;
+            return !bRequested && provenanceError.empty();
         }
         if (!bRequested)
         {
@@ -199,15 +210,17 @@ namespace NorvesLib::Tools::AssetCook
     bool IsModelCookCacheCurrent(const std::filesystem::path& manifestPath,
         const std::filesystem::path& packagePath, Core::Container::AnsiStringView logicalPath,
         Core::Container::AnsiStringView variant, Core::Container::AnsiStringView format,
-        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint)
+        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint,
+        Core::Container::AnsiString& provenanceError)
     {
+        provenanceError.clear();
         if (!manifestPath.is_absolute() || !packagePath.is_absolute() ||
             (!IsSupportedMeshCookFormat(format) && !IsSupportedSkeletalCookFormat(format)))
         {
             return false;
         }
         AssetManifest manifest;
-        if (!LoadCacheManifest(manifestPath, manifest))
+        if (!LoadCacheManifest(manifestPath, manifest, provenanceError))
         {
             return false;
         }

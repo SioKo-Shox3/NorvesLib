@@ -74,8 +74,8 @@ namespace NorvesLib::Core::ResourceIO
             {
                 captured.Entries.reserve(plan.BankPaths.size() + 2);
             }
-            const auto read =
-                [&](const C::AnsiString& path, Asset::AssetKind kind, uint32_t role, Asset::AssetResolveResult& result)
+            const auto read = [&](const C::AnsiString& path, Asset::AssetKind kind, uint32_t role,
+                                  Asset::AssetResolveResult& result, S::RigEntryVerification& verification)
             {
                 report.LogicalPath = path;
                 const auto reference = plan.Assets->FindCookedVariant(path, kind, plan.Variant);
@@ -105,20 +105,26 @@ namespace NorvesLib::Core::ResourceIO
                     report.Status = RigSplitLoadStatus::ResolveRejected;
                     return false;
                 }
+                verification = {result.Blob.IsPackageVerified(), result.Entry.PayloadHash};
                 if (evidence)
                 {
-                    captured.Entries.push_back({result.CookedReference, S::RigBytesHash(result.Blob.GetSpan())});
+                    // 検証済みのエントリでは、マニフェストと照合済みの索引の値を使う。
+                    const uint64_t fullBlobHash =
+                        verification.bVerified ? verification.EntryHash : S::RigBytesHash(result.Blob.GetSpan());
+                    captured.Entries.push_back({result.CookedReference, fullBlobHash});
                 }
                 return true;
             };
             S::SkeletonV1 skeleton;
             {
                 Asset::AssetResolveResult result;
-                if (!read(plan.SkeletonPath, Asset::AssetKind::Skeleton, 1, result))
+                S::RigEntryVerification verification;
+                if (!read(plan.SkeletonPath, Asset::AssetKind::Skeleton, 1, result, verification))
                 {
                     return false;
                 }
-                if (!S::ParseSkeletonV1(result.Blob.GetSpan(), skeleton, report.ParseReport, plan.Limits, plan.Profile))
+                if (!S::ParseSkeletonV1(result.Blob.GetSpan(), skeleton, report.ParseReport, plan.Limits, plan.Profile,
+                                        verification))
                 {
                     report.Status = RigSplitLoadStatus::ParseRejected;
                     return false;
@@ -133,11 +139,13 @@ namespace NorvesLib::Core::ResourceIO
             S::SkinMeshV1 mesh;
             {
                 Asset::AssetResolveResult result;
-                if (!read(plan.MeshPath, Asset::AssetKind::Model, 2, result))
+                S::RigEntryVerification verification;
+                if (!read(plan.MeshPath, Asset::AssetKind::Model, 2, result, verification))
                 {
                     return false;
                 }
-                if (!S::ParseSkinMeshV1(result.Blob.GetSpan(), mesh, report.ParseReport, plan.Limits, plan.Profile))
+                if (!S::ParseSkinMeshV1(result.Blob.GetSpan(), mesh, report.ParseReport, plan.Limits, plan.Profile,
+                                        verification))
                 {
                     report.Status = RigSplitLoadStatus::ParseRejected;
                     return false;
@@ -160,7 +168,8 @@ namespace NorvesLib::Core::ResourceIO
             for (const auto& path : plan.BankPaths)
             {
                 Asset::AssetResolveResult result;
-                if (!read(path, Asset::AssetKind::Animation, 3, result))
+                S::RigEntryVerification verification;
+                if (!read(path, Asset::AssetKind::Animation, 3, result, verification))
                 {
                     return false;
                 }
@@ -181,7 +190,8 @@ namespace NorvesLib::Core::ResourceIO
                 remaining.MaxChannels = std::max<uint32_t>(1, remaining.MaxChannels - channels);
                 remaining.MaxSamples = std::max<uint32_t>(1, remaining.MaxSamples - samples);
                 S::ClipBankV1 bank;
-                if (!S::ParseClipBankV1(result.Blob.GetSpan(), bank, report.ParseReport, remaining, plan.Profile))
+                if (!S::ParseClipBankV1(result.Blob.GetSpan(), bank, report.ParseReport, remaining, plan.Profile,
+                                        verification))
                 {
                     report.Status = RigSplitLoadStatus::ParseRejected;
                     return false;

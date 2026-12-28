@@ -1056,7 +1056,7 @@ namespace NorvesLib::Core::Skeletal
         }
     }
     bool ParseClipBankV1(View bytes, ClipBankV1& out, RigV1Report& report, const RigV1Limits& limits,
-                         RigImportProfile profile)
+                         RigImportProfile profile, RigEntryVerification verification)
     {
         report = {};
         try
@@ -1092,8 +1092,9 @@ namespace NorvesLib::Core::Skeletal
             {
                 return fail(RigV1Status::BadWire);
             }
-            const uint64_t payloadHash = RigBytesHash({bytes.data() + 256, bytes.size() - 256});
-            if (U64(bytes, 48) != payloadHash)
+            // パッケージ側でエントリ全体を検証済みなら、本体と圧縮データのハッシュは再計算しない。
+            const uint64_t payloadHash = U64(bytes, 48);
+            if (!verification.bVerified && payloadHash != RigBytesHash({bytes.data() + 256, bytes.size() - 256}))
             {
                 return fail(RigV1Status::HashMismatch);
             }
@@ -1241,8 +1242,9 @@ namespace NorvesLib::Core::Skeletal
                 {
                     return fail(RigV1Status::BadWire);
                 }
-                if (U64(compression, 8) != RigBytesHash({compression.data() + size_t(compressedDataStart),
-                                                       compression.size() - size_t(compressedDataStart)}))
+                if (!verification.bVerified &&
+                    U64(compression, 8) != RigBytesHash({compression.data() + size_t(compressedDataStart),
+                                                         compression.size() - size_t(compressedDataStart)}))
                 {
                     return fail(RigV1Status::HashMismatch);
                 }

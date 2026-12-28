@@ -54,11 +54,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "manifest_read");
             }
-            C::String text;
-            if (!DecodeSkeletalRoleUtf8Text({reinterpret_cast<const char*>(bytes.data()), bytes.size()}, text) ||
-                !manifest.LoadFromJsonText(text))
+            if (!manifest.LoadFromJsonUtf8({bytes.data(), bytes.size()}))
             {
-                return Fail(error, "existing_manifest_invalid");
+                Fail(error, "existing_manifest_invalid");
+                error += ": ";
+                error += manifest.GetParseError();
+                return false;
             }
             return true;
         }
@@ -197,7 +198,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             const auto& cooked = candidate.Value.Cooked.Cook;
-            if (cooked.SourceHash != plan.Outputs[0].ExpectedIdentity.SourceHash)
+            const auto& identity = plan.Outputs[0].ExpectedIdentity;
+            if (cooked.SourceHash != identity.SourceHash)
             {
                 return Fail(error, "cooked_source_hash_changed");
             }
@@ -213,8 +215,8 @@ namespace NorvesLib::Tools::AssetCook
                                                     cooked.ClipCount,   cooked.SubmeshCount, cooked.MaterialSlotCount};
             C::AnsiString manifestJson;
             if (!BuildSkeletalManifestJson(r.LogicalPath, cooked.SourceHash, r.Variant, r.Format,
-                                           plan.Outputs[0].ExpectedIdentity.CookedPackage, r.EntryName, metadata,
-                                           packageHash, manifestJson, legacyError))
+                                           identity.CookedPackage, r.EntryName, metadata, packageHash, manifestJson,
+                                           legacyError, identity.bHasProvenance ? &identity.Provenance : nullptr))
             {
                 error = legacyError.c_str();
                 return false;
