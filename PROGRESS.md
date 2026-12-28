@@ -24308,3 +24308,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR110-DIST-PACKAGE 要起票: 正常な `Assets/manifest.json` の `cooked_package` を `COOKED_PACKAGE` に変更すると、`Scripts/TestDistribution.ps1:160–165` の検査を通りますが、エンジンは `AssetManifest.cpp:876–883` で必須欄の欠落として拒否します。
 - U1 配布の確かめから生成 AI の申告の検査を呼ぶ: 着地(直し 0 回)
+
+## G19-GR122-DISCLOSURE-GATE 完了(2026-12-28、run 20261228-143635、1 回目)
+- Done: 配布の確かめ(`Scripts/VerifyDistribution.ps1`)で、パックの検査に続けて生成 AI の使用申告の検査(`ExportAiDisclosure.py --check`)も走るようにした。片方が失敗してももう片方を走らせ、両方の結果を出し、どちらかが失敗なら 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` が見つからないときも、理由を出して 1 で終わる。
+  - `Scripts/BuildDistribution.ps1` は、この確かめが失敗したら ZIP を作らずに 1 で終わる。`-SkipAiDisclosure` を付けたときだけ申告の検査を省き、頒布には使えないという警告を出す。文書 2 つにも書いた。
+- 確かめ: 一時フォルダの小さなマニフェスト 2 つに `python3 -B Scripts/ExportAiDisclosure.py <マニフェスト> --check` を回した。AI 由来の資産の記録がそろったものは終了コード 0、元の記録への参照(`records`)が欠けたものは 1(`AI_DISCLOSURE_RECORD_MISSING`)。
+  - PowerShell 7.7.1(Linux)で `VerifyDistribution.ps1` を両方のマニフェストで回し、0 と 1 になった。パックの検査の失敗との組み合わせ、`-SkipAiDisclosure`、マニフェスト・Python・台本・AssetCook が無い場合、空白と日本語を含むパスも、決めたとおりの終了コードだった。AssetCook は 0 か 1 を返すだけの代役を使った。
+  - `BuildDistribution.ps1` は、段 9 から末尾までを抜き出した写しで動かした(ZIP を作る関数も代役)。確かめが失敗すると ZIP はできず 1、`-SkipAiDisclosure` を付けると ZIP まで進んで 0。組み立て全体は通していない。
+  - verify の 2 行(Debug の AssetCook のビルド、`--help`)は exit=0。変えた 4 ファイルの numstat は 2 通りとも一致。
+  - 証拠: `.harness/runs/20261228-143635/G19-GR122-DISCLOSURE-GATE-U1.txt`、`.harness/relay/G19-GR122-DISCLOSURE-GATE.verify/verify-1.txt`・`verify-2.txt`。
+- Next: 資産への生成元の記録の追加と、許可するライセンスの決定(作者が決める)。記録の無い資産が残っている間、既定の組み立ては段 9 で止まる。
+- Notes: 採った判断。`python` という名前で起動できない PC でも組み立てられるよう、`BuildDistribution.ps1` にも `-Python` を足して確かめに渡した。
+- Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 と本物の AssetCook で `BuildDistribution.ps1` を通すこと。
