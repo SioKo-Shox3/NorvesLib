@@ -23768,3 +23768,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 証拠: `.harness/relay/G17-GR97-REPORT-P1-P1-U1-verify.txt` と `.harness/relay/G17-GR97-REPORT-P1-P1.verify/`。
 - Next: なし。
 - Notes: 循環するリンクなどでパスを解決できない保存先も、同じ終了コードで失敗する。ハードリンク越しの指定と `--registry` の場所は、タスクの範囲の外なので調べない。
+- U1 クック済みだけを読む設定のときの 6 か所のログの文言を実際の動きに合わせる: 着地(直し 0 回)
