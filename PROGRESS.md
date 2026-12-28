@@ -22243,3 +22243,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 ファーの領域マップの CPU の写しを材質に持たせ、UV から濡れやすさを引く関数を足す: 着地(直し 0 回)
 - U3 骨 1 本の確認用の円筒に表面の標本の表を持たせる: 着地(直し 0 回)
 - U1 表面の点の選び方・位置と速度・放出の要求を決める純関数と、水滴の効果のデータを足す: 着地(直し 0 回)
+- U4 FurCoatComponent から毎フレーム水滴を計画し、GPU パーティクルの単発の放出へ積む: 着地(直し 1 回)
