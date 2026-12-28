@@ -22600,3 +22600,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: `Docs/Architecture/ClipBankV1Wire.md` の 17 行と 82 行は、解析が必ず本体と圧縮データのハッシュを確かめると読める。このタスクの `paths` の外なので直していない。検証済みのエントリでの動きは `RigSplitV1Wire.md` に書いた。
 - U7 作り直さない資産の metadata を --asset-set の更新でも残し、規則を文書に書く: 着地(直し 0 回)
+
+## 2026-12-28 G12-GR111-MANIFEST-INDEX（20261228-055908 の反復 1）
+
+- Done: 統合ブランチを取り込み、`provenance` は型つきの `Provenance` だけにした。作り直したエントリへの `metadata`・`provenance` の引き継ぎは外した。`LoadFromJsonUtf8` でも `metadata` の原文を保持する。
+- `--asset-set` の更新で作り直さない資産に `metadata` を残す所（この PC では動かせないので、コードを追って確かめた）
+  - 依頼のうち cook を省略した資産は `Tools/AssetCook/CookManagedUpdate.cpp:306`、依頼に無いが残す資産は同 `311-325` で状態ファイルから取り出す。
+  - どちらも同 `329-346` で既存のマニフェストの同じキーのエントリと `SameReference` で照合し、一致したら `metadata` を補う。
+  - 作り直した資産は同 `514` で新しい記録に置き換わるので、古い欄は付かない。
+  - 書き出しは、全件を省略したときが同 `347-355`、一部を作り直したときが同 `542-559`。書き手は v2 が `AssetCookOutput.cpp:1365-1370`、v1 が `TextureAssetSetOutput.cpp:67-72`。
+  - 状態ファイルの書き手（`CookOwnedState.cpp`）と取引の照合（`CookReferenceValues.h`、`CookManagedTransactionIntent.cpp:977`）は `metadata` を扱わない。
+- 確かめ: RelWithDebInfo の AssetCook を wine で動かし、音声の統合で別の資産の `metadata`（`9007199254740993`・`1.50`・日本語）と `provenance` が残ること、同じ音声を作り直すと音声の両欄が消えること、両欄の無いマニフェストでは 2 回の出力が同じことを見た。
+- Next: U8（`Tools/PackageBenchmark` の段の区切りを旧と新でそろえる）。その後に verify の 2 行を回す。
