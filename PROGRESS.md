@@ -23654,3 +23654,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 散布の種に衝突形状の資産の論理パスを足し、チャンクの通知に載せる: 着地(直し 0 回)
 - U2 衝突形状の資産を個体の変換どおりの StaticColliderDesc にする関数を足す: 着地(直し 0 回)
 - U3 物理の散布の受け手が資産を読み、チャンクの当たりに登録する: 着地(直し 0 回)
+
+## 2026-12-28 G17-GR81-SCATTER-ASSET 散布の種に衝突形状の資産を指定し、チャンクの当たりを資産の形から作る（run 20261228-101854 の反復 2。完了）
+- Done:
+  - 散布の種の表 `ScatterSpeciesBinding` に、任意の `CollisionAsset`（論理パス）を足した。NVSCT に手で書いた形がある種に指定すると、`ScatterSystem::Load` は `SCATTER_COLLISION_CONFLICT` を出して失敗する。
+  - Core の散布は、論理パスをチャンクの通知（`ScatterColliderSpecies::CollisionAsset`）に載せるだけ。資産の読み込みと保持は Physics の `ScatterColliderBinding` が受け持つ。散布を外したことを受け手に伝える `OnScatterUnloaded` を足し、そこで資産を手放す。
+  - Physics に `BuildStaticColliderDescs`（`ColliderSetBuilder.h`）を足した。骨に属さない箱・カプセル・球・凸包を、個体の位置・向き・拡大どおりの `StaticColliderDesc` にする。1 つでも作れなければ、何も足さずに false を返す。
+  - 資産が無い・読めない・形が使えない種は、`SCATTER_COLLISION_ASSET_UNAVAILABLE` を種ごとに 1 回出し、当たり無しにする。同じチャンクのほかの種は登録する。
+  - `Docs/Architecture/NVCOLv0.md` に「散布の種での使い方」の節を足した。
+- verify（`.harness/runs/20261228-101854/G17-GR81-SCATTER-ASSET-verify-1.txt`）: `cmake --build build --config Debug --target Game -- /m:1` は exit=0、エラー 0 件。numstat は 2 通りで一致。試験は作らない・回さない決まりなので、`ScatterCollisionAssetTest` は作らず、ctest の行も回していない。変えた型を使う試験は無く、消した試験も無い。
+- Notes:
+  - 当たりの位置・複合の形・警告の回数は、コードの読み合わせだけで確かめた。実行しての確認はしていない。
+  - 個体の拡大は等方だけを受け取る（散布の拡大は等方）。軸ごとに違う拡大では、傾いた箱を位置・回転・拡大の組で表せないため。
+  - 半分の高さが 0 のカプセルは、同じ半径の球として登録する。
+  - 読み込みか形の検証に失敗した種は、散布を読み直すまで試し直さない。資産システムがまだ無いときは、次のチャンクの登録で試し直す。
+  - 既知の限界: ナビの足跡は NVSCT に手で書いた形だけから作るので、資産を指定した種は入らない。当たりを付けられるのは、これまでどおり先頭の 64 種まで。
+  - 見どころ: `Game` には `CollisionAsset` を指定した散布がまだ無いので、今のシーンの見た目と当たりは変わらない。
+- Next: ランナーの評価。実装の残りは無い。
