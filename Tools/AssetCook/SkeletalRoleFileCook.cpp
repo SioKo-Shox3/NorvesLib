@@ -155,8 +155,11 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             CookPreparedPlan plan;
+            const auto& provenance = request.Provenance;
+            const C::Span<const std::filesystem::path> protectedFiles{&provenance.FilePath,
+                                                                      provenance.FilePath.empty() ? 0u : 1u};
             if (!PrepareCookOutputPlan(request, SkeletalRoleFileCookerRevision, nullptr, plan, error) ||
-                plan.Outputs.size() != 1 || !ValidateCookOutputSet({&plan, 1}, {}, error) ||
+                plan.Outputs.size() != 1 || !ValidateCookOutputSet({&plan, 1}, protectedFiles, error) ||
                 !Existing(plan, false, error))
             {
                 return false;
@@ -165,6 +168,16 @@ namespace NorvesLib::Tools::AssetCook
             if (!Detail::GuardClipReportRequest(r, plan.Context.Dependencies, error))
             {
                 return false;
+            }
+            if (!provenance.FilePath.empty() && !r.ClipOptimize.ReportPath.empty())
+            {
+                CookDependencySnapshot inputs;
+                inputs.Files.push_back({provenance.FilePath, CookDependencyRole::Provenance, provenance.bFilePresent,
+                                        provenance.FileSize, provenance.FileHash});
+                if (!Detail::GuardClipReportRequest(r, inputs, error))
+                {
+                    return false;
+                }
             }
             C::VariableArray<uint8_t> source;
             std::string legacyError;
@@ -216,7 +229,7 @@ namespace NorvesLib::Tools::AssetCook
             C::AnsiString manifestJson;
             if (!BuildSkeletalManifestJson(r.LogicalPath, cooked.SourceHash, r.Variant, r.Format,
                                            identity.CookedPackage, r.EntryName, metadata, packageHash, manifestJson,
-                                           legacyError, identity.bHasProvenance ? &identity.Provenance : nullptr))
+                                           legacyError, provenance.bPresent ? &provenance.Value : nullptr))
             {
                 error = legacyError.c_str();
                 return false;

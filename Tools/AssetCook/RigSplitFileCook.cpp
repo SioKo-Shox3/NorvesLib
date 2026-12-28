@@ -40,20 +40,32 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return true;
             }
-            std::error_code reportError, sourceError, targetError, equivalentError;
+            std::error_code reportError, targetError;
             const auto report = std::filesystem::weakly_canonical(request.ClipOptimize.ReportPath, reportError);
-            const auto source = std::filesystem::weakly_canonical(request.SourcePath, sourceError);
             const auto target = std::filesystem::weakly_canonical(destination, targetError);
-            if (reportError || sourceError || targetError)
+            if (reportError || targetError)
             {
                 error = "クリップ最適化レポートのパスを確認できません";
                 return false;
             }
-            const bool bEquivalent = std::filesystem::equivalent(report, source, equivalentError);
-            if (SameClipReportPath(report, source) || (!equivalentError && bEquivalent))
+            for (const auto* input : {&request.SourcePath, &request.Provenance.FilePath})
             {
-                error = "クリップ最適化レポートは cook の入力と同じファイルにできません";
-                return false;
+                if (input->empty())
+                {
+                    continue;
+                }
+                std::error_code ec;
+                const auto path = std::filesystem::weakly_canonical(*input, ec);
+                if (ec)
+                {
+                    error = "cook の入力パスを確認できません";
+                    return false;
+                }
+                if (SameClipReportPath(report, path) || std::filesystem::equivalent(report, path, ec))
+                {
+                    error = "クリップ最適化レポートは cook の入力と同じファイルにできません";
+                    return false;
+                }
             }
             // 出力先の内側へ報告を書くと、新規ディレクトリの公開を妨げる。
             for (auto parent = report; !parent.empty();)
@@ -201,6 +213,7 @@ namespace NorvesLib::Tools::AssetCook
             for (const auto& entry : entries)
             {
                 references.push_back(entry.Reference);
+                ApplyCookProvenance(selected.Provenance, references.back());
             }
             RigSplitFileCookResult candidate;
             candidate.SourceHash = cooked.SourceHash;
@@ -280,8 +293,9 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fail("rig_split: three-asset binding validation failed");
             }
-            // 既存のno-replace directory公開を共有する。既存出力へ部分上書きしない。
-            if (!Detail::PublishNewTextureAssetSet(stage.Path, target, error))
+            // 記録が変わっていないことを確認してから、新しいフォルダを公開する。
+            if (!VerifyCookProvenanceFile(selected.Provenance, error) ||
+                !Detail::PublishNewTextureAssetSet(stage.Path, target, error))
             {
                 return false;
             }
