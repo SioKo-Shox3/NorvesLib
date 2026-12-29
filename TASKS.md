@@ -12303,7 +12303,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードで確かめた不具合（起動はしていない）。元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）の `VideoOverlayPass.cpp:118–119` は `video_yuv.vert` と `video_yuv.frag` を読み込むが、同じブランチの `shaders.manifest.json` には `shaders` にも `exclude` にもこの 2 本が無い。`--shader-bundle-required` では一括ファイルに無いシェーダーの読み込みを失敗にするので、`VideoOverlayPass::Initialize` が false を返し、動画が描かれない。同じパスが使う `line_overlay.frag` は一覧にある。シェーダーのファイルは元のタスクが統合されるまで統合ブランチに無いので、`after` に元のタスクを置いた。着手の時点で 2 行が既に入っていれば、(3) の確かめだけを行う。同じ形の前例は G15-GR120-HIGHLIGHT-P2。
 
 ## G14-GR127-VIDEO-OVERLAY-P2: ウィンドウがフォーカスを失うか最小化されている間は、カットシーンの時刻も止め、戻った後に音と動画が遅れないようにする
-- status: done
+- status: doing
 - after: G14-GR127-VIDEO-OVERLAY
 - done-when: (1) `CutsceneGameMode` は、`SimulationPauseState` の有効な理由に `FocusLost` か `Minimized` がある間、再生中のプレイヤーを一時停止する。両方が外れ、ほかに止める理由（`bUserPaused`・`bSuspendPaused`・`bContextPaused`）が無ければ再開する。利用者が一時停止していた場合や、上に別のモードが積まれている場合は、フォーカスが戻っても再開しない。
   (2) 準備中（`Preparing`）にフォーカスを失っても資産の準備は進み、再生に入った時点で止まる。
