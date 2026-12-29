@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <new>
 #include <string>
@@ -37,6 +38,7 @@ namespace NorvesLib::Core::Asset
             {AssetKind::Material, "material"},
             {AssetKind::Collision, "collision"},
             {AssetKind::Video, "video"},
+            {AssetKind::Environment, "environment"},
         };
 
         std::string ToStdString(Container::AnsiStringView view)
@@ -236,6 +238,28 @@ namespace NorvesLib::Core::Asset
             return nullptr;
         }
 
+        const char* ReadEnvironmentMetadata(const JsonValue& metadata, AssetCookedReference& reference)
+        {
+            if (!metadata.IsObject())
+            {
+                return "環境のメタデータ（metadata）にはオブジェクトを指定してください。";
+            }
+
+            auto& environment = reference.EnvironmentMetadata;
+            const double scale = metadata.FindMember("luminance_scale_nits").AsNumber(-1.0);
+            if (!std::isfinite(scale) || scale < 0.0 || !std::isfinite(static_cast<float>(scale)))
+            {
+                return "環境の輝度倍率（luminance_scale_nits）には float で表せる 0 以上の有限な数を指定してください。";
+            }
+            if (!TryReadUInt32Member(metadata, "ibl_version", environment.IblVersion) || environment.IblVersion == 0)
+            {
+                return "環境照明の版（ibl_version）には 1 以上 4294967295 以下の整数を指定してください。";
+            }
+            environment.LuminanceScaleNits = static_cast<float>(scale);
+            reference.bHasEnvironmentMetadata = true;
+            return nullptr;
+        }
+
         const char *ReadSkeletalMetadata(const JsonValue &metadata, AssetCookedReference &reference)
         {
             if (!metadata.IsValid())
@@ -294,6 +318,7 @@ namespace NorvesLib::Core::Asset
             {"nvskel.v1.skinmesh.pnujiw.u32", AssetKind::Unknown, ReadRigMetadata<2>},
             {"nvskel.v1.clips", AssetKind::Unknown, ReadRigMetadata<3>},
             {nullptr, AssetKind::Video, ReadVideoMetadata},
+            {nullptr, AssetKind::Environment, ReadEnvironmentMetadata},
             {nullptr, AssetKind::Model, ReadSkeletalMetadata},
         };
 

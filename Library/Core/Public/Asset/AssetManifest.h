@@ -28,7 +28,9 @@ namespace NorvesLib::Core::Asset
         World = 7,
         Material = 8,
         Collision = 9,
-        Video = 10
+        Video = 10,
+        // 11 と 12 は別の資産種別に使うために空けておく。
+        Environment = 13
     };
 
     enum class AssetManifestParseStatus : uint8_t
@@ -166,6 +168,14 @@ namespace NorvesLib::Core::Asset
         }
     };
 
+    struct AssetEnvironmentMetadata
+    {
+        float LuminanceScaleNits = 0.0f;
+        uint32_t IblVersion = 0;
+
+        bool operator==(const AssetEnvironmentMetadata& other) const = default;
+    };
+
     struct AssetCookedReference
     {
         Container::AnsiString LogicalPath;
@@ -187,6 +197,8 @@ namespace NorvesLib::Core::Asset
         AssetRigSplitMetadata RigSplitMetadata;
         bool bHasVideoMetadata = false;
         AssetVideoMetadata VideoMetadata;
+        bool bHasEnvironmentMetadata = false;
+        AssetEnvironmentMetadata EnvironmentMetadata;
         // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
         Container::AnsiString PreservedMetadataJson;
         bool bHasProvenance = false;

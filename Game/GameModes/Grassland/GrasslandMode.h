@@ -21,6 +21,7 @@
 #include "Core/Public/Streaming/WorldPayloadHandlers.h"
 #include "Core/Public/Vegetation/DrynessMap.h"
 #endif
+#include "Debug/GrassTuning.h"
 #include "Pause/PauseMenu.h"
 #include "Scenes/FreeCameraRig.h"
 #include "Scenes/SceneViewSwitch.h"
@@ -100,6 +101,7 @@ namespace Game::GameModes
         bool m_bTerrainColliderAttempted = false;
         /// 草を押す見えない走行体（非所有）。スコープが寿命を管理する
         NorvesLib::Core::Entity* m_pRunningBody = nullptr;
+        Game::Debug::GrassTuning m_GrassTuning;
         /// 入場時の視点から決め、カメラを動かしても変わらない周回路
         NorvesLib::Math::Vector3 m_RunCenter;
         float m_RunAngle = 0.0f;

@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/VariableArray.h"
 #include "Physics/PhysicsTypes.h"
 
 namespace NorvesLib::Core
@@ -14,6 +15,18 @@ namespace NorvesLib::Core
 
 namespace NorvesLib::Modules::Physics
 {
+    /// 骨に属さない形（GetShapes()）をすべて資産内の順に out の末尾へ追加する。骨ごとの形は使わない。
+    /// 正の等方拡大だけを受け付ける。軸ごとに倍率が違うと、傾いた形を位置・回転・拡大の組で表せない。
+    /// 3 軸の倍率の最大差が X 軸の倍率の 1e-4 倍以内なら等方とみなす。
+    /// 資産が読み込まれていない場合、対象の形がない場合、変換や形が不正な場合は、
+    /// out を変更せずに false を返す。形の一部だけを追加することはない。
+    [[nodiscard]] bool BuildStaticColliderDescs(const Core::Asset::CollisionAssetResource& asset,
+                                                const Math::Transform& instanceWorld,
+                                                Core::Scene::PhysicsCollisionMask layer,
+                                                Core::Scene::PhysicsCollisionMask mask,
+                                                uint64_t userData,
+                                                Core::Container::VariableArray<StaticColliderDesc>& out);
+
     struct ColliderSetOptions
     {
         Core::Scene::PhysicsCollisionMask Layer = Core::Scene::DefaultPhysicsLayer;

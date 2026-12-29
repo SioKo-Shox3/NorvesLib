@@ -1,6 +1,9 @@
 ﻿// 気象を固定刻みで進め、上書きの層を解決して描画へ渡す。
 #include "Environment/EnvironmentSystem.h"
 
+#if NORVES_BUILD_DEVELOPMENT
+#include "EnvironmentTuning.h"
+#endif
 #include "Logging/LogMacros.h"
 #include "Particle/VfxEffectSerialization.h"
 #include "Particle/VfxSchema.h"
@@ -191,8 +194,15 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::Enable(const EnvironmentState& initial, const EnvironmentSceneBase& base)
     {
-        m_RainTuning = Rendering::LoadRainTuningFile(m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath));
-        m_RainSplashBudget = LoadRainSplashBudgetFile(m_PresetLocation.Resolve(DefaultRainSplashBudgetPath));
+#if NORVES_BUILD_DEVELOPMENT
+        const uint64_t registrationSerial = ++m_TuningRegistrationSerial;
+        UnregisterTuning();
+#endif
+        // 通知中に設定の置き場が変わっても、読み込んだファイルを保存と再読込に使う。
+        const Container::String rainTuningPath = m_PresetLocation.Resolve(Rendering::DefaultRainTuningPath);
+        const Container::String rainSplashBudgetPath = m_PresetLocation.Resolve(DefaultRainSplashBudgetPath);
+        m_RainTuning = Rendering::LoadRainTuningFile(rainTuningPath);
+        m_RainSplashBudget = LoadRainSplashBudgetFile(rainSplashBudgetPath);
         m_bRainNearRecreatePending = true;
         Container::String rainError;
         m_bRainNearAssetReady = LoadRainNearEffect(rainError);
@@ -224,6 +234,13 @@ namespace NorvesLib::Core::Environment
         }
         RebuildEffective();
         Notify(EEnvironmentChange::Enabled);
+#if NORVES_BUILD_DEVELOPMENT
+        // 通知中に Enable が呼び直されたら、内側の登録を上書きしない。
+        if (registrationSerial == m_TuningRegistrationSerial)
+        {
+            RegisterTuning(rainTuningPath, rainSplashBudgetPath);
+        }
+#endif
     }
 
     void EnvironmentSystem::Disable()
@@ -232,6 +249,15 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        ++m_TuningRegistrationSerial;
+        UnregisterTuning();
+        if (IsClockHeld())
+        {
+            m_bClockHeld = false;
+            ApplyClockSun();
+        }
+#endif
         m_bEnabled = false;
         // 効果の所有者には触れず、次の UpdateRainNear でインスタンスを破棄する。
         m_bRestorePending = true;
@@ -255,6 +281,42 @@ namespace NorvesLib::Core::Environment
     {
         return ClockHoursForGameTime(m_BaseState.GameTimeSeconds);
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    bool EnvironmentSystem::HoldClock(double hours)
+    {
+        if (!IsClockActive() || !std::isfinite(hours))
+        {
+            return false;
+        }
+
+        m_HeldClockHours = ToPublicClockHours(WrapClockHours(hours));
+        m_bClockHeld = true;
+        ApplyClockSun();
+        RebuildEffective();
+        Notify(EEnvironmentChange::OverridePushed);
+        return true;
+    }
+
+    void EnvironmentSystem::ReleaseClock()
+    {
+        if (!IsClockHeld())
+        {
+            return;
+        }
+
+        m_bClockHeld = false;
+        m_Tuning.bClockHeld = false;
+        ApplyClockSun();
+        RebuildEffective();
+        Notify(EEnvironmentChange::OverridePopped);
+    }
+
+    bool EnvironmentSystem::IsClockHeld() const
+    {
+        return m_bClockHeld;
+    }
+#endif
 
     float EnvironmentSystem::ToPublicClockHours(double wrappedHours)
     {
@@ -566,6 +628,12 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsClockHeld())
+        {
+            return;
+        }
+#endif
         const bool bClockActive = IsClockActive();
         if (bClockActive && m_ClockTransition.DurationSeconds > 0.0)
         {
@@ -658,7 +726,17 @@ namespace NorvesLib::Core::Environment
                 return true;
             }
         }
-        m_Overrides.push_back(OverrideEntry{scope, sanitizedTarget});
+#if NORVES_BUILD_DEVELOPMENT
+        // 調整画面で固定した天候を最後に適用するため、新しい上書きは固定の直前に入れる。
+        if (!m_Overrides.empty() && m_Overrides.back().Scope == TuningWeatherOverrideScope)
+        {
+            m_Overrides.insert(m_Overrides.end() - 1, OverrideEntry{scope, sanitizedTarget});
+        }
+        else
+#endif
+        {
+            m_Overrides.push_back(OverrideEntry{scope, sanitizedTarget});
+        }
         RebuildEffective();
         Notify(EEnvironmentChange::OverridePushed);
         return true;
@@ -677,6 +755,12 @@ namespace NorvesLib::Core::Environment
             if (entry->Scope == scope)
             {
                 m_Overrides.erase(entry);
+#if NORVES_BUILD_DEVELOPMENT
+                if (scope == TuningWeatherOverrideScope)
+                {
+                    m_Tuning.bWeatherHeld = false;
+                }
+#endif
                 RebuildEffective();
                 Notify(EEnvironmentChange::OverridePopped);
                 return true;
@@ -695,6 +779,9 @@ namespace NorvesLib::Core::Environment
 
         if (m_bEnabled)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            SyncEnvironmentTuning();
+#endif
             if (m_bRainTuningPublishPending)
             {
                 renderWorld.SetRainTuning(m_RainTuning);
@@ -1072,16 +1159,26 @@ namespace NorvesLib::Core::Environment
         return wetness;
     }
 
+    // 停止時刻の変更だけで天候の値や遷移を書き換えないよう、太陽と時刻を分けて更新する。
+    void EnvironmentSystem::ApplyClockSun()
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_BaseState.TimeOfDayHours = IsClockHeld() ? m_HeldClockHours : ToPublicClockHours(GetClockHours());
+#else
+        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
+#endif
+        const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
+        m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
+        m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
+    }
+
     void EnvironmentSystem::ApplyClock()
     {
         if (!IsClockActive())
         {
             return;
         }
-        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
-        const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
-        m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
-        m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
+        ApplyClockSun();
 
         EnvironmentTarget target;
         if (!EvaluateClockWeather(m_BaseState.GameTimeSeconds, target))
@@ -1102,6 +1199,10 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::ClearTransitions()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bClockHeld = false;
+        m_Tuning.bClockHeld = false;
+#endif
         m_ClockTransition = {};
         for (FieldTransition& transition : m_Transitions)
         {

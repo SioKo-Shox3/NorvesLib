@@ -27,6 +27,8 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path OrmAoPath, OrmRoughnessPath, OrmMetallicPath;
         // ORM の A に詰める遮蔽(省略可。無ければ A=255)。
         std::filesystem::path OrmOcclusionPath;
+        bool bHasLuminanceScaleNits = false;
+        float LuminanceScaleNits = 0.0f;
         bool bFlipNormalY = false;
         // Height16 の浮動小数の入力を 0..65535 へ正規化する範囲。
         bool bHasHeightRange = false;

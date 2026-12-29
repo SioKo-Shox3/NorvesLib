@@ -97,6 +97,28 @@ namespace NorvesLib::Tools::AssetCook
         bool bRequire16Bit = false;
     };
 
+    // RGBA の順で、行の間に余白を入れずに並べた浮動小数の画像。
+    struct FloatTextureImage
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        Core::Container::VariableArray<float> Values;
+    };
+
+    // EXR か HDR を画素の値を変えずに復号する。成功したときだけ out を更新する。
+    [[nodiscard]] bool DecodeFloatTexture(const TextureSourceImage& source, FloatTextureImage& out, ErrorString& error);
+
+    // 全ミップを線形平均で作り、NVTEX v0.2 に書く。既定は BC6H、Rgba16F 指定時は RGBA16F。
+    // params のうち FormatOverride、Quality、ThreadCount だけを使う。
+    [[nodiscard]] bool CookFloatTextureToNvtex(FloatTextureImage image, const TextureUsageCookParams& params,
+                                               const ErrorString& sourceName, TextureCookResult& outResult, ErrorString& error);
+
+    // 先頭の width × height から順に並んだ RGBA16F の各段を、ビットを変えずに NVTEX v0.2 に書く。
+    // 1×1 までの足りない段は最後の段から線形平均で作る。
+    [[nodiscard]] bool CookRgba16FMipsToNvtex(Core::Container::Span<const Core::Container::VariableArray<uint16_t>> mips,
+                                              uint32_t width, uint32_t height, const ErrorString& sourceName,
+                                              TextureCookResult& outResult, ErrorString& error);
+
     // 用途に応じて元画像を焼く。Orm は source があればそれを詰め済みの ORM として、無ければ orm の 3 枠を読む。それ以外は source を読む。NVTEX v0.2(タイル配置)を書く。
     [[nodiscard]] bool CookTextureForUsage(const TextureSourceImage &source,
                                            const OrmSourceImages &orm,

@@ -11,6 +11,7 @@
 #include "Physics/ColliderShapeTransform.h"
 #include "Physics/RigidBodyComponent.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -62,19 +63,33 @@ namespace NorvesLib::Modules::Physics
             Core::Container::TSharedPtr<const Math::ConvexHull> Convex;
         };
 
-        bool PrepareShape(const CollisionAssetResource& asset, const CookedCollisionShape& source,
-                          const Math::Transform& owner, PreparedShape& shape)
+        bool IsFiniteVector(const Math::Vector3& value)
         {
-            const auto& q = source.Rotation;
+            return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+        }
+
+        bool NormalizeRotation(Math::Quaternion& q)
+        {
             const double length = std::sqrt(double(q.x) * q.x + double(q.y) * q.y +
                                             double(q.z) * q.z + double(q.w) * q.w);
             if (!std::isfinite(length) || length == 0)
             {
                 return false;
             }
+            q = {static_cast<float>(q.x / length), static_cast<float>(q.y / length),
+                 static_cast<float>(q.z / length), static_cast<float>(q.w / length)};
+            return true;
+        }
+
+        bool PrepareLocalShape(const CollisionAssetResource& asset, const CookedCollisionShape& source,
+                               PreparedShape& shape, Math::Transform& pose, bool bWarnOnConvexLimit)
+        {
             shape.Pose.position = source.Position;
-            shape.Pose.rotation = {static_cast<float>(q.x / length), static_cast<float>(q.y / length),
-                                   static_cast<float>(q.z / length), static_cast<float>(q.w / length)};
+            shape.Pose.rotation = source.Rotation;
+            if (!NormalizeRotation(shape.Pose.rotation))
+            {
+                return false;
+            }
             shape.Dimensions = source.Dimensions;
             switch (source.Kind)
             {
@@ -93,12 +108,15 @@ namespace NorvesLib::Modules::Physics
                 const auto planes = asset.GetConvexPlanes(source);
                 if (vertices.size() > Math::ConvexHull::MaxVertexCount || planes.size() > Math::ConvexHull::MaxPlaneCount)
                 {
-                    NORVES_LOG_WARNING("Physics", "COLLISION_CONVEX_LIMIT_EXCEEDED path=%s vertices=%zu planes=%zu "
-                                       "maxVertices=%u maxPlanes=%u "
-                                       "取り込みの設定で凸包の頂点数を %u 以下にして焼き直してください。",
-                                       asset.GetResourcePath().c_str(), vertices.size(), planes.size(),
-                                       Math::ConvexHull::MaxVertexCount, Math::ConvexHull::MaxPlaneCount,
-                                       Math::ConvexHull::MaxVertexCount);
+                    if (bWarnOnConvexLimit)
+                    {
+                        NORVES_LOG_WARNING("Physics", "COLLISION_CONVEX_LIMIT_EXCEEDED path=%s vertices=%zu planes=%zu "
+                                           "maxVertices=%u maxPlanes=%u "
+                                           "取り込みの設定で凸包の頂点数を %u 以下にして焼き直してください。",
+                                           asset.GetResourcePath().c_str(), vertices.size(), planes.size(),
+                                           Math::ConvexHull::MaxVertexCount, Math::ConvexHull::MaxPlaneCount,
+                                           Math::ConvexHull::MaxVertexCount);
+                    }
                     return false;
                 }
 
@@ -124,21 +142,71 @@ namespace NorvesLib::Modules::Physics
                 return false;
             }
 
-            // SetLocalPose と同じ順で姿勢と中心を検査し、形を上書きする前に失敗を検出する。
-            Math::Transform pose;
-            if (!PrepareColliderLocalPose(shape.Pose, pose))
-            {
-                return false;
-            }
+            // SetLocalPose に渡す姿勢を保ち、検査には SetLocalPose と同じ補正を施した姿勢を使う。
+            return PrepareColliderLocalPose(shape.Pose, pose);
+        }
+
+        bool CanBuildWorldShape(const PreparedShape& shape, const Math::Transform& owner, const Math::Transform& pose)
+        {
             PhysicsShapeProxy proxy;
             if (shape.Kind == EPhysicsProxyShape::Convex)
             {
                 return BuildConvexWorldShape(shape.Convex, owner, pose, proxy);
             }
-            const auto center = owner.TransformPoint(pose.position);
-            return std::isfinite(center.x) && std::isfinite(center.y) && std::isfinite(center.z) &&
+            return IsFiniteVector(owner.TransformPoint(pose.position)) &&
                    BuildColliderWorldShape(shape.Kind, shape.Dimensions.x, shape.Dimensions.y,
                                            shape.Dimensions, owner, pose, proxy);
+        }
+
+        bool BuildStaticDesc(const CollisionAssetResource& asset, const CookedCollisionShape& source,
+                             const Math::Transform& instance, StaticColliderDesc& desc)
+        {
+            PreparedShape shape;
+            Math::Transform pose;
+            if (!PrepareLocalShape(asset, source, shape, pose, false))
+            {
+                return false;
+            }
+            desc.WorldTransform = instance * pose;
+            if (!NormalizeRotation(desc.WorldTransform.rotation))
+            {
+                return false;
+            }
+
+            // 半高がゼロのカプセルは両端が重なるため、同じ半径の球として登録する。
+            if (shape.Kind == EPhysicsProxyShape::Capsule && shape.Dimensions.y == 0.0f)
+            {
+                shape.Kind = EPhysicsProxyShape::Sphere;
+            }
+            PhysicsShapeProxy proxy;
+            switch (shape.Kind)
+            {
+            case EPhysicsProxyShape::Sphere:
+                desc.Shape = EStaticColliderShape::Sphere;
+                desc.Radius = shape.Dimensions.x;
+                break;
+            case EPhysicsProxyShape::Box:
+                desc.Shape = EStaticColliderShape::Box;
+                desc.HalfExtents = shape.Dimensions;
+                break;
+            case EPhysicsProxyShape::Capsule:
+                desc.Shape = EStaticColliderShape::Capsule;
+                desc.Radius = shape.Dimensions.x;
+                desc.CapsuleHalfHeight = shape.Dimensions.y;
+                if (!std::isfinite(desc.CapsuleHalfHeight) || desc.CapsuleHalfHeight <= 0.0f)
+                {
+                    return false;
+                }
+                break;
+            case EPhysicsProxyShape::Convex:
+                desc.Shape = EStaticColliderShape::Convex;
+                desc.Convex = std::move(shape.Convex);
+                return BuildConvexWorldShape(desc.Convex, desc.WorldTransform, Math::Transform(), proxy);
+            default:
+                return false;
+            }
+            return BuildColliderWorldShape(shape.Kind, desc.Radius, desc.CapsuleHalfHeight, desc.HalfExtents,
+                                           desc.WorldTransform, Math::Transform(), proxy);
         }
 
         EPhysicsResult ConfigureCollider(ColliderComponent& collider, const PreparedShape& shape,
@@ -206,6 +274,41 @@ namespace NorvesLib::Modules::Physics
         }
     } // namespace
 
+    bool BuildStaticColliderDescs(const CollisionAssetResource& asset, const Math::Transform& instanceWorld,
+                                  Core::Scene::PhysicsCollisionMask layer, Core::Scene::PhysicsCollisionMask mask,
+                                  uint64_t userData, VariableArray<StaticColliderDesc>& out)
+    {
+        if (!asset.IsValid())
+        {
+            return false;
+        }
+        const auto shapes = asset.GetShapes();
+        Math::Transform instance = instanceWorld;
+        const auto& scale = instance.scale;
+        if (shapes.empty() || !IsFiniteVector(instance.position) || !IsFiniteVector(scale) ||
+            scale.x <= 0.0f || scale.y <= 0.0f || scale.z <= 0.0f ||
+            std::max({scale.x, scale.y, scale.z}) - std::min({scale.x, scale.y, scale.z}) > scale.x * 1e-4f ||
+            !NormalizeRotation(instance.rotation))
+        {
+            return false;
+        }
+
+        const size_t originalSize = out.size();
+        for (const auto& source : shapes)
+        {
+            auto& desc = out.emplace_back();
+            if (!BuildStaticDesc(asset, source, instance, desc))
+            {
+                out.resize(originalSize);
+                return false;
+            }
+            desc.Layer = layer;
+            desc.Mask = mask;
+            desc.UserData = userData;
+        }
+        return true;
+    }
+
     ColliderSetResult ColliderSetBuilder::Apply(Core::Entity& root, const CollisionAssetResource& asset,
                                                  const ColliderSetOptions& options)
     {
@@ -238,7 +341,9 @@ namespace NorvesLib::Modules::Physics
         VariableArray<PreparedShape> prepared(shapes.size());
         for (size_t i = 0; i < shapes.size(); ++i)
         {
-            if (!PrepareShape(asset, shapes[i], owner, prepared[i]))
+            Math::Transform pose;
+            if (!PrepareLocalShape(asset, shapes[i], prepared[i], pose, true) ||
+                !CanBuildWorldShape(prepared[i], owner, pose))
             {
                 return {Status::InvalidShape};
             }

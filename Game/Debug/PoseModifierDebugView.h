@@ -4,6 +4,14 @@
 #include "Core/Public/Animation/FootIKModifier.h"
 #include "Core/Public/Component/AnimatorComponent.h"
 #include "Core/Public/Text/JsonDocument.h"
+#include "Core/Public/Debug/DebugConfig.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+namespace NorvesLib::Debug
+{
+    class TuningGroup;
+}
+#endif
 
 namespace NorvesLib::Core
 {
@@ -18,7 +26,8 @@ namespace Game::Debug
         ~PoseModifierDebugView() override;
         void Attach(NorvesLib::Core::World& world, uint64_t entityObjectId,
                     const NorvesLib::Core::Container::String& json,
-                    const NorvesLib::Core::Animation::IGroundQuery* ground, bool bEnabled);
+                    const NorvesLib::Core::Animation::IGroundQuery* ground, bool bEnabled,
+                    const NorvesLib::Core::Container::String& path);
         void Detach();
         void OnImGui() override;
         void SubmitDebugDraw();
@@ -53,7 +62,28 @@ namespace Game::Debug
             bool bEnabled = true;
         };
         NorvesLib::Core::Component::AnimatorComponent* FindAnimator() const;
+        using Modifiers = NorvesLib::Core::Container::VariableArray<
+            NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::Animation::IPoseModifier>>;
+        bool ParseConfig(const NorvesLib::Core::Container::String& json, Modifiers& candidate,
+                         NorvesLib::Core::Animation::Procedural::PoseModifierConfigReport& report) const;
         bool ApplyJson(const NorvesLib::Core::Container::String& json, bool bInstall);
+#if NORVES_BUILD_DEVELOPMENT
+        struct TuningField
+        {
+            NorvesLib::Core::Container::String Key, Path, Label;
+            const char* Unit;
+            float Min, Max, Value, AppliedValue;
+            bool bLean;
+        };
+        using TuningFields = NorvesLib::Core::Container::VariableArray<TuningField>;
+        static TuningFields CollectTuningFields(NorvesLib::Core::JsonValue root);
+        void RegisterTuning(const NorvesLib::Core::Container::String& path);
+        bool ReloadTuning();
+        void BalanceLean();
+        bool ApplyTuning();
+        NorvesLib::Debug::TuningGroup* m_Group = nullptr;
+        TuningFields m_TuningFields;
+#endif
         bool EditNumber(const NorvesLib::Core::Container::String& path, double value);
         bool EnableConfiguredRow(size_t index);
         void RestoreQueries();
@@ -64,8 +94,7 @@ namespace Game::Debug
         NorvesLib::Core::Container::String m_Json;
         NorvesLib::Core::JsonDocument m_Document;
         NorvesLib::Core::Container::VariableArray<ModifierRow> m_Rows;
-        NorvesLib::Core::Container::VariableArray<
-            NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::Animation::IPoseModifier>> m_Modifiers;
+        Modifiers m_Modifiers;
         NorvesLib::Core::Animation::Procedural::PoseModifierConfigReport m_Report;
         RecordingGroundQuery m_Ground;
         bool m_bEnabled = false;

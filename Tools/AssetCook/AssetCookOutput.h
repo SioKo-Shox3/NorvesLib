@@ -40,6 +40,11 @@
 #include <Windows.h>
 #endif
 
+namespace NorvesLib::Tools::AssetCook
+{
+    struct EnvironmentCookResult;
+}
+
 namespace NorvesLib::Tools::AssetCook::Detail
 {
     using NorvesLib::Core::Asset::AssetKind;
@@ -291,6 +296,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Container::AnsiString& variant,
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
         Core::Container::AnsiString& error);
+
+    bool ValidateEnvironmentAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Asset::AssetCookedReference& reference,
+        const EnvironmentCookResult& expected, std::string& error);
 
     bool ValidateVideoAssetSystemOutput(
         const Core::Container::AnsiString& manifestParent,

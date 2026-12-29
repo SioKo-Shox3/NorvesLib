@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/Span.h"
+#include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
 #include "RHI/IDescriptorSet.h"
@@ -14,6 +15,11 @@ namespace NorvesLib::RHI
 {
     class IDevice;
     class ICommandList;
+}
+
+namespace NorvesLib::Core::Asset
+{
+    struct CookedEnvironmentData;
 }
 
 namespace NorvesLib::Core::Rendering
@@ -71,6 +77,19 @@ namespace NorvesLib::Core::Rendering
                             RHI::TexturePtr& outDiffuse,
                             RHI::TexturePtr& outPrefilter,
                             float outAverageIrradiance[3]);
+
+    /// cook 済みの環境の 3 枚を同期的にアップロードし、プリフィルタのミップ 0 から全球の平均照度を求める。
+    /// RenderThread でコマンド記録の外から呼ぶ。失敗時は出力を空、平均照度を 0 にし、理由を outReason に入れて false を返す。
+    bool UploadCookedIblResources(RHI::IDevice* device,
+                                  const Asset::CookedEnvironmentData& environment,
+                                  const char* environmentName,
+                                  const char* diffuseName,
+                                  const char* prefilterName,
+                                  RHI::TexturePtr& outEnvironment,
+                                  RHI::TexturePtr& outDiffuse,
+                                  RHI::TexturePtr& outPrefilter,
+                                  float outAverageIrradiance[3],
+                                  Container::AnsiString& outReason);
 
     /// 正距円筒の線形放射輝度（RGBA32F、行 y = 0 が天頂）から IBL 資源を生成する。
     /// 出力は RGBA16F の環境（入力と同じ大きさ、1 ミップ）、

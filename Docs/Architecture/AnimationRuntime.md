@@ -546,7 +546,7 @@ p = p + v * h
 
 SkeletonResourceはSetSockets／ApplySocketsJson／ApplySocketsFileで実行時のソケット定義を置換する。失敗時は旧定義を保持する。名前は一意、親は既存joint、offsetは有限な剛体変換（scale=1、単位Quaternion）。JSONの親は関節名、C++のParentJointは現在のresourceの添字。runtime置換はpose revisionとimmutable cooked hashを変更せず、SetJoints／SetSplitSkeleton／Unloadで定義を更新・破棄する。FindSocket/GetSocketsの借用は置換まで有効。
 
-同じ明示ファイルに次の配列を置き、それぞれの所有者へ適用できる。UTF-8/BOM、最大1MiB、JSON深さ32、各object最大64キー。自動探索や書き戻しは行わない。
+同じ明示ファイルに次の配列を置き、それぞれの所有者へ適用できる。UTF-8/BOM、最大1MiB、JSON深さ32、各object最大64キー。ファイルは自動で探さない。開発ビルドで `--animation-debug` を指定すると、「調整値」画面の「保持の位置と回転」で保存できる。各プロファイルで変更した位置と回転だけを、読み込んだ `AnimationDebugSockets.json` に書き戻す。
 
 - sockets: name、parent、任意position[3]、rotation[4]、scale[3]。最大256件
 - holdSlots: name、capacity（既定1、最大32）、acceptTags。最大64slot、tagはslotごと最大64件
@@ -569,6 +569,8 @@ Skeleton v1にoptional SOCKを追加する。1件64Bで、STRS名offset u64/size
 
 ### 合成デバッグscene
 
+ソケットと保持の設定は `Assets/Gameplay/AnimationDebugSockets.json` から読み込む。
+
 NORVES_ENABLE_IMGUI=ONでビルドし、Gameへ--animation-debugを付けると合成パネルと保持物を追加する。明示指定時だけImGuiを有効にし、通常の起動画面は変更しない。Animator画面でparameter・状態・同期phase・停止/コマ送り、ソケット画面でprofileとoffsetを調整できる。厳密境界の比較を有効にすると全頂点をCPUで評価し、関節境界との最小・最大値と包含を比較する。この追加コストは比較を無効にすれば発生しない。色付き軸はWorld LateTick後の当frame姿勢から描く。viewはEnter成功直前に登録し、Leave冒頭で解除する。
 
 同じ場面には、`AnimationDebugScene.cpp` が骨格・箱のメッシュ・歩行クリップをコードで作る合成の四足キャラクターも置く。実リグではない。四足は平地・18 度の斜面・階段を通る経路を周回する。床・斜面・階段は Box コライダーを持ち、表示する箱と同じ位置・回転で物理の地面問い合わせを受ける。
@@ -585,7 +587,7 @@ NORVES_ENABLE_IMGUI=ONでビルドし、Gameへ--animation-debugを付けると�
 
 `--animation-debug --pose-modifiers-off` を付けると、四足の後処理を無効にした B の状態で起動する。`--pose-modifiers-off` 単独はエラーになる。起動後は同じ調整画面で A/B を切り替えられる。
 
-調整した値は手で資産へ写す。「現在の JSON をコピー」は設定と重みの結び付けをコピーするが、実行中の重みパラメータ値や各行の ON/OFF をそのまま資産へ保存する機能ではない。
+開発ビルドの「調整値」画面で「姿勢の補正」を保存すると、登録した設定のうち変更した値だけを `AnimationDebugQuadruped.posemod.json` に書き戻す。実行中の重みパラメータ値や各行の ON/OFF は保存しない。「現在の JSON をコピー」では設定と重みの結び付けをコピーできる。
 
 この scene はコード接続と調整のための合成素材である。実リグでの見た目、GPU での実行、録画、既定起動画面との比較は、それぞれ別途の確認が必要。
 
