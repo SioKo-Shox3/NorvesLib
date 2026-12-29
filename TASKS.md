@@ -12293,7 +12293,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
 
 ## G14-GR127-VIDEO-OVERLAY-P1: 動画を描くシェーダー 2 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-OVERLAY
 - done-when: (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、`{ "file": "video_yuv.frag", "stage": "pixel", "entry": "main" }` と `{ "file": "video_yuv.vert", "stage": "vertex", "entry": "main" }` の 2 行がある。位置は今のファイル名の順に合わせ、`upscale.frag` と `vignette.frag` の間にする。どちらも `VideoOverlayPass` が読み込むので、`exclude` には入れない。(2) 既にある項目・`exclude`・シェーダーの中身・C++ のコードは変えない。ファイルの UTF-8 の BOM と CRLF を保つ。(3) RelWithDebInfo の AssetCook がビルドできる。そのビルドで `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out <build の下の一時の場所>/shaders.nvspv` を 1 回回す（CPU だけ。Linux の PC では wine を使う）。`SHADER_COVERAGE` の行が `missing=0` になり、足した 2 本の変換も通って終了コード 0 で終わることを確かめ、コマンドと出力を `PROGRESS.md` に書く。Game は起動しない。試験は作らない・回さない。
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
