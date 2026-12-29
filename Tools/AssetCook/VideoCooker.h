@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "VideoFrameHashes.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
@@ -18,6 +19,7 @@ namespace NorvesLib::Tools::AssetCook
     struct VideoCookResult
     {
         Core::Container::VariableArray<uint8_t> NvvidBytes;
+        Core::Container::VariableArray<VideoFrameHash> FrameHashes;
         uint64_t SourceHash = 0;
         uint32_t Width = 0;
         uint32_t Height = 0;

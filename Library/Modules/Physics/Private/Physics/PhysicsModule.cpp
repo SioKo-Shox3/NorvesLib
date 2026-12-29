@@ -241,6 +241,7 @@ namespace NorvesLib::Modules::Physics
         m_Engine = &engine;
         m_bBound = true;
         m_StaticColliderPayloadHandler.SetScatterSystem(&engine.GetScatterSystem());
+        m_ScatterColliderBinding.SetEngine(&engine);
         engine.GetScatterSystem().SetColliderListener(&m_ScatterColliderBinding);
         if (!engine.GetStreamingSystem().RegisterHandler(&m_StaticColliderPayloadHandler))
         {
@@ -700,6 +701,7 @@ namespace NorvesLib::Modules::Physics
 
         if (!m_bBound)
         {
+            m_ScatterColliderBinding.SetEngine(nullptr);
             m_Engine = nullptr;
             ResetTransientState();
             m_bInitialized = false;
@@ -726,6 +728,7 @@ namespace NorvesLib::Modules::Physics
         {
             engine.GetScatterSystem().SetColliderListener(nullptr);
         }
+        m_ScatterColliderBinding.SetEngine(nullptr);
 
         m_Engine = nullptr;
         m_bBound = false;

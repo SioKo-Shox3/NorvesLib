@@ -352,10 +352,7 @@ def write_report(args: argparse.Namespace, text: str, report: dict) -> None:
         paths.add(args.allow.resolve())
     for path in (args.out_md, args.out_json):
         if path:
-            try:
-                resolved = path.resolve()
-            except RuntimeError as error:
-                raise ProvenanceError(path.as_posix(), "出力先のパスを解決できません。") from error
+            resolved = common.validate_output_path(path)
             if resolved in paths or path.is_dir():
                 raise ProvenanceError(path.as_posix(), "出力には入力と重ならない別々のファイルを指定してください。")
             paths.add(resolved)

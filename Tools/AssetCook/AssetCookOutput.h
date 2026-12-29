@@ -7,6 +7,7 @@
 #include "ModelInspection.h"
 #include "AudioCooker.h"
 #include "TextureCooker.h"
+#include "VideoManifestMetadata.h"
 
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedAudioFormat.h"
@@ -38,6 +39,11 @@
 #if defined(_WIN32)
 #include <Windows.h>
 #endif
+
+namespace NorvesLib::Tools::AssetCook
+{
+    struct EnvironmentCookResult;
+}
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
@@ -198,10 +204,10 @@ namespace NorvesLib::Tools::AssetCook::Detail
     bool LoadExistingManifest(
         const std::filesystem::path& manifestPath,
         Core::Asset::AssetManifest& manifest,
-        std::string& error);
+        std::string& error, VideoManifestMetadata* videos = nullptr);
 
     bool MergeValidatedManifestReferences(
-        const Core::Asset::AssetManifest& manifest,
+        const Core::Asset::AssetManifest& manifest, const VideoManifestMetadata& videos,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
         std::string& error,
@@ -291,13 +297,18 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
         Core::Container::AnsiString& error);
 
+    bool ValidateEnvironmentAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Asset::AssetCookedReference& reference,
+        const EnvironmentCookResult& expected, std::string& error);
+
     bool ValidateVideoAssetSystemOutput(
         const Core::Container::AnsiString& manifestParent,
-        const Core::Container::AnsiString& manifestPath,
-        const Core::Container::AnsiString& manifestJson,
+        const std::filesystem::path& manifestFile,
         const Core::Container::AnsiString& logicalPath,
         const Core::Container::AnsiString& variant,
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::Span<const VideoFrameHash> expectedFrameHashes,
         std::string& error);
 
     bool ValidateAudioAssetSystemOutput(

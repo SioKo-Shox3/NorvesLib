@@ -1863,6 +1863,12 @@ namespace NorvesLib::Core::Rendering
                    : false;
     }
 
+    Container::TSharedPtr<const Asset::AssetSystem> MegaGeometryResources::GetModelAssetSystem() const
+    {
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->ModelAssets ? impl->ModelAssets->GetAssetSystem() : nullptr;
+    }
+
     uint32_t MegaGeometryResources::LoadModelAsync(
         const Container::String& logicalPath,
         Delegate<void, ModelHandle> callback)

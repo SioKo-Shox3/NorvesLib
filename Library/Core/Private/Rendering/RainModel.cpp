@@ -80,7 +80,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        RainTuning SanitizeTuning(const RainTuning& in, bool bWarn)
+        RainTuning SanitizeTuning(const RainTuning& in, bool bWarn, bool& bUsedFallback)
         {
             const RainTuning defaults = MakeDefaultRainTuning();
             RainTuning result = in;
@@ -92,6 +92,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!IsInRange(values[index], field))
                     {
+                        bUsedFallback = true;
                         values[index] = fallback[index];
                         if (bWarn)
                         {
@@ -103,6 +104,7 @@ namespace NorvesLib::Core::Rendering
 
             if (result.NearFallSpeedMinMetersPerSecond > result.NearFallSpeedMaxMetersPerSecond)
             {
+                bUsedFallback = true;
                 result.NearFallSpeedMinMetersPerSecond = defaults.NearFallSpeedMinMetersPerSecond;
                 result.NearFallSpeedMaxMetersPerSecond = defaults.NearFallSpeedMaxMetersPerSecond;
                 if (bWarn)
@@ -112,6 +114,7 @@ namespace NorvesLib::Core::Rendering
             }
             if (result.NearThicknessMinMeters > result.NearThicknessMaxMeters)
             {
+                bUsedFallback = true;
                 result.NearThicknessMinMeters = defaults.NearThicknessMinMeters;
                 result.NearThicknessMaxMeters = defaults.NearThicknessMaxMeters;
                 if (bWarn)
@@ -121,6 +124,7 @@ namespace NorvesLib::Core::Rendering
             }
             if (result.NearFadeZeroMeters >= result.NearFadeFullMeters)
             {
+                bUsedFallback = true;
                 result.NearFadeZeroMeters = defaults.NearFadeZeroMeters;
                 result.NearFadeFullMeters = defaults.NearFadeFullMeters;
                 if (bWarn)
@@ -138,6 +142,7 @@ namespace NorvesLib::Core::Rendering
             }
             if (!bDistancesIncreasing)
             {
+                bUsedFallback = true;
                 for (uint32_t index = 0; index < RainCurtainLayerCount; ++index)
                 {
                     result.CurtainLayerDistanceMeters[index] = defaults.CurtainLayerDistanceMeters[index];
@@ -164,12 +169,13 @@ namespace NorvesLib::Core::Rendering
             return intensity == 0.0f ? 0.0f : std::pow(intensity, exponent);
         }
 
-        void LoadField(const JsonValue& value, const RainField& field, RainTuning& tuning)
+        void LoadField(const JsonValue& value, const RainField& field, RainTuning& tuning, bool& bUsedFallback)
         {
             const bool bArray = field.Array != nullptr;
             if ((!bArray && !value.IsNumber()) ||
                 (bArray && (!value.IsArray() || value.GetArraySize() != field.Count())))
             {
+                bUsedFallback = true;
                 NORVES_LOG_WARNING("RainModel", "%s.%s の型または配列の長さが不正のため既定値を使います",
                                    field.Section, field.Key);
                 return;
@@ -181,6 +187,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!value.GetArrayElement(index).IsNumber())
                     {
+                        bUsedFallback = true;
                         NORVES_LOG_WARNING("RainModel", "%s.%s[%u] が数でないため配列の既定値を使います",
                                            field.Section, field.Key, index);
                         return;
@@ -198,15 +205,18 @@ namespace NorvesLib::Core::Rendering
                 }
                 else
                 {
+                    bUsedFallback = true;
                     WarnInvalidRange(field, index);
                 }
             }
         }
 
-        void LoadSection(const JsonValue& section, const Container::String& sectionName, RainTuning& tuning)
+        void LoadSection(const JsonValue& section, const Container::String& sectionName, RainTuning& tuning,
+            bool& bUsedFallback)
         {
             if (!section.IsObject())
             {
+                bUsedFallback = true;
                 NORVES_LOG_WARNING("RainModel", "%s がオブジェクトでないため節の既定値を使います", sectionName.c_str());
                 return;
             }
@@ -227,7 +237,7 @@ namespace NorvesLib::Core::Rendering
                     NORVES_LOG_WARNING("RainModel", "未知の欄 %s.%s を無視します", sectionName.c_str(), key.c_str());
                     continue;
                 }
-                LoadField(section.GetMemberValue(index), *pField, tuning);
+                LoadField(section.GetMemberValue(index), *pField, tuning, bUsedFallback);
             }
         }
     } // 無名名前空間
@@ -239,7 +249,8 @@ namespace NorvesLib::Core::Rendering
 
     RainTuning SanitizeRainTuning(const RainTuning& in)
     {
-        return SanitizeTuning(in, false);
+        bool bIgnored = false;
+        return SanitizeTuning(in, false, bIgnored);
     }
 
     RainNearEvaluation EvaluateRainNear(float intensity, const WindParameters& wind, const RainTuning& tuning)
@@ -277,8 +288,12 @@ namespace NorvesLib::Core::Rendering
         return safe.FogBoostMaxDensity * IntensityCurve(SanitizeIntensity(intensity), safe.FogBoostExponent);
     }
 
-    bool TryLoadRainTuningFromJsonText(const Container::String& text, RainTuning& outTuning)
+    bool TryLoadRainTuningFromJsonText(const Container::String& text, RainTuning& outTuning,
+        bool* pOutUsedFallback)
     {
+        bool bIgnored = false;
+        bool& bUsedFallback = pOutUsedFallback ? *pOutUsedFallback : bIgnored;
+        bUsedFallback = false;
         outTuning = MakeDefaultRainTuning();
         JsonDocument document;
         if (!JsonDocument::TryParse(text, document))
@@ -297,14 +312,14 @@ namespace NorvesLib::Core::Rendering
             const Container::String& name = root.GetMemberName(index);
             if (name == "near" || name == "curtain" || name == "fog")
             {
-                LoadSection(root.GetMemberValue(index), name, outTuning);
+                LoadSection(root.GetMemberValue(index), name, outTuning, bUsedFallback);
             }
             else
             {
                 NORVES_LOG_WARNING("RainModel", "未知の節 %s を無視します", name.c_str());
             }
         }
-        outTuning = SanitizeTuning(outTuning, true);
+        outTuning = SanitizeTuning(outTuning, true, bUsedFallback);
         return true;
     }
 

@@ -1,5 +1,7 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
+#include "Asset/CookedEnvironmentFormat.h"
+#include "EnvironmentCooker.h"
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
@@ -846,7 +848,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
     bool LoadExistingManifest(
         const std::filesystem::path& manifestPath,
         Core::Asset::AssetManifest& manifest,
-        std::string& error)
+        std::string& error, VideoManifestMetadata* videos)
     {
         std::error_code existsError;
         const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
@@ -872,6 +874,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
             error += ToStdString(manifest.GetParseError());
+            return false;
+        }
+        Core::Container::AnsiString detail;
+        if (videos && !videos->Load(manifestBytes, manifest, detail))
+        {
+            error = ToStdString(detail);
             return false;
         }
         return true;
@@ -995,16 +1003,17 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
         }
         Core::Asset::AssetManifest manifest;
-        if (!LoadExistingManifest(manifestPath, manifest, error) ||
+        VideoManifestMetadata videos;
+        if (!LoadExistingManifest(manifestPath, manifest, error, &videos) ||
             !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, error))
         {
             return false;
         }
-        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
+        return MergeValidatedManifestReferences(manifest, videos, incoming, outJson, error, removeKey);
     }
 
     bool MergeValidatedManifestReferences(
-        const Core::Asset::AssetManifest& manifest,
+        const Core::Asset::AssetManifest& manifest, const VideoManifestMetadata& videos,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
         std::string& error,
@@ -1026,6 +1035,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
                     !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
+                    Core::Container::AnsiString detail;
+                    if (!videos.Preserve(references.back(), detail))
+                    {
+                        error = ToStdString(detail);
+                        return false;
+                    }
                 }
             }
         }
@@ -1127,28 +1142,25 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
                 outJson += "},";
             }
-            if (reference.bHasVideoMetadata)
+            if (reference.bHasEnvironmentMetadata)
             {
-                const auto appendDouble = [&outJson](double value)
-                {
-                    char digits[64];
-                    const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
-                    outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
-                };
-                const auto& video = reference.VideoMetadata;
-                outJson += "\"metadata\":{\n        ";
-                AppendSkeletalJsonUInt32Field(outJson, "frame_count", video.FrameCount, true);
-                outJson += "\n        ";
-                AppendSkeletalJsonUInt32Field(outJson, "fps_numerator", video.FpsNumerator, true);
-                outJson += "\n        ";
-                AppendSkeletalJsonUInt32Field(outJson, "fps_denominator", video.FpsDenominator, true);
-                outJson += "\n        \"fps\":";
-                appendDouble(video.GetFramesPerSecond());
-                outJson += ",\n        \"duration\":";
-                appendDouble(video.GetDurationSeconds());
+                const auto& environment = reference.EnvironmentMetadata;
+                char scale[64];
+                const auto conversion = std::to_chars(scale, scale + sizeof(scale),
+                                                      static_cast<double>(environment.LuminanceScaleNits));
+                outJson += "\"metadata\":{\n        \"luminance_scale_nits\":";
+                outJson.append(scale, static_cast<size_t>(conversion.ptr - scale));
+                outJson += ",\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "ibl_version", environment.IblVersion, false);
                 outJson += "\n      },\n      ";
             }
-            if (!reference.PreservedMetadataJson.empty())
+            if (reference.bHasVideoMetadata && reference.PreservedMetadataJson.empty())
+            {
+                outJson += "\"metadata\":";
+                outJson += BuildVideoMetadataJson(reference.VideoMetadata, {});
+                outJson += ",\n      ";
+            }
+            else if (!reference.PreservedMetadataJson.empty())
             {
                 outJson += "\"metadata\":";
                 outJson += reference.PreservedMetadataJson;
@@ -1618,21 +1630,88 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
 
+    bool ValidateEnvironmentAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Asset::AssetCookedReference& reference,
+        const EnvironmentCookResult& expected, std::string& error)
+    {
+        using namespace Core::Rendering;
+        Core::Asset::AssetManifest manifest;
+        Core::Container::AnsiString root;
+        if (!EncodeCookPathUtf8(manifestPath.parent_path(), root))
+        {
+            error = "環境マップのマニフェストのフォルダ名を UTF-8 に変換できませんでした。";
+            return false;
+        }
+        if (!LoadExistingManifest(manifestPath, manifest, error))
+        {
+            return false;
+        }
+        AssetSystem system{root};
+        system.SetManifest(manifest);
+        const auto loaded = Core::Asset::LoadCookedEnvironment(
+            system, reference.LogicalPath, reference.EnvironmentMetadata.LuminanceScaleNits,
+            IblDerivedDataVersion, reference.Variant);
+        if (!loaded.Succeeded())
+        {
+            error = "書き出した環境マップを読み込めませんでした。";
+            error += loaded.Reason.c_str();
+            return false;
+        }
+
+        const auto& environment = loaded.Environment;
+        if (environment.Radiance.Width != expected.Width || environment.Radiance.Height != expected.Height)
+        {
+            error = "書き出した環境マップの寸法が原画と一致しません。";
+            return false;
+        }
+        const auto matches = [](Core::Container::Span<const uint8_t> bytes,
+                                const Core::Container::VariableArray<uint16_t>& half)
+        {
+            return bytes.size() == half.size() * sizeof(uint16_t) &&
+                   std::memcmp(bytes.data(), half.data(), bytes.size()) == 0;
+        };
+        if (environment.Diffuse.Width != IblDiffuseWidth || environment.Diffuse.Height != IblDiffuseHeight ||
+            !matches(environment.Diffuse.GetMipBytes(0), expected.DiffuseHalf))
+        {
+            error = "書き出した拡散照度が計算結果と一致しません。";
+            return false;
+        }
+        if (environment.Prefilter.Width != IblWorkingWidth || environment.Prefilter.Height != IblWorkingHeight ||
+            environment.Prefilter.MipCount != IblPrefilterMipCount)
+        {
+            error = "鏡面のプリフィルタの寸法またはミップ数が計算結果と一致しません。";
+            return false;
+        }
+        for (uint32_t mip = 0; mip < IblPrefilterMipCount; ++mip)
+        {
+            if (!matches(environment.Prefilter.GetMipBytes(mip), expected.PrefilterHalf[mip]))
+            {
+                error = "鏡面のプリフィルタのミップが計算結果と一致しません。";
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool ValidateVideoAssetSystemOutput(
         const Core::Container::AnsiString& manifestParent,
-        const Core::Container::AnsiString& manifestPath,
-        const Core::Container::AnsiString& manifestJson,
+        const std::filesystem::path& manifestFile,
         const Core::Container::AnsiString& logicalPath,
         const Core::Container::AnsiString& variant,
         const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::Span<const VideoFrameHash> expectedFrameHashes,
         std::string& error)
     {
-        AssetSystem system{manifestParent};
-        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), manifestPath))
+        Core::Asset::AssetManifest manifest;
+        VideoManifestMetadata videos;
+        if (!LoadExistingManifest(manifestFile, manifest, error, &videos) || !manifest.IsLoaded())
         {
-            error = "動画の出力確認でマニフェストを読み込めませんでした。";
+            error = "動画の出力確認でマニフェストを読み込めませんでした。" + error;
             return false;
         }
+        AssetSystem system{manifestParent};
+        system.SetManifest(manifest);
         const auto result = system.ResolveAsset(logicalPath, AssetKind::Video, variant);
         if (!result.Succeeded() || result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
         {
@@ -1647,6 +1726,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!Core::Asset::ParseCookedVideo(result.Blob).Succeeded())
         {
             error = "パッケージから読み込んだ動画を NVVID として解析できませんでした。";
+            return false;
+        }
+        if (!videos.Matches(result.CookedReference, expectedFrameHashes))
+        {
+            error = "マニフェストの frame_hashes が復号した動画の各面のハッシュと一致しません。";
             return false;
         }
         return true;

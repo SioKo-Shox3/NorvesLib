@@ -118,6 +118,8 @@ AssetCook.exe --input work/rigged.glb --out work/rigged.nvpkg --manifest work/ma
 
 `normalize` は `--out` を省くと登録時も標準出力に JSON を出す。`chain` は既定で入力のファイル名に `.prov.json` を足して保存する。どちらも `--dry-run` を付けると登録簿や出力ファイルを書き換えず、JSON を標準出力に出す。
 
+`normalize` と `chain` は道具のフォルダ `Scripts/Provenance` 内には保存できない。`--out` の指定先や、`chain` で `--out` を省いたときの保存先がこのフォルダ内なら、登録簿も含めて何も書き込まず、終了コード 1 で中止する。`--dry-run` では保存先を調べない。
+
 `normalize` の `--out` には読み込むファイルや登録簿とは別のファイルを指定する。読み込むファイルには `--input`、`--artifact`、`--tool-license-file` で指定したファイルのほか、生成記録にある名前から見つけた入力画像、入力モデル、生成物も含む。
 
 `--out` がいずれかと同じファイルを指していれば、登録簿も含めて何も書き込まず、終了コード 1 で中止する。相対パスと絶対パスで表記が違う場合や、シンボリックリンクを経由する場合も同じファイルかどうかを調べる。`--dry-run` ではこの判定をしない。
@@ -223,6 +225,8 @@ python -B Scripts/Provenance/provenance.py chain --dry-run --input work/rigged.g
 ## マニフェストから申告と監査の一覧を作る
 
 [provenance_report.py](../../Scripts/Provenance/provenance_report.py) に `version` が 1 のマニフェストを 1 つ以上、空白で区切って渡す。`--out-md` を省けば Markdown が標準出力に出る。`--out-json` で同じ内容を JSON にも保存できる。入力と各出力には別々のファイルを指定する。
+
+道具のフォルダ `Scripts/Provenance` 内には保存できない。`--out-md` と `--out-json` のどちらか一方でもこのフォルダ内を指すと、親フォルダも作らず、何も書き込まずに終了コード 2 で中止する。
 
 ```text
 python -B Scripts/Provenance/provenance_report.py work/manifest.json --out-md work/report.md --out-json work/audit.json

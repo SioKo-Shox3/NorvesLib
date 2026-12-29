@@ -31,6 +31,7 @@ if(NORVES_ENABLE_IMGUI OR NORVES_ENABLE_CORE_TEXT)
 endif()
 
 add_subdirectory(ThirdParty/angelscript)
+add_subdirectory(ThirdParty/dav1d)
 
 # ライブラリモジュールを追加
 add_subdirectory(Core)

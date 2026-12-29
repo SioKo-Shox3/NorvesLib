@@ -56,6 +56,11 @@ namespace
 
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
     {
+        if (options.Kind == "environment")
+        {
+            // 環境マップの圧縮品質と用途の指定は単体出力の共通処理で検査する。
+            return true;
+        }
         const bool bHasOrmSource = options.FirstOrmPath() != nullptr;
         if (options.Usage.empty())
         {
@@ -363,6 +368,23 @@ namespace
                     return false;
                 }
                 outOptions.Usage = NorvesLib::Core::Container::AnsiString(value.c_str());
+            }
+            else if (argument == "--luminance-scale-nits")
+            {
+                if (!readValue())
+                {
+                    error = "--luminance-scale-nits に輝度倍率を指定してください。";
+                    return false;
+                }
+                const char* end = value.data() + value.size();
+                const auto parsed = std::from_chars(value.data(), end, outOptions.LuminanceScaleNits);
+                if (parsed.ec != std::errc{} || parsed.ptr != end ||
+                    !std::isfinite(outOptions.LuminanceScaleNits) || outOptions.LuminanceScaleNits < 0.0f)
+                {
+                    error = "--luminance-scale-nits には float で表せる 0 以上の有限な数を指定してください。";
+                    return false;
+                }
+                outOptions.bHasLuminanceScaleNits = true;
             }
             else if (argument == "--quality")
             {
@@ -723,6 +745,9 @@ namespace
             << "       AssetCook --input <file> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind raw --entry <entry> --entry-type Raw "
             << "--format raw.v0 --variant default\n"
+            << "       AssetCook --input <環境.hdr|環境.exr> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind environment --entry <名前> --entry-type Tex0 --format nvenv.v0.equirect "
+            << "[--luminance-scale-nits <値>] [--quality fast|normal|best] [--variant <名前>]\n"
             << "       AssetCook --input <image> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind texture --entry <entry.nvtex> --entry-type Tex0 "
             << "--format nvtex.v0.rgba8.srgb|nvtex.v0.rgba8.linear|nvtex.v0.rg8.linear|nvtex.v0.r8.linear|nvtex.v0.2.bc7.srgb|nvtex.v0.2.bc5.linear|nvtex.v0.2.bc7.linear|nvtex.v0.2.bc4.linear|nvtex.v0.2.r16.linear "
@@ -750,6 +775,7 @@ namespace
             << "       AssetCook --input <video.ivf> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind video --entry <entry.nvvid> --entry-type Vid0 "
             << "--format nvvid.v0.av1.yuv420p10 --variant default [--audio-logical <path> [--audio-offset-us <integer>]]\n"
+            << "         IVF のヘッダと同じ寸法の AV1（10bit・4:2:0）を全コマ復号し、Y・U・V 各面のハッシュをマニフェストの動画の行にある metadata.frame_hashes に記録します。\n"
             << "         --audio-logical には映像と一緒に再生する音声の論理パスを ASCII で指定します。\n"
             << "         --audio-offset-us は映像に対する音声のずれをマイクロ秒で指定します。"
             << "正なら音声の開始を遅らせ、負なら音声の先頭をその分だけ飛ばします。\n"

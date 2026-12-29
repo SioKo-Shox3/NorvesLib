@@ -36,8 +36,9 @@ namespace NorvesLib::Modules::Video::Private
         }
     } // 無名名前空間
 
-    VideoPlayer::VideoPlayer(Core::Module::ModuleRegistry& registry, VideoDecoderFactory createDecoder)
-        : m_Registry(registry), m_CreateDecoder(createDecoder)
+    VideoPlayer::VideoPlayer(Core::Module::ModuleRegistry& registry, VideoDecoderFactory createDecoder,
+                             VideoDecoderOptions decoderOptions)
+        : m_Registry(registry), m_CreateDecoder(createDecoder), m_DecoderOptions(decoderOptions)
     {
     }
 
@@ -81,7 +82,7 @@ namespace NorvesLib::Modules::Video::Private
         request.LogicalPath = desc.LogicalPath;
         request.Variant = desc.Variant;
         request.QueueFrameCount = desc.QueueFrameCount;
-        request.Decoder = m_CreateDecoder();
+        request.Decoder = m_CreateDecoder(m_DecoderOptions);
         m_Worker = Container::MakeUnique<VideoDecodeWorker>();
         if (!m_Worker->Start(std::move(request)))
         {

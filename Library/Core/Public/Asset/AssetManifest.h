@@ -28,7 +28,9 @@ namespace NorvesLib::Core::Asset
         World = 7,
         Material = 8,
         Collision = 9,
-        Video = 10
+        Video = 10,
+        // 11 と 12 は別の資産種別に使うために空けておく。
+        Environment = 13
     };
 
     enum class AssetManifestParseStatus : uint8_t
@@ -55,9 +57,50 @@ namespace NorvesLib::Core::Asset
 
     enum class AssetFallbackMode : uint8_t
     {
-        FailOnCookedFailure,
-        DebugAllowLooseFallback
+        FailOnCookedFailure,     ///< 登録がなければ元のファイルを読み、登録済みのデータを読めなければ失敗する。
+        DebugAllowLooseFallback, ///< 登録済みのデータを読めない場合も元のファイルで代用する。
+        CookedOnly               ///< クック済みのデータだけを読み、登録がない場合も失敗する。
     };
+
+    struct AssetFallbackPolicy
+    {
+        AssetFallbackMode Mode = AssetFallbackMode::FailOnCookedFailure;
+        bool bOverrideRequests = false; ///< 対象の種別では、要求ごとの指定より Mode を優先する。ただし明示した CookedOnly は維持する。
+    };
+
+    [[nodiscard]] constexpr AssetFallbackPolicy GetDefaultAssetFallbackPolicy() noexcept
+    {
+#if defined(NORVES_BUILD_DISTRIBUTION) && NORVES_BUILD_DISTRIBUTION
+        return {AssetFallbackMode::CookedOnly, true};
+#else
+        return {};
+#endif
+    }
+
+    [[nodiscard]] constexpr bool IsAssetFallbackPolicyTarget(AssetKind kind) noexcept
+    {
+        return kind == AssetKind::Texture || kind == AssetKind::Model || kind == AssetKind::Audio;
+    }
+
+    [[nodiscard]] constexpr AssetFallbackMode SelectAssetFallbackMode(const AssetFallbackPolicy &policy,
+                                                                     AssetKind kind,
+                                                                     AssetFallbackMode requested) noexcept
+    {
+        if (!IsAssetFallbackPolicyTarget(kind))
+        {
+            return requested == AssetFallbackMode::CookedOnly ? AssetFallbackMode::FailOnCookedFailure : requested;
+        }
+        if (requested == AssetFallbackMode::CookedOnly)
+        {
+            return requested;
+        }
+        return policy.bOverrideRequests ? policy.Mode : requested;
+    }
+
+    [[nodiscard]] constexpr bool IsCookedOnly(const AssetFallbackPolicy &policy, AssetKind kind) noexcept
+    {
+        return SelectAssetFallbackMode(policy, kind, AssetFallbackMode::FailOnCookedFailure) == AssetFallbackMode::CookedOnly;
+    }
 
     enum class AssetCookedFailureKind : uint8_t
     {
@@ -125,6 +168,14 @@ namespace NorvesLib::Core::Asset
         }
     };
 
+    struct AssetEnvironmentMetadata
+    {
+        float LuminanceScaleNits = 0.0f;
+        uint32_t IblVersion = 0;
+
+        bool operator==(const AssetEnvironmentMetadata& other) const = default;
+    };
+
     struct AssetCookedReference
     {
         Container::AnsiString LogicalPath;
@@ -146,6 +197,8 @@ namespace NorvesLib::Core::Asset
         AssetRigSplitMetadata RigSplitMetadata;
         bool bHasVideoMetadata = false;
         AssetVideoMetadata VideoMetadata;
+        bool bHasEnvironmentMetadata = false;
+        AssetEnvironmentMetadata EnvironmentMetadata;
         // 欄がない場合は空文字列。JSON の null は文字列 "null" として保持する。
         Container::AnsiString PreservedMetadataJson;
         bool bHasProvenance = false;

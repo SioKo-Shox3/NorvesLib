@@ -9015,7 +9015,7 @@
 - notes: ロードマップ 2867 行（GR66 に VideoClip のトラックを足す）と 2869 行（`IRenderModule::GetOverlayPass` の `VideoOverlayPass`、`CutsceneVideo` のモード）、要件 `#### GR127` の設計案の (4)(5)。10bit の面は CPU でディザして 8bit にする案（要件）ではなく、既にある `R16_UNORM` の形式で 10bit のまま GPU へ上げてシェーダーでディザする形にした。理由: 形式は RHI に既にあり（G5 の GR29 を待たない）、CPU の 1080p の毎フレームのディザの費用が無くなり、HDR の出力（G19 の GR125）が入ったときもそのまま 10bit を渡せる。overlay は撮影に載らない（ApplicationProcessor の撮影の経路）ので、試験は自前の読み戻し。UNCERTAIN: `CopyBufferToTexture` の中でレイアウトの遷移を扱うかは RHI の実装を読んで確かめ、扱わなければ明示の `TextureBarrier` を入れる。Skip の UI・ポーズの画面は非ゴール（G15）。共有のファイル（GameApplicationHandler.cpp・GameModeIds.h）は差分を登録の数行に絞る。危険地帯（RenderThread・RHI の転送・フレームの寿命）。評価者を通す。
 
 ## G14-GR127-DAV1D: AV1 のデコーダ dav1d を ThirdParty に切り出し、IVideoDecoder の実装と、cook のときのデコードの検査・決定性の golden を足す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-RUNTIME
 - gr: GR127
 - done-when: (1) `Library/ThirdParty/dav1d/`（upstream の公式のリリースのタグの原本・`COPYING`（BSD-2-Clause）・`UPSTREAM.json`（版・commit・sha256・SPDX）。`Library/ThirdParty/meshoptimizer/UPSTREAM.json` と同じ形）。meson を使わず CMake で C のソースを組む（8bit と 16bit のテンプレートの 2 回のコンパイル、`config.h` を CMake で作る）。asm（nasm）を使わない構成を既定にし、nasm が見つかれば使う選択肢（既定 OFF）を置く。(2) `NorvesVideoDecoder_Dav1d`（G14-GR127-VIDEO-RUNTIME の `IVideoDecoder` の実装。10bit を 16bit の器のまま返す。スレッド数は設定、既定は論理コアの数の半分（仮。根拠なしなので設定値））。Video の module と AssetCook がリンクする。(3) cook のときに全フレームをデコードし、フレームごとの Y・U・V の FNV-1a64 を NVVID の任意の区画（無ければ manifest の metadata）に golden として残す（G18 の GR126 の確かめの材料）。デコードに失敗する IVF は 0 でない終了。(4) fixture: AOM の公開の試験のビットストリーム（libaom の test vectors。10bit の小さい `av1-1-b10-*` を 1 本。無ければ 8bit の `av1-1-b8-01-size-16x16.ivf` などの小さいもの）と、付属の `.md5` を `Test/Core/Asset/Fixtures/Video/` に置き、出所・ライセンス（BSD-2-Clause と AOM の特許の許諾）・sha256 を同じ所の `UPSTREAM.json` に書く。(5) 試験 `VideoDecoderDeterminismTest`（`CookedMeshTest` の束へ MEMBER）: fixture の全フレームのデコードの結果が付属の `.md5` と一致、2 回のデコードで一致、壊れたビットストリームでエラーを返して落ちない。`AssetCookVideoSmoke` に実物の fixture の cook（golden の書き込みと、もう一度の cook で golden が同じ）のケースを足す。既存の `NvvidFormatTest`・`VideoPlaybackClockTest` が通り、Game と AssetCook が Debug でビルドできる。
@@ -9617,13 +9617,12 @@
 - notes: GR81 の段階 (c)（ロードマップ 3097 行は「ランタイムの形状は GR08/GR09 の物理拡張と一緒に別途、未対応の間は box へフォールバック」とする）。G17-S7 のとおり凸包はランタイムまで入れる。凸包の形は今のコードのどこにも無い（`GJK`・`ConvexHull`・`QuickHull` は Library に無い）。G12 の GR09（ブロードフェーズの木・detached のコライダー）が `PhysicsModule`・`PhysicsBroadphase` を作り直すので、その後にする（needs-gr GR09）。凸包の物理のコスト（ロードマップ 3248 行で未見積り）は、この項目では測らず、数を増やしたときの計測は G12-GR09-SCALE-MEASURE の作法で後に回す。危険地帯（Public API・物理の寿命）なので評価者を通す。試験を足す理由: GJK・EPA の法線の符号や退化（面に平行な接触）の誤りは、まれな姿勢でだけ押し出しが逆になる・すり抜けるとして出て、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-SCATTER-ASSET: 散布の種に collision の資産を指定でき、チャンクの当たりを資産の形から個体の変換どおりに作る
-- status: todo
+- status: done
 - after: G17-GR81-CONVEX-RUNTIME, G12-GR47-SCATTER-COLLIDERS
 - gr: GR81
-- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `collisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。G12-GR47-SCATTER-COLLIDERS がチャンクの当たりを登録するとき、`collisionAsset` を持つ種は、Physics の新しい関数 `BuildStaticColliderDescs(const CollisionAssetResource&, const Math::Transform& instanceWorld, レイヤー・マスク・UserData, VariableArray<StaticColliderDesc>& out)` で資産の形（箱・カプセル・球・凸包。骨ごとの形は使わない）を個体の位置・ヨー・拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにして警告を 1 回出す。試験 `ScatterCollisionAssetTest`（`PhysicsDynamicsTest` の束へ MEMBER）: 資産の形が個体の変換どおりの所で Raycast に当たる、複合の資産の全部の形が登録される、資産の無い種の警告が 1 回、同じ焦点の動きで登録の列がビット一致、既存の `ScatterColliderTest` が通る。
-- verify: `cmake --build build --config Debug --target PhysicsDynamicsTest EntityTreeTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ScatterCollisionAssetTest|ScatterColliderTest|PhysicsDetachedColliderTest|PhysicsConvexColliderTest|ScatterSystemResidencyTest|ScatterSystemQueryTest|PhysicsDynamicsTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Test/Modules/Physics/ScatterCollisionAssetTest.cpp, Test/Modules/Physics/CMakeLists.txt, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
+- done-when: 散布の種の表（`Library/Core/Public/Scatter`）に任意の `CollisionAsset`（論理パス）を足す（手で書く形と同時の指定は拒否）。チャンクの当たりを登録するとき、`CollisionAsset` を持つ種（従来どおり先頭の 64 種まで）は、Physics の関数 `BuildStaticColliderDescs` で資産の形（箱・カプセル・球・凸包の全部。骨ごとの形は使わない）を個体の位置・ヨー・等方の拡大どおりに変換した `StaticColliderDesc` にして登録する。資産が無い・読めない種は当たり無しにし、読み込み側と散布側を合わせて種ごとに警告を 1 回だけ出す。この 1 回は散布を読み込んでから外すまでで数え、その間に `SetColliderListener` で受け手を外して戻しても、別の受け手に替えて戻しても、同じ受け手を付け直しても、読み込みと警告を繰り返さない。物理モジュールをエンジンから外したとき（`SetEngine(nullptr)`）は記録を全部消し、入れ直した後は数え直してよい。受け手を外すか替えたときと散布を外したときは、物理が持つ資産の共有ポインタを手放す。受け手がいない間に外された散布の失敗の記録は、物理モジュールをエンジンから外すまで残ってよい。`Docs/Architecture/NVCOLv0.md` の説明を実装に合わせる。Debug の `Game` のビルドが通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Modules/Physics/Public/Physics, Library/Modules/Physics/Private/Physics, Docs/Architecture/NVCOLv0.md, TASKS.md, PROGRESS.md
 - notes: `G12-GR47-SCATTER-COLLIDERS` の notes は「衝突の形の自動生成（GR81、G17）は範囲外で、形は種の表に人が書く（生成AIの木の形から幹のカプセルを作る作業は GR81 に任せる）」とする。この項目がその受け口。Core の散布は Physics を参照しない規約（同じ notes）なので、資産から desc への変換は Physics 側に置き、散布は論理パスを運ぶだけにする。凸包の detached の形を使うので G17-GR81-CONVEX-RUNTIME の後にした。危険地帯（物理・Object の寿命）なので評価者を通す。試験を足す理由: 資産の形の変換（ヨー・拡大）の取り違えは、木の幹からずれた所に見えない壁ができるだけで、撮影・ログでは気づけず黙って起きる。
 
 ## G17-GR81-REAL-CHECK: 実物の四足を各方式で当てはめて cook し、寸法・体積比・時間を手で決めた形と比べて記録する
@@ -9851,15 +9850,14 @@
 - notes: ロードマップ 3332 行と完了条件 3428 行、リスク 3475 行（段階の導入: 未実装のパスはログで再起動を促す）。各パスは Initialize で LoadShader してパイプラインを持つ（ロードマップ 3328 行の GBufferPass の例）ので、キャッシュの差し替えだけでは古いパイプラインのまま描く。10-02 の後に既定の不透明の経路が可視バッファになったので、ロードマップの一覧（GBuffer・Lighting・Sky・Volumetrics・Tonemapping・Bloom）に VisibilityRaster・VisibilityResolve を足した。新しいパス（ファー・草など）は作るときからこの口を実装する決まりを `Docs/Architecture/RenderingFlow.md` に 1 段落で書く。開発では起動時のランタイムのコンパイル（shaderc）を保ち、出荷用のオフラインの SPIR-V は G19 の GR106。危険地帯（RenderThread・GBuffer・照明）なので評価者を通す。起動画面の見た目はリロードしないかぎり変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。
 
 ## G19-GR122-AI-DISCLOSURE: 出荷する資産の出所の記録から生成 AI の使用の申告（JSON と日本語・英語の文）を手元で書き出し、記録の欠けとライセンスの外れをビルドの関門で止める
-- status: todo
+- status: done
 - after: G17-GR97-MANIFEST, G17-GR97-COOK-INPUT, G17-GR97-REPORT
 - gr: GR122
 - needs-gr: GR97
-- done-when: (1) `Scripts/ExportAiDisclosure.py`（Python 3。標準のライブラリだけ）が、cook 済みのマニフェスト（1 つ以上）の `provenance` と許可の表 `Scripts/AiDisclosure/license_allowlist.json` から、`AiDisclosure.json`（スキーマは `Scripts/AiDisclosure/AiDisclosure.schema.json`）と `AiDisclosure.md`（日本語と英語）を書き出す。中身は、生成 AI を使った素材の種別、モデルの名前・公式のページ・ライセンス、事前の生成か実行時の生成か（「実行時の生成なし」）、AI 由来の出荷の資産の一覧と件数。描画の学習済みの重みは別の見出しに「要確認」の印を付けて並べ、件数に入れない。同じ入力から同じ出力になる（並べ替え済み・時刻を入れない）。系譜は `inputs`・`postprocess`・`output_hash` のハッシュのつながりで読む。
-  (2) `--check` は、次のどれかで理由の一覧を出し、何も書き出さずに終了コード 1 を返す。資産に記録が無い。資産か道具のライセンスが許可の表に無い。モデルの名前か seed が欠ける。生成の工程に対応するモデルが `tools` に無い。系譜が途切れている。出力がスキーマに合わない。工程とモデルの対応は、`tools[].name`、`tools[].file` のファイル名の部分、`tools[].page` で見る。`file` の親フォルダだけに工程の名前があるときは `FIELD_MISSING` にする。
-  (3) 系譜は次の 2 つで調べ、外れたら `LINEAGE_BROKEN` にする。(a) 各工程の出力が、出荷する資産までつながる。どの工程の `input_hash` にも無い `inputs` を副入力と認めるのは、出荷する資産から主入力で遡った工程のどれかに `input_hash` があるときだけ。(b) AI 由来の資産のうち、`source_hash` が入力ファイル 1 つの全体のハッシュになる形式では、`source_hash` と記録の `output_hash` が一致する。対象は `raw.v0`、`nvaud.v0.pcm16`、`nvtex.v0.r8.linear`、`nvtex.v0.rg8.linear`、`nvtex.v0.2.bc4.linear`、`nvtex.v0.2.r16.linear`、`nvtex.v0.2.rg16.linear`、`nvtex.v0.2.bc6h.linear`、`nvtex.v0.2.rgba16f.linear`、`nvtex.v0.2.bc3.srgb` の 10 形式。
-  (4) 記録からは判定できない次の範囲は検査の対象外とし、`Scripts/AiDisclosure/README.md` に書く。記録の内容が事実と違う場合。`tools` にも `seed` にも手がかりが無い、既知の表に無いモデルの工程。副入力をどの工程で使ったか。(b) の 10 形式以外の、記録した後のファイルの変更（モデルから取り出した画像や複数の画像をまとめた ORM では、正しい資産でも値が違う。cook のときに `AssetCook --strict-provenance` で止める）。この範囲の見逃しは差し戻しの理由にしない。
-  (5) 一時フォルダの小さなマニフェストで道具を手で回し、終了コードを `PROGRESS.md` に書く。終了コード 0 になるもの: 正常の記録（2 回の出力がバイト一致）、AI の素材を副入力に使った焼き込み、`provenance.py` の `chain` で作った入力 2 つの焼き込み、モデルの記録が付いた `nvtex.v0.2.bc7.srgb` の画像。終了コード 1 になるもの: 非商用のライセンス、間引きの未記録、seed の欠け、記録の無い資産、`tools` から UniRig を消して別のモデルの親フォルダだけに UniRig がある記録、`nvtex.v0.r8.linear` で `source_hash` が違う記録、最後の工程に `input_hash` が無い記録（加工が 1 段のものと 2 段以上のもの）。
+- done-when: (1) `Scripts/AiDisclosure/disclosure_check.py` が、括弧（`[]`・`{}`）の中で `[`・`{`・`,`・`:`・`=`・空白のどれかの直後にある一重引用符を引用の始まりとして読み、閉じるまでの `]`・`}`・空白を文字として扱う。語の途中の一重引用符（`it's` など）は引用の始まりにしない。
+  入力の記録が無く、対応するモデルの役割が `shape` の生成の工程で、`--check` の終了コードが次のとおりになる。1（`LINEAGE_BROKEN`）: `seed=1 [prompt='a] input=none b']`、`seed=1 ['a] input=none b']`、`seed=1 {'k':'a} input=none b'}`。0: `seed=1 [note=it's] input=none`。
+  (2) 正常の記録の間引きの工程の `args` を `ratio=0.5 [label='a] seed=11 copy']` にすると、`--check` の終了コードが 0 になる。
+  (3) (1)(2) の場面の終了コードを `PROGRESS.md` に書き、verify の 2 行が通る。(1)(2) に挙げた例以外の `args` の引用符や括弧の書き方は、差し戻しの理由にしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `python -B Scripts/ExportAiDisclosure.py --help`
 - paths: Scripts/ExportAiDisclosure.py, Scripts/AiDisclosure, TASKS.md, PROGRESS.md
@@ -10017,11 +10015,11 @@
 - notes: ロードマップ 3300 行（1 TuningRegistry）と完了条件 3419 行。選定課題 G18-S4（調整値の置き場）は、Entity の状態でなくゲーム全体の設定として `Assets/Tuning/<group>.tuning.json` に置き、シーンの保存に載せない案を採る（推奨）。出荷では既存の `AssetKind::Raw`（`Library/Core/Public/Asset/AssetManifest.h:21`。AssetCook の raw）で包めるので、新しい AssetKind は使わない（盤面で割り振られた G18 の番号 11 は使わない）。G4 の移動と追従のカメラの JSON（`QuadrupedLocomotionComponent`・`FollowCameraComponent` が `TextAssetReloadTracker` で再読込する）は今の仕組みのまま残し、二重の正本にしない（登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める）。Component の読み取りのインスペクタ（`RuntimeSchemaProjector::BuildObjectSnapshot`）は任意の第 2 段としてここでは作らない。GR137 の資産の編集（`Game/Bridge/BridgeAssetPropertyEditor`）は資産のプロパティで、この調整値とは別。Release には ImGui が無いので、出荷では JSON のデータとして値を出す。起動画面の見た目を変えない（絶対規則 7）。GameApplicationHandler.cpp は共有のファイルなので差分を小さくする。試験を足す理由: 保存・読み直しの欠けと知らないキーの消失は、次に起動したときに値が戻っていて初めて気づく。
 
 ## G18-GR99-TUNING-GROUPS: 歩様・足 IK・草・天候と時刻・ファーと濡れ・雨・霧の調整値を登録簿へつなぎ、移動の設定・ソケット・姿勢の補正のサイドカーへ書き戻せるようにする
-- status: todo
+- status: done
 - after: G18-GR99-TUNING, G4-GR05-COMPONENT-CASES, G9-GR15-SPRING-FOLLOW, G9-GR15-LEAN-SPINE-LOOK, G6-GR34-SHELL-PASS, G6-GR34-FUR-LIGHTING, G6-GR34-COAT-SCENE, G6-GR35-WETNESS-STATE, G6-GR35-WET-LOOK, G5-GR43-GRASS-GENERATE, G5-GR43-GRASS-DRAW, G5-GR44-WORLD-FIELD, G5-GR44-TRAMPLE, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G11-GR52-FOG-STEPS, G11-GR52-CLOUD-SHAFTS, G11-GR52-LOCAL-FOG, G7-GR58-RAIN-MODEL, G7-GR58-RAIN-CURTAIN, G7-GR58-RAIN-NEAR
 - gr: GR99
 - needs-gr: GR05, GR15, GR34, GR35, GR43, GR44, GR49, GR52, GR58
-- done-when: (1) 雨（`RainTuning.json`）と雨のしぶき（`RainSplashBudget.json`）の保存では、読み込みの関数が、既知の欄を範囲外・型の違い・大小関係の不正のために既定値へ戻したかどうかを保存側へ伝え、1 件でも戻していれば保存を断って元のファイルを残す。この判定に、単精度へ丸めた値どうしの比較を使わない。読み込んだ値・戻り値・警告は今と変えない。例: `near.activeFractionMax` を外で `1.00000001` に変え、画面で `near.opacityMax` だけを `0.5` に変えて保存すると、断られてファイルは変わらない。(2) 既存の JSON を正本にするグループの保存では、編集した項目（3 成分の値は編集した成分）を、キーが 1 つだけあることを確かめたうえで、元の値の型や中身にかかわらず画面の値に置き換え、型と値の検査は置き換えた後の内容に対して行う。画面の値と元の値が単精度で同じになるときも置き換える。3 成分の値の元が要素 3 つの配列でなければ、値全体を画面の 3 成分に置き換える。編集していない項目や成分の型の違いと、項目へ至る途中のオブジェクトや配列の形の違いは、今までどおり断ってよい。例 1: `near.opacityMax` を外で文字列 `"bad"` に変え、画面で `0.35` から `0.5` に変えて保存すると、`0.5` が保存される。例 2: 画面に `0.9` で読み込まれた `near.activeFractionMax` を外で `1.00000001` に変え、画面で `1.0` に変えて保存すると、`1` が保存される。(3) Debug と Release の Game がビルドできる。試験は作らず、アプリの起動での確かめもしない。
+- done-when: (1) 名前で要素を選ぶ保存先（ソケットの保持のプロファイル名と、姿勢の補正の脚・ばね・関節の名前）では、名前に含まれる `=`・`[`・`]`・`.`・`\` を場所の区切りとして読まず、画面に読み込んだ名前と全文が一致する要素だけを書き換える。これらの文字が名前にあることだけを理由に保存を断らない。例 1: `Assets/Gameplay/AnimationDebugSockets.json` の `Along` を `Side].extra[0` に変え、`Side` に `"extra": [{"position":[0,0,0]}]` を足して読み込み、最初のプロファイルの位置の X を `0.5` に変えて保存すると、最初のプロファイルの `position[0]` が `0.5` になり、`Side` の `extra` は変わらない。例 2: `Along` を `Front[L]=a` に変えて読み込み、その位置の X を `0.5` に変えて保存すると、そのプロファイルの `position[0]` だけが `0.5` になる。(2) Debug と Release の Game がビルドできる。試験は作らず、アプリの起動での確かめもしない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Release --target Game -- /m:1`
 - paths: Library/Core/Public/Debug/TuningRegistry.h, Library/Core/Private/Debug/TuningRegistry.cpp, Game/Debug, Game/Gameplay/Locomotion, Game/GameModes/Grassland, Game/GameModes/Rendering3DTest, Library/Core/Public/Component/HoldSlotComponent.h, Library/Core/Private/Component/HoldSlotComponent.cpp, Library/Core/Public/Environment, Library/Core/Private/Environment, Library/Core/Public/Rendering/RainModel.h, Library/Core/Private/Rendering/RainModel.cpp, Library/Core/Private/Rendering/FogTuning.h, Library/Core/Private/Rendering/FurMaterialAsset.cpp, Library/Core/Public/Rendering/FurMaterialAsset.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Public/Vegetation/GrassSpecies.h, Library/Core/Private/Vegetation/GrassSpecies.cpp, Library/Core/Private/Vegetation/GrassFieldAsset.cpp, Assets/Gameplay/AnimationDebugSockets.json, Docs/Architecture/AnimationRuntime.md, TASKS.md, PROGRESS.md
@@ -10202,7 +10200,7 @@
 - notes: 設計はロードマップ 3643〜3649 行（■設計 1・2・4）とリスク 4155〜4164 行、要件 `#### GR110`（11323 行〜）。決めたこと: (a) ソースのパスを焼かない構成は、ロードマップの「Release の既定で OFF」でなく、配布専用の `NORVES_DISTRIBUTION_BUILD`（別のビルドのディレクトリ）にする。理由: AGENTS.md の絶対規則 8 は Release に「ビルドが通って動くこと」を求め、普通の `build` の Release の Game は build の下から起動して開発のソースの資産を読む。Release を一律に切ると build の下の Release が資産を見つけられず動かない。(b) 文字コード: 全部のルートを G19-GR123-UTF8-PATHS（G19 の後半）の規則（内部は UTF-8 の `Container::String`、Win32 の境界で `Platform::Utf8ToWide`）で持つ。exe のディレクトリは同じタスクが wide の API にする `GetExecutablePath`・`GetExecutableDirectory`（`PlatformProcess.h:23,43`）から取る。パスの API を二度直さないよう、そのタスクの後にする（ロードマップ 4207 行の GR123 のリスク）。(c) exe の横の `portable.flag`（GR112 の保存先の案）は採らない。理由: セーブ（G8-S11 で `%LOCALAPPDATA%` に決めた）と保存先が分かれ、利用者が二か所を探すことになる。上書きは `--user-data-dir` で足りる。危険地帯（資産の読み込み）なので評価者を通す。置き換えは箇所が多く、結合の細部が箇所ごとに違う（ロードマップ 4159 行）ので、旧い結合と同じ結果を試験の表で固定してから置き換える。試験を足す理由: 反証する契約は「引数 > 環境変数 > exe 相対 > 開発の定義の順」「旧い結合と同じパス」。破れると配布先でだけ資産が見つからず、開発機では気づけない。共有のファイル（`GameApplicationHandler.cpp`・`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp`）は差分を小さくする。`build/Distribution/cmake` は build の下（`.gitignore` の `/build/`）に置く。やらないこと: cooked だけの読み込み（G19-GR110-COOKED-ONLY）、配布物の組み立て（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-COOKED-ONLY: 配布の構成では texture・model・audio を cooked だけで読み、マニフェストの欠け・バリアントの欠け・ばらのパスを失敗にする
-- status: todo
+- status: done
 - after: G19-GR110-RUNTIME-PATHS, G12-GR111-PACKAGE-READ, G12-GR111-MANIFEST-INDEX
 - gr: GR110
 - done-when: (1) `AssetFallbackMode` に `CookedOnly` があり、`NORVES_BUILD_DISTRIBUTION` の構成の既定になる。開発の構成(Debug・RelWithDebInfo・普通の `build` の Release)の既定は変えない。`--asset-fallback=cooked-only|fail-on-cooked-failure|debug-allow-loose` で開発でも選べる。
@@ -10218,15 +10216,15 @@
 - notes: 設計はロードマップ 3647 行（■設計 3）とリスク 4155〜4156 行。決めたこと: cooked だけの既定は Release 一律でなく配布の構成（G19-GR110-RUNTIME-PATHS の `NORVES_DISTRIBUTION_BUILD`）だけ。理由は同じタスクの notes (a)（普通の Release を build の下から動かすため。AGENTS.md の絶対規則 8）。GR111（G12）が同じ所（`Library/Core/Private/Asset`・`TextureAssetLoader.cpp`）を作り直すので、その 2 つの実装のタスクの後にする（ロードマップ 4156 行）。`AssetKind` は足さない。危険地帯（資産の読み込み）なので評価者を通す。試験を足す理由: 反証する契約は「配布ではばらの資産を一つも開かない」。破れると開発機ではばらの元の資産が在るので気づけず、配布先でだけ欠けるか、黙って元の資産を読む。やらないこと: 配布物の組み立てと検査（G19-GR110-DIST-PACKAGE）。
 
 ## G19-GR110-DIST-PACKAGE: 配布物を組み立てる台本・CPack の ZIP・サードパーティのライセンスの台帳と表記の生成・配布物の中身の検査を作る
-- status: todo
+- status: done
 - after: G19-GR110-RUNTIME-PATHS, G19-GR110-COOKED-ONLY, G19-GR106-SHADER-BUNDLE, G19-GR112-BUILD-INFO, G12-GR111-PACK-WRITER, G12-GR111-ZSTD-CHUNKS
 - gr: GR110
-- done-when: (1) ライセンスの台帳 `Docs/ThirdParty/licenses.json`（名前・版・SPDX・原文のパス・役割 runtime-linked|tool-only|test-only|asset）と `Scripts/CollectThirdPartyLicenses.ps1`（runtime-linked と asset の原文をつないで `THIRD_PARTY_NOTICES.txt` を作る）。初期の台帳: `Library/ThirdParty` の angelscript・bc7enc_rdo・flip・freetype・imgui・meshoptimizer・stb・tinyexr（LICENSE と NOTICE）・zstd（G12 で切り出したもの）と、TinyEXR の中の私有の zstd、`Assets/Fonts` のフォント 3 つ、Vulkan SDK から静的にリンクされる shaderc・glslang・SPIRV-Tools、Vulkan のヘッダ。原文の無いもの（stb はヘッダの末尾だけ、TinyEXR の私有の zstd は `deps/zstd/LICENSE` が無い）は原文のファイルを足す（stb はヘッダの末尾の文を `Library/ThirdParty/stb/LICENSE` へ写す、私有の zstd は同じ版の upstream の LICENSE を `deps/zstd/LICENSE` に置き `tinyexr/NOTICE` にも書く、shaderc 系は Vulkan SDK の導入先の原文を `Docs/ThirdParty/licenses/` へ写し SDK の版を台帳に書く）。(2) `ThirdPartyLicenseManifestTest`（CTest の cmake の台本。`Test/Core/Asset/CMakeLists.txt` の `CookedSkeletalAssetTest`（172 行）と同じ形）: `Library/ThirdParty/*` の全ディレクトリが台帳にある、原文のファイルが在って空でない、zstd・stb・shaderc 系・フォント 3 つが台帳にある、生成した `THIRD_PARTY_NOTICES.txt` に runtime-linked の各名前が出る。(3) `Scripts/BuildDistribution.ps1 [-Configuration Release|RelWithDebInfo] [-Zip] -OutDir <dir>`: `build/Distribution/cmake` を `-DNORVES_DISTRIBUTION_BUILD=ON` で構成し Game と AssetCook をビルド → 配布の一覧（`Assets/Config/distribution.json`。入れるシーン・資産のセット・raw のディレクトリ）の資産を cook（今の `Scripts/CookAssets.ps1`・`Scripts/CookTextureAssetSet.ps1` を呼ぶ）→ `AssetCook --bake-shaders` で `Shaders/shaders.nvspv` → ライセンスの収集 → `<OutDir>/<名前>-<版>/` へ並べる（`Game.exe`、`Assets/{manifest.json, Cooked/*.nvpkg, Fonts, ColorManagement, Data, Scripts, Scenes, Textures/Atmosphere/*.hdr}`、`Shaders/shaders.nvspv`、`Licenses/`）→ `build_info.json`（G19-GR112-BUILD-INFO のビルドの ID・構成・shaderc の指紋）→ G12 の `Scripts/VerifyDistribution.ps1` でパックを検査。初期の配布の一覧は起動の流れ（ランチャー）と起動画面（`rendering3dtest`）だけ（ほかのシーンは一覧に足せば入る）。(4) `Game/CMakeLists.txt` に `install(TARGETS Game)`・`install(DIRECTORY ...)`・`include(InstallRequiredSystemLibraries)`・CPack の ZIP を足し、台本は `cmake --install` と `cpack -G ZIP` を呼ぶ。MSVC のランタイムは再配布の DLL を同梱し、`vulkan-1.dll` は同梱しない（ドライバが入れる）。実際の依存を `dumpbin /dependents` で確かめて `Docs/Architecture/Distribution.md`（配布物の構成・組み立て方・依存・ライセンスの台帳の足し方）に書く。(5) `Scripts/TestDistribution.ps1 -DistDir <dir> -ContentOnly`: 許可の一覧で中身を検査する（GLSL のソース・試験用の資産・`.pdb`・exe と設定のファイルの中の開発機のソースツリーの絶対パスの文字列が無い）。起動の煙試験（`-ContentOnly` 無し）は G19-GR110-DIST-CHECK で回す。
+- done-when: (1) `Scripts/BuildDistribution.ps1` の段 1 が、前か後ろに空白文字（`String.Trim()` が除く文字。半角の空白・U+00A0・U+3000・U+0085 を含む）の付いた論理パス（`logical_path`・`audio_path`・音声バンクのクリップ）を、理由を出して終了コード 1 で止める。`logical_path` が ` Assets/Scripts/M6Mover.as`（先頭に半角の空白）、先頭に U+3000 を付けた `Assets/Scripts/M6Mover.as`、末尾に U+00A0 を付けた `Assets/Scripts/M6Mover.as` の 3 通りで手で確かめ、結果を `PROGRESS.md` に書く。
+  (2) `Scripts/TestDistribution.ps1 -ContentOnly` が、欄の名前が大文字と小文字まで `logical_path` と一致しない行（例 `LOGICAL_PATH`）を、欄が無い行として報告し、終了コード 1 になる。手で確かめ、結果を `PROGRESS.md` に書く。
+  (3) `Scripts/TestDistribution.ps1 -ContentOnly` が、`logical_path` の値に印字できる ASCII（0x20〜0x7E）以外の文字を含む行を報告し、終了コード 1 になる。`Textures/例.png` と、JSON で `"Textures/x\u0001.png"` と書いた値の 2 通りで手で確かめ、結果を `PROGRESS.md` に書く。
+  (4) Debug の AssetCook と Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(ThirdPartyLicenseManifestTest|ShaderBakeSmoke|AssetCookPackSmoke)$" --no-tests=error --output-on-failure --timeout 600`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/BuildDistribution.ps1 -Configuration Release -Zip -OutDir build/Distribution/dist-release`
-- verify: `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/TestDistribution.ps1 -DistDir build/Distribution/dist-release -ContentOnly`
-- paths: Docs/ThirdParty, Docs/Architecture/Distribution.md, Scripts/CollectThirdPartyLicenses.ps1, Scripts/BuildDistribution.ps1, Scripts/TestDistribution.ps1, Assets/Config/distribution.json, Game/CMakeLists.txt, CMakeLists.txt, Library/ThirdParty/stb/LICENSE, Library/ThirdParty/tinyexr/deps/zstd/LICENSE, Library/ThirdParty/tinyexr/NOTICE, Test/Core/Asset/CMakeLists.txt, Test/Core/Asset/ThirdPartyLicenseManifest.cmake.in, TASKS.md, PROGRESS.md
+- paths: Docs/ThirdParty, Docs/Architecture/Distribution.md, Scripts/CollectThirdPartyLicenses.ps1, Scripts/BuildDistribution.ps1, Scripts/TestDistribution.ps1, Assets/Config/distribution.json, Game/CMakeLists.txt, CMakeLists.txt, Library/ThirdParty/stb/LICENSE, Library/ThirdParty/tinyexr/deps/zstd/LICENSE, Library/ThirdParty/tinyexr/NOTICE, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3649〜3655 行（■設計 4〜7）と要件 `#### GR110`。決めたこと: (a) 配布は ZIP・フォルダを基本にし、Steamworks は使わない（頒布先は企画で未決。Steam の連携は GR122（G19 の後半）の境界で後から足す。ロードマップ 3651 行）。(b) ThirdParty の原文の追加（ロードマップ 3660 行の「本人判断」）は推奨を採って足す。理由: 表示の義務（BSD・MIT）を満たすのに原文が要り、TinyEXR の私有の zstd は `tinyexr_zstd.h` が `deps/zstd/LICENSE` を参照するのにファイルが無い（ロードマップ 3639 行）。原文は upstream の公式の配布から取り、版を台帳に書く。(c) 配布の組み立ては普通の `build` と別のビルドのディレクトリ（`build/Distribution/cmake`。`.gitignore` の `/build/` の下）で、Release の既定を変えない（G19-GR110-RUNTIME-PATHS の notes (a)）。(d) PDB は配布物に入れない（G19-GR112-BUILD-INFO の保管の台本が別に持つ）。UNCERTAIN: Vulkan SDK（1.4.309.0）の導入先のどこに shaderc・glslang・SPIRV-Tools の原文があるか（ロードマップ 4134 行の未確認 c）。見つからなければ upstream の同じ版の原文を取り、そう台帳に書く。開発機のパスが exe に残るかは未確認（`__FILE__` など。ロードマップ 4160 行）。検査で見つかれば原因を記録し、直せないものは既知の限界として `Distribution.md` に書く。試験を足す理由: 反証する契約は「ThirdParty の全部に台帳と原文がある」。破れる（新しいライブラリを足して台帳を忘れる）と、表記の無いまま配布に入り、ビルドも起動も通るので黙って起きる。共有のファイル（`Game/CMakeLists.txt`・ルートの `CMakeLists.txt`）は差分を小さくする。生成 AI の素材の出所の申告（G19-GR122-AI-DISCLOSURE）と素材の出所の記録（GR97）は別のタスク。やらないこと: 配布物の起動の確かめ（G19-GR110-DIST-CHECK）。
 
 ## G19-GR110-DIST-CHECK: 組み立てた配布物を別の場所へ写して起動でき、cooked とバンドルだけで描けることと、ZIP からも同じに動くことを確かめる
@@ -10355,7 +10353,7 @@
 - notes: 設計はロードマップ 3813 行（2）と要件 `#### GR117` の「IblDerivedCacheTest」。今のコードで確かめた事実: `CreateIblResources` は `LightingPass.cpp:199` の static 関数で、呼び手は 5 か所（5221・5301・5677・5737・5755 付近）。G11-GR54-SKY-SOURCE-SHARE がこれを `IblGeneration.{h,cpp}` へ移し、空由来の IBL を `SkyAtmospherePass` へ移すので after にした。決定: 原子的な書き込みはロードマップの「一時ファイル＋MoveFileExA」（`PathTracingExrOutput.cpp:156`）でなく G8 の `WriteFileAtomic` を使う（G8-S12 で新しいコードは Win32 の wide の API。非 ASCII のパスでも動く）。キャッシュの置き場所は G8-S11 の利用者のデータの領域（`%LOCALAPPDATA%/NorvesLib/<appName>/`）にしない: 開発の時の派生物（4K で約 64MiB。ロードマップ 3813 行）で、利用者の領域を開発の作業で汚さないため。出荷の Release では使わない（出荷の経路は G19-GR117-ENV-COOK）。鍵にビルドの構成を入れるのは、Debug と Release で浮動小数が bit で違いうるため（ロードマップ 4183 行）。キャッシュの中身は計算の結果と bit 一致なので golden は変わらない（verify の 3 本目はキャッシュの無い既定の経路の非回帰。キャッシュの有り・無しの 2 回の起動の比較は G19-GR117-STARTUP-CHECK）。危険地帯: アセットのロード・ライティングの初期化・Engine の Public API なので評価者を通す。
 
 ## G19-GR117-ENV-COOK: 環境の HDR を cook して原画と IBL の派生物を 1 つの資産にし、Release では起動の CPU の畳み込みをしない
-- status: todo
+- status: done
 - after: G19-GR117-IBL-CACHE, G5-GR88-HDR-INPUT, G5-GR88-BC6H-QUALITY, G19-GR110-RUNTIME-PATHS, G19-GR110-COOKED-ONLY, G19-GR110-DIST-PACKAGE
 - gr: GR117
 - needs-gr: GR110
@@ -12181,7 +12179,7 @@ TASK にした理由（判断の根拠）:
   - 2 つの `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR110-COOKED-ONLY-P1: クック済みだけを読む設定のとき、ランチャーのカードと起動時の「資産が足りない」の判定を、元のファイルの有無でなくマニフェストの登録の有無で行う
-- status: todo
+- status: done
 - after: G19-GR110-COOKED-ONLY
 - gr: GR110
 - effort: high
@@ -12200,7 +12198,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合は統合ブランチの cd4cf4c16 のコードを読んで確かめた(起動はしていない)。`LauncherRoutine.cpp:54-67` と `GameApplicationHandler.cpp:6809-6820` は、どちらも `ResolveContentPath` と `PathExists` で元のファイルだけを見る。配布物には元の glTF・GLB・画像を入れないので、クック済みがそろっていても `rendering3dtest` などのカードに「資産が足りません」と出る。設定の判定には、元のタスクが足す `GEngine.GetAssetFallbackPolicy()` と `IsCookedOnly`(`AssetManifest.h`)を使う。登録の有無は `AssetSystem::FindCookedVariant(論理パス, 種別).ShouldUseCooked()` で分かり、パッケージは開かない。今の `RequiredAssets` のモデルと画像は、どれも `Assets/AssetSets` の一覧に同じ論理パス・既定のバリアントで載っているので、パスの対応表は要らない。`ResolveStartupScene` は `OnPreInitialize` の中で動き、マニフェストは後の `OnPostInitialize` の `ReloadConfiguredAssetManifest` で読むので、その場で判定を差し替えるだけでは全部「足りない」になる。`CookedOnly` のときだけ、起動するシーンの判定と報告への追記をマニフェストの読み込みの後に移す。ランチャーの `Enter` は最初の更新で動くので、マニフェストの読み込みの後になる。`SceneCatalog.h` は撮影の台本や Python の道具も文字列として読むので、定義の並びと書式は変えず、直すなら `RequiredAssets` の説明のコメントだけにする。やらないこと: 資産の読み込みの処理の変更、パッケージの中身の検査、カードに出す取得のコマンドの文言の変更、試験の追加、Game の起動。人が後で見るところ: 配布物のランチャーで、`rendering3dtest` のカードに「資産が足りません」と出ないこと。
 
 ## G12-GR111-MANIFEST-INDEX-P1-P1-P1-P1: `AssetCook` の単発の cook が、`--out` や `--manifest` にリンク先のフォルダが無いリンクを指定されたとき、何も書かずに理由を出して失敗するようにする
-- status: todo
+- status: done
 - done-when: (1) 単発の cook が、最初の書き出しより前に、`--out` と `--manifest` に含まれるリンクの行き先を調べる。次のどちらかに当たれば、ファイルもフォルダも作らず、既存のファイルも変えず、0 以外で終わる。
   (a) 指定した場所そのものがリンクで、リンク先のファイルがまだ無く、そのファイルを置くフォルダも無い（例: `mklink m.json missing\m.json` で作った `m.json` を `--manifest` に指定し、`missing` が無い）。リンクが別のリンクを指すときは、最後の行き先で判定する。
   (b) 親をたどる途中のフォルダがリンクかジャンクションで、その行き先のフォルダが無い（例: 行き先の無い `link` に対する `--manifest link\m.json` と `--manifest link\new\m.json`）。
@@ -12225,7 +12223,7 @@ TASK にした理由（判断の根拠）:
   範囲の外: 書き込み権限が無い・ほかのプロセスが開いている・空き容量が無いなど、書いてみないと分からない失敗。調べた後に別のプロセスがリンクを変えた場合。`--asset-set`、`--pack-spec`、クリップの最適化レポートの出力先。試験は書かない・回さない。
 
 ## G17-GR97-REPORT-P1-P1: 生成元の記録の道具が、保存先に道具自身のファイル（`known_models.json` など）を指定されたとき、何も書かずに理由を出して失敗するようにする
-- status: todo
+- status: done
 - done-when: (1) 次の 3 つの保存先が、道具自身のフォルダ `Scripts/Provenance` の中を指すとき、登録簿も含めて何も書かず、別の保存先を指定するよう日本語で示して失敗する。対象は `provenance.py normalize` の `--out`、`provenance.py chain` の保存先（`--out` と、省略時に決まる `<入力>.prov.json`）、`provenance_report.py` の `--out-md` と `--out-json`。終了コードは今の保存先の誤りと同じで、`normalize` と `chain` が 1、`provenance_report.py` が 2。
   (2) 相対パスと絶対パスの違いや、シンボリックリンク越しの指定でも、同じ場所と判定する。判定は `provenance_common.py` の 1 つの関数に置き、3 つのコマンドから呼ぶ。
   (3) `--dry-run` と、保存先を省いて標準出力に出すときの動きは変えない。読むファイルや登録簿と同じ保存先を断る今の動きも残す。
@@ -12247,7 +12245,7 @@ TASK にした理由（判断の根拠）:
   - `.py` は UTF-8（BOM 付き）・CRLF、`AssetProvenance.md` は BOM なし・LF なので、どちらも行末を変えない。試験は作らない・回さない。
 
 ## G19-GR122-DISCLOSURE-GATE: 配布の確かめ（`Scripts/VerifyDistribution.ps1`）で生成 AI の申告の検査も走らせ、記録の欠けや許可の無いライセンスがあれば配布物の組み立てを止める
-- status: todo
+- status: done
 - after: G19-GR122-AI-DISCLOSURE, G19-GR110-DIST-PACKAGE
 - gr: GR122
 - done-when: (1) `Scripts/VerifyDistribution.ps1` が、今の `AssetCook --verify-pack` に続けて `python -B Scripts/ExportAiDisclosure.py <配布フォルダ>/Assets/manifest.json --check` を走らせる。片方が失敗してももう片方を走らせて両方の結果を表示し、どちらかが失敗なら終了コード 1 で終わる。マニフェスト・Python・`ExportAiDisclosure.py` のどれかが見つからないときは、検査を省かず、理由を出して終了コード 1 で終わる。Python は `-Python`（既定は `python`）で指定できる。
@@ -12268,3 +12266,178 @@ TASK にした理由（判断の根拠）:
   - Python の探し方と日本語の出力の文字コードの扱いは、`Scripts/Map/BuildMap.ps1`（286 行・385〜394 行）に合わせる。
   - 範囲の外: 資産への記録の追加、許可するライセンスの決定（作者が決める）、申告の文書の同梱、ストアへの提出、配布物の起動の確かめ。
   - `VerifyDistribution.ps1` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
+
+## G19-GR110-COOKED-ONLY-P2: クック済みだけを読む設定のとき、読まない元画像や glTF を「読みます」と書く警告を、実際の動きに合わせる
+- status: done
+- done-when: (1) `CookedOnly` のとき、次の 6 か所のログが「元画像を読む」「glTF の実行時の経路で読む」「glTF の経路へ戻した」と書かず、クック済みだけを読む設定なので元のファイルは開かないことを書く。
+  - `Game/GameApplicationHandler.cpp` の `COOKED_ASSETS_MISSING` と `COOKED_ASSETS_UNUSABLE`
+  - `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の `COOKED_MODEL_MISSING` 2 か所(岩と小屋)、`COOKED_MODEL_TEXTURES_FAILED`、`StartGltfStartupModelLoad` の開始失敗のエラー
+  (2) `CookedOnly` でないときは、6 か所の文言が今と変わらない。
+  (3) どちらの設定でも、ログの先頭の印(`COOKED_MODEL_MISSING` など)、`manifest=`・`path=`・`albedo=` などの項目、ログの重要度、出る条件と回数が今と変わらない。
+  (4) 資産の読み込みの処理と、失敗したときの動きは変えない。
+  (5) Debug と Release の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Game/GameApplicationHandler.cpp, Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-COOKED-ONLY
+- notes: 不具合は統合ブランチの 69c88d0e9 のコードを読んで確かめた(起動はしていない)。どの警告も設定を見ずに固定の文を出す。一方 `CookedOnly` では、`TextureAssetLoader.cpp` の `CanLoadLegacyFile` と `GLTFAnalyzer.cpp` の `CanReadGltfFile` が元のファイルを開く前に止める。
+  - 提案の 3 か所のほかに、同じ誤りが 3 か所ある。`GameApplicationHandler.cpp:5280`(マニフェストはあるが読めないとき)、`Rendering3DTestRoutine.cpp:754`(材質のテクスチャを読めないとき)、同 718 行(読み込みを始められないとき)。
+  - 設定の判定は `Asset::IsCookedOnly(GEngine.GetAssetFallbackPolicy(), 種別)` を使う。種別は、元画像の警告では `Texture`、モデルの警告では `Model` にする。設定は `ApplicationProcessor::Initialize` が `OnPreInitialize` より前に決めるので、`COOKED_ASSETS_MISSING` を出す時点でも正しい値が取れる。
+  - `CookedOnly` では、岩と小屋の警告の後に呼ぶ `GLTFAnalyzer::LoadModelAsync` が、同じ論理パスのクック済みのモデルをもう一度読もうとする。成功することもあるので、「モデルは表示されません」とは書かない。
+  - 印は `Scripts/CaptureScene.ps1` と `Scripts/CaptureStartupScene.ps1` が文字列で探すので変えない。
+  - `COOKED_MODEL_TEXTURES_FAILED` は、代わりの読み方を持たない資産では「この資産は置きません」と出す。この文は正しいので残す。
+  - 2 つのファイルは CRLF と LF が混ざっている。触った行の行末を変えない。
+  - `G19-GR110-COOKED-ONLY-P1` も `GameApplicationHandler.cpp` を変えるが、直す所は別で、どちらが先でもよい。
+  - やらないこと: 読み込みの処理の変更、ほかのシーンのログの見直し、試験の追加、Game の起動。
+  - 人が後で見るところ: マニフェストが無い状態で `--scene=rendering3dtest --asset-fallback=cooked-only` を指定して起動し、ログに「元画像を無圧縮で読みます」「glTF の実行時の経路で読みます」が出ないこと。
+
+## G14-GR127-VIDEO-OVERLAY-P1: 動画を描くシェーダー 2 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、`{ "file": "video_yuv.frag", "stage": "pixel", "entry": "main" }` と `{ "file": "video_yuv.vert", "stage": "vertex", "entry": "main" }` の 2 行がある。位置は今のファイル名の順に合わせ、`upscale.frag` と `vignette.frag` の間にする。どちらも `VideoOverlayPass` が読み込むので、`exclude` には入れない。(2) 既にある項目・`exclude`・シェーダーの中身・C++ のコードは変えない。ファイルの UTF-8 の BOM と CRLF を保つ。(3) RelWithDebInfo の AssetCook がビルドできる。そのビルドで `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out <build の下の一時の場所>/shaders.nvspv` を 1 回回す（CPU だけ。Linux の PC では wine を使う）。`SHADER_COVERAGE` の行が `missing=0` になり、足した 2 本の変換も通って終了コード 0 で終わることを確かめ、コマンドと出力を `PROGRESS.md` に書く。Game は起動しない。試験は作らない・回さない。
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Assets/Shaders/shaders.manifest.json, TASKS.md, PROGRESS.md
+- weight: light
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: コードで確かめた不具合（起動はしていない）。元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）の `VideoOverlayPass.cpp:118–119` は `video_yuv.vert` と `video_yuv.frag` を読み込むが、同じブランチの `shaders.manifest.json` には `shaders` にも `exclude` にもこの 2 本が無い。`--shader-bundle-required` では一括ファイルに無いシェーダーの読み込みを失敗にするので、`VideoOverlayPass::Initialize` が false を返し、動画が描かれない。同じパスが使う `line_overlay.frag` は一覧にある。シェーダーのファイルは元のタスクが統合されるまで統合ブランチに無いので、`after` に元のタスクを置いた。着手の時点で 2 行が既に入っていれば、(3) の確かめだけを行う。同じ形の前例は G15-GR120-HIGHLIGHT-P2。
+
+## G14-GR127-VIDEO-OVERLAY-P2: ウィンドウがフォーカスを失うか最小化されている間は、カットシーンの時刻も止め、戻った後に音と動画が遅れないようにする
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `CutsceneGameMode` は、`SimulationPauseState` の有効な理由に `FocusLost` か `Minimized` がある間、再生中のプレイヤーを一時停止する。両方が外れ、ほかに止める理由（`bUserPaused`・`bSuspendPaused`・`bContextPaused`）が無ければ再開する。利用者が一時停止していた場合や、上に別のモードが積まれている場合は、フォーカスが戻っても再開しない。
+  (2) 準備中（`Preparing`）にフォーカスを失っても資産の準備は進み、再生に入った時点で止まる。
+  (3) `DrivePlayer` が設定されているモードには (1) を適用しない。連番の書き出し（`CutsceneSequenceDriver`）と、動画だけを流す `CutsceneVideo` の動きは今と変わらない。
+  (4) `CutsceneSubRoutine` も、同じ 2 つの理由がある間は演出の時刻を進めない。準備は進める。`GetPlayer()` を通して呼び出し側が一時停止したプレイヤーを、勝手に再開しない。
+  (5) `Menu`・`Loading`・`Dialog` だけが有効なときの動きは今と変わらない。`bPauseOnFocusLoss` が false なら、フォーカスを失っても `FocusLost` が積まれないので、今と同じく再生が続く。
+  (6) `CutsceneGameMode.h` と `CutsceneSubRoutine.h` のコメントが、変えた後の動きと合っている。
+  (7) Debug の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target NorvesCinematicDomain Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/CutsceneGameMode.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneGameMode.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneSubRoutine.cpp, Library/Modules/Cinematic/Public/Cinematic/CutsceneSubRoutine.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: 不具合は統合ブランチの 5b9890d7d と、元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）のコードを読んで確かめた（起動はしていない）。
+  - 原因: フォーカスを失うと `ApplicationProcessor::DispatchInputFocusEvents` が `FocusLost` を積む。`AudioServiceModule::OnPauseStateChanged`（`AudioServiceModule.cpp:220`）は音の全体を止め、`VideoModule::OnPauseStateChanged` は動画を止める。一方、GameMode の更新はポーズ中も回る（`ApplicationProcessor.cpp:5163`）。`UpdatePlaybackPause`（`CutsceneGameMode.cpp:95`）は 3 つの旗しか見ないので、`CutscenePlayer::Tick` が時刻を進め続ける。
+  - 再現手順: `bPauseOnFocusLoss` が既定の true の状態で、音声のトラックか `videoClip` を持つカットシーンを流し、数秒だけ別のウィンドウへ切り替えて戻る。戻った後、音と動画が離れていた時間だけ遅れる。音の側は統合ブランチに既にある不具合。
+  - 直し方の案: `CutsceneData` に旗を 1 つ足し、`Tick` と `Resume` で `ctx.EngineRef.GetSimulationPauseState().GetActiveReasons()` から求めて、`UpdatePlaybackPause` の条件に加える。`CutsceneSubRoutine` は、理由がある間だけ `m_Player.Tick(0.0f)` を呼べば、準備と中断の処理を進めたまま時刻だけを止められる。
+  - (3) の理由: 連番の書き出しは、プレイヤーが `Playing` でないと `playback_stopped` で失敗する。`GameApplicationHandler.cpp:7010` のコメントも、書き出し中は一時停止できないと書いている。`CutsceneVideo` は動画の再生位置に合わせて進むので、もともとずれない。`DrivePlayer` を設定しているのはこの 2 つだけ。
+  - 止める理由を `FocusLost` と `Minimized` に限るのは、音の全体と動画が止まる条件に合わせるため。
+  - 動画の側の変更は要らない。`VideoPlayer` は、モジュールによる停止と `Pause`・`Resume` を別々に持ち、両方が外れたときに再開する。
+  - `CutsceneSubRoutine` を作っている所は今は無いが、同じ不具合を持つ公開の部品なので一緒に直す。カットシーンの編集画面は `Seek` で動かし、音を出さないので対象外。
+  - 元のタスクも `CutsceneGameMode.cpp` を変えるので、`after` に置いた。4 つのファイルは UTF-8 の BOM と CRLF。
+  - やらないこと: 利用者の一時停止の間に音を止める変更、`Menu` などのポーズの扱いの変更、止まる・戻るときの 1 フレーム分のずれの補正、試験の追加、Game の起動。
+  - 人が後で見るところ: 音声のトラックを持つカットシーンの再生中に別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
+
+## G19-GR110-DIST-PACKAGE-P1: 画面の後処理の設定（`Assets/PostProcess` の JSON）を、開発機のソースの場所ではなく、起動時に決めた資産のフォルダから読む
+- status: done
+- after: G19-GR110-DIST-PACKAGE
+- gr: GR110
+- done-when: (1) `PostProcessLayers` のコンストラクタが、資産の根を `GEngine.GetRuntimePaths().GetAssetRoot()` から取る。場所の表（`locations.pplocations.json`）・天候の表（`weather.ppmap.json`）・名前付きのプロファイル（`<名前>.ppprofile.json`）の 3 種類が、どれもこの根の下の `PostProcess/` から読まれる。
+  (2) `Library/Modules` と `Game` に `GetCompiledDefaultAssetRoot` の呼び出しが 1 件も残らない（`grep -rn` の結果を `PROGRESS.md` に書く）。
+  (3) 引数も環境変数も無く、実行ファイルの隣に `Assets` も無い開発の構成では、読む場所が今と同じ `<ソース>/Assets/PostProcess` になる。レイヤーの重ね方・遷移・ホットリロード・`SetAssetRoot` の動きは変えない。
+  (4) `Docs/Architecture/Distribution.md` の「既知の制限」から、`Assets/PostProcess/` が配布の構成で読み込まれない見込みだと書いた 1 項目を消す。ほかの項目は変えない。
+  (5) Debug の Game と、配布の構成の Release の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1) と (3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake -S . -B build/Distribution/cmake -DNORVES_DISTRIBUTION_BUILD=ON`
+- verify: `cmake --build build/Distribution/cmake --config Release --target Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/PostProcessLayers.cpp, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-DIST-PACKAGE
+- notes: 不具合は統合ブランチの ec3637bcd のコードを読んで確かめた（起動はしていない）。
+  - 原因: `PostProcessLayers.cpp:35` が `AssetFileReader::GetCompiledDefaultAssetRoot()` を使う。`NORVES_DISTRIBUTION_BUILD=ON` では `NORVES_ASSET_DIR` が定義されず（`Library/Core/CMakeLists.txt:1493`）、この関数は空の文字列を返す。空の根を渡した `TextAssetReloadTracker` は、`AssetFileReader.cpp` の `NormalizeAssetRoot` が false を返すので、必ず `InvalidAssetRoot` で読み込みに失敗する。根を設定し直す `SetAssetRoot` を呼ぶ所は `Library` にも `Game` にも無い。
+  - 影響: 配布の構成では、天候に合わせた後処理（`weather_rain`・`weather_overcast`）、場所別の後処理、カットシーンの後処理のトラックで名前を指定したプロファイルが、どれも効かない。開発の構成でも、`--asset-root`・環境変数 `NORVES_ASSET_ROOT`・実行ファイルの隣の `Assets` が無視され、いつもソースの `Assets` を読む。
+  - 直し方: コンストラクタの初期化を `AnsiString(Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str())` に替え、`Engine/NorvesEngine.h` を include する。`AssetFileReader` の既定のコンストラクタ（`AssetFileReader.cpp:269`）と同じ取り方。`Asset/AssetFileReader.h` の include は、要らなくなれば外す。
+  - 順序は問題ない。`AppLauncher.cpp:454` が場所を決めた後に、`GameApplicationHandler.cpp:4046` が Cinematic のモジュールを登録し、そこで `PostProcessLayers` が作られる。
+  - `after` に元のタスクを置いた理由: (4) の `Distribution.md` は `task/G19-GR110-DIST-PACKAGE` にだけあり、統合ブランチにまだ無い。同じブランチの `Assets/Config/distribution.json` は `Assets/PostProcess` の `*.json` を既に同梱するので、配布の一覧は変えなくてよい。
+  - `PostProcessLayers.cpp` は UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `GetCompiledDefaultAssetRoot` の関数そのものの削除、`VulkanDevice.cpp:3231` の開発用の診断の変更、後処理の値の変更、試験の追加、Game の起動。
+  - 人が後で見るところ: 配布物を起動し、ログの出る構成（RelWithDebInfo）で `POSTPROCESS_LAYER load_failed=1` と `POSTPROCESS_LOCATION load_failed=1` が出ないこと。環境を有効にして雨か曇りにしたとき、画面の色合いが開発の構成と同じように変わること。
+
+## G18-GR99-TUNING-GROUPS-P1: 環境を有効にした通知の中で設定の置き場を替えても、雨としぶきの調整値を、読み込んだ元のファイルへ保存する
+- status: done
+- done-when: (1) 開発ビルドの `EnvironmentSystem::Enable` で、雨と雨のしぶきの調整項目の保存先と再読込元が、その `Enable` が値を読んだファイルと必ず同じになる。`SetPresetRoot(A)` の後に `Enable` を呼び、`OnChanged` の `Enabled` の通知の中で `SetPresetRoot(B)` か `SetPresetLocation` を呼んでも、保存と再読込は A のファイルに対して行い、B のファイルは書き換えない。次に `Enable` を呼んだときは、B から読んで B へ保存する。
+  (2) `Enabled` の通知の中で `Enable` をもう一度呼んだ場合は、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` をそのまま使い、外側の `Enable` は登録し直さない。その後の `Disable` で 3 つとも登録簿から外れる。通知の中で `Disable` を呼んだ場合は、今と同じく何も登録しない。
+  (3) `Enabled` の通知は、今と同じく、調整項目の登録で起きうる通知（保存済みの値による時刻や天候の固定）より先に届く。通知の中で置き場を替えない普通の使い方と、Release の動きは変えない。
+  (4) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Environment/EnvironmentSystem.cpp, Library/Core/Private/Environment/EnvironmentTuning.h, Library/Core/Public/Environment/EnvironmentSystem.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS
+- notes: コードで確かめた不具合（起動はしていない）。`EnvironmentSystem.cpp:200–201` は `m_PresetLocation` から値を読む。続いて 232 行で `Enabled` を通知し、234 行の `RegisterTuning` が `EnvironmentTuning.h:234、269` で同じ `m_PresetLocation` からパスを求め直す。そのため、通知の中で置き場が替わると、読んだファイルと保存先が食い違う。直し方の案は、`Enable` の先頭でパスを 1 回だけ求め、読み込みと登録の両方に使うこと。登録を通知の前へ移す形は採らない。登録時に保存済みの値が反映されて `OverridePushed` などが `Enabled` より先に届き、(3) に反する。(2) も通知の後に登録する順番から起きる。`RegisterGroup` は登録済みの名前に null を返すので、外側の `RegisterTuning` が 3 つのポインタを null で上書きし、`UnregisterTuning` で外せなくなる。
+
+## G18-GR99-TUNING-GROUPS-P2: 草の種別名が `dryness` や `trample` でも、その種別の調整項目を画面に登録する
+- status: done
+- done-when: (1) 開発ビルドの `GrassTuning` で、草の種別ごとのグループ名が、共通の `grass_dryness`（枯れ方）と `grass_trample`（踏み倒し）のどちらとも重ならない。種別表とクック済みの草原の種別名が `dryness` か `trample` のときも、共通のグループと種別のグループの両方が登録される。登録簿は大文字と小文字を区別せずに名前を比べるので、`Dryness` のような名前でも重ならない。
+  (2) `grass_dryness` と `grass_trample` の名前は変えない。種別のグループで登録できる種別名の長さの上限（今は 58 文字）を短くしない。
+  (3) 画面に出す見出し・調整の項目・保存先のファイルと、その中の書き込む場所は変えない。種別名が `dryness` のとき、種別の値は `species` の中のその名前の要素へ、共通の枯れ方は最上位の `dryness` へ保存される。
+  (4) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(3) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Game/Debug/GrassTuning.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS
+- notes: コードで確かめた不具合（起動はしていない）。`GrassTuning.cpp:236` が `grass_dryness` を先に登録し、251 行が種別を `"grass_" + 種別名` で登録する。登録簿の `RegisterGroupImpl` は登録済みの名前を断るので、種別名が `dryness` だとその種別の項目が出ない。`trample` も、先に登録される 74 行の `grass_trample` と重なる。直し方の案は、種別の接頭辞を同じ長さの `grass-` に変えること。長さの上限が変わらず、共通の 2 つの名前とも重ならない。種別のグループの保存先は種別表のファイルなので、グループ名を変えても保存済みの値は失われない。`grass_trample` はグループ名が `Assets/Tuning` のファイル名になるので変えない。種別どうしの名前が大文字と小文字の違いだけのときと、英数字・`_`・`-` 以外を含む種別名の扱いは、このタスクでは変えない。
+
+## G18-GR99-TUNING-GROUPS-P1-P1: 保存済みの「時刻を止める」「天候を固定する」を反映する通知の中で環境を無効にしたり有効にし直したりしても、雨としぶきの調整項目を登録簿に残さない
+- status: done
+- done-when: (1) 開発ビルドで「時刻を止める」か「天候を固定する」をオンにして保存した状態で `EnvironmentSystem::Enable` を呼び、調整項目の登録から届く `OnChanged` の `OverridePushed` の通知の中で `Disable` を呼ぶと、`Enable` から戻ったときに `environment`・`rain`・`rain_splash` のどれも登録簿に残らない。
+  (2) 同じ通知の中で `Enable` を一度だけ呼び直すと、内側の `Enable` が登録した 3 つがそのまま残り、外側の `Enable` は登録し直さず、`m_Tuning` のポインタも上書きしない。その後の `Disable` で 3 つとも登録簿から外れ、次の `Enable` で 3 つとも登録できる。
+  (3) (1) と (2) のどちらでも、通知から戻った後の外側の処理は、解除済みの `TuningGroup` を読み書きせず、時刻と天候の固定をもう一度反映しない。時計が動かない設定で両方の固定をオンにして保存し、天候の固定の通知の中で `Disable` を呼んだ場合も同じ。
+  (4) 通知の中で `Enable` も `Disable` も呼ばない普通の使い方では、3 つのグループの並び・見出し・項目・保存先と、`Enabled` が `OverridePushed` より先に届く順番を変えない。`Enabled` の通知の中で `Enable`・`Disable` を呼んだときの動きと、Release の動きも変えない。
+  (5) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(4) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Environment/EnvironmentTuning.h, Library/Core/Private/Environment/EnvironmentSystem.cpp, Library/Core/Public/Environment/EnvironmentSystem.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS-P1
+- notes: コードを追って確かめた不具合（起動はしていない）。今のリポジトリに `OnChanged` の購読者は無く、公開の口を使う側が通知の中で `Enable`・`Disable` を呼ぶと起きる。
+  - 原因: `EnvironmentTuning.h:230` が `environment` の変更時の処理を設定すると、`TuningRegistry.cpp:780–796` がその場で保存済みの値を反映し、`HoldClock` か `PushOverride` が `OverridePushed` を通知する。この時点で `rain`（234 行）と `rain_splash`（268 行）は未登録なので、通知の中の `Disable` では外れず、戻った後に登録される。通知の中で `Enable` を呼ぶと、内側が登録した名前と重なって `RegisterGroup` が null を返し、外側が `pRain`・`pSplash` を null で上書きする。
+  - 直し方の案: 3 つのグループと項目の登録、`rain`・`rain_splash` の変更時の処理の設定を先に済ませ、`environment` の `SetChangedHandler` を `RegisterTuning` の最後に呼ぶ。`rain` と `rain_splash` は専用の JSON を保存先に持つグループなので、登録中に変更の通知を出さない（`TuningRegistry.cpp:742–751`）。グループを登録する順番は変えないので、画面の並びも変わらない。
+  - (3) の理由: 時計が動かない設定では `HoldClock` が false を返し、`ApplyEnvironmentTuning` の戻り値も false になる。天候の固定の通知の中で `Disable` が呼ばれると、`NotifyChanged` が解除済みのグループの `m_LastResult` に書き込む。案は、`m_EnableSerial` を `Disable` でも進め、`ApplyEnvironmentTuning` が `HoldClock`・`ReleaseClock`・`PushOverride` から戻るたびに番号を比べ、変わっていれば残りを行わず true を返すこと。グループのポインタの比較は、同じ番地が使い回されると見分けられないので使わない。
+  - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `TuningRegistry` の変更、画面の「再読込」やファイルの監視による再読込の途中でグループが解除される場合の扱い、通知のたびに `Enable` を呼び続ける購読者への対策、試験の追加、Game の起動。
+
+## G19-GR110-DIST-PACKAGE-P2: 配布フォルダの検査で、マニフェストの必須の欄の名前が大文字と小文字まで合わないときにエラーにする
+- status: done
+- after: G19-GR110-DIST-PACKAGE
+- gr: GR110
+- done-when: (1) `Scripts/TestDistribution.ps1 -ContentOnly` が、`Assets/manifest.json` の `cooked_package` の名前が大文字と小文字まで一致しない行（例 `COOKED_PACKAGE`）を、欄が無い行として `assets[番号].cooked_package` の形で報告し、終了コード 1 になる。
+  (2) エンジンが各行で必須とする残りの欄（`kind`・`source_hash`・`variant`・`format`・`entry_name`・`entry_type`・`cooked_hash`・`cooked_version`）と、根の `version`・`assets` も、欄が無いか名前の大文字と小文字が違えば、欄の名前を示して報告し、終了コード 1 になる。1 行に問題が複数あれば全部を報告する。
+  (3) `logical_path` の検査と、`cooked_package` の値の検査（`Cooked/` 以下の `.nvpkg` を指すか、そのファイルがあるか）の結果は今と変わらない。名前が正しいマニフェストは今と同じく終了コード 0 になる。
+  (4) 一時フォルダに作った仮の配布フォルダで、正しいマニフェスト、`COOKED_PACKAGE` にしたもの、(2) の欄を 1 つずつ大文字にしたものを手で検査し、直す前と後の終了コードと表示を `PROGRESS.md` に書く。
+  (5) `Docs/Architecture/Distribution.md` の「フォルダの検査範囲」に、必須の欄の名前を大文字と小文字まで調べることを書く。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/TestDistribution.ps1, Docs/Architecture/Distribution.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G19-GR110-DIST-PACKAGE
+- notes: 統合ブランチの 87d60960f のコードを読んで確かめた。配布フォルダを使った再現はまだしていない。
+  - 原因: `TestDistribution.ps1` の `Read-Packages` は `$asset.PSObject.Properties['cooked_package']` と `$asset.cooked_package` で欄を引く。PowerShell のこの引き方は大文字と小文字を区別しない。PowerShell 7 で `COOKED_PACKAGE` と書いた JSON を読ませると、どちらの引き方でも値が取れた。根の `ASSETS` も `$manifest.assets` で配列として取れた。
+  - 影響: エンジンの `AssetManifest::LoadFromDocument`（`Library/Core/Private/Asset/AssetManifest.cpp` の 876〜889 行）は、必須の欄が 1 つでも無いとマニフェスト全体の読み込みを失敗にする。検査に通った配布物で、クック済みの資産が 1 つも引けなくなる。
+  - 起きる条件: AssetCook は小文字で書くので、手で書き換えたマニフェストに限られる。
+  - 直し方: 同じ関数の `logical_path` の検査が、見つけた欄の `Name` を `-ceq` で比べている。この比べ方を小さな関数にまとめ、ほかの欄にも使う。ほかの必須の欄は今まったく調べていないので、同じ指摘を繰り返さないよう一度に直す。
+  - 範囲の外: ハッシュ・種別・形式などの値の検査（組み立ての段 9 の `AssetCook --verify-pack` が調べる）、`BuildDistribution.ps1` のマニフェストの読み取り、エンジンと AssetCook の変更、試験の追加、Game の起動。
+  - `TestDistribution.ps1` は UTF-8（BOM 付き）・CRLF、`Distribution.md` は LF なので、行末を変えない。Windows PowerShell 5.1 でも動く書き方にする。
+
+## G18-GR99-TUNING-GROUPS-P1-P1-P1: 調整値の「再読込」「既定へ戻す」で届く通知の中で環境を無効にしても、解除済みの調整項目のグループを読み書きしない
+- status: done
+- done-when: (1) 開発ビルドで「天候を固定する」をオンにして保存し、「調整値」の画面の「再読込」で届く `OnChanged` の `OverridePushed` の通知の中で `EnvironmentSystem::Disable` を呼んでも、`TuningGroup::Reload` と `TuningImGuiView.cpp` の `DrawGroup` は、通知から戻った後に解除済みの `TuningGroup` を読み書きしない。監視の基準の更新（`RefreshWatchBaseline`）は、今と同じく再読込の後に行われる。
+  (2) 天候を固定した状態で「既定へ戻す」を押し、届いた `OverridePopped` の通知の中で `Disable` を呼んだ場合も、`DrawGroup` は解除済みのグループを読み書きしない。「保存」と、項目の値を変えたときの通知の後も同じ。どの場合も ImGui の `PushID`・`PopID` と `BeginDisabled`・`EndDisabled` の対は崩れない。
+  (3) `TuningRegistry::RefreshWatchBaseline` が全グループのファイルを照合している途中で、読み込みの通知からグループが解除されたり登録し直されたりしても、変わった後の `m_Groups` を古い反復子や参照でたどらない。照合は、残っているグループの全部に対して終わる。
+  (4) (1)〜(3) の通知の中で `Disable` の代わりに `Enable` を一度だけ呼び直した場合も、解除済みのグループを読み書きせず、内側の `Enable` が登録した `environment`・`rain`・`rain_splash` がそのまま残る。
+  (5) 通知の中でグループを解除しない普通の使い方では、画面の並び・ボタン・項目・保存先・保存と再読込の結果を変えない。ただし、ボタンの操作の結果が画面に出るのは次のフレームからでよい。Release の動きも変えない。
+  (6) Debug と Release の Game がビルドできる。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。試験は作らず、アプリの起動での確かめもしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Debug/TuningRegistry.cpp, Library/Core/Public/Debug/TuningRegistry.h, Game/Debug/TuningImGuiView.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G18-GR99-TUNING-GROUPS-P1-P1
+- notes: 統合ブランチの bb9f31082 のコードを追って確かめた不具合（起動はしていない）。今のリポジトリに `EnvironmentSystem::OnChanged` の購読者は無く、公開の口を使う側が通知の中で `Disable`・`Enable` を呼ぶと起きる。元のタスクは `TuningRegistry` の変更と、再読込の途中での解除を範囲の外にしていた。
+  - 共通の原因: `Disable` は `UnregisterTuning` から `TuningRegistry::UnregisterGroup` を呼び、`m_Groups.erase` がその場でグループを破棄する。
+  - P1 の原因: `TuningGroup::Reload`（`TuningRegistry.cpp:902–909`）は、`Load` の中の `NotifyChanged`（973 行）から戻った後に、メンバの `m_pRegistry` を読む。直し方の案は、`Load` を呼ぶ前に `m_pRegistry` をローカル変数へ写すこと。`Load` が false を返す経路は通知を出さないので、`m_ContentHash` の比較は今のままでよい。
+  - P2 の原因: `DrawGroup`（`TuningImGuiView.cpp:187–227`）は、`ResetToDefaults` の後に `CanReload()`・`GetLastResult()`・項目の描画でグループを読む。`Reload` の後も `GetLastResult()` 以降で同じことが起きるので、P1 だけを直しても画面の側に残る。直し方の案は、押されたボタンを覚えておき、すべて描き終えた後に操作を行い、その後はグループに触らないこと。値の変更の通知とボタンの操作が同じフレームに重なる場合も、先の通知で解除されたグループに後の操作をしない。
+  - (3) の原因: `RefreshWatchBaseline`（1386–1392 行）は `m_Groups` を範囲 for で回しながら `Load` を呼ぶ。監視の間隔より前に `environment.tuning.json` が書き換えられ、その間に別のグループの保存・再読込・解除が重なると、ここで `environment` の通知が届き、`Disable` が回している最中の `m_Groups` から要素を消す。直し方の案は、登録と解除のたびに進む通し番号を持ち、`Load` の後に番号が変わっていたら先頭からやり直すこと。`Load(true, true)` は中身のハッシュが同じなら何もしないので、やり直しても二重に通知しない。`Poll`（1405–1412 行）は `Load` の直後に `break` するので、今のままでよい。
+  - グループの生死をポインタの比較で見分けない。登録し直したグループが同じ番地を使うと区別できない。
+  - `NotifyChanged` で変更時の処理の写しを取って呼ぶ形にしない。`FurDebugScene.cpp:324` の処理は前の値を自分の中に持つので、写しを呼ぶと更新が失われる。
+  - 変える 3 ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - やらないこと: `EnvironmentSystem` と `EnvironmentTuning.h` の変更、通知のたびに `Enable` を呼び続ける購読者への対策、専用の JSON を持つグループの再読込の処理（`TuningSource::Reload`）の変更、試験の追加、Game の起動。

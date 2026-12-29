@@ -43,3 +43,12 @@ the public domain under the Unlicense.
     original 2011 Google Code release of miniz (public domain, Richard
     Geldreich, Jr.) and the minimum-redundancy Huffman code-length function by
     Alistair Moffat and Jyrki Katajainen (November 1996, public domain).
+
+--------------------------------------------------------------------------------
+3. Zstandard (zstd) 1.6.0 - https://github.com/facebook/zstd
+--------------------------------------------------------------------------------
+deps/zstd/tinyexr_zstd.c に含まれる TinyEXR 内部用の zstd 実装は BSD 3-Clause ライセンスで提供されます。
+ライセンスの原文は deps/zstd/LICENSE にあります。
+
+    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+    xxHash - Copyright (c) Yann Collet - Meta Platforms, Inc

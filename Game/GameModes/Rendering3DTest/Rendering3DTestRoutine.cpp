@@ -715,7 +715,11 @@ namespace Game::GameModes
             {
                 state->m_bLoaded = false;
                 state->m_bCompleted.Store(true);
-                NORVES_LOG_ERROR("Rendering3DTest", "glTF の経路へ戻したモデルの非同期ロード開始に失敗しました: %s",
+                NORVES_LOG_ERROR("Rendering3DTest", "%s: %s",
+                                 Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model)
+                                     ? "クック済みのモデルを読み直す非同期ロードの開始に失敗しました。"
+                                       "クック済みだけを読む設定のため、元の glTF は開きません"
+                                     : "glTF の経路へ戻したモデルの非同期ロード開始に失敗しました",
                                  logicalPath.c_str());
             }
         }
@@ -748,10 +752,14 @@ namespace Game::GameModes
                     NORVES_LOG_WARNING(
                         "Rendering3DTest",
                         "COOKED_MODEL_TEXTURES_FAILED path=%s "
-                        "材質のクック済みのテクスチャを読めないため、"
-                                       "%s（albedo=%d normal=%d orm=%d）",
+                        "材質のクック済みのテクスチャを%s（albedo=%d normal=%d orm=%d）",
                                        load.LogicalPath.c_str(),
-                                       load.bAllowGltfFallback ? "glTF の実行時の経路で読みます" : "この資産は置きません",
+                                       !load.bAllowGltfFallback
+                                           ? "読めないため、この資産は置きません"
+                                           : Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model)
+                                                 ? "読めませんでした。クック済みだけを読む設定のため、元の glTF は開かず、"
+                                                   "クック済みのモデルを読み直します"
+                                                 : "読めないため、glTF の実行時の経路で読みます",
                                        loadedMaterial.AlbedoTexture.IsValid() ? 1 : 0,
                                        loadedMaterial.NormalTexture.IsValid() ? 1 : 0,
                                        loadedMaterial.ORMTexture.IsValid() ? 1 : 0);
@@ -1091,7 +1099,7 @@ namespace Game::GameModes
         }
 
         // 大きな球のクック済みのメッシュ（NVMESH v1。AssetSets の一覧が焼く）を解決・解析して outCooked に入れる。
-        // クック済みが無い・解析できないときは outCooked を空のまま false を返す（呼び出し側が実行時の生成へ戻す）。
+        // 取得や解析に失敗したら outCooked を空のまま false を返す。
         // 別スレッドで走る（約 77 MB の読み込みと検証を、メインスレッドと石畳のテクスチャの読み込みから外すため）。
         // assetSystem はマニフェストの変更が走っていない読み取り専用のスナップショットなので、並行に引ける。
         bool TryLoadCookedBigSphere(const TSharedPtr<const Asset::AssetSystem> &assetSystem,
@@ -1109,7 +1117,7 @@ namespace Game::GameModes
             {
                 NORVES_LOG_WARNING("Rendering3DTest",
                                    "COOKED_BIG_SPHERE_MISSING path=%s "
-                                   "クック済みの大きな球が無いため、実行時に生成します",
+                                   "クック済みの大きな球を取得できませんでした",
                                    meshPath);
                 return false;
             }
@@ -1118,8 +1126,7 @@ namespace Game::GameModes
             {
                 NORVES_LOG_WARNING("Rendering3DTest",
                                    "COOKED_BIG_SPHERE_INVALID path=%s status=%u "
-                                   "クック済みの大きな球を解析できないため、"
-                                   "実行時に生成します",
+                                   "クック済みの大きな球を解析できませんでした",
                                    meshPath,
                                    static_cast<unsigned int>(parsed.Status));
                 return false;
@@ -1148,9 +1155,8 @@ namespace Game::GameModes
             return true;
         }
 
-        // 大きな球のメッシュを用意するジョブの中身。既定はクック済みを読み、読めなければ（警告して）実行時に生成する。
-        // どちらか一方だけが outCooked / outRuntime に入る（クック済みを読めたら outCooked が空でなくなる）。
-        void PrepareBigSphereMeshData(bool bTryCooked,
+        // CookedOnly で読み込みに失敗したら、仮の球を残すため outCooked と outRuntime を両方とも空のまま返す。
+        void PrepareBigSphereMeshData(bool bTryCooked, bool bCookedOnly,
                                       const TSharedPtr<const Asset::AssetSystem> &assetSystem,
                                       Asset::CookedMeshData &outCooked,
                                       TSharedPtr<MegaGeometry::IGeometryPageSource> &outPageSource,
@@ -1159,6 +1165,18 @@ namespace Game::GameModes
             if (bTryCooked && TryLoadCookedBigSphere(assetSystem, outCooked, outPageSource))
             {
                 return;
+            }
+            if (bCookedOnly)
+            {
+                NORVES_LOG_ERROR("Rendering3DTest",
+                                 "COOKED_BIG_SPHERE_LOAD_FAILED path=%s クック済みの大きな球を読み込めませんでした。"
+                                 "クック済みのデータだけを読む設定のため、元の高さ画像からは生成しません",
+                                 MegaGeometry::StartupBigSphere::kCookedMeshLogicalPath);
+                return;
+            }
+            if (bTryCooked && assetSystem)
+            {
+                NORVES_LOG_INFO("Rendering3DTest", "大きな球を実行時に生成します");
             }
             BuildBigSphereMegaData(outRuntime);
         }
@@ -2359,10 +2377,8 @@ namespace Game::GameModes
 
             data.m_bMeshesRegistered = bSphereOk && bGroundOk;
 
-            // 大きな球の高ポリのMegaGeometry。既定はクック済み（NVMESH v1。クッカーが変位した球の階層を焼いてある）を
-            // 別スレッドで読み、クック済みが無ければ同じジョブの中で BuildBigSphereMegaData の頂点・変位・クラスタを作る。
-            // どちらも石畳のテクスチャがそろったら MegaMesh にして、上の通常のメッシュの球（仮の球）と差し替える。
-            // ジョブを投げられなければここで用意する。
+            // 大きな球は別スレッドで用意し、石畳のテクスチャがそろったら仮の球と差し替える。
+            // CookedOnly では実行時の生成を指定されてもクック済みのメッシュだけを読む。
             {
                 auto sphereData = MakeShared<ProceduralMegaSphereData>();
                 auto cookedSphere = MakeShared<Asset::CookedMeshData>();
@@ -2370,20 +2386,31 @@ namespace Game::GameModes
                 data.m_pBigSphereMegaData = sphereData;
                 data.m_pBigSphereCooked = cookedSphere;
                 data.m_pBigSpherePageSource = cookedSpherePageSource;
-                const bool bTryCooked = !data.m_bBigSphereFromRuntime;
+                const bool bCookedOnly = Asset::IsCookedOnly(
+                    NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model);
+                if (bCookedOnly && data.m_bBigSphereFromRuntime)
+                {
+                    NORVES_LOG_WARNING("Rendering3DTest",
+                                       "クック済みのデータだけを読む設定のため、大きな球を実行時に生成する指定"
+                                       "（--rendering3dtest-big-sphere-source=runtime または --no-cooked-textures）を無視します");
+                }
+                const bool bTryCooked = bCookedOnly || !data.m_bBigSphereFromRuntime;
                 const TSharedPtr<const Asset::AssetSystem> assetSystem =
                     bTryCooked && data.m_GetAssetSystem.IsBound() ? data.m_GetAssetSystem.Invoke()
                                                                   : TSharedPtr<const Asset::AssetSystem>();
-                NorvesLib::Thread::TaskPtr buildTask = NorvesLib::Thread::Task::Create(
-                    [sphereData, cookedSphere, cookedSpherePageSource, assetSystem, bTryCooked]()
-                    { PrepareBigSphereMeshData(bTryCooked, assetSystem, *cookedSphere, *cookedSpherePageSource, *sphereData); });
+                const auto prepare = [sphereData, cookedSphere, cookedSpherePageSource, assetSystem, bTryCooked, bCookedOnly]()
+                {
+                    PrepareBigSphereMeshData(bTryCooked, bCookedOnly, assetSystem, *cookedSphere,
+                                             *cookedSpherePageSource, *sphereData);
+                };
+                NorvesLib::Thread::TaskPtr buildTask = NorvesLib::Thread::Task::Create(prepare);
                 if (buildTask && NorvesLib::Thread::JobSystem::Get().SubmitTask(buildTask))
                 {
                     data.m_BigSphereBuildTask = buildTask;
                 }
                 else
                 {
-                    PrepareBigSphereMeshData(bTryCooked, assetSystem, *cookedSphere, *cookedSpherePageSource, *sphereData);
+                    prepare();
                 }
             }
 
@@ -3407,6 +3434,13 @@ namespace Game::GameModes
             const String modelPath = data.m_ModelPath.empty()
                                          ? String("Assets/Models/boulder_01_4k.gltf/boulder_01_4k.gltf")
                                          : data.m_ModelPath;
+            [[maybe_unused]] const auto getCookedModelWarning = []()
+            {
+                return Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Model)
+                           ? "起動時に使うクック済みのモデルを用意できませんでした。"
+                             "クック済みだけを読む設定のため、元の glTF は開きません"
+                           : "クック済みのモデルが無いため、glTF の実行時の経路で読みます";
+            };
             // 既定の岩・小屋はクック済み（NVMESH v1・BC・VT）で読む。クック済みが無い・解析できないときは、
             // 警告して従来の glTF の実行時の経路へ戻す（--rendering3dtest-model-source=gltf は最初から glTF）。
             bool bBoulderCooked = false;
@@ -3419,10 +3453,9 @@ namespace Game::GameModes
                 {
                     NORVES_LOG_WARNING("Rendering3DTest",
                                        "COOKED_MODEL_MISSING path=%s "
-                                       "クック済みのモデルが無いため、glTF "
-                                       "の実行時の経路で読みます"
+                                       "%s"
                                        "（CookAssets の対象を実行すると焼けます）",
-                                       kStartupBoulderMeshPath);
+                                       kStartupBoulderMeshPath, getCookedModelWarning());
                 }
             }
             Delegate<void, ModelHandle> modelLoadedCallback =
@@ -3484,10 +3517,9 @@ namespace Game::GameModes
                 {
                     NORVES_LOG_WARNING("Rendering3DTest",
                                        "COOKED_MODEL_MISSING path=%s "
-                                       "クック済みのモデルが無いため、glTF "
-                                       "の実行時の経路で読みます"
+                                       "%s"
                                        "（CookAssets の対象を実行すると焼けます）",
-                                       kStartupCottageMeshPath);
+                                       kStartupCottageMeshPath, getCookedModelWarning());
                 }
             }
             if (!data.m_bUseCookedModel && !bCottageCooked)

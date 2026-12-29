@@ -1,7 +1,12 @@
-﻿# Assets/AssetSets/ の一覧（"cook_assets": true のもの）から、テクスチャを用途別に NVTEX（BC7・BC5・BC4・R16）へ、
+﻿# Assets/AssetSets/ の一覧（"cook_assets": true のもの）から、テクスチャを用途別に NVTEX（BC7・BC5・BC4・R16・RGBA8）へ、
 # モデル（glTF）を NVMESH（既定は LOD の階層を持つ v1）へ焼いて build/CookedAssets/ へ書く。CMake の対象 CookAssets から呼ぶ。
-# 一覧の "textures"（必須）の各項目は cook_usage（albedo|normal|orm|single|height16）を持つ。normal は "flip_normal_y": true で
-# 入力の法線の Y を反転する（OpenGL の向きの入力を DirectX の向きへ）。orm は orm_ao・orm_roughness・orm_metallic の別々の元画像か、
+# -IncludeEnvironment を付けると、一覧の後で起動画面の環境マップも焼く。全体を焼くときに省けば、環境の行はマニフェストに載らない。
+# -OnlyLogicalPath で対象を絞るときは、登録済みの環境マップも一覧の項目と同じように扱う。
+# 一覧の "textures"（必須）の各項目には cook_usage（albedo|normal|orm|single|height16）か format のどちらか一方を指定する。
+# CPU で画素を読む画像には "format": "nvtex.v0.rgba8.linear" を指定し、source_path の 1 枚を非圧縮で焼く。
+# このときは -Quality を指定しても AssetCook に --usage・--quality・--flip-normal-y を渡さない。
+# normal は "flip_normal_y": true で入力の法線の Y を反転する（OpenGL の向きの入力を DirectX の向きへ）。
+# orm は orm_ao・orm_roughness・orm_metallic の別々の元画像か、
 # source_path の詰め済みの1枚（glTF の ARM。R=AO・G=粗さ・B=メタリック）のどちらか。
 # 一覧の "models"（省略可）の各項目は logical_path・source_path・package_name・entry_name・format（省略時は NVMESH v1）と、
 # 変更の検出に含める "extra_sources"（glTF が読む .bin など。省略可）と、フォールバックの段の三角形数の目標の下限
@@ -39,7 +44,7 @@
 #
 # 対象を絞る: -OnlyLogicalPath（ワイルドカード可。論理パスと -like で照合）に合う項目を焼く（印が同じなら飛ばす。-Force で焼き直す）。
 # 状態ファイルの前回の項目と出力パッケージ・論理パス・種類・変種を照合し、違いがあれば印が同じでも焼き直す。
-# 対象外の項目が既存の manifest.json にあれば、その項目の行と、その項目から自動で作った埋め込み画像・衝突形状の行だけを引き継ぐ。
+# 対象外の項目が既存の manifest.json にあれば、その項目の行と、そこから作った埋め込み画像・衝突形状・拡散照度・鏡面のプリフィルタの行を引き継ぐ。
 # パッケージにも状態にも触れない。
 # 既存のマニフェストに無い対象外の項目は COOK_ASSETS cooked_missing_untargeted=<論理パス> を出し、対象と同じ手順で処理して加える。
 # 未登録の対象外項目を焼けなければ COOK_ASSETS failed_missing_untargeted=<論理パス> を出し、missing_entries に数えて、マニフェストに載せずに続ける。
@@ -66,7 +71,7 @@ param(
     # 焼いた NVTEX とマニフェストの出力先
     [string]$RuntimeRoot = "build/CookedAssets",
 
-    # BC7 の品質（fast|normal|best）。空なら AssetCook の既定
+    # BC7 の品質（fast|normal|best）。環境マップにも --quality として渡す。空なら AssetCook の既定
     [string]$Quality = "",
 
     # 焼く項目の論理パス（"Assets/" を除いた形。ワイルドカード可）。空なら全項目
@@ -79,7 +84,10 @@ param(
     [switch]$CheckStamps,
 
     # 付けたときは DEM の区画を焼いても接地用の高さ格子を書かない（作業者ごとの置き場で並列に焼き、後で共有の置き場で 1 回書くとき）
-    [switch]$SkipPlacementGround
+    [switch]$SkipPlacementGround,
+
+    # 起動画面の環境マップを焼いてマニフェストに加える（既定では一覧の項目だけを焼く）
+    [switch]$IncludeEnvironment
 )
 
 Set-StrictMode -Version Latest
@@ -87,6 +95,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $ValidUsages = @("albedo", "normal", "orm", "single", "height16")
+$ValidTextureFormats = @("nvtex.v0.rgba8.linear")
 # orm_occlusion は A に詰める照明用の遮蔽（省略可。R の AO を地形の層の混ぜの高さに使う材質が、遮蔽だけを別の値にする）
 $OrmSourceKeys = @("orm_ao", "orm_roughness", "orm_metallic", "orm_occlusion")
 $OrmArguments = @{ orm_ao = "--orm-ao"; orm_roughness = "--orm-roughness"; orm_metallic = "--orm-metallic";
@@ -526,6 +535,15 @@ function Test-CookStateAssetMatch {
         (Test-OrdinalEqual $asset.variant $Variant)
 }
 
+function Test-ManifestParent {
+    param([object]$Row, [string]$CookedPackage, [string]$LogicalPath, [string]$Kind, [string]$Variant)
+
+    return ($Row.cooked_package -eq $CookedPackage) -and
+        (Test-OrdinalEqual $Row.logical_path $LogicalPath) -and
+        (Test-OrdinalEqual $Row.kind $Kind) -and
+        (Test-OrdinalEqual $Row.variant $Variant)
+}
+
 function Test-CarriedPackage {
     param([string]$RowPackage, [string]$CookedPackage)
 
@@ -561,16 +579,13 @@ function Invoke-CookEntry {
     }
 
     $script:LastCookEntryMissingUntargeted = $false
-    # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
+    # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、そこから作った行も引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
         $carried = @($script:PreviousAssets | Where-Object {
                 Test-CarriedPackage $_.cooked_package $CookedPackage
             })
         $carriedParent = $carried | Where-Object {
-            ($_.cooked_package -eq $CookedPackage) -and
-                (Test-OrdinalEqual $_.logical_path $LogicalPath) -and
-                (Test-OrdinalEqual $_.kind $Kind) -and
-                (Test-OrdinalEqual $_.variant $Variant)
+            Test-ManifestParent $_ $CookedPackage $LogicalPath $Kind $Variant
         } | Select-Object -First 1
         if ($null -ne $carriedParent) {
             $script:untouchedCount++
@@ -728,21 +743,42 @@ function Invoke-CookEntry {
     if (($asset.logical_path -ne $LogicalPath) -or ($asset.cooked_package -ne $CookedPackage)) {
         throw "AssetCook のマニフェストが一覧と食い違います: $LogicalPath"
     }
-    # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
     $embeddedAssets = @($cookedAssets | Select-Object -Skip 1)
-    $seenCollision = $false
-    foreach ($embedded in $embeddedAssets) {
-        # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
-        $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
-            (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")
-        if ($hasCollisionPaths -and (-not $seenCollision) -and
-            (Test-OrdinalEqual $Kind "model") -and (Test-OrdinalEqual $embedded.kind "collision")) {
-            $seenCollision = $true
-            continue
+    if ($Kind -eq "environment") {
+        if (($cookedAssets.Count -ne 3) -or (-not (Test-OrdinalEqual $asset.logical_path $LogicalPath))) {
+            throw "環境マップ「$LogicalPath」のマニフェストは原画を先頭に 3 行必要です。"
         }
-        if ($hasCollisionPaths -or ($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
-                -or (-not $embedded.cooked_package.StartsWith("$CookedPackage."))) {
-            throw "AssetCook のマニフェストに一覧に無い項目があります: $($embedded.logical_path)"
+        # 原画に続く 2 行は順不同で、同じ論理パスを 2 回は受け付けない。
+        $remainingPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        [void]$remainingPaths.Add($LogicalPath)
+        [void]$remainingPaths.Add("$LogicalPath.diffuse")
+        [void]$remainingPaths.Add("$LogicalPath.prefilter")
+        foreach ($row in $cookedAssets) {
+            if ((-not (Test-OrdinalEqual $row.kind $Kind)) -or
+                (-not (Test-OrdinalEqual $row.cooked_package $CookedPackage)) -or
+                (-not (Test-OrdinalEqual $row.variant $Variant)) -or
+                ($row.logical_path -isnot [string]) -or
+                (-not $remainingPaths.Remove($row.logical_path))) {
+                throw "環境マップ「$LogicalPath」のマニフェストに不正な行または重複した行があります。論理パスは「$($row.logical_path)」です。"
+            }
+        }
+    }
+    else {
+        # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
+        $seenCollision = $false
+        foreach ($embedded in $embeddedAssets) {
+            # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
+            $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
+                (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")
+            if ($hasCollisionPaths -and (-not $seenCollision) -and
+                (Test-OrdinalEqual $Kind "model") -and (Test-OrdinalEqual $embedded.kind "collision")) {
+                $seenCollision = $true
+                continue
+            }
+            if ($hasCollisionPaths -or ($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
+                    -or (-not $embedded.cooked_package.StartsWith("$CookedPackage."))) {
+                throw "AssetCook のマニフェストに一覧に無い項目があります: $($embedded.logical_path)"
+            }
         }
     }
     Remove-Item -LiteralPath $script:TemporaryManifestPath -ErrorAction SilentlyContinue
@@ -828,9 +864,27 @@ foreach ($specFile in $specFiles) {
         $context = "$specContext textures[$index]"
         $index++
 
-        $usage = Get-StringField -Object $texture -Name "cook_usage" -Context $context
-        if ($ValidUsages -notcontains $usage) {
-            throw "$context の cook_usage は $($ValidUsages -join '・') のどれかにしてください: $usage"
+        $hasUsage = ($null -ne $texture) -and ($null -ne $texture.PSObject.Properties["cook_usage"])
+        $hasFormat = ($null -ne $texture) -and ($null -ne $texture.PSObject.Properties["format"])
+        if ($hasUsage -eq $hasFormat) {
+            throw "$context には cook_usage か format のどちらか一方を指定してください"
+        }
+
+        if ($hasFormat) {
+            $usage = $null
+            $format = $texture.format
+            if (($format -isnot [string]) -or ($ValidTextureFormats -cnotcontains $format)) {
+                throw "$context の format に指定できるのは $($ValidTextureFormats -join '・') だけです"
+            }
+            if ($texture.PSObject.Properties.Name -like "orm_*") {
+                throw "$context で format を指定するときは orm_* を使わず、source_path に元画像を 1 枚指定してください"
+            }
+        }
+        else {
+            $usage = Get-StringField -Object $texture -Name "cook_usage" -Context $context
+            if ($ValidUsages -notcontains $usage) {
+                throw "$context の cook_usage は $($ValidUsages -join '・') のどれかにしてください: $usage"
+            }
         }
 
         $logicalPath = ConvertTo-LogicalPath `
@@ -898,12 +952,18 @@ foreach ($specFile in $specFiles) {
             $cookArguments += $source.Argument
             $cookArguments += (Resolve-RepoPath $source.Text)
         }
-        $cookArguments += @("--entry-type", "Tex0", "--usage", $usage)
-        if ($bFlipNormalY) {
-            $cookArguments += "--flip-normal-y"
+        $cookArguments += @("--entry-type", "Tex0")
+        if ($hasFormat) {
+            $cookArguments += @("--format", $format)
         }
-        if (-not [string]::IsNullOrWhiteSpace($Quality)) {
-            $cookArguments += @("--quality", $Quality)
+        else {
+            $cookArguments += @("--usage", $usage)
+            if ($bFlipNormalY) {
+                $cookArguments += "--flip-normal-y"
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Quality)) {
+                $cookArguments += @("--quality", $Quality)
+            }
         }
 
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "texture" `
@@ -1240,6 +1300,58 @@ foreach ($specFile in $specFiles) {
         if ($null -ne $asset) {
             $aggregateAssets += $asset
         }
+    }
+}
+
+# 部分的に焼くときは、登録済みの環境マップを対象から外しても 3 行とも引き継ぐ。
+$environment = [pscustomobject]@{
+    logical_path = "Textures/Atmosphere/grasslands_sunset_4k.hdr"
+    source_path = "Assets/Textures/Atmosphere/grasslands_sunset_4k.hdr"
+    package_name = "grasslands_sunset_4k.nvpkg"
+    entry_name = "grasslands_sunset_4k.nvtex"
+    format = "nvenv.v0.equirect"
+    variant = "default"
+}
+$packageRoot = "Environment"
+$cookedPackage = "$packageRoot/$($environment.package_name)"
+$logicalPath = $environment.logical_path
+$variant = $environment.variant
+$includeMap = $IncludeEnvironment.IsPresent
+if ((-not $includeMap) -and ($OnlyPatterns.Count -gt 0)) {
+    $parent = $PreviousAssets | Where-Object {
+        Test-ManifestParent $_ $cookedPackage $logicalPath "environment" $variant
+    } | Select-Object -First 1
+    $includeMap = $null -ne $parent
+}
+if ($includeMap) {
+    $key = "$logicalPath|environment|$variant"
+    if ($seenKeys.ContainsKey($key)) {
+        throw "環境マップの logical_path|kind|variant が重複しています。対象は「$key」です。"
+    }
+    $seenKeys[$key] = $true
+    if ($seenPackages.ContainsKey($cookedPackage)) {
+        throw "環境マップの出力パッケージ「$cookedPackage」が重複しています。"
+    }
+    $seenPackages[$cookedPackage] = $true
+
+    $setName = "_StartupEnvironment"
+    $setStateDir = Join-Path $StateRoot $setName
+    if (-not $CheckStampsOnly) {
+        New-Item -ItemType Directory -Path $setStateDir -Force | Out-Null
+    }
+    $cookArguments = @(
+        "--input", (Resolve-RepoPath $environment.source_path),
+        "--entry-type", "Tex0",
+        "--format", $environment.format
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Quality)) {
+        $cookArguments += @("--quality", $Quality)
+    }
+    $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "environment" `
+        -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $environment.entry_name -Item $environment `
+        -SourceTexts @($environment.source_path) -StampTexts @($environment.source_path) -CookArguments $cookArguments -SetStateDir $setStateDir
+    if ($null -ne $asset) {
+        $aggregateAssets += $asset
     }
 }
 

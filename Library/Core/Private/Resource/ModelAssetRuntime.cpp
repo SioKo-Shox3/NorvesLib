@@ -148,6 +148,16 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    Container::TSharedPtr<const Asset::AssetSystem> ModelAssetRuntime::GetAssetSystem() const
+    {
+        Thread::ScopedLock lock(m_AssetMutex);
+        if (!m_bBound || m_bClosing || !m_bAcceptingRequests)
+        {
+            return nullptr;
+        }
+        return m_AssetSystem;
+    }
+
     bool ModelAssetRuntime::TryBuildPlan(const Container::String& logicalPath,
                                          CookedModelLoadPlan& outPlan) const
     {

@@ -4,6 +4,7 @@
 #include "BlockCompressor.h"
 #include "Container/PointerTypes.h"
 #include "Container/StringView.h"
+#include "Math/HalfFloat.h"
 
 #include "exr.h"
 #include "stb_image.h"
@@ -648,14 +649,6 @@ namespace NorvesLib::Tools::AssetCook
             outHeight = sourceHeight > 1 ? sourceHeight / 2 : 1;
         }
 
-        // RGBA の値を保持する。half への丸めは書き出す各段でだけ行う。
-        struct MipImageFloat
-        {
-            uint32_t Width = 0;
-            uint32_t Height = 0;
-            VariableArray<float> Values;
-        };
-
         bool IsExrSourceImage(const TextureSourceImage &source)
         {
             constexpr uint8_t magic[] = {0x76, 0x2f, 0x31, 0x01};
@@ -672,7 +665,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool AllocateFloatMip(int width, int height, const ErrorString &sourceName,
-                              MipImageFloat &outMip, ErrorString &error)
+                              FloatTextureImage& outMip, ErrorString &error)
         {
             size_t pixelCount = 0;
             size_t valueCount = 0;
@@ -691,7 +684,7 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool DecodeSourceImageFloat(const TextureSourceImage &source, MipImageFloat &outBase, ErrorString &error)
+        bool DecodeSourceImageFloat(const TextureSourceImage &source, FloatTextureImage& outBase, ErrorString &error)
         {
             if (!IsFloatSourceImage(source))
             {
@@ -704,7 +697,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            MipImageFloat decodedMip;
+            FloatTextureImage decodedMip;
             if (IsExrSourceImage(source))
             {
                 struct ExrImageOwner
@@ -827,7 +820,7 @@ namespace NorvesLib::Tools::AssetCook
             return static_cast<uint16_t>(sign | encoded);
         }
 
-        void BuildNextMipFloat(const MipImageFloat &source, MipImageFloat &outMip)
+        void BuildNextMipFloat(const FloatTextureImage& source, FloatTextureImage& outMip)
         {
             ComputeMipSize(source.Width, source.Height, outMip.Width, outMip.Height);
             outMip.Values.resize(static_cast<size_t>(outMip.Width) * outMip.Height * 4);
@@ -866,39 +859,34 @@ namespace NorvesLib::Tools::AssetCook
                 error = MakeSourceError("hdr には EXR か HDR の入力が要ります", source.Name);
                 return false;
             }
-            MipImageFloat level;
-            if (!DecodeSourceImageFloat(source, level, error))
+            FloatTextureImage image;
+            if (!DecodeFloatTexture(source, image, error))
             {
                 return false;
             }
-            const bool bCompressBc6h = params.FormatOverride == TextureFormatOverride::Default;
-            for (float value : level.Values)
-            {
-                if (!std::isfinite(value) || std::fabs(value) > 65504.0f)
-                {
-                    error = MakeSourceError("hdr の画素に非有限値か half の範囲を超える値があります", source.Name);
-                    return false;
-                }
-                if (bCompressBc6h && value < 0.0f)
-                {
-                    error = MakeSourceError("BC6H の入力に負の値は使えません", source.Name);
-                    return false;
-                }
-            }
+            return CookFloatTextureToNvtex(std::move(image), params, source.Name, outResult, error);
+        }
 
-            BlockCompressParams compress;
-            compress.Format = BlockFormat::BC6H;
-            compress.Quality = params.Quality;
-            compress.ThreadCount = params.ThreadCount;
-            VariableArray<MipImage> mips;
+        bool HasRgbaSize(uint32_t width, uint32_t height, size_t count)
+        {
+            size_t pixels = 0;
+            size_t values = 0;
+            return width != 0 && height != 0 && CheckedMultiply(width, height, pixels) &&
+                CheckedMultiply(pixels, 4, values) && count == values;
+        }
+
+        // 次の段は丸める前の値から作る。圧縮を指定しない場合は各段の書き出し時にだけ half に丸める。
+        bool AppendFloatMips(FloatTextureImage level, const BlockCompressParams* bc6h,
+                             VariableArray<MipImage>& mips, ErrorString& error)
+        {
             for (;;)
             {
                 MipImage mip;
                 mip.Width = level.Width;
                 mip.Height = level.Height;
-                if (bCompressBc6h)
+                if (bc6h != nullptr)
                 {
-                    if (!CompressRGBAFloat(level.Values.data(), level.Width, level.Height, compress, mip.Bytes, error))
+                    if (!CompressRGBAFloat(level.Values.data(), level.Width, level.Height, *bc6h, mip.Bytes, error))
                     {
                         return false;
                     }
@@ -912,25 +900,33 @@ namespace NorvesLib::Tools::AssetCook
                     }
                 }
                 mips.push_back(std::move(mip));
-                if (level.Width == 1 && level.Height == 1) break;
-                MipImageFloat next;
+                if (level.Width == 1 && level.Height == 1)
+                {
+                    return true;
+                }
+                FloatTextureImage next;
                 BuildNextMipFloat(level, next);
                 level = std::move(next);
             }
-            if (mips.size() != ComputeCookedTextureFullMipCount(mips.front().Width, mips.front().Height))
+        }
+
+        bool BuildFloatNvtex(const VariableArray<MipImage>& mips, CookedTexturePixelFormat pixelFormat,
+                             const ErrorString& sourceName, TextureCookResult& outResult, ErrorString& error)
+        {
+            if (mips.empty() ||
+                mips.size() != ComputeCookedTextureFullMipCount(mips.front().Width, mips.front().Height))
             {
-                error = MakeSourceError("テクスチャのミップが最後まで作れませんでした", source.Name);
+                error = MakeSourceError("テクスチャのミップが最後まで作れませんでした", sourceName);
                 return false;
             }
 
+            const bool bCompressBc6h = pixelFormat == CookedTexturePixelFormat::BC6H;
             TextureCookResult result;
             result.Width = mips.front().Width;
             result.Height = mips.front().Height;
             result.MipCount = static_cast<uint32_t>(mips.size());
             result.BytesPerPixel = bCompressBc6h ? 0 : 8;
             result.PixelFormatName = bCompressBc6h ? "BC6H" : "RGBA16F";
-            const CookedTexturePixelFormat pixelFormat =
-                bCompressBc6h ? CookedTexturePixelFormat::BC6H : CookedTexturePixelFormat::RGBA16F;
             if (!BuildNvtexBytes(mips, pixelFormat, CookedTextureColorSpace::Linear,
                                  Format::VersionMinorTiled, result.NvtexBytes, error))
             {
@@ -1583,8 +1579,8 @@ namespace NorvesLib::Tools::AssetCook
             MipImageRg16 level;
             if (IsFloatSourceImage(source))
             {
-                MipImageFloat decoded;
-                if (!DecodeSourceImageFloat(source, decoded, error))
+                FloatTextureImage decoded;
+                if (!DecodeFloatTexture(source, decoded, error))
                 {
                     return false;
                 }
@@ -1671,8 +1667,8 @@ namespace NorvesLib::Tools::AssetCook
                     error = MakeSourceError("height16 の高さの範囲には有限で最小値より大きい最大値が要ります", source.Name);
                     return false;
                 }
-                MipImageFloat decoded;
-                if (!DecodeSourceImageFloat(source, decoded, error))
+                FloatTextureImage decoded;
+                if (!DecodeFloatTexture(source, decoded, error))
                 {
                     return false;
                 }
@@ -1731,6 +1727,125 @@ namespace NorvesLib::Tools::AssetCook
             outResult = std::move(result);
             return true;
         }
+    }
+
+    bool DecodeFloatTexture(const TextureSourceImage& source, FloatTextureImage& out, ErrorString& error)
+    {
+        return DecodeSourceImageFloat(source, out, error);
+    }
+
+    bool CookFloatTextureToNvtex(FloatTextureImage image, const TextureUsageCookParams& params,
+                                 const ErrorString& sourceName, TextureCookResult& outResult, ErrorString& error)
+    {
+        if (!HasRgbaSize(image.Width, image.Height, image.Values.size()))
+        {
+            error = MakeSourceError("浮動小数の画像の寸法が不正か、RGBA の要素数が寸法と合いません", sourceName);
+            return false;
+        }
+        if (GetTextureUsageManifestFormat(TextureUsage::Hdr, params.FormatOverride)[0] == '\0')
+        {
+            error = MakeSourceError("hdr で指定できる形式は rgba16f だけです", sourceName);
+            return false;
+        }
+        const bool bCompressBc6h = params.FormatOverride == TextureFormatOverride::Default;
+        for (float value : image.Values)
+        {
+            if (!std::isfinite(value) || std::fabs(value) > 65504.0f)
+            {
+                error = MakeSourceError("hdr の画素に非有限値か half の範囲を超える値があります", sourceName);
+                return false;
+            }
+            if (bCompressBc6h && value < 0.0f)
+            {
+                error = MakeSourceError("BC6H の入力に負の値は使えません", sourceName);
+                return false;
+            }
+        }
+
+        BlockCompressParams compress;
+        compress.Format = BlockFormat::BC6H;
+        compress.Quality = params.Quality;
+        compress.ThreadCount = params.ThreadCount;
+        VariableArray<MipImage> mips;
+        if (!AppendFloatMips(std::move(image), bCompressBc6h ? &compress : nullptr, mips, error))
+        {
+            return false;
+        }
+        const CookedTexturePixelFormat pixelFormat =
+            bCompressBc6h ? CookedTexturePixelFormat::BC6H : CookedTexturePixelFormat::RGBA16F;
+        return BuildFloatNvtex(mips, pixelFormat, sourceName, outResult, error);
+    }
+
+    bool CookRgba16FMipsToNvtex(Core::Container::Span<const Core::Container::VariableArray<uint16_t>> mips,
+                                uint32_t width, uint32_t height, const ErrorString& sourceName,
+                                TextureCookResult& outResult, ErrorString& error)
+    {
+        const auto fail = [&](size_t index, const char* reason)
+        {
+            char detail[256];
+            std::snprintf(detail, sizeof(detail), "RGBA16F のミップ %zu は%s", index, reason);
+            error = MakeSourceError(detail, sourceName);
+            return false;
+        };
+        if (mips.empty())
+        {
+            return fail(0, "画素データが指定されていません");
+        }
+        if (width == 0 || height == 0)
+        {
+            return fail(0, "幅または高さが 0 です");
+        }
+        const uint32_t fullCount = ComputeCookedTextureFullMipCount(width, height);
+        if (mips.size() > fullCount)
+        {
+            return fail(fullCount, "1×1 より後の余分な段です");
+        }
+
+        VariableArray<MipImage> encoded;
+        encoded.reserve(fullCount);
+        for (size_t m = 0; m < mips.size(); ++m)
+        {
+            const auto& values = mips[m];
+            if (!HasRgbaSize(width, height, values.size()))
+            {
+                return fail(m, "要素数が画像の寸法と合いません");
+            }
+            MipImage& mip = encoded.emplace_back();
+            mip.Width = width;
+            mip.Height = height;
+            mip.Bytes.resize(values.size() * sizeof(uint16_t));
+            for (size_t i = 0; i < values.size(); ++i)
+            {
+                if ((values[i] & 0x7c00u) == 0x7c00u)
+                {
+                    return fail(m, "非有限値を含んでいます");
+                }
+                WriteLe16(mip.Bytes, i * 2, values[i]);
+            }
+            ComputeMipSize(width, height, width, height);
+        }
+
+        if (mips.size() < fullCount)
+        {
+            // 渡された最後の段だけを float に戻し、その次の段から書き足す。
+            FloatTextureImage next;
+            {
+                FloatTextureImage last;
+                last.Width = encoded.back().Width;
+                last.Height = encoded.back().Height;
+                last.Values.resize(mips.back().size());
+                for (size_t i = 0; i < last.Values.size(); ++i)
+                {
+                    last.Values[i] = Math::HalfToFloat(mips.back()[i]);
+                }
+                BuildNextMipFloat(last, next);
+            }
+            if (!AppendFloatMips(std::move(next), nullptr, encoded, error))
+            {
+                return false;
+            }
+        }
+        return BuildFloatNvtex(encoded, CookedTexturePixelFormat::RGBA16F, sourceName, outResult, error);
     }
 
     bool IsSupportedTextureCookFormat(std::string_view format) noexcept

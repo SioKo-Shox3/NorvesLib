@@ -88,6 +88,7 @@
 #include "GameModes/InteriorLight/InteriorLightMode.h"
 #include "GameModes/MaterialGallery/MaterialGalleryMode.h"
 #include "GameModes/Wasteland/WastelandMode.h"
+#include "Scenes/SceneAssetAvailability.h"
 #include "Scenes/SceneCatalog.h"
 
 // モジュールシステム第1段1C-ii: --dummy-overlay ゲートで描画ダミーモジュールを登録する。
@@ -1251,6 +1252,8 @@ namespace Game
         s_LoadScenePaths.clear();
         m_StartupSceneView = {};
         m_SceneReportPath = {};
+        m_pPendingAssetCheckScene = nullptr;
+        m_PendingSceneReport = {};
         m_AssetPreviewArguments = {};
         m_CameraScriptPath = {};
         m_CameraPathTime = -1.0f;
@@ -3830,9 +3833,12 @@ namespace Game
             else
             {
                 LOG_WARNING_F("COOKED_ASSETS_MISSING manifest=\"%s\" "
-                              "ばらの元画像を無圧縮で読みます"
+                              "%s"
                               "（ビルド対象 CookAssets でクック済みを作れます）",
-                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str());
+                              cookedManifest.empty() ? "(none)" : cookedManifest.c_str(),
+                              Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture)
+                                  ? "クック済みだけを読む設定のため、元画像は開きません"
+                                  : "ばらの元画像を無圧縮で読みます");
                 // 読む各パスに TEXTURE_COOKED_MISSING を出すため、ばらの元画像の root を持ち、起動後に入れ直す。
                 if (!looseRoot.empty())
                 {
@@ -5321,29 +5327,37 @@ namespace Game
             }
         }
 
+        bool bExitAfterAssetCheck = false;
         if (m_bHasTextureAssetRuntimeConfig && !ReloadConfiguredAssetManifest())
         {
             if (!m_TextureLooseAssetRoot.empty())
             {
                 // 既定のクック済みの設定が読めないときは、終了せずばらの元画像で続ける。
-                LOG_WARNING("COOKED_ASSETS_UNUSABLE "
-                            "クック済みのマニフェストを読めないため、ばらの元画像を"
-                            "無圧縮で読みます");
+                LOG_WARNING("COOKED_ASSETS_UNUSABLE %s",
+                            Asset::IsCookedOnly(NorvesLib::Core::GEngine.GetAssetFallbackPolicy(), Asset::AssetKind::Texture)
+                                ? "クック済みのマニフェストを読めません。クック済みだけを読む設定のため、元画像は開きません"
+                                : "クック済みのマニフェストを読めないため、ばらの元画像を無圧縮で読みます");
                 m_bCookedManifestUnavailable = true;
             }
             else
-        {
-            if (NorvesLib::Core::Engine::GEngine)
             {
-                NorvesLib::Core::Engine::GEngine->RequestExit(1);
-            }
-            return;
+                // 起動を続けられない場合も、足りない資産を報告してから終了する。
+                bExitAfterAssetCheck = true;
             }
         }
 
         if (m_bCookedManifestUnavailable)
         {
             InstallCookedManifestUnavailableAssetSystem();
+        }
+
+        if (!FinishPendingSceneAssetCheck() || bExitAfterAssetCheck)
+        {
+            if (NorvesLib::Core::Engine::GEngine)
+            {
+                NorvesLib::Core::Engine::GEngine->RequestExit(1);
+            }
+            return;
         }
 
         // 地図の画像を非同期で読み込んでいる間はアセット設定の差し替えが拒まれるため、設定後に地図を用意する。
@@ -6649,6 +6663,57 @@ namespace Game
         // m_bIsPaused = true;
     }
 
+    namespace
+    {
+        bool AppendMissingSceneAssets(const Scenes::SceneDescriptor &scene, String &sceneReport)
+        {
+            bool bMissing = false;
+            for (std::size_t index = 0; index < scene.RequiredAssetCount; ++index)
+            {
+                const char *assetPath = scene.RequiredAssets[index];
+                if (!Scenes::IsRequiredAssetAvailable(assetPath))
+                {
+                    LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene.Id, assetPath);
+                    sceneReport += String("missing_asset=") + assetPath + "\n";
+                    bMissing = true;
+                }
+            }
+            return bMissing;
+        }
+    }
+
+    bool GameApplicationHandler::WriteStartupSceneReport(const char *sceneId, const String &sceneReport) const
+    {
+        if (m_SceneReportPath.empty())
+        {
+            return true;
+        }
+        const String reportBody = String("scene=") + sceneId + "\n" + sceneReport;
+        const Span<const uint8_t> reportBytes(
+            reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
+        if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
+        {
+            LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    bool GameApplicationHandler::FinishPendingSceneAssetCheck()
+    {
+        const auto *scene = m_pPendingAssetCheckScene;
+        if (!scene)
+        {
+            return true;
+        }
+
+        const bool bMissing = AppendMissingSceneAssets(*scene, m_PendingSceneReport);
+        const bool bSuccess = !bMissing || WriteStartupSceneReport(scene->Id, m_PendingSceneReport);
+        m_pPendingAssetCheckScene = nullptr;
+        m_PendingSceneReport = {};
+        return bSuccess;
+    }
+
     bool GameApplicationHandler::ResolveStartupScene()
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
@@ -6747,16 +6812,9 @@ namespace Game
             }
             const bool bCaptureViewsValid =
                 m_CaptureViewsRequest.empty() || ResolveCaptureViews(nullptr, sceneReport);
-            if (!m_SceneReportPath.empty())
+            if (!WriteStartupSceneReport(screenId, sceneReport))
             {
-                const String reportBody = String("scene=") + screenId + "\n" + sceneReport;
-                const Span<const uint8_t> reportBytes(
-                    reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
-                if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
-                {
-                    LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
-                    return false;
-                }
+                return false;
             }
             if (!bCaptureViewsValid)
             {
@@ -6855,32 +6913,25 @@ namespace Game
             }
         }
 
-        for (std::size_t index = 0; index < scene->RequiredAssetCount; ++index)
+        const bool bWaitForManifest = Scenes::RequiresManifestForAssetCheck();
+        if (!bWaitForManifest)
         {
-            const char *assetPath = scene->RequiredAssets[index];
-            // 作業ディレクトリは実行ファイルのディレクトリなので、内容のルート（資産のルートの親）を基準に探す。
-            const String resolvedPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(String(assetPath));
-            if (!Platform::PathExists(resolvedPath))
-            {
-                LOG_WARNING_F("SCENE_ASSET_MISSING scene=%s path=%s", scene->Id, assetPath);
-                sceneReport += String("missing_asset=") + assetPath + "\n";
-            }
+            AppendMissingSceneAssets(*scene, sceneReport);
         }
 
-        if (!m_SceneReportPath.empty())
+        if (!WriteStartupSceneReport(scene->Id, sceneReport))
         {
-            const String reportBody = String("scene=") + scene->Id + "\n" + sceneReport;
-            const Span<const uint8_t> reportBytes(
-                reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
-            if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
-            {
-                LOG_ERROR_F("SCENE_REPORT_WRITE_FAILED path=%s", m_SceneReportPath.c_str());
-                return false;
-            }
+            return false;
         }
         if (!bCaptureViewsValid)
         {
             return false;
+        }
+
+        if (bWaitForManifest)
+        {
+            m_pPendingAssetCheckScene = scene;
+            m_PendingSceneReport = std::move(sceneReport);
         }
 
         LOG_INFO_F("SCENE_SELECTED id=%s view=%s", scene->Id,

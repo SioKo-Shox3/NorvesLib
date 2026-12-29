@@ -3,6 +3,7 @@
 
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Delegate/Delegate.h"
+#include "Core/Public/Rendering/FurCoatDynamics.h"
 #include "Core/Public/Rendering/FurMaterialAsset.h"
 #include "Core/Public/Rendering/MaterialTypes.h"
 #include "Core/Public/Rendering/Wind.h"
@@ -27,6 +28,11 @@ namespace NorvesLib::Core
     {
         class RenderWorld;
     }
+}
+
+namespace NorvesLib::Debug
+{
+    class TuningGroup;
 }
 
 namespace Game::GameModes
@@ -57,6 +63,19 @@ namespace Game::GameModes
 
     private:
         void UpdateMaterial(NorvesLib::Core::Component::SkinnedMeshComponent& skin);
+
+        void RegisterCoatTuning(const NorvesLib::Core::Component::FurCoatComponent& coat);
+        void UnregisterTuning();
+#if NORVES_BUILD_DEVELOPMENT
+        void RegisterMaterialTuning();
+        void SyncMaterialTuning();
+
+        NorvesLib::Debug::TuningGroup* m_MaterialGroup = nullptr;
+        NorvesLib::Core::Rendering::FurParams m_MaterialValues;
+        NorvesLib::Math::Vector3 m_UndercoatColor;
+#endif
+        NorvesLib::Debug::TuningGroup* m_CoatGroup = nullptr;
+        NorvesLib::Core::Rendering::FurCoatDynamicsParams m_CoatValues;
 
         NorvesLib::Core::World* m_World = nullptr;
         NorvesLib::Core::Rendering::RenderWorld* m_RenderWorld = nullptr;

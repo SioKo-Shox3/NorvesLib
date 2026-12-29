@@ -1,0 +1,7 @@
+{
+  "note": "描画に使う学習済みの重みの一覧です。生成 AI の件数には入れず、申告に「要確認」として並べます。path は論理パスと照合する書式で、* は任意の文字列を表します。申告での扱いは作者が決めます。",
+  "schema": 1,
+  "weights": [
+    {"name": "Neural BRDF", "path": "*.ns.bin", "page": "https://github.com/NVIDIA-RTX/RTXNS"}
+  ]
+}

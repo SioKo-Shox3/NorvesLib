@@ -8,6 +8,10 @@
 #include "Core/Public/Math/MatrixUtils.h"
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Text/JsonWriter.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include "imgui.h"
@@ -42,13 +46,22 @@ namespace Game::Debug
             }
             return result + "]";
         }
-        // 編集した数値か有効フラグだけを差し替え、ほかの値と配列順を保って複写する。
-        void CopyJson(JsonWriter& writer, JsonValue value, const char* key, const C::String& path,
-                      const C::String& editPath, double number, bool bBoolean = false)
+        struct JsonEdit
         {
-            if (path == editPath)
+            C::String Path;
+            double Number;
+            bool bBoolean = false;
+        };
+        // 変更した数値と有効フラグを一度に差し替え、ほかの値と配列順を保って複写する。
+        void CopyJson(JsonWriter& writer, JsonValue value, const char* key, const C::String& path,
+                      C::Span<const JsonEdit> edits)
+        {
+            for (const auto& edit : edits)
             {
-                if (bBoolean)
+                if (path != edit.Path)
+                    continue;
+                const double number = edit.Number;
+                if (edit.bBoolean)
                 {
                     writer.WriteBool(key, number != 0);
                 }
@@ -75,13 +88,12 @@ namespace Game::Debug
                 for (size_t i = 0; i < value.GetObjectSize(); ++i)
                 {
                     const auto& name = value.GetMemberName(i);
-                    CopyJson(writer, value.GetMemberValue(i), name.c_str(), MemberPath(path, name),
-                             editPath, number, bBoolean);
+                    CopyJson(writer, value.GetMemberValue(i), name.c_str(), MemberPath(path, name), edits);
                 }
                 // weight は省略できるため、固定重みの初回操作では追加する。
-                if (!value.HasMember("weight") && MemberPath(path, "weight") == editPath)
+                if (edits.size() == 1 && !value.HasMember("weight") && MemberPath(path, "weight") == edits[0].Path)
                 {
-                    writer.WriteNumber("weight", number);
+                    writer.WriteNumber("weight", edits[0].Number);
                 }
                 writer.EndObject();
             }
@@ -97,8 +109,7 @@ namespace Game::Debug
                 }
                 for (size_t i = 0; i < value.GetArraySize(); ++i)
                 {
-                    CopyJson(writer, value.GetArrayElement(i), nullptr, ElementPath(path, i),
-                             editPath, number, bBoolean);
+                    CopyJson(writer, value.GetArrayElement(i), nullptr, ElementPath(path, i), edits);
                 }
                 writer.EndArray();
             }
@@ -269,7 +280,7 @@ namespace Game::Debug
         }
     }
     void PoseModifierDebugView::Attach(World& world, uint64_t id, const C::String& json,
-                                       const A::IGroundQuery* ground, bool bEnabled)
+                                       const A::IGroundQuery* ground, bool bEnabled, const C::String& path)
     {
         Detach();
         m_World = &world;
@@ -282,7 +293,12 @@ namespace Game::Debug
         if (JsonDocument::TryParse(json, m_Document))
         {
             BuildRows();
-            (void)ApplyJson(json, bEnabled);
+            if (ApplyJson(json, bEnabled))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                RegisterTuning(path);
+#endif
+            }
         }
         else
         {
@@ -293,6 +309,17 @@ namespace Game::Debug
     void PoseModifierDebugView::Detach()
     {
         NorvesLib::Modules::Gui::UnregisterImGuiView(this);
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_Group)
+        {
+            if (auto* engine = Engine::GEngine)
+            {
+                engine->GetTuningRegistry().UnregisterGroup(m_Group);
+            }
+            m_Group = nullptr;
+            m_TuningFields.clear();
+        }
+#endif
         if (auto* animator = FindAnimator())
         {
             animator->ClearModifiers();
@@ -341,7 +368,8 @@ namespace Game::Debug
             m_Rows.push_back(std::move(row));
         }
     }
-    bool PoseModifierDebugView::ApplyJson(const C::String& json, bool bInstall)
+    bool PoseModifierDebugView::ParseConfig(const C::String& json, Modifiers& candidate,
+                                            P::PoseModifierConfigReport& report) const
     {
         auto* animator = FindAnimator();
         auto* entity = m_World ? m_World->FindEntityByObjectId(m_EntityId) : nullptr;
@@ -350,31 +378,36 @@ namespace Game::Debug
         const auto skeleton = asset ? asset->GetSkeleton() : nullptr;
         if (!animator || !skeleton)
         {
-            m_Report = {P::PoseModifierConfigError::NoSkeleton, {}};
+            report = {P::PoseModifierConfigError::NoSkeleton, {}};
             return false;
         }
         A::AnimParamSet params;
         const auto graph = animator->GetGraph();
         if (graph && graph->GetData() && !params.Initialize(graph->GetData()->Parameters))
         {
-            m_Report = {P::PoseModifierConfigError::CreateFailed, {}};
+            report = {P::PoseModifierConfigError::CreateFailed, {}};
             return false;
         }
-        C::VariableArray<C::TSharedPtr<A::IPoseModifier>> candidate;
+        return P::ParsePoseModifierConfig(json, *skeleton, graph ? &params : nullptr,
+                                          P::GetBuiltinPoseModifierTypes(), candidate, report);
+    }
+    bool PoseModifierDebugView::ApplyJson(const C::String& json, bool bInstall)
+    {
+        Modifiers candidate;
         JsonDocument document;
         if (!JsonDocument::TryParse(json, document))
         {
             m_Report = {P::PoseModifierConfigError::InvalidJson, {}};
             return false;
         }
-        if (!P::ParsePoseModifierConfig(json, *skeleton, graph ? &params : nullptr,
-                                        P::GetBuiltinPoseModifierTypes(), candidate, m_Report))
+        if (!ParseConfig(json, candidate, m_Report))
         {
             return false;
         }
         if (bInstall)
         {
-            if (!animator->ApplyPoseModifiersJson(json, &m_Report))
+            auto* animator = FindAnimator();
+            if (!animator || !animator->ApplyPoseModifiersJson(json, &m_Report))
             {
                 return false;
             }
@@ -407,16 +440,260 @@ namespace Game::Debug
         m_Report = {};
         return true;
     }
+#if NORVES_BUILD_DEVELOPMENT
+    PoseModifierDebugView::TuningFields PoseModifierDebugView::CollectTuningFields(JsonValue root)
+    {
+        struct Setting
+        {
+            const char* Type;
+            const char* Section;
+            const char* Selector;
+            const char* Member;
+            float Min, Max;
+            const char* Unit;
+            const char* Label;
+        };
+        constexpr Setting settings[] = {
+            {"FootIK", "legs", "name", "sole", 0, .5f, "m", "足裏の厚さ"},
+            {"FootIK", "legs", "name", "maxStretch", 1, 1.5f, "倍", "脚の最大伸長率"},
+            {"FootIK", "plant", "", "heightThreshold", -.5f, .5f, "m", "足を固定する高さの上限"},
+            {"FootIK", "plant", "", "speedThreshold", 0, 10, "m/s", "足を固定する速度の上限"},
+            {"FootIK", "plant", "", "liftHeight", 0.001f, 2, "m", "足の固定を解く高さ"},
+            {"FootIK", "plant", "", "releaseBlendSeconds", 0, 2, "秒", "足の固定を解く時間"},
+            {"FootIK", "body", "", "maxDrop", 0, 2, "m", "胴体を下げる上限"},
+            {"FootIK", "body", "", "maxRaise", 0, 2, "m", "胴体を上げる上限"},
+            {"FootIK", "body", "", "smoothTime", 0, 5, "秒", "胴体の高さをならす時間"},
+            {"Lean", "chain", "joint", "weight", 0, 1, "", "傾きの重み"},
+            {"Spine", "", "", "frequency", 0.01f, 16, "倍", "背骨の揺れの周波数倍率"},
+            {"Spine", "joints", "joint", "amplitude", -1, 1, "rad", "背骨の揺れの振幅"},
+            {"Spine", "joints", "joint", "phaseOffset", -1, 1, "周期", "背骨の揺れの位相差"},
+            {"Look", "", "", "maxYawDeg", 0.1f, 180, "度", "視線の左右の上限"},
+            {"Look", "", "", "maxPitchDeg", 0.1f, 90, "度", "視線の上下の上限"},
+            {"Look", "", "", "halfLife", 0.001f, 2, "秒", "視線の半減期"},
+            {"SpringBone", "chains", "name", "stiffness", 0.1f, 10000, "", "ばねの硬さ"},
+            {"SpringBone", "chains", "name", "damping", 0, 100, "", "ばねの減衰"},
+            {"SpringBone", "chains", "name", "rotationLimitDeg", 0.1f, 180, "度", "ばねの回転上限"},
+            {"SpringBone", "", "", "teleportDistance", 0.01f, 1000, "m", "ばねをリセットする移動距離"},
+            {"FollowThrough", "", "", "frequencyHz", 0.01f, 30, "Hz", "追従の周波数"},
+            {"FollowThrough", "", "", "dampingRatio", 0.01f, 1, "", "追従の減衰比"},
+            {"FollowThrough", "", "", "strength", 0, 1, "", "追従の強さ"},
+        };
+        TuningFields fields;
+        const auto modifiers = root.FindMember("modifiers");
+        for (size_t i = 0; i < modifiers.GetArraySize(); ++i)
+        {
+            const auto modifier = modifiers.GetArrayElement(i);
+            const auto& type = modifier.FindMember("type").AsString();
+            size_t matches = 0;
+            for (size_t j = 0; j < modifiers.GetArraySize(); ++j)
+                matches += modifiers.GetArrayElement(j).FindMember("type").AsString() == type;
+            if (matches != 1)
+                continue;
+
+            // 保存先は名前で指定する。画面内で JSON を複写するときは現在の添字を使う。
+            const auto baseKey = "modifiers" + NorvesLib::Debug::TuningGroup::MakeSelector("type", type) + ".settings";
+            const auto basePath = ElementPath("modifiers", i) + ".settings";
+            for (const auto& setting : settings)
+            {
+                if (type != setting.Type)
+                    continue;
+                auto section = modifier.FindMember("settings");
+                auto key = baseKey;
+                auto path = basePath;
+                if (*setting.Section)
+                {
+                    section = section.FindMember(setting.Section);
+                    key = MemberPath(key, setting.Section);
+                    path = MemberPath(path, setting.Section);
+                }
+                const bool array = *setting.Selector != 0;
+                const size_t count = array ? section.GetArraySize() : 1;
+                for (size_t j = 0; j < count; ++j)
+                {
+                    const auto item = array ? section.GetArrayElement(j) : section;
+                    const auto number = item.FindMember(setting.Member);
+                    if (!number.IsNumber())
+                        continue;
+                    auto itemKey = key;
+                    C::String label(setting.Label);
+                    if (array)
+                    {
+                        const auto& name = item.FindMember(setting.Selector).AsString();
+                        if (name.empty())
+                            continue;
+                        itemKey += NorvesLib::Debug::TuningGroup::MakeSelector(setting.Selector, name);
+                        label += "（" + name + "）";
+                    }
+                    const float value = float(number.AsNumber());
+                    fields.push_back({MemberPath(itemKey, setting.Member),
+                                      MemberPath(array ? ElementPath(path, j) : path, setting.Member), label,
+                                      setting.Unit, setting.Min, setting.Max, value, value, type == "Lean"});
+                }
+            }
+        }
+        return fields;
+    }
+
+    void PoseModifierDebugView::RegisterTuning(const C::String& path)
+    {
+        if (path.empty() || !Engine::GEngine)
+            return;
+        NorvesLib::Debug::TuningSource source;
+        source.Path = path;
+        source.MaximumBytes = 1024 * 1024;
+        source.Validate = [this](C::Span<const uint8_t> bytes)
+        {
+            Modifiers candidate;
+            P::PoseModifierConfigReport report;
+            const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            return ParseConfig(json, candidate, report);
+        };
+        source.Reload = [this]() { return ReloadTuning(); };
+        m_Group = Engine::GEngine->GetTuningRegistry().RegisterGroup("pose_modifiers", std::move(source));
+        if (!m_Group)
+            return;
+        m_Group->SetLabel("姿勢の補正");
+        m_TuningFields = CollectTuningFields(m_Document.GetRoot());
+        for (auto& field : m_TuningFields)
+        {
+            m_Group->Float(field.Key, &field.Value, field.Min, field.Max, field.Unit, field.Label).Key(field.Key);
+        }
+        m_Group->SetChangedHandler([this]() { return ApplyTuning(); });
+    }
+
+    bool PoseModifierDebugView::ReloadTuning()
+    {
+        C::VariableArray<uint8_t> bytes;
+        if (!Platform::ReadFileBytes(m_Group->GetPath(), bytes).bSuccess || bytes.empty())
+            return false;
+        const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
+        const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data() + skip), bytes.size() - skip));
+        JsonDocument document;
+        if (!JsonDocument::TryParse(json, document))
+            return false;
+        // 並べ替えには追従する。登録した項目が消えていたら反映前に止める。
+        const auto fields = CollectTuningFields(document.GetRoot());
+        C::VariableArray<const TuningField*> ordered;
+        for (const auto& field : m_TuningFields)
+        {
+            const auto found = std::find_if(fields.begin(), fields.end(),
+                [&](const auto& other) { return other.Key == field.Key; });
+            if (found == fields.end())
+                return false;
+            ordered.push_back(&*found);
+        }
+        if (!ApplyJson(json, m_bEnabled))
+            return false;
+        for (size_t i = 0; i < ordered.size(); ++i)
+            m_TuningFields[i] = *ordered[i];
+        BuildRows();
+        return true;
+    }
+
+    void PoseModifierDebugView::BalanceLean()
+    {
+        size_t count = 0, changed = 0;
+        double sum = 0, unchangedSum = 0;
+        TuningField* moved = nullptr;
+        for (auto& field : m_TuningFields)
+        {
+            if (!field.bLean)
+                continue;
+            ++count;
+            sum += field.Value;
+            if (field.Value != field.AppliedValue)
+            {
+                ++changed;
+                moved = &field;
+            }
+            else
+            {
+                unchangedSum += field.Value;
+            }
+        }
+        // 既定値は全件が一緒に届く。合計が検証範囲内なら丸め直さない。
+        if (!changed || (changed > 1 && std::abs(sum - 1.0) <= 1e-4))
+            return;
+        if (changed > 1)
+            moved = nullptr;
+        const double remaining = moved ? 1.0 - moved->Value : 1.0;
+        const double others = moved ? unchangedSum : sum;
+        const size_t recipients = moved ? count - 1 : count;
+        for (auto& field : m_TuningFields)
+        {
+            if (!field.bLean || &field == moved)
+                continue;
+            field.Value = float(others > 0 ? remaining * field.Value / others : remaining / recipients);
+        }
+    }
+
+    bool PoseModifierDebugView::ApplyTuning()
+    {
+        BalanceLean();
+        C::VariableArray<JsonEdit> edits;
+        for (const auto& field : m_TuningFields)
+        {
+            if (field.Value != field.AppliedValue)
+                edits.push_back({field.Path, field.Value});
+        }
+        if (edits.empty())
+            return true;
+
+        JsonWriter writer(true);
+        CopyJson(writer, m_Document.GetRoot(), nullptr, {}, edits);
+        if (!writer.IsComplete())
+            m_Report = {P::PoseModifierConfigError::InvalidJson, edits.front().Path};
+        const bool applied = writer.IsComplete() && ApplyJson(writer.ToString(), m_bEnabled);
+        for (auto& field : m_TuningFields)
+        {
+            if (applied)
+                field.AppliedValue = field.Value;
+            else
+                field.Value = field.AppliedValue;
+        }
+        // EditNumber の呼び出し元が行を参照しているので、行は作り直さない。
+        if (applied)
+        {
+            for (auto& row : m_Rows)
+            {
+                for (auto& field : row.Fields)
+                {
+                    const auto edit = std::find_if(edits.begin(), edits.end(),
+                        [&](const auto& item) { return item.Path == field.Path; });
+                    if (edit != edits.end())
+                        field.Value = field.AppliedValue = edit->Number;
+                }
+            }
+        }
+        return applied;
+    }
+#endif
     bool PoseModifierDebugView::EditNumber(const C::String& path, double value)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        const auto field = std::find_if(m_TuningFields.begin(), m_TuningFields.end(),
+            [&](const auto& item) { return item.Path == path; });
+        if (field != m_TuningFields.end() && field->bLean)
+        {
+            field->Value = float(value);
+            return ApplyTuning();
+        }
+#endif
         JsonWriter writer(true);
-        CopyJson(writer, m_Document.GetRoot(), nullptr, {}, path, value);
+        const JsonEdit edit{path, value};
+        CopyJson(writer, m_Document.GetRoot(), nullptr, {}, {&edit, 1});
         if (!writer.IsComplete())
         {
             m_Report = {P::PoseModifierConfigError::InvalidJson, path};
             return false;
         }
-        return ApplyJson(writer.ToString(), m_bEnabled);
+        if (!ApplyJson(writer.ToString(), m_bEnabled))
+            return false;
+#if NORVES_BUILD_DEVELOPMENT
+        if (field != m_TuningFields.end())
+            field->Value = field->AppliedValue = float(value);
+#endif
+        return true;
     }
     bool PoseModifierDebugView::EnableConfiguredRow(size_t index)
     {
@@ -426,7 +703,8 @@ namespace Game::Debug
             return true;
         }
         JsonWriter writer(true);
-        CopyJson(writer, m_Document.GetRoot(), nullptr, {}, MemberPath(ElementPath("modifiers", index), "enabled"), 1, true);
+        const JsonEdit edit{MemberPath(ElementPath("modifiers", index), "enabled"), 1, true};
+        CopyJson(writer, m_Document.GetRoot(), nullptr, {}, {&edit, 1});
         return writer.IsComplete() && ApplyJson(writer.ToString(), m_bEnabled);
     }
     void PoseModifierDebugView::UpdateWeight(size_t index)

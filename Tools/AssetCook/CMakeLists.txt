@@ -44,6 +44,8 @@ set_target_properties(AssetCookTextureCooker PROPERTIES FOLDER "Tools")
 
 # CLIと直接リンクする試験で同じcooker実装を共有する。
 add_library(AssetCookLib STATIC
+    EnvironmentCooker.cpp
+    EnvironmentCooker.h
     CollisionCook.cpp
     CollisionCook.h
     CollisionFitter.cpp
@@ -144,6 +146,11 @@ add_library(AssetCookLib STATIC
     VorbisPageCheck.h
     VideoCooker.cpp
     VideoCooker.h
+    VideoDecodeValidation.cpp
+    VideoDecodeValidation.h
+    VideoManifestMetadata.cpp
+    VideoManifestMetadata.h
+    VideoFrameHashes.h
     MeshCooker.cpp
     MeshProcessing.cpp
     MeshSurfaceDeviation.cpp
@@ -240,6 +247,7 @@ target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_Zstd)
 target_link_libraries(AssetCookLib PRIVATE NorvesModule_AI)
 target_link_libraries(AssetCookLib PRIVATE NorvesAudioDecode)
+target_link_libraries(AssetCookLib PRIVATE NorvesVideoDecoder_Dav1d)
 if(WIN32)
     target_link_libraries(AssetCookLib PRIVATE bcrypt shell32 psapi)
 endif()
