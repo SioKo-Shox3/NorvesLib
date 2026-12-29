@@ -24609,26 +24609,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
 - G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。
-- U1 ウィンドウの理由で音と動画が止まる間、カットシーンの時刻も止める: 着地(直し 0 回)
 
-## 2026-12-29 G14-GR127-VIDEO-OVERLAY-P2（run 20261229-022302 の反復 1、完了）
-- Done: ウィンドウがフォーカスを失うか最小化されている間、音の全体と動画が止まるのと同じ条件（`FocusLost`・`Minimized`）で、`CutsceneGameMode` と `CutsceneSubRoutine` の演出の時刻も止めた。
-- コードを追って確かめたこと（起動はしていない）:
-  - (1) `CutsceneRoutine::Tick` と `Resume` が、止める理由から `bWindowPaused` を毎回求め直し、`UpdatePlaybackPause` がほかの 3 つの旗と合わせて判定する。どれか 1 つでも立っていれば再開しないので、利用者の一時停止中や上に別のモードが積まれている間は、フォーカスが戻っても止まったまま。
-  - (2) 準備中のプレイヤーは `Pause` を受け付けない状態なので、`Player->Tick` で準備が進む。再生に入ったフレームで、直後の `UpdatePlaybackPause` が止める。
-  - (3) `DrivePlayer` が設定されていれば `bWindowPaused` は常に false。設定しているのは連番の書き出し（`GameApplicationHandler.cpp`）と `CutsceneVideo` だけで、どちらも今までと同じ動き。
-  - (4) `CutsceneSubRoutine::Tick` は、理由がある間 `m_Player.Tick(0.0f)` を呼ぶ。準備は経過秒数によらず進み、再生中は時刻が進まない。`Pause`・`Resume` を呼ばないので、呼び出し側が止めたプレイヤーは止まったまま。
-  - (5) 見るのは 2 つの理由のビットだけなので、`Menu`・`Loading`・`Dialog` だけのときは変わらない。`bPauseOnFocusLoss` が false なら `ApplicationProcessor::DispatchInputFocusEvents` が `FocusLost` を積まないので、再生が続く。最小化したときは、この設定によらず `Minimized` で止まる。
-  - (6) 2 つのヘッダのコメントを、変えた後の動きに合わせた。
-- 証拠: `.harness/runs/20261229-022302/verify-G14-GR127-VIDEO-OVERLAY-P2.txt`: Debug の `NorvesCinematicDomain` と `Game` のビルドが終了コード 0。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクまで通っている。`git diff` の行数は、行末の違いを無視してもしなくても一致した。
-- 回していないもの: 試験、アプリの起動（どちらも回さない決まり）。
-- 人が見るときの見どころ: 音声のトラックを持つカットシーンの再生中に、別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
-- 既知の限界: 止まるときと戻るときの 1 フレーム分のずれは補正していない。
-- Next: このタスクに残りは無い。
-- U2 ヘッダのコメントの停止条件を、ポーズの理由が有効な間と明記する: 着地(直し 0 回)
-
-## 2026-12-29 G14-GR127-VIDEO-OVERLAY-P2（run 20261229-022302 の反復 2、完了）
-- Done: `CutsceneGameMode.h` と `CutsceneSubRoutine.h` のコメントで、再生時刻が止まる条件を「`FocusLost` または `Minimized` が有効な間」と明記した。`bPauseOnFocusLoss` が false なら、フォーカスを失っただけでは止まらないことも書いた。コードの動きは変えていない。
-- 証拠: `.harness/runs/20261229-022302/verify-G14-GR127-VIDEO-OVERLAY-P2-iter2.txt`: Debug の `NorvesCinematicDomain` と `Game` のビルドが終了コード 0。変えた 2 ファイルの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
-- Next: このタスクに残りは無い。
-- Notes: 試験とアプリの起動は回さない決まり。人が見るときの見どころは反復 1 の記録と同じ。
+- U1 動画の `frame_hashes` の要約値を状態ファイルに残し、再実行で違いを見つける: 着地(直し 1 回)
+## 2026-12-29 G14-GR127-DAV1D-P1（run 20261229-021421 の反復 1。完了）
+- Done: `--asset-set` の再実行で、マニフェストの動画の `frame_hashes` が cook したときと違えば焼き直すようにした。
+  - 全フレームの Y・U・V のハッシュを表示順に並べて計算した FNV-1a64 の要約値を、状態ファイルの動画の記録に `video.frame_hashes_digest`（16 桁の 16 進）として残す。無い状態ファイルもそのまま読める。
+  - 取引の検査（`CookManagedTransactionIntent.cpp` の `SameRecord`）も要約値の有無と値を比べる。
+  - `Docs/ThirdParty/Dav1d.md` の「比較用のハッシュ（golden）」に、焼き直しの条件と、spec に載っていない動画の扱いを書いた。
+  - verify（`.harness/runs/20261229-021421/G14-GR127-DAV1D-P1-verify-1.txt`・`-2.txt`）: Debug と RelWithDebInfo の `AssetCook` のビルドは、どちらも終了コード 0。同じライブラリを使う `ImpostorBaker` も Debug でビルドした（`G14-GR127-DAV1D-P1-U1-verify.txt`）。numstat は 2 通りで一致。`Game` は AssetCook のコードを使わないのでビルドしていない。
+- コードを追って確かめた 4 通り（行番号は `Tools/AssetCook/` のファイル）:
+  - 初回の cook: `CookManagedBootstrap.cpp:343` が呼ぶ `CookManagedOutputs.h:25` で、cook した直後のマニフェストから要約値を求めて記録に入れ、`CookManagedBootstrap.cpp:450` で状態ファイルに書く（欄を書くのは `CookOwnedState.cpp:730`）。
+  - 変更なしの再実行: `CookOwnedState.cpp:476` で要約値を読み、`CookManagedUpdate.cpp:133` の比較で一致するので作り直さない。391 行の照合も通り、411 行からの比較でマニフェストが今の内容と一致して `unchanged` で終わる。
+  - 値を 1 桁変えた再実行: 書式は正しいので読み取りは通るが、要約値が変わる。`CookManagedUpdate.cpp:133` で `ManifestMismatch` になり焼き直しに回る。公開直前の再確認（178 行）も同じ判定なので止まらない。527 行で新しい要約値を記録に入れ、マニフェストは正しい値に戻る。
+  - 要約値の無い状態ファイルからの再実行: `CookOwnedState.cpp:476-478` で欄が無いものとして読み、`CookManagedUpdate.cpp:119` の比較が成り立たないので 1 回だけ焼き直す。610 行で要約値つきの状態ファイルを書き、次の実行は「変更なし」と同じ流れになる。
+- spec に載っていない動画: 要約値があって違えば、`CookManagedUpdate.cpp:391` で作業フォルダを作る前に、動画の名前を出して失敗する。要約値が無ければ今までと同じ。
+- 動画を含まない一覧: 追加した比較と欄はどれも動画か要約値があるときだけ働くので、状態ファイル・マニフェスト・package の内容と `unchanged` の判定は変わらない（コードで確かめた）。
+- Notes:
+  - 採った判断: spec に載っていない動画で、要約値はあるのにマニフェスト（またはその動画の行・`frame_hashes`）が無いときも、違いと同じく失敗にした。残すと値の無い行になり、元の値を戻せないため。その動画を spec に載せて実行すれば直る。
+  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かない）。要約値つきの状態ファイルは、この変更より前の AssetCook では読めない。
+  - G14-GR127-DAV1D の「要起票」の 1 件（`frame_hashes` の違いを見落とす）は、これで直した。

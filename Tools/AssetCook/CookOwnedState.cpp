@@ -225,7 +225,8 @@ namespace NorvesLib::Tools::AssetCook
                             return Fail(error, "invalid_video_metadata");
                         }
                     }
-                    else if (row.bHasVideoMetadata || video != Core::Asset::AssetVideoMetadata{})
+                    else if (row.bHasVideoMetadata || video != Core::Asset::AssetVideoMetadata{} ||
+                             output.bHasFrameHashesDigest)
                     {
                         return Fail(error, "unexpected_video_metadata");
                     }
@@ -472,10 +473,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const auto video = value.FindMember("video");
                 auto& m = row.VideoMetadata;
-                if (!Shape(video, {"frames", "fps_numerator", "fps_denominator"}) ||
+                out.bHasFrameHashesDigest = video.HasMember("frame_hashes_digest");
+                if (!Shape(video, {"frames", "fps_numerator", "fps_denominator",
+                                   out.bHasFrameHashesDigest ? "frame_hashes_digest" : nullptr}) ||
                     !Number(video.FindMember("frames"), m.FrameCount) ||
                     !Number(video.FindMember("fps_numerator"), m.FpsNumerator) ||
-                    !Number(video.FindMember("fps_denominator"), m.FpsDenominator))
+                    !Number(video.FindMember("fps_denominator"), m.FpsDenominator) ||
+                    (out.bHasFrameHashesDigest && !Hex(video.FindMember("frame_hashes_digest"), out.FrameHashesDigest)))
                 {
                     return false;
                 }
@@ -723,6 +727,11 @@ namespace NorvesLib::Tools::AssetCook
                     NumberValue(video.FpsNumerator);
                     Add(",\"fps_denominator\":");
                     NumberValue(video.FpsDenominator);
+                    if (output.bHasFrameHashesDigest)
+                    {
+                        Add(",\"frame_hashes_digest\":");
+                        HexValue(output.FrameHashesDigest);
+                    }
                     Add("}");
                 }
                 if (r.bHasProvenance)
