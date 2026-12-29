@@ -11,7 +11,9 @@ namespace NorvesLib::Modules::Cinematic
     /// ホストを所有し、プレイヤーの破棄後に解放する。
     /// RequestPopSubRoutine は末尾を外すため、積んだ側が IsFinished とこのサブルーチンの位置を確認して外す。
     /// 所属する GameMode の Suspend 中は Tick が呼ばれず、再生時刻は止まる。Suspend だけでは音声は止まらない。
-    /// ウィンドウがフォーカスを失っている間や最小化されている間は、音声や動画とともに再生時刻も止まる。
+    /// SimulationPauseState で一時停止の理由として FocusLost または Minimized が有効な間は、
+    /// 音声や動画とともに再生時刻も止まる。
+    /// 表示設定の bPauseOnFocusLoss が false なら、フォーカスを失っただけでは再生は止まらない。
     class CutsceneSubRoutine final : public Core::GameMode::ISubRoutine
     {
     public:
@@ -21,7 +23,8 @@ namespace NorvesLib::Modules::Cinematic
 
         void Enter(Core::GameMode::GameModeContext& ctx) override;
         /// 通常は GameMode から受け取った経過秒数（時間倍率を掛ける前）で再生を進める。
-        /// ウィンドウにフォーカスがない間や最小化中は、経過時間を 0 秒として再生の準備を進める。呼び出し側が設定した一時停止は解除しない。
+        /// 一時停止の理由として FocusLost または Minimized が有効な間は、経過時間を 0 秒として再生の準備を進める。
+        /// 呼び出し側が設定した一時停止は解除しない。
         void Tick(Core::GameMode::GameModeContext& ctx, float deltaTime) override;
         void Leave(Core::GameMode::GameModeContext& ctx) override;
         const char* DebugName() const override { return "CutsceneSubRoutine"; }

@@ -29,7 +29,8 @@ namespace NorvesLib::Modules::Cinematic
         Core::Identity PauseAction;          // 押したフレームで一時停止と再開を切り替える
         CutsceneExternalSkip ExternalSkip;   // 任意
         /// 設定すると Tick の代わりに呼ばれる。準備中（Preparing）もこの関数からプレイヤーの Tick を呼んで進める。
-        /// この関数が再生時刻を管理するため、ウィンドウがフォーカスを失ったり最小化されたりしてもモード側では再生を止めない。
+        /// 再生時刻はこの関数が管理する。
+        /// 一時停止の理由として FocusLost または Minimized が有効な間も、モード側では再生を止めない。
         CutscenePlayerDriver DrivePlayer;
     };
 
@@ -55,7 +56,10 @@ namespace NorvesLib::Modules::Cinematic
         bool bUserPaused = false;    // 一時停止の入力で止めた
         bool bSuspendPaused = false; // 上に別のモードが積まれた
         bool bContextPaused = false; // カットシーンの入力の文脈が最上段にない
-        bool bWindowPaused = false;  // フォーカスを失ったか、最小化された。DrivePlayer 設定時は常に false。
+        // SimulationPauseState で一時停止の理由として FocusLost または Minimized が有効な間は true。
+        // DrivePlayer を設定した場合は常に false。
+        // 表示設定の bPauseOnFocusLoss が false なら、フォーカスを失っただけでは再生は止まらない。
+        bool bWindowPaused = false;
         bool bExternalSkipSent = false;
     };
 
