@@ -65,7 +65,7 @@ namespace NorvesLib::Modules::Cinematic
         case TimelineChannelId::PostExposureCompensation:
             return TimelineTrackKind::Post;
         }
-        // 予約トラックには編集可能なチャンネルがない。
+        // 動画トラックには編集可能なキーチャンネルがない。
         return TimelineTrackKind::VideoClip;
     }
 

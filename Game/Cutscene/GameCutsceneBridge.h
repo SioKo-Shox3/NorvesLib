@@ -3,6 +3,7 @@
 
 #include "CutsceneAnimation.h"
 #include "CutsceneEnvironment.h"
+#include "CutsceneVideo.h"
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/Map.h"
 #include "Core/Public/Container/String.h"
@@ -91,6 +92,9 @@ namespace Game::Cutscene
         /// 環境の上書きに使う識別子をホスト間で管理する表を返す。
         [[nodiscard]] CutsceneEnvironmentScopes& GetEnvironmentScopes();
 
+        /// 動画の再生器を操作できるホストの判定に使う。
+        [[nodiscard]] CutsceneVideoOwnership& GetVideoOwnership();
+
         /// event の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEventHandler(EventHandler handler);
         /// 終わりの理由の受け手を差し替える。未束縛の Delegate で解除する。
@@ -129,6 +133,7 @@ namespace Game::Cutscene
         CutsceneActorBorrows m_ActorBorrows;
         CutsceneAnimationBorrows m_AnimationBorrows;
         CutsceneEnvironmentScopes m_EnvironmentScopes;
+        CutsceneVideoOwnership m_VideoOwnership;
         EventHandler m_EventHandler;
         EndHandler m_EndHandler;
         PauseHandler m_PauseHandler;

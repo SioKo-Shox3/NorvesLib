@@ -101,6 +101,7 @@ namespace NorvesLib::Modules::Cinematic
             Set<String> TransformActors;
             Set<String> VisibilityActors;
             bool HasCamera = false;
+            bool HasVideo = false;
 
             void CheckTickRange(TimelineTick tick, const String& path) const
             {
@@ -437,6 +438,33 @@ namespace NorvesLib::Modules::Cinematic
                     Diagnostics.AddError(path + ".clipEnd", TEXT("クリップ内の終了時刻が開始時刻より前です"));
             }
 
+            void CheckVolume(float volume, const String& path) const
+            {
+                if (!std::isfinite(volume) || volume < 0)
+                    Diagnostics.AddError(path, TEXT("音量は 0 以上の有限の数で指定してください"));
+            }
+
+            void CheckVideoTrack(const TimelineVideoTrack& track, const String& path) const
+            {
+                const TimelineVideoClip* previous = nullptr;
+                CheckRanges(track.Clips, path + ".clips", [&](const TimelineVideoClip& clip, const String& clipPath)
+                {
+                    if (previous && clip.Start < previous->End)
+                        Diagnostics.AddError(clipPath + ".start", TEXT("直前の動画が終わる前に次の動画が始まります"));
+                    previous = &clip;
+                    if (clip.End == clip.Start)
+                        Diagnostics.AddError(clipPath + ".end", TEXT("動画の終了時刻は開始時刻より後に指定してください"));
+                    CheckAsset(clip.Video, clipPath + ".video");
+                    CheckVolume(clip.Volume, clipPath + ".volume");
+                    CheckTickRange(clip.FadeIn, clipPath + ".fadeIn");
+                    CheckTickRange(clip.FadeOut, clipPath + ".fadeOut");
+                    if (clip.FadeIn < 0)
+                        Diagnostics.AddError(clipPath + ".fadeIn", TEXT("フェードイン時間が負です"));
+                    if (clip.FadeOut < 0)
+                        Diagnostics.AddError(clipPath + ".fadeOut", TEXT("フェードアウト時間が負です"));
+                });
+            }
+
             void CheckEvent(const TimelineEvent& event, const String& path) const
             {
                 if (event.Name.empty())
@@ -548,8 +576,7 @@ namespace NorvesLib::Modules::Cinematic
                     CheckTimedItems(track.Audio.Cues, path + ".cues", false, [&](const auto& cue, const String& cuePath)
                     {
                         CheckAsset(cue.Clip, cuePath + ".clip");
-                        if (!std::isfinite(cue.Volume) || cue.Volume < 0)
-                            Diagnostics.AddError(cuePath + ".volume", TEXT("音量は 0 以上の有限の数で指定してください"));
+                        CheckVolume(cue.Volume, cuePath + ".volume");
                     });
                     break;
                 case TimelineTrackKind::Subtitle:
@@ -581,7 +608,10 @@ namespace NorvesLib::Modules::Cinematic
                     });
                     break;
                 case TimelineTrackKind::VideoClip:
-                    Diagnostics.AddWarning(path + ".kind", TEXT("映像クリップのトラックは未対応のため無視します"));
+                    if (HasVideo)
+                        Diagnostics.AddError(path + ".kind", TEXT("動画トラックは 1 本だけ指定できます"));
+                    HasVideo = true;
+                    CheckVideoTrack(track.Video, path);
                     break;
                 }
             }
@@ -599,6 +629,7 @@ namespace NorvesLib::Modules::Cinematic
                 CheckRequires(Data.Requires.Models, "requires.models");
                 CheckRequires(Data.Requires.Clips, "requires.clips");
                 CheckRequires(Data.Requires.Audio, "requires.audio");
+                CheckRequires(Data.Requires.Videos, "requires.videos");
                 CheckActors();
                 for (size_t i = 0; i < Data.Tracks.size(); ++i)
                     CheckTrack(Data.Tracks[i], IndexedPath("tracks", i));

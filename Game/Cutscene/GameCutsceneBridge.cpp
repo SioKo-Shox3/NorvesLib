@@ -88,6 +88,11 @@ namespace Game::Cutscene
         return m_EnvironmentScopes;
     }
 
+    CutsceneVideoOwnership& GameCutsceneBridge::GetVideoOwnership()
+    {
+        return m_VideoOwnership;
+    }
+
     void GameCutsceneBridge::SetEventHandler(EventHandler handler)
     {
         m_EventHandler = std::move(handler);
