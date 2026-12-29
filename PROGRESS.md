@@ -24626,3 +24626,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: 止まるときと戻るときの 1 フレーム分のずれは補正していない。
 - Next: このタスクに残りは無い。
 - U2 ヘッダのコメントの停止条件を、ポーズの理由が有効な間と明記する: 着地(直し 0 回)
+
+## 2026-12-29 G14-GR127-VIDEO-OVERLAY-P2（run 20261229-022302 の反復 2、完了）
+- Done: `CutsceneGameMode.h` と `CutsceneSubRoutine.h` のコメントで、再生時刻が止まる条件を「`FocusLost` または `Minimized` が有効な間」と明記した。`bPauseOnFocusLoss` が false なら、フォーカスを失っただけでは止まらないことも書いた。コードの動きは変えていない。
+- 証拠: `.harness/runs/20261229-022302/verify-G14-GR127-VIDEO-OVERLAY-P2-iter2.txt`: Debug の `NorvesCinematicDomain` と `Game` のビルドが終了コード 0。変えた 2 ファイルの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- Next: このタスクに残りは無い。
+- Notes: 試験とアプリの起動は回さない決まり。人が見るときの見どころは反復 1 の記録と同じ。
