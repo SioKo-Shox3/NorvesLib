@@ -10,7 +10,8 @@ namespace NorvesLib::Modules::Cinematic
     /// 最上段の GameMode を止めずに並走するカットシーン。GameThread 専用。
     /// ホストを所有し、プレイヤーの破棄後に解放する。
     /// RequestPopSubRoutine は末尾を外すため、積んだ側が IsFinished とこのサブルーチンの位置を確認して外す。
-    /// 所属段の Suspend 中は Tick が来ないため、演出の時刻は止まる。再生中の音声は流れ続ける。
+    /// 所属する GameMode の Suspend 中は Tick が呼ばれず、再生時刻は止まる。Suspend だけでは音声は止まらない。
+    /// ウィンドウがフォーカスを失っている間や最小化されている間は、音声や動画とともに再生時刻も止まる。
     class CutsceneSubRoutine final : public Core::GameMode::ISubRoutine
     {
     public:
@@ -19,7 +20,8 @@ namespace NorvesLib::Modules::Cinematic
         ~CutsceneSubRoutine() override;
 
         void Enter(Core::GameMode::GameModeContext& ctx) override;
-        /// GameMode から渡された時間倍率適用前の経過秒数で再生を進める。
+        /// 通常は GameMode から受け取った経過秒数（時間倍率を掛ける前）で再生を進める。
+        /// ウィンドウにフォーカスがない間や最小化中は、経過時間を 0 秒として再生の準備を進める。呼び出し側が設定した一時停止は解除しない。
         void Tick(Core::GameMode::GameModeContext& ctx, float deltaTime) override;
         void Leave(Core::GameMode::GameModeContext& ctx) override;
         const char* DebugName() const override { return "CutsceneSubRoutine"; }
