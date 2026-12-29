@@ -109,7 +109,7 @@ namespace NorvesLib::Modules::Video
         };
     } // namespace Private
 
-    Core::Container::TUniquePtr<IVideoDecoder> CreateFakeVideoDecoder()
+    Core::Container::TUniquePtr<IVideoDecoder> CreateFakeVideoDecoder(const VideoDecoderOptions&)
     {
         return Core::Container::MakeUnique<Private::FakeVideoDecoder>();
     }

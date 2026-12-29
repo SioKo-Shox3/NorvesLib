@@ -208,6 +208,20 @@
       "notes": "BSD-3-Clause を選択しました。\ntinyexr_zstd.c の版は 1.6.0 です。許諾文は公式の v1.6.0 の LICENSE と同一です。"
     },
     {
+      "id": "dav1d",
+      "name": "dav1d",
+      "version": "1.5.5",
+      "spdx": "BSD-2-Clause",
+      "role": "runtime-linked",
+      "source": "Library/ThirdParty/dav1d",
+      "upstream": "https://code.videolan.org/videolan/dav1d",
+      "license_files": [
+        "Library/ThirdParty/dav1d/COPYING",
+        "Library/ThirdParty/dav1d/PATENTS"
+      ],
+      "notes": "PATENTS は AV1 の特許に適用される Alliance for Open Media Patent License 1.0 の全文です。"
+    },
+    {
       "id": "shaderc",
       "name": "shaderc",
       "version": "2025.1",

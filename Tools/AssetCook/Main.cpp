@@ -775,6 +775,7 @@ namespace
             << "       AssetCook --input <video.ivf> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind video --entry <entry.nvvid> --entry-type Vid0 "
             << "--format nvvid.v0.av1.yuv420p10 --variant default [--audio-logical <path> [--audio-offset-us <integer>]]\n"
+            << "         IVF のヘッダと同じ寸法の AV1（10bit・4:2:0）を全コマ復号し、Y・U・V 各面のハッシュをマニフェストの動画の行にある metadata.frame_hashes に記録します。\n"
             << "         --audio-logical には映像と一緒に再生する音声の論理パスを ASCII で指定します。\n"
             << "         --audio-offset-us は映像に対する音声のずれをマイクロ秒で指定します。"
             << "正なら音声の開始を遅らせ、負なら音声の先頭をその分だけ飛ばします。\n"

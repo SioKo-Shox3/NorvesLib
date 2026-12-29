@@ -46,5 +46,11 @@ namespace NorvesLib::Modules::Video
         [[nodiscard]] virtual VideoDecodeStatus ReceiveFrame(const VideoFrameTarget& target, uint64_t& outPts) = 0;
     };
 
-    using VideoDecoderFactory = Core::Container::TUniquePtr<IVideoDecoder> (*)();
+    struct VideoDecoderOptions
+    {
+        /// 0 の場合、デコーダの実装が復号スレッド数を論理コア数の半分（少なくとも 1）に決める。
+        uint32_t ThreadCount = 0;
+    };
+
+    using VideoDecoderFactory = Core::Container::TUniquePtr<IVideoDecoder> (*)(const VideoDecoderOptions&);
 } // namespace NorvesLib::Modules::Video

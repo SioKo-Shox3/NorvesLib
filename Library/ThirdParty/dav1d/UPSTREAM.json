@@ -1,0 +1,818 @@
+{
+  "name": "dav1d",
+  "version": "1.5.5",
+  "upstream": {
+    "repository": "https://code.videolan.org/videolan/dav1d",
+    "tag": "1.5.5",
+    "commit": "6c7bee685677fd997a431302be4fea8ea4017606",
+    "commitDate": "2026-11-16T16:53:07+01:00",
+    "archive": "https://download.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+    "archiveSha256": "CA96B1D0BA3F01F55DE7231D775892B64994BA061AAEEAAA4F662A390B3ABF9E",
+    "retrievedBy": "公式配布物を展開し、Windows x86-64 で必要な include/ と src/ のファイルを元の階層のまま upstream/ にコピー。配布物の COPYING と doc/PATENTS を dav1d/ 直下の COPYING と PATENTS にそれぞれコピー。"
+  },
+  "license": {
+    "spdx": "BSD-2-Clause",
+    "source": "COPYING (Copyright © 2018-2025, VideoLAN and dav1d authors)",
+    "exception": "upstream/src/ext/x86/x86inc.asm だけは ISC (Copyright (C) 2005-2024 x264 project)。許諾文はファイル冒頭にある。",
+    "patent": "AV1 の特許には AOM Patent License 1.0（Alliance for Open Media Patent License 1.0）が適用される。PATENTS は配布物の doc/PATENTS をそのまま写したもの。",
+    "excluded": "ほかの CPU 向けの実装、MSVC の stdatomic.h 以外の互換コード、Meson のビルド定義、Windows のリソース、ツール、試験、サンプル、doc/PATENTS 以外の文書は取り込まない。"
+  },
+  "usage": "NorvesThirdParty_Dav1d を静的にリンクして AV1 映像を復号する。",
+  "files": [
+    {
+      "path": "COPYING",
+      "size": 1317,
+      "sha256": "DD92C3C2247C5651606FC23A5E2D6A1EBC5ACE9A3E49CBDE0E12F05AD1CB1EE5"
+    },
+    {
+      "path": "PATENTS",
+      "size": 5730,
+      "sha256": "335ECA574598BF4CA181B12F708D6669E5A5E78C8E1513E5B35FA1F03901484B"
+    },
+    {
+      "path": "upstream/include/common/attributes.h",
+      "size": 6311,
+      "sha256": "2C7509071EF671F50FB71301EE7F75330EDE644E6309C80127EDF6547FED79AE"
+    },
+    {
+      "path": "upstream/include/common/bitdepth.h",
+      "size": 3331,
+      "sha256": "F8B65130312AB0E3BD992E5A26A36AF97E08C7B2CF1483FF06116C29349634EE"
+    },
+    {
+      "path": "upstream/include/common/dump.h",
+      "size": 3041,
+      "sha256": "C57CC0B5176A85D428AFD91B88C1B4AF31D47093750EB8A2447BF8D34EFB3A65"
+    },
+    {
+      "path": "upstream/include/common/frame.h",
+      "size": 1891,
+      "sha256": "A627556807FD5FE2CD4A893CAFAF73CB92D97B7BB807EF8D862F871431FAE481"
+    },
+    {
+      "path": "upstream/include/common/intops.h",
+      "size": 2658,
+      "sha256": "14870A37287DD9758C4C2E80BA8D80F1942D0E454F686D050492D8E733FBFFD5"
+    },
+    {
+      "path": "upstream/include/common/validate.h",
+      "size": 2295,
+      "sha256": "5FD418F79F1F97208CCA0B25D5231570E5F46732474A48970249710FCE90143B"
+    },
+    {
+      "path": "upstream/include/compat/msvc/stdatomic.h",
+      "size": 3304,
+      "sha256": "563F7CE9107FEDBE0D34F3C4EC2922398EECEF2E978D8180B0A29F960D390551"
+    },
+    {
+      "path": "upstream/include/dav1d/common.h",
+      "size": 3332,
+      "sha256": "AD1524155895B430DF57B1B418564995999AF8C1712FADD3B9708C3672413937"
+    },
+    {
+      "path": "upstream/include/dav1d/data.h",
+      "size": 4488,
+      "sha256": "283E79BA35C3F90083D68F729A82A3D3625945C0776DE5E87B4C081F0296A529"
+    },
+    {
+      "path": "upstream/include/dav1d/dav1d.h",
+      "size": 12659,
+      "sha256": "DBC211A0F5480D8C38877DC18380FBD7CD6BB8375AC49A599E0C6E5F5E3AE15E"
+    },
+    {
+      "path": "upstream/include/dav1d/headers.h",
+      "size": 14339,
+      "sha256": "3349F02CA7EBC5A09D9A623F83B820769903F86313638A9277B930CDD8071FE8"
+    },
+    {
+      "path": "upstream/include/dav1d/picture.h",
+      "size": 6013,
+      "sha256": "66680595E5C6686395073CE55A5DC123369DAA7D2F2A0C6DF9A13CE8CFB57E17"
+    },
+    {
+      "path": "upstream/include/dav1d/version.h",
+      "size": 1890,
+      "sha256": "EE63FE5D8BBA3A84ED9E57360EA593DBD81C7E9B731E2E02CA2724F813B89FDD"
+    },
+    {
+      "path": "upstream/include/vcs_version.h.in",
+      "size": 68,
+      "sha256": "20D125AB534C585E43FCDE54678830F772B9D67666ADFFCBE07CB015D8E86D82"
+    },
+    {
+      "path": "upstream/src/cdef.h",
+      "size": 2790,
+      "sha256": "0798BD9D927604648C75D14C34658B458CD54EE85AAEF17695875D97BB1AE29A"
+    },
+    {
+      "path": "upstream/src/cdef_apply.h",
+      "size": 1786,
+      "sha256": "102A7E5FCB45D1E6BC40FF78482B3A7183DA6003B1333B767091F0468CFE663A"
+    },
+    {
+      "path": "upstream/src/cdef_apply_tmpl.c",
+      "size": 14108,
+      "sha256": "FE094C649981B543C93075BAF519CEAC4F247774EFAEE021CD6262759E1E43DD"
+    },
+    {
+      "path": "upstream/src/cdef_tmpl.c",
+      "size": 13802,
+      "sha256": "B30B2A3CF3E725EAD8EF3DCA7E81E457FF8C9608CE82BBF020A2DC125DC93210"
+    },
+    {
+      "path": "upstream/src/cdf.c",
+      "size": 196140,
+      "sha256": "A8E91970A39B1A0985CACBA1F10ED7F7AD2E347275F80C078E227C26B667EF5D"
+    },
+    {
+      "path": "upstream/src/cdf.h",
+      "size": 6224,
+      "sha256": "90780BCB5FDA2D675225DE971E502C800BE2895B5629CA428E3DDAFA239E5C31"
+    },
+    {
+      "path": "upstream/src/cpu.c",
+      "size": 4019,
+      "sha256": "20193D4ED61E05106BCBDC2FED64FE7435EA3BF7108FCD5433A375716B13AF9F"
+    },
+    {
+      "path": "upstream/src/cpu.h",
+      "size": 4521,
+      "sha256": "6008DAC757C9F6C61181DA03747630E0A8A50B6DCFBE0656526D0C7540B05DCA"
+    },
+    {
+      "path": "upstream/src/ctx.c",
+      "size": 2246,
+      "sha256": "A0E143B39B10BF4FB31C850CAA541473D5656FBEA6D555616D57F57882FA3DA3"
+    },
+    {
+      "path": "upstream/src/ctx.h",
+      "size": 3534,
+      "sha256": "99A395A44B63A5FC676D5180221A468C5BA05853E2D350CA4812F55785A064A3"
+    },
+    {
+      "path": "upstream/src/data.c",
+      "size": 5111,
+      "sha256": "031CB6CECFDBEDB557A89EF9ECFBB75C1185360A7895389275F3AEF970E0301A"
+    },
+    {
+      "path": "upstream/src/data.h",
+      "size": 2632,
+      "sha256": "B55D78F2F76EEE184AC27D5378857A294CA11491112739678C4DD1787C06EE75"
+    },
+    {
+      "path": "upstream/src/decode.c",
+      "size": 165468,
+      "sha256": "A5B00C6509955BF38127C73A2440245488E01806831E55A54960A71C58C3E0D7"
+    },
+    {
+      "path": "upstream/src/decode.h",
+      "size": 1580,
+      "sha256": "C40154CC0D82C7D5CCDC812D1EAAC927DFD13B4BF6E844427367653BE54DBA68"
+    },
+    {
+      "path": "upstream/src/dequant_tables.c",
+      "size": 16411,
+      "sha256": "99515AA3C0C9A2451F95BA442C43FD8FFB08C113BAB40B2CFBA414460F64B149"
+    },
+    {
+      "path": "upstream/src/dequant_tables.h",
+      "size": 1643,
+      "sha256": "8356F7EF81A707DF67F561201069FE1590F132A5D1DF41D99E970EF571332C5C"
+    },
+    {
+      "path": "upstream/src/env.h",
+      "size": 19366,
+      "sha256": "236980030D5EBDDB59BD669A2070940638F738782EFA3895015376DF58E7FE15"
+    },
+    {
+      "path": "upstream/src/ext/x86/x86inc.asm",
+      "size": 60486,
+      "sha256": "84A9CBFBD285DEC8A8810820C634281FCEB65AD235C6287CEB0C09BB73BD1793"
+    },
+    {
+      "path": "upstream/src/fg_apply.h",
+      "size": 2523,
+      "sha256": "7529FE5E8ECE675C15861F5CE4755BC430BDE8409CBA9ACC84B837ADEC7DE4D3"
+    },
+    {
+      "path": "upstream/src/fg_apply_tmpl.c",
+      "size": 10068,
+      "sha256": "B3359366A32E8EC895F519DFE9A6170E3B8C8574DA56A32EB9DB84A5DEB79A68"
+    },
+    {
+      "path": "upstream/src/filmgrain.h",
+      "size": 3409,
+      "sha256": "B496BD95464433E70919A5B68A707F7EAD1F0A45768DD81B73EEA0AFD6E5B28A"
+    },
+    {
+      "path": "upstream/src/filmgrain_tmpl.c",
+      "size": 19042,
+      "sha256": "74ADE267C151672F4B99249C5037E9A54011229E990A0CEDC6DA047F692F13F3"
+    },
+    {
+      "path": "upstream/src/getbits.c",
+      "size": 4988,
+      "sha256": "A451CC1AFC981FB350BC7DC5F4C606E75C671ADA3D2341A71612D54BF1DFC353"
+    },
+    {
+      "path": "upstream/src/getbits.h",
+      "size": 2862,
+      "sha256": "82C13C3F9D54CF7B71EC02AAE2B169F29A540C763F99C0532183A357CF6FC5A3"
+    },
+    {
+      "path": "upstream/src/internal.h",
+      "size": 15193,
+      "sha256": "D375E6FFA535F547FC8382B23243DCE0C460B6D0C9C4F46D3EB68FE03158BADF"
+    },
+    {
+      "path": "upstream/src/intra_edge.c",
+      "size": 6025,
+      "sha256": "51277E3071EC406A661AE7E6E225385BA1A0E8BD80C24CA90A124A7769984427"
+    },
+    {
+      "path": "upstream/src/intra_edge.h",
+      "size": 2934,
+      "sha256": "E2108BBD9F3BBBB17B283DEDDB0DD32DF18152A748EA4A40B22D850608F5E43C"
+    },
+    {
+      "path": "upstream/src/ipred.h",
+      "size": 3495,
+      "sha256": "9E849CD113E3B7758AA51E158D4F1FAF5BC23FCEE8BB376CCE9AE6C96A3C1267"
+    },
+    {
+      "path": "upstream/src/ipred_prepare.h",
+      "size": 4988,
+      "sha256": "CF539BD5B59F08D4EFF10D9A79499B000EE2EAD8D9B57E04D95988C202F0BDB0"
+    },
+    {
+      "path": "upstream/src/ipred_prepare_tmpl.c",
+      "size": 7751,
+      "sha256": "C82DE03F25E95F9051E30326EDB3F7BE31E7AB4223715EDF090544A649CACE10"
+    },
+    {
+      "path": "upstream/src/ipred_tmpl.c",
+      "size": 27738,
+      "sha256": "0DD3847BB7304F414A337048A4DB6583B5DA3A5E59ECF49D71CEC2F079150C54"
+    },
+    {
+      "path": "upstream/src/itx.h",
+      "size": 5102,
+      "sha256": "466F3D9052D2A4A48789251670C7CE3B7E4713C3C8C4E3E9EF3D19EC9A68E266"
+    },
+    {
+      "path": "upstream/src/itx_1d.c",
+      "size": 43965,
+      "sha256": "4ED8496ACE29ED539A20687E7C404A26A991765606E2318BA1DE5888C195F1D2"
+    },
+    {
+      "path": "upstream/src/itx_1d.h",
+      "size": 1999,
+      "sha256": "2C2ADDDA6C21C862D2F039412ECBA79565109DAD6AC25C6667764DBF31F76642"
+    },
+    {
+      "path": "upstream/src/itx_tmpl.c",
+      "size": 11401,
+      "sha256": "DE70EAB32717E13DE6D2BAA9A0210972AD6264783A9CB5ACA7252B4F0720A327"
+    },
+    {
+      "path": "upstream/src/levels.h",
+      "size": 6458,
+      "sha256": "098F40DDFCDC452338BBBB292D8FD21CAC2A5BAC9553597F100A998D8ADE1260"
+    },
+    {
+      "path": "upstream/src/lf_apply.h",
+      "size": 2165,
+      "sha256": "9C9C97B42953337F8A35B4DD55DDA5565C6118625AE332FF2EC1497ED6EBE3C5"
+    },
+    {
+      "path": "upstream/src/lf_apply_tmpl.c",
+      "size": 21623,
+      "sha256": "D5299708C46283AD0F80989A562FA5572747133D5A36B1805EE6D0505A7EB402"
+    },
+    {
+      "path": "upstream/src/lf_mask.c",
+      "size": 19320,
+      "sha256": "F2489308F57A8305B92BE838B691166B806F0581BB0126C1577E3B95AD76E709"
+    },
+    {
+      "path": "upstream/src/lf_mask.h",
+      "size": 4359,
+      "sha256": "EE6450871F0C0A711ECD8D2923137C2B362AAA384366A6C97AF17A4E3165AA40"
+    },
+    {
+      "path": "upstream/src/lib.c",
+      "size": 27472,
+      "sha256": "969F8EF9B5D7B58E624C9664A18E1F409B8F8E2CB8934B9D5923653E8C86FDC8"
+    },
+    {
+      "path": "upstream/src/log.c",
+      "size": 2003,
+      "sha256": "F3A5A9C6BC82FEFFDCB620B5B6135B6D52B0E3A9E7748FB023C9B59EA5A0D7EA"
+    },
+    {
+      "path": "upstream/src/log.h",
+      "size": 1861,
+      "sha256": "6EA103EC16CB901EAEA578F0EA8674D2422BC440CEA0D496886307667098E44D"
+    },
+    {
+      "path": "upstream/src/loopfilter.h",
+      "size": 2284,
+      "sha256": "6D0D99AE2D37B0FEE56A113BA69163F073114461580A5790EAF9E0628BE1C515"
+    },
+    {
+      "path": "upstream/src/loopfilter_tmpl.c",
+      "size": 11537,
+      "sha256": "5F5C9E15BF3BC928CE70450887A4D7D8A1A46E1DE81CEEF49427DC0C8365E2D0"
+    },
+    {
+      "path": "upstream/src/looprestoration.h",
+      "size": 3115,
+      "sha256": "3ECEA476F7FAB2E02FDD274EC342369596CC1C366454CB6DBFFD00FA2FA71549"
+    },
+    {
+      "path": "upstream/src/looprestoration_tmpl.c",
+      "size": 47495,
+      "sha256": "AF8629A4D06E608C44D9D1B6431C85694373EB08F860C93F4BDF56C86FA8E704"
+    },
+    {
+      "path": "upstream/src/lr_apply.h",
+      "size": 1839,
+      "sha256": "C108B79D705E2238DF9E67847D69E8828BFBB2927A058CBAFC90362785650DE4"
+    },
+    {
+      "path": "upstream/src/lr_apply_tmpl.c",
+      "size": 9117,
+      "sha256": "84463CE17200CA8ACC34E3752757C1A417B918731CBC817A4507498F7E8EBEEA"
+    },
+    {
+      "path": "upstream/src/mc.h",
+      "size": 6935,
+      "sha256": "5D8DEE8B2B3EE563A82EE0B5EE5ED7C5CB201C362A590D3C01F5A4376BAB5498"
+    },
+    {
+      "path": "upstream/src/mc_tmpl.c",
+      "size": 35339,
+      "sha256": "CBD892542DB6E4E0DDF27EB7EAA29FC8CFBD5C2418BEBC640415B293897FB7A4"
+    },
+    {
+      "path": "upstream/src/mem.c",
+      "size": 10229,
+      "sha256": "6B2824CEA459BE669AEAA9279CD855161E70388BFB084980649C9EF7A824F800"
+    },
+    {
+      "path": "upstream/src/mem.h",
+      "size": 4722,
+      "sha256": "F4B9BE308B6A310AF5BD28330589343A5FCF29848140D5BAE38A6F71D7366174"
+    },
+    {
+      "path": "upstream/src/msac.c",
+      "size": 7252,
+      "sha256": "75B414DDE710CE98B10AAE347247CE27F12082C67B95DA3303041E0CCD85AE28"
+    },
+    {
+      "path": "upstream/src/msac.h",
+      "size": 4059,
+      "sha256": "F547C86AF82A1B1D671D7E6A30F3FE11AD741ABAB88E15CBC8F557CB66B2B878"
+    },
+    {
+      "path": "upstream/src/obu.c",
+      "size": 72702,
+      "sha256": "3B45AF94E5A5B4D1853B90AB224800AE2CD4A76F73F498813972A75E15DFE667"
+    },
+    {
+      "path": "upstream/src/obu.h",
+      "size": 1614,
+      "sha256": "A68B53A4441437C83EB2ACE6672F8FFE1FE4C42220EC25F302A4C98CFDFCCDDE"
+    },
+    {
+      "path": "upstream/src/pal.c",
+      "size": 2794,
+      "sha256": "EE718F71FCEF020549B262F122D685C2F87758FD8515B4A9E5CF821E6CAB1CFF"
+    },
+    {
+      "path": "upstream/src/pal.h",
+      "size": 1839,
+      "sha256": "EE65510A5547B1479FCA59AA44699E6C7D46191440648155108DB83CACA2DA81"
+    },
+    {
+      "path": "upstream/src/picture.c",
+      "size": 12482,
+      "sha256": "B836ED741934C4CF5244D2AAF5A5325EFD73EE95EAF6EE1F03CB6717151967BD"
+    },
+    {
+      "path": "upstream/src/picture.h",
+      "size": 4469,
+      "sha256": "F1C1780C41970B8D80139F1DED52AEE62584F3AFF145B0EDAE9023032D5D5B03"
+    },
+    {
+      "path": "upstream/src/qm.c",
+      "size": 559593,
+      "sha256": "3401E6D07323D78F5F7E0E3E43C7BA0674E5B404618562CCE14EF250DDBE7C08"
+    },
+    {
+      "path": "upstream/src/qm.h",
+      "size": 1619,
+      "sha256": "72FE6E0CDB8D112D4C8C9875AB55F8F598A383F725E6C835AB8BF4C95FE97E67"
+    },
+    {
+      "path": "upstream/src/recon.h",
+      "size": 4541,
+      "sha256": "3D99FEC0F2C325198F222AA8D5EC0FB3948DC3C9A8FC77545B1780B69EF5C496"
+    },
+    {
+      "path": "upstream/src/recon_tmpl.c",
+      "size": 107321,
+      "sha256": "C398ACA47E59EABA6959A3CA1C8EC04358C94F19663EFC73068E6DDAAF07B9BF"
+    },
+    {
+      "path": "upstream/src/ref.c",
+      "size": 3142,
+      "sha256": "DAF137A54BD095205DB3A7616E743A0E8CE3506AAC5AB78F211F5E3C7A5AEAAF"
+    },
+    {
+      "path": "upstream/src/ref.h",
+      "size": 2815,
+      "sha256": "C03E37FBA41510C3C24A5B0158F5597378E05493BA7068E1D8D9C5ECA1D36F18"
+    },
+    {
+      "path": "upstream/src/refmvs.c",
+      "size": 38408,
+      "sha256": "DD8EFFCA1714C10A837B302A90FA291CC4D8EDC86D3E33B47508A0FC279575CD"
+    },
+    {
+      "path": "upstream/src/refmvs.h",
+      "size": 6632,
+      "sha256": "DDD369C34CDDC6FF9E3C895426E1B98F874E6659340C9185F124865C2F76C2BB"
+    },
+    {
+      "path": "upstream/src/scan.c",
+      "size": 24541,
+      "sha256": "D50D8DE18935BB26DF64E4FFA78AC516B8CEB7D6BB96C7273A9297AC841A8E6C"
+    },
+    {
+      "path": "upstream/src/scan.h",
+      "size": 1751,
+      "sha256": "D0AED3E04003938986ED13E7E094B37F864A743073E936379F607E5D1E3F885C"
+    },
+    {
+      "path": "upstream/src/tables.c",
+      "size": 53918,
+      "sha256": "B23B731C5FA283CA6769058BD63E578BD09634B89A6111391943DEBBA27D4730"
+    },
+    {
+      "path": "upstream/src/tables.h",
+      "size": 4647,
+      "sha256": "5658E6859189D92A7C5340069606D729552C7B6347CD6F6246372B264E9FF418"
+    },
+    {
+      "path": "upstream/src/thread.h",
+      "size": 5522,
+      "sha256": "0EE270700612AEE5310BE50E2216D07BBF1ACC9C0C242F07DA17E345CF132B32"
+    },
+    {
+      "path": "upstream/src/thread_data.h",
+      "size": 1665,
+      "sha256": "80C92870D6F7BC0FF05A7F423632DAB24DCF3C11321143286AC8061597C46CA9"
+    },
+    {
+      "path": "upstream/src/thread_task.c",
+      "size": 39535,
+      "sha256": "3BAB65A83A7690C3B634B1B8FACF037E2F8C8923CE2757E57C7FE99C2DB48C61"
+    },
+    {
+      "path": "upstream/src/thread_task.h",
+      "size": 2295,
+      "sha256": "DF3FCC3B8B8B4597333C6DBCC6C7A3A6F9A42319BD5536E1A37C3BB0B78B979F"
+    },
+    {
+      "path": "upstream/src/warpmv.c",
+      "size": 9052,
+      "sha256": "DB7EAB1EA1DC6836ED9A29693EC64D581F8330CCF36EED00D6F6BFFD0F4BE2D4"
+    },
+    {
+      "path": "upstream/src/warpmv.h",
+      "size": 1874,
+      "sha256": "747E98BF8EB8D6DE1CD1550CCA1C4ED0C511385CDFC6D7710B4F4C1E7B8C363D"
+    },
+    {
+      "path": "upstream/src/wedge.c",
+      "size": 12139,
+      "sha256": "B39451DEB7F1B8939F3A9EC9C62463E9991A8172CE789266966543F4C13064F4"
+    },
+    {
+      "path": "upstream/src/wedge.h",
+      "size": 4428,
+      "sha256": "1C7686535AA4E088C36A9C940B9642D099037ECF198F83E755BE45C1715F6593"
+    },
+    {
+      "path": "upstream/src/win32/thread.c",
+      "size": 3387,
+      "sha256": "641D516DBC50BBFFB6153A9098728B725DA32F124C9C0CF5D120BC4E6892A2A7"
+    },
+    {
+      "path": "upstream/src/x86/cdef.h",
+      "size": 3324,
+      "sha256": "A02E7093494688AE7E32A62A00A416157F19B2C72C4AA872AF94827681245191"
+    },
+    {
+      "path": "upstream/src/x86/cdef16_avx2.asm",
+      "size": 29671,
+      "sha256": "75C933D106E5B4B3A30328F48782CD9EC56DD257AD022EAD8F097A1D984068A9"
+    },
+    {
+      "path": "upstream/src/x86/cdef16_avx512.asm",
+      "size": 22519,
+      "sha256": "3F7D11C0CB240E2A119319F7DB8E9270F82E7E9E8F948598D3E0FA911996E592"
+    },
+    {
+      "path": "upstream/src/x86/cdef16_sse.asm",
+      "size": 33371,
+      "sha256": "7A26A75632B7E706559AFD6BB8403FB12C16A6AB7E42DFF5B834EE2301131089"
+    },
+    {
+      "path": "upstream/src/x86/cdef_avx2.asm",
+      "size": 58545,
+      "sha256": "6332E50D960C5EDA10DF7D2D0E49EED3B316EAA6CC1AA5DB1DC95E0861775ABB"
+    },
+    {
+      "path": "upstream/src/x86/cdef_avx512.asm",
+      "size": 39000,
+      "sha256": "C65B5871898A7E58AF5EE5CF1414AD8D1BAC8ECE54BB2846E19546764A8769C8"
+    },
+    {
+      "path": "upstream/src/x86/cdef_sse.asm",
+      "size": 41004,
+      "sha256": "1B49AC3DCC3E8068048BA3F4685FFE7F7F643E125A407AED7020479B97CB5B5D"
+    },
+    {
+      "path": "upstream/src/x86/cpu.c",
+      "size": 3674,
+      "sha256": "F5A767F95E8FF26F88B41F1A40061E1783CC55377400F674F4CF485096ECD318"
+    },
+    {
+      "path": "upstream/src/x86/cpu.h",
+      "size": 2113,
+      "sha256": "148FF5E997F7E304AA05CC2DCE640316B0B34671F76F86C47E3FBB8141D8F370"
+    },
+    {
+      "path": "upstream/src/x86/cpuid.asm",
+      "size": 1934,
+      "sha256": "787E90ABF4472E8D375C9695182265555E4EC2D2A6097C6C5D39AA47CE3B7833"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain.h",
+      "size": 4279,
+      "sha256": "D66E561738354135EBB06DABB0B0A6AADAA282E39C4A461BB9FF3034A43705DB"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain16_avx2.asm",
+      "size": 74089,
+      "sha256": "8384DA50367325943717A85EE3FE00D9EFB7A6E74AD65C308F34E5A5639AF862"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain16_avx512.asm",
+      "size": 31953,
+      "sha256": "A530D1872698DF6A1F9661C6FBE1FB8FC6D47F73AFF181754E6CB407B8015E1C"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain16_sse.asm",
+      "size": 96046,
+      "sha256": "88FDD98D79532E8C23165843FC173613CD434BF1FCC6FFF17D9A9ECC9655C24E"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain_avx2.asm",
+      "size": 65296,
+      "sha256": "B834B82555FC6C2EA449766181C9D96EA850CB4A8B86284575517BA5DAC83D0A"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain_avx512.asm",
+      "size": 28704,
+      "sha256": "54D7CE1CF1BC0BB6F335068B71A0C0139DE65792B22EFB110CAA64B9987F96FC"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain_common.asm",
+      "size": 2154,
+      "sha256": "46A6DD29B16E9B73F112DF5F63A2DAE1DD904F9822E47F0BB261C54FD55C6375"
+    },
+    {
+      "path": "upstream/src/x86/filmgrain_sse.asm",
+      "size": 90261,
+      "sha256": "9BA30B72D43A49A20876A2233FB039BEFB3448DC3E6EA7EBAB6D33CACF2FDB8F"
+    },
+    {
+      "path": "upstream/src/x86/ipred.h",
+      "size": 7047,
+      "sha256": "C649C863F125FF13FA86ACC3A63B8E0D5B540FAC7F57BD2CFA4B904194AC23B1"
+    },
+    {
+      "path": "upstream/src/x86/ipred16_avx2.asm",
+      "size": 180187,
+      "sha256": "59A8BD86DBC095EBCE0A666C0B01DF41937DF51580852277F1F47E1F6088C05E"
+    },
+    {
+      "path": "upstream/src/x86/ipred16_avx512.asm",
+      "size": 92094,
+      "sha256": "034400D886D1473B8753D49D5A601FF1B05DD2D83C1378685313DE18A0C3A708"
+    },
+    {
+      "path": "upstream/src/x86/ipred16_sse.asm",
+      "size": 135959,
+      "sha256": "192825FC69B82C5890A5E7593C39054C180C85E56D60505F389F62DE51ADABD3"
+    },
+    {
+      "path": "upstream/src/x86/ipred_avx2.asm",
+      "size": 186558,
+      "sha256": "CCD890469A35C88908444473A1F418D431BA1D0B5B75CE8D83510C611A0537E8"
+    },
+    {
+      "path": "upstream/src/x86/ipred_avx512.asm",
+      "size": 115691,
+      "sha256": "666F919FA7C80B7F3ECE3B33221C33795E720575D9AD602809803413F16E313D"
+    },
+    {
+      "path": "upstream/src/x86/ipred_sse.asm",
+      "size": 188526,
+      "sha256": "D2E08F65777C0C13A5E46DF5E91E98CD8892B897D7F67369334A1CE7C31CC639"
+    },
+    {
+      "path": "upstream/src/x86/itx.h",
+      "size": 13230,
+      "sha256": "43BC98E66FFE0586FE403BEA698CFD8F063CDAB39259C8C80089FD8901C2DAFD"
+    },
+    {
+      "path": "upstream/src/x86/itx16_avx2.asm",
+      "size": 318764,
+      "sha256": "8C6444D5005172B37A950E7ACB2542C767951D57039802EA3D182259F6653DD4"
+    },
+    {
+      "path": "upstream/src/x86/itx16_avx512.asm",
+      "size": 233313,
+      "sha256": "EF828C2A9F749D5CB2ED87834CE0F85502BA6AC1E7EAE988F81FC51CB5AE31F4"
+    },
+    {
+      "path": "upstream/src/x86/itx16_sse.asm",
+      "size": 285679,
+      "sha256": "418AFC5C36A19841F8F9A535ACE572FB91D1092C43EA9DEA8EEB14A2ABA3734E"
+    },
+    {
+      "path": "upstream/src/x86/itx_avx2.asm",
+      "size": 207527,
+      "sha256": "341BF6D0FACD2F61A67F9F16DF7481229136660706EB64F8A6F01D9B0513A4F9"
+    },
+    {
+      "path": "upstream/src/x86/itx_avx512.asm",
+      "size": 304805,
+      "sha256": "DDC854C641C104EC40EEAF2FA30A8EA98D777DED78241EC38E2361B97AF085C0"
+    },
+    {
+      "path": "upstream/src/x86/itx_sse.asm",
+      "size": 264136,
+      "sha256": "B207EBB4CBF84809A1D18B7F2107A2EC1A47A3B6E0EC6F89D0A1D2C921AEEF38"
+    },
+    {
+      "path": "upstream/src/x86/lf_mask.asm",
+      "size": 4954,
+      "sha256": "C017412BDBF5EFAB6013EA077A079EE0E3B56898C58D8C7EC7A5362B8428E879"
+    },
+    {
+      "path": "upstream/src/x86/lf_mask.h",
+      "size": 2243,
+      "sha256": "B2D398943931A050E5E5A21E03065847DC2CDCED2F8C17FE98FB02BE10010DD2"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter.h",
+      "size": 2948,
+      "sha256": "C3FC03CBE9ABC8B59516673EDAEACECAB257DC063846D651A6F500B0E3FF80AC"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter16_avx2.asm",
+      "size": 34572,
+      "sha256": "7A508EF68224E70D49FD7403F0D36467315ECE32237D49F0A911E0DFCD71F18D"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter16_avx512.asm",
+      "size": 34224,
+      "sha256": "DEB047959D9AFED529AAFB683665DEF1A7D612B83A58A8AA4480004F88C1C85D"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter16_sse.asm",
+      "size": 48518,
+      "sha256": "D1879803DFB1497B46D607BFF3846C477B0CD3FB00C6A7F394C6D0057884DFD0"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter_avx2.asm",
+      "size": 48628,
+      "sha256": "E780F117267EC47AAF103E5F25B525E7DE905E1F5B21862B10E3AB779F90CF50"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter_avx512.asm",
+      "size": 49654,
+      "sha256": "0333840BF1B84457C4F2A0ED3D42DA4ED2B5DA63E101C79291B621333456E29F"
+    },
+    {
+      "path": "upstream/src/x86/loopfilter_sse.asm",
+      "size": 63157,
+      "sha256": "031D5A1F6FDC10BB9675E2F24FDF3F2C51DB41B10DB41C93DC64662DEED57F36"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration.h",
+      "size": 3637,
+      "sha256": "6BA4F58A1418A01B8DAF9FD77FD71D1D0F99EAC4D09FC9D006C27386846CD64F"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration16_avx2.asm",
+      "size": 83958,
+      "sha256": "C1B1FDF003F6B2C9A2E52F3313BF796C69D58176D6FFB124C1148D3EC110A1B9"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration16_avx512.asm",
+      "size": 82325,
+      "sha256": "D50A8A8743F8F068B1615D9C693FF5ED3D6DA3B982A96C205636718582E77B79"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration16_sse.asm",
+      "size": 102217,
+      "sha256": "B27D1688060BC79B0C13A6C6FA558507513EF59603844F47D7485FD8D2D3F2B3"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration_avx2.asm",
+      "size": 72785,
+      "sha256": "FFF3BF03DC7B9BFD1151E618EE6198D1D6FEA6D1DDA815B231C6DCDE6E0506AF"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration_avx512.asm",
+      "size": 68693,
+      "sha256": "A4C90A8E225D17B60E701D7669D1389CA66EEBA7FA6C7DFFF69232C95D02F269"
+    },
+    {
+      "path": "upstream/src/x86/looprestoration_sse.asm",
+      "size": 100876,
+      "sha256": "B0F456C015BB4131DC88045AB4758F0CFCAF3D2124D68E94677631BF61A16324"
+    },
+    {
+      "path": "upstream/src/x86/mc.h",
+      "size": 10199,
+      "sha256": "2EF4310A4E85D0071255742815C111D77E569AD8C4F48FDE4C0C9A5B23553C70"
+    },
+    {
+      "path": "upstream/src/x86/mc16_avx2.asm",
+      "size": 230035,
+      "sha256": "95922EAEF43CC81B6A8D3ADF0288BE6FA7F8DB36DDCF6D1568EBC904893386D5"
+    },
+    {
+      "path": "upstream/src/x86/mc16_avx512.asm",
+      "size": 221233,
+      "sha256": "BB2C9D71F4A4B8DECB8CAE1EA30E250E6E42C165670283BF02B1F90FF2E97227"
+    },
+    {
+      "path": "upstream/src/x86/mc16_sse.asm",
+      "size": 327466,
+      "sha256": "99B6A5684D6AFD10C4B2987649D6AFC1260D22DFE532292275A90C5D1470712B"
+    },
+    {
+      "path": "upstream/src/x86/mc_avx2.asm",
+      "size": 224371,
+      "sha256": "394E208C07A8A36C94BE3D7CA178E05B94D6DB64973EDB8AF7CBC57DF6E29784"
+    },
+    {
+      "path": "upstream/src/x86/mc_avx512.asm",
+      "size": 201257,
+      "sha256": "498704D8E1D9D70089CD71F1B33E3E6FDD827BBB5ECEBFC3A66EFFF1A05E5DC4"
+    },
+    {
+      "path": "upstream/src/x86/mc_sse.asm",
+      "size": 333956,
+      "sha256": "71F03AAE04554E4E4031760263015BFC2F55773C507AC80479C30740A1BA813F"
+    },
+    {
+      "path": "upstream/src/x86/msac.asm",
+      "size": 18676,
+      "sha256": "541F80A5BCC2CAA44633F1FC37505E29C5FD2D4A841C6C092DC4DAAD7DC5AEA1"
+    },
+    {
+      "path": "upstream/src/x86/msac.h",
+      "size": 3538,
+      "sha256": "246C541C567C0A4DE983450039E4B669CD33C74D1E6DEEC05C9E0FB9F215428B"
+    },
+    {
+      "path": "upstream/src/x86/pal.asm",
+      "size": 17823,
+      "sha256": "898DAA2506DF6DE22DF3B5D99114C4F830CD35BAAF08D901C26AE569A43E48CF"
+    },
+    {
+      "path": "upstream/src/x86/pal.h",
+      "size": 2082,
+      "sha256": "461D23E10764033BAC5BC5513CDFCEF78264DA039E5AD27E3D26172C0828F26D"
+    },
+    {
+      "path": "upstream/src/x86/refmvs.asm",
+      "size": 30088,
+      "sha256": "120365F044460761563220778459A269DE0651E3BB27F2A8A3B7A74CE9B13F62"
+    },
+    {
+      "path": "upstream/src/x86/refmvs.h",
+      "size": 2488,
+      "sha256": "0B9E45F82EDF202C72D8379EE2268569FECA5580099AB3640580FED3EC3C92F4"
+    }
+  ]
+}

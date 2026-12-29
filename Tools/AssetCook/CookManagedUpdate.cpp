@@ -29,6 +29,7 @@ namespace NorvesLib::Tools::AssetCook
             File Spec, Index, State;
             OptionalFile Manifest;
             Core::Asset::AssetManifest ParsedManifest;
+            Detail::VideoManifestMetadata Videos;
             bool bManifestParsed = false;
             CookManagedStoreIndex ParsedIndex;
             CookOwnedState ParsedState;
@@ -112,6 +113,25 @@ namespace NorvesLib::Tools::AssetCook
             }
             return true;
         }
+        // 初回の判定と公開直前の再確認で、同じ原文から読み取ったハッシュを使う。
+        CookDecision DecideUpdate(const CookManagedUpdateRequest& request, const Snapshot& snap, size_t i,
+                                  CookDecisionContext& context, Text& error)
+        {
+            const size_t previous = snap.Inventory.Assets[i].PreviousRecordIndex;
+            const auto* old = previous == SIZE_MAX ? nullptr : &snap.ParsedState.Records[previous].Record;
+            const auto decision = DecideCookCache(request.Assets[i], CookerRevisionOf(request, i), !request.bForce,
+                                                  old, snap.bManifestParsed ? &snap.ParsedManifest : nullptr,
+                                                  context, error);
+            const auto& row = snap.Plans[i].Outputs[0].ExpectedIdentity;
+            if (decision == CookDecision::Skip && row.Kind == Core::Asset::AssetKind::Video &&
+                snap.Videos.Status(row) != Detail::FrameHashStatus::Valid)
+            {
+                context.Reason = CookDecisionReason::ManifestMismatch;
+                return CookDecision::Cook;
+            }
+            return decision;
+        }
+
         bool Fresh(Operation& op, const CookManagedUpdateRequest& request, const CookDestinationLockContext& lock,
                    const Snapshot& snap, Core::Container::Span<const CookManagedPackageMutation> changed)
         {
@@ -147,12 +167,9 @@ namespace NorvesLib::Tools::AssetCook
             Array<CookPreparedPlan> current;
             for (size_t i = 0; i < snap.Plans.size(); ++i)
             {
-                const size_t previous = snap.Inventory.Assets[i].PreviousRecordIndex;
-                const auto* old = previous == SIZE_MAX ? nullptr : &snap.ParsedState.Records[previous].Record;
                 CookDecisionContext decision;
                 const auto* parsed = snap.bManifestParsed ? &snap.ParsedManifest : nullptr;
-                const auto now = DecideCookCache(request.Assets[i], CookerRevisionOf(request, i), !request.bForce, old,
-                                                 parsed, decision, op.Error);
+                const auto now = DecideUpdate(request, snap, i, decision, op.Error);
                 CookPreparedPlan plan;
                 if (now != snap.Decisions[i] || now == CookDecision::Error ||
                     !PrepareCookOutputPlan(request.Assets[i], CookerRevisionOf(request, i), parsed, plan, op.Error) ||
@@ -222,6 +239,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 Text parseError;
                 snap.bManifestParsed = LoadManifest(snap.Manifest.Value.Data, snap.ParsedManifest, parseError);
+                if (snap.bManifestParsed && !snap.Videos.Load(snap.Manifest.Value.Data, snap.ParsedManifest, op.Error))
+                {
+                    return false;
+                }
                 if (!snap.bManifestParsed &&
                     snap.ParsedManifest.GetParseStatus() == Core::Asset::AssetManifestParseStatus::InvalidProvenance)
                 {
@@ -264,11 +285,7 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t i = 0; i < snap.Plans.size(); ++i)
             {
                 CookDecisionContext context;
-                const size_t previous = snap.Inventory.Assets[i].PreviousRecordIndex;
-                const auto* old = previous == SIZE_MAX ? nullptr : &snap.ParsedState.Records[previous].Record;
-                const auto decision =
-                    DecideCookCache(request.Assets[i], CookerRevisionOf(request, i), !request.bForce, old,
-                                    snap.bManifestParsed ? &snap.ParsedManifest : nullptr, context, op.Error);
+                const auto decision = DecideUpdate(request, snap, i, context, op.Error);
                 if (decision == CookDecision::Error ||
                     context.Dependencies.Fingerprint != snap.Plans[i].Context.Dependencies.Fingerprint)
                 {
@@ -364,6 +381,10 @@ namespace NorvesLib::Tools::AssetCook
                                 row.bHasProvenance = true;
                             }
                         }
+                    }
+                    if (!snap.Videos.Preserve(row, op.Error))
+                    {
+                        return false;
                     }
                     if (bAllSkip)
                     {
@@ -493,6 +514,7 @@ namespace NorvesLib::Tools::AssetCook
                                fragmentFile, op.Error) ||
                     !LoadManifest(fragmentFile.Data, fragment, op.Error) ||
                     !CaptureStagedCookOutputRecord(snap.Plans[assetIndex], stages[i], fragment, record, op.Error) ||
+                    !PreserveStagedVideoMetadata(fragmentFile.Data, fragment, record, op.Error) ||
                     record.Outputs.empty() || (request.bLegacyTextureManifest && record.Outputs.size() != 1))
                 {
                     const auto detail = op.Error;

@@ -2893,7 +2893,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             Core::Asset::AssetManifest manifest;
-            if (!LoadExistingManifest(manifestPath, manifest, error))
+            VideoManifestMetadata videos;
+            if (!LoadExistingManifest(manifestPath, manifest, error, &videos))
             {
                 return false;
             }
@@ -2920,6 +2921,7 @@ namespace NorvesLib::Tools::AssetCook
             reference.VideoMetadata.FpsNumerator = video.FpsNumerator;
             reference.VideoMetadata.FpsDenominator = video.FpsDenominator;
 
+            reference.PreservedMetadataJson = BuildVideoMetadataJson(reference.VideoMetadata, video.FrameHashes);
             VariableArray<uint8_t> packageBytes;
             if (!BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, video.NvvidBytes,
                                                  packageBytes, reference.CookedHash, error))
@@ -2937,12 +2939,11 @@ namespace NorvesLib::Tools::AssetCook
             }
             AnsiString manifestJson;
             ApplyCookProvenance(options.Provenance, reference);
-            if (!MergeValidatedManifestReferences(manifest, {&reference, 1}, manifestJson, error) ||
+            if (!MergeValidatedManifestReferences(manifest, videos, {&reference, 1}, manifestJson, error) ||
                 !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
                 !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
-                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
-                !ValidateVideoAssetSystemOutput(manifestRoot, manifestName, manifestJson, reference.LogicalPath,
-                                                reference.Variant, video.NvvidBytes, error))
+                !ValidateVideoAssetSystemOutput(manifestRoot, manifestPath, reference.LogicalPath,
+                                                reference.Variant, video.NvvidBytes, video.FrameHashes, error))
             {
                 return false;
             }
@@ -2958,6 +2959,7 @@ namespace NorvesLib::Tools::AssetCook
                       << " size=" << video.Width << "x" << video.Height
                       << " fps=" << video.FpsNumerator << "/" << video.FpsDenominator
                       << " frames=" << video.FrameCount
+                      << " decoded_frames=" << video.FrameHashes.size()
                       << " keyframes=" << video.KeyframeCount << "\n";
             return true;
         }

@@ -1,4 +1,5 @@
 ﻿#include "VideoCooker.h"
+#include "VideoDecodeValidation.h"
 
 #include "Asset/AssetBlob.h"
 #include "Asset/AssetPackageFormat.h"
@@ -207,7 +208,7 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
 
-        // AV1 の中身の検査はデコーダ導入時に行う。ここでは再生開始に使える印だけを探す。
+        // ここでは索引に記録するキーフレームの印を探す。NVVID を読み直してから全フレームを復号する。
         bool IsKeyframe(ByteSpan frame)
         {
             bool bHasSequenceHeader = false;
@@ -427,10 +428,17 @@ namespace NorvesLib::Tools::AssetCook
                   Core::Asset::ComputeCookedVideoIndexHash(ByteSpan(data, payloadOffset)));
 
         // 動画全体の複製を避けるため、読み直しが終わってから出力へ所有権を移す。
-        if (!Core::Asset::ParseCookedVideo(Core::Asset::AssetBlob::FromOwnedBytes(bytes)).Succeeded())
         {
-            outError = "変換した NVVID を読み直せませんでした。";
-            return false;
+            const auto parsed = Core::Asset::ParseCookedVideo(Core::Asset::AssetBlob::FromOwnedBytes(bytes));
+            if (!parsed.Succeeded())
+            {
+                outError = "変換した NVVID を読み直せませんでした。";
+                return false;
+            }
+            if (!ValidateVideoDecode(parsed.Video, result.FrameHashes, outError))
+            {
+                return false;
+            }
         }
         result.NvvidBytes = std::move(*bytes);
         result.SourceHash = ComputeVideoCookSourceHash(sourceData, sourceSize, format, settings);
