@@ -55,6 +55,8 @@ namespace NorvesLib::Modules::Video
         [[nodiscard]] virtual VideoPresentation GetPresentation() const = 0;
 
         [[nodiscard]] virtual VideoPlaybackStatus GetStatus() const = 0;
+        /// 準備が整えば、再生前や一時停止中でも、まだ表示中のコマがなければ最初のコマを返す。
+        /// 画面に表示するかどうかは SetPresentation で指定する。
         /// 再生終了、スキップ、失敗の後も Close または次の Open まで最後の表示を保つ。
         [[nodiscard]] virtual Core::Container::TSharedPtr<const VideoFrame> GetDisplayedFrame() const = 0;
     };
