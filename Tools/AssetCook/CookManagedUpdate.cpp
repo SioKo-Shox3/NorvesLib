@@ -113,6 +113,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             return true;
         }
+        bool MatchesFrameHashesDigest(const Detail::VideoManifestMetadata& videos, const CookRecordedOutput& output)
+        {
+            uint64_t digest = 0;
+            return output.bHasFrameHashesDigest && videos.TryGetFrameHashesDigest(output.Reference, digest) &&
+                   digest == output.FrameHashesDigest;
+        }
         // 初回の判定と公開直前の再確認で、同じ原文から読み取ったハッシュを使う。
         CookDecision DecideUpdate(const CookManagedUpdateRequest& request, const Snapshot& snap, size_t i,
                                   CookDecisionContext& context, Text& error)
@@ -124,7 +130,7 @@ namespace NorvesLib::Tools::AssetCook
                                                   context, error);
             const auto& row = snap.Plans[i].Outputs[0].ExpectedIdentity;
             if (decision == CookDecision::Skip && row.Kind == Core::Asset::AssetKind::Video &&
-                snap.Videos.Status(row) != Detail::FrameHashStatus::Valid)
+                !MatchesFrameHashesDigest(snap.Videos, old->Outputs[0]))
             {
                 context.Reason = CookDecisionReason::ManifestMismatch;
                 return CookDecision::Cook;
@@ -381,6 +387,10 @@ namespace NorvesLib::Tools::AssetCook
                                 row.bHasProvenance = true;
                             }
                         }
+                    }
+                    if (output.bHasFrameHashesDigest && !MatchesFrameHashesDigest(snap.Videos, output))
+                    {
+                        return Detail::VideoManifestMetadata::FailInvalidFrameHashes(row, op.Error);
                     }
                     if (!snap.Videos.Preserve(row, op.Error))
                     {

@@ -24609,21 +24609,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
 - G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。
-- U1 再生前にも最初のコマを取り出し、動画の論理 ID が変わったら開き直す: 着地(直し 0 回)
 
-## 2026-12-29 G14-GR127-VIDEO-OVERLAY-P3（run 20261229-022508 の反復 1、完了）
-- Done:
-  - `VideoPlayer::Tick` は、復号の準備が済んでいて再生中でないとき、表示中のコマが無ければ今の再生位置のコマを 1 枚取り出す。
-  - `CutsceneVideo` は開いた動画の論理 ID を覚え、`Apply` で ID が違えば前の動画を閉じて新しい動画を開く。
-  - `IVideoPlayer.h` の `GetDisplayedFrame` のコメントを、再生前にも最初のコマを返すことに合わせた。
-- コードを追って確かめた結果（完了条件の番号順）:
-  - (1) 取り出しは `Prepared`・`Paused`・フォーカスを失って止まっている間に通る分岐にあり、コマが空のときだけ動く。再生位置・時計・音声・状態は書き換えない。
-  - (2) 取り出すのは待ち行列の先頭側だけなので、続きは `AdvancePlayback` が順に出す。1 コマだけの動画は、取り出した後に待ち行列が空になっても `Prepared`・`Paused` のまま残り、`Play` か `Resume` の後に再生時間へ達すると `Finished` になる。`Prepared` の間は `VideoModule::GetOverlayPass` が `bVisible` を見るので、表示を指定するまで画面に出ない。
-  - (3) 0 tick から始まるクリップは `Play` の直後に `Paused`、途中から始まるクリップは `Prepared` のまま残る。どちらも (1) の分岐を通り、`UpdatePresentation` が表示を有効にしているので最初のコマが出る。
-  - (4) 有効な区間も先読みも `Apply` の同じ判定を通る。ID は `Open` で成否によらず記録するので、開き直しは ID が変わった 1 回だけで、開けない動画を毎フレーム開き直すこともない。`Seek`・開始や終了・フェードの変更は、この判定に影響しない。
-  - (5) 再生中の処理（`AdvancePlayback`）と、一時停止・スキップ・終了の処理は変えていない。
-- 証拠: `.harness/runs/20261229-022508/verify-G14-GR127-VIDEO-OVERLAY-P3.txt`。Debug の Game のビルドが終了コード 0 で、`VideoPlayer.cpp`・`CutsceneVideo.cpp` のコンパイルと `Game.exe` のリンクまで通った。変えた 4 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
-- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。画面の表示は実際には見ていない。
-- 人が見るときの見どころ: `--imgui --cutscene-edit=<JSON>` で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること。JSON の `video` だけを別の動画に変えて保存すると、新しい動画の最初のコマに替わること。通常の再生で動画が先頭から流れること。
-- 既知の限界: 編集画面では、区間のどこへ移しても最初のコマが出る（時刻に合わせたコマは出さない）。読み込みが済むまでは黒が出る。
-- Notes: 上の G14-GR127-VIDEO-OVERLAY の `要起票` 2 件は、このタスクで直した。
+- U1 動画の `frame_hashes` の要約値を状態ファイルに残し、再実行で違いを見つける: 着地(直し 1 回)
+## 2026-12-29 G14-GR127-DAV1D-P1（run 20261229-021421 の反復 1。完了）
+- Done: `--asset-set` の再実行で、マニフェストの動画の `frame_hashes` が cook したときと違えば焼き直すようにした。
+  - 全フレームの Y・U・V のハッシュを表示順に並べて計算した FNV-1a64 の要約値を、状態ファイルの動画の記録に `video.frame_hashes_digest`（16 桁の 16 進）として残す。無い状態ファイルもそのまま読める。
+  - 取引の検査（`CookManagedTransactionIntent.cpp` の `SameRecord`）も要約値の有無と値を比べる。
+  - `Docs/ThirdParty/Dav1d.md` の「比較用のハッシュ（golden）」に、焼き直しの条件と、spec に載っていない動画の扱いを書いた。
+  - verify（`.harness/runs/20261229-021421/G14-GR127-DAV1D-P1-verify-1.txt`・`-2.txt`）: Debug と RelWithDebInfo の `AssetCook` のビルドは、どちらも終了コード 0。同じライブラリを使う `ImpostorBaker` も Debug でビルドした（`G14-GR127-DAV1D-P1-U1-verify.txt`）。numstat は 2 通りで一致。`Game` は AssetCook のコードを使わないのでビルドしていない。
+- コードを追って確かめた 4 通り（行番号は `Tools/AssetCook/` のファイル）:
+  - 初回の cook: `CookManagedBootstrap.cpp:343` が呼ぶ `CookManagedOutputs.h:25` で、cook した直後のマニフェストから要約値を求めて記録に入れ、`CookManagedBootstrap.cpp:450` で状態ファイルに書く（欄を書くのは `CookOwnedState.cpp:730`）。
+  - 変更なしの再実行: `CookOwnedState.cpp:476` で要約値を読み、`CookManagedUpdate.cpp:133` の比較で一致するので作り直さない。391 行の照合も通り、411 行からの比較でマニフェストが今の内容と一致して `unchanged` で終わる。
+  - 値を 1 桁変えた再実行: 書式は正しいので読み取りは通るが、要約値が変わる。`CookManagedUpdate.cpp:133` で `ManifestMismatch` になり焼き直しに回る。公開直前の再確認（178 行）も同じ判定なので止まらない。527 行で新しい要約値を記録に入れ、マニフェストは正しい値に戻る。
+  - 要約値の無い状態ファイルからの再実行: `CookOwnedState.cpp:476-478` で欄が無いものとして読み、`CookManagedUpdate.cpp:119` の比較が成り立たないので 1 回だけ焼き直す。610 行で要約値つきの状態ファイルを書き、次の実行は「変更なし」と同じ流れになる。
+- spec に載っていない動画: 要約値があって違えば、`CookManagedUpdate.cpp:391` で作業フォルダを作る前に、動画の名前を出して失敗する。要約値が無ければ今までと同じ。
+- 動画を含まない一覧: 追加した比較と欄はどれも動画か要約値があるときだけ働くので、状態ファイル・マニフェスト・package の内容と `unchanged` の判定は変わらない（コードで確かめた）。
+- Notes:
+  - 採った判断: spec に載っていない動画で、要約値はあるのにマニフェスト（またはその動画の行・`frame_hashes`）が無いときも、違いと同じく失敗にした。残すと値の無い行になり、元の値を戻せないため。その動画を spec に載せて実行すれば直る。
+  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かない）。要約値つきの状態ファイルは、この変更より前の AssetCook では読めない。
+  - G14-GR127-DAV1D の「要起票」の 1 件（`frame_hashes` の違いを見落とす）は、これで直した。

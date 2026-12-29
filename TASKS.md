@@ -12443,7 +12443,7 @@ TASK にした理由（判断の根拠）:
   - やらないこと: `EnvironmentSystem` と `EnvironmentTuning.h` の変更、通知のたびに `Enable` を呼び続ける購読者への対策、専用の JSON を持つグループの再読込の処理（`TuningSource::Reload`）の変更、試験の追加、Game の起動。
 
 ## G14-GR127-DAV1D-P1: `--asset-set` の再実行で、マニフェストの動画の `frame_hashes` が cook したときの値と違えば、その動画を焼き直して正しい値に戻す
-- status: todo
+- status: done
 - after: G14-GR127-DAV1D
 - done-when: (1) `--asset-set` で動画を cook したとき（初回と差分更新の両方）、全フレームの Y・U・V のハッシュを表示順に並べて計算した FNV-1a64 の要約値 1 つを、管理用の状態ファイルのその動画の記録（`video` の欄）に残す。(2) 再実行の判定で、マニフェストの `frame_hashes` から同じ手順で求めた要約値が状態ファイルの値と違えば、理由を `ManifestMismatch` にしてその動画を焼き直す。`frame_hashes[0]` の先頭 1 桁を別の小文字の 16 進数字に変えて `--force` なしで再実行すると、`unchanged` にならず、正しい値に戻る。(3) 要約値の無い以前の状態ファイルも読める。spec に載っている動画は次の実行で 1 回だけ焼き直し、要約値を記録する。(4) spec に載っていない動画の行を残すとき、要約値が状態ファイルにあってマニフェストと違えば、今の「`frame_hashes` が不正です」と同じ扱いで、何も公開せずに動画の名前を出して失敗する。要約値が無ければ、今と同じくそのまま残す。(5) `CookManagedTransactionIntent.cpp` の `SameRecord` も要約値を比べる。(6) 動画を含まない資産の一覧では、状態ファイル・マニフェスト・package のバイト列と `unchanged` の判定を変えない。`CookerRevisions::Video`、マニフェストの形式、NVVID の形式、`Library/Core` も変えない。(7) `Docs/ThirdParty/Dav1d.md` の「比較用のハッシュ（golden）」に、`--asset-set` の再実行で値の違いを見つけて焼き直すことを書く。(8) 初回の cook、変更なしの再実行、値を 1 桁変えた再実行、要約値の無い状態ファイルからの再実行の 4 通りについて、判定から書き出しまでをコードで追って確かめ、`PROGRESS.md` に書く。(9) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
