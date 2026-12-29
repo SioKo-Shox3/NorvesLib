@@ -172,6 +172,8 @@
     { "file": "triangle.frag", "stage": "pixel", "entry": "main" },
     { "file": "triangle.vert", "stage": "vertex", "entry": "main" },
     { "file": "upscale.frag", "stage": "pixel", "entry": "main" },
+    { "file": "video_yuv.frag", "stage": "pixel", "entry": "main" },
+    { "file": "video_yuv.vert", "stage": "vertex", "entry": "main" },
     { "file": "vignette.frag", "stage": "pixel", "entry": "main" },
     { "file": "visbuffer.frag", "stage": "pixel", "entry": "main" },
     { "file": "visbuffer_crossfade.frag", "stage": "pixel", "entry": "main" },
