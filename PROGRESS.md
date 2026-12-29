@@ -24606,3 +24606,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` で、指定した動画の映像・色・余白の黒と、飛ばした後や終わった後に元の場面へ戻ること。
 - 既知の限界: 上の「反復 1〜3」のうち、復号器についての項目を除いて同じ。復号は C だけのビルドが既定なので、大きな動画でコマが遅れるときは `NORVES_DAV1D_ENABLE_ASM=ON` でビルドする（速さは測っていない）。
 - Next: G14-GR127-VIDEO-OVERLAY-P1（シェーダーの一覧への 2 行の追加）、G14-GR127-VIDEO-OVERLAY-P2（フォーカスを失った間のカットシーンの時刻）。
+
+- G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
+- G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。
