@@ -24548,3 +24548,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR127-DAV1D 要起票: 動画を含む `--asset-set` の初回変換後、マニフェストの `metadata.frame_hashes[0]` の先頭1桁を別の小文字の十六進数字に変え、同じコマンドを `--force` なしで再実行すると、`unchanged` と判定され、誤った値が残ります（`Tools/AssetCook/VideoManifestMetadata.cpp:77–102`、`CookManagedUpdate.cpp:125–132,385–416`）。
 - U1 動画の `frame_hashes` の要約値を状態ファイルに残し、再実行で違いを見つける: 着地(直し 1 回)
+## 2026-12-29 G14-GR127-DAV1D-P1（run 20261229-021421 の反復 1。完了）
+- Done: `--asset-set` の再実行で、マニフェストの動画の `frame_hashes` が cook したときと違えば焼き直すようにした。
+  - 全フレームの Y・U・V のハッシュを表示順に並べて計算した FNV-1a64 の要約値を、状態ファイルの動画の記録に `video.frame_hashes_digest`（16 桁の 16 進）として残す。無い状態ファイルもそのまま読める。
+  - 取引の検査（`CookManagedTransactionIntent.cpp` の `SameRecord`）も要約値の有無と値を比べる。
+  - `Docs/ThirdParty/Dav1d.md` の「比較用のハッシュ（golden）」に、焼き直しの条件と、spec に載っていない動画の扱いを書いた。
+  - verify（`.harness/runs/20261229-021421/G14-GR127-DAV1D-P1-verify-1.txt`・`-2.txt`）: Debug と RelWithDebInfo の `AssetCook` のビルドは、どちらも終了コード 0。同じライブラリを使う `ImpostorBaker` も Debug でビルドした（`G14-GR127-DAV1D-P1-U1-verify.txt`）。numstat は 2 通りで一致。`Game` は AssetCook のコードを使わないのでビルドしていない。
+- コードを追って確かめた 4 通り（行番号は `Tools/AssetCook/` のファイル）:
+  - 初回の cook: `CookManagedBootstrap.cpp:343` が呼ぶ `CookManagedOutputs.h:25` で、cook した直後のマニフェストから要約値を求めて記録に入れ、`CookManagedBootstrap.cpp:450` で状態ファイルに書く（欄を書くのは `CookOwnedState.cpp:730`）。
+  - 変更なしの再実行: `CookOwnedState.cpp:476` で要約値を読み、`CookManagedUpdate.cpp:133` の比較で一致するので作り直さない。391 行の照合も通り、411 行からの比較でマニフェストが今の内容と一致して `unchanged` で終わる。
+  - 値を 1 桁変えた再実行: 書式は正しいので読み取りは通るが、要約値が変わる。`CookManagedUpdate.cpp:133` で `ManifestMismatch` になり焼き直しに回る。公開直前の再確認（178 行）も同じ判定なので止まらない。527 行で新しい要約値を記録に入れ、マニフェストは正しい値に戻る。
+  - 要約値の無い状態ファイルからの再実行: `CookOwnedState.cpp:476-478` で欄が無いものとして読み、`CookManagedUpdate.cpp:119` の比較が成り立たないので 1 回だけ焼き直す。610 行で要約値つきの状態ファイルを書き、次の実行は「変更なし」と同じ流れになる。
+- spec に載っていない動画: 要約値があって違えば、`CookManagedUpdate.cpp:391` で作業フォルダを作る前に、動画の名前を出して失敗する。要約値が無ければ今までと同じ。
+- 動画を含まない一覧: 追加した比較と欄はどれも動画か要約値があるときだけ働くので、状態ファイル・マニフェスト・package の内容と `unchanged` の判定は変わらない（コードで確かめた）。
+- Notes:
+  - 採った判断: spec に載っていない動画で、要約値はあるのにマニフェスト（またはその動画の行・`frame_hashes`）が無いときも、違いと同じく失敗にした。残すと値の無い行になり、元の値を戻せないため。その動画を spec に載せて実行すれば直る。
+  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かない）。要約値つきの状態ファイルは、この変更より前の AssetCook では読めない。
+  - G14-GR127-DAV1D の「要起票」の 1 件（`frame_hashes` の違いを見落とす）は、これで直した。
