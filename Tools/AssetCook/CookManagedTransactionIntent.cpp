@@ -655,7 +655,9 @@ namespace NorvesLib::Tools::AssetCook
                 const auto& p = a.Outputs[x[i]];
                 const auto& q = b.Outputs[y[i]];
                 if (!R::SameReference(p.Reference, q.Reference) || p.Package.Size != q.Package.Size ||
-                    p.Package.ContentHash != q.Package.ContentHash)
+                    p.Package.ContentHash != q.Package.ContentHash ||
+                    p.bHasFrameHashesDigest != q.bHasFrameHashesDigest ||
+                    (p.bHasFrameHashesDigest && p.FrameHashesDigest != q.FrameHashesDigest))
                 {
                     return false;
                 }

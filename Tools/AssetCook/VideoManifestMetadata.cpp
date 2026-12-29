@@ -1,4 +1,5 @@
 ﻿#include "VideoManifestMetadata.h"
+#include "Asset/AssetPackageFormat.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
 #include <charconv>
@@ -50,6 +51,25 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
     namespace
     {
+        uint64_t ComputeFrameHashesDigest(Span<const VideoFrameHash> frames)
+        {
+            uint64_t digest = Core::Asset::AssetPackageFormatV1::Fnv1a64OffsetBasis;
+            for (const auto& frame : frames)
+            {
+                // 表示順に各面のハッシュを下位バイトから取り込む。
+                for (uint64_t plane : {frame.Y, frame.U, frame.V})
+                {
+                    for (size_t i = 0; i < sizeof(plane); ++i)
+                    {
+                        digest ^= static_cast<uint8_t>(plane);
+                        digest *= Core::Asset::AssetPackageFormatV1::Fnv1a64Prime;
+                        plane >>= 8;
+                    }
+                }
+            }
+            return digest;
+        }
+
         bool ReadFrame(const Core::JsonValue& value, VideoFrameHash& frame)
         {
             const auto& text = value.AsString();
@@ -218,6 +238,10 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
             entry.Status = fields == 1 ? ReadFrames(asset.FindMember("metadata"), row.VideoMetadata.FrameCount, entry.Frames)
                                        : FrameHashStatus::Invalid;
+            if (entry.Status == FrameHashStatus::Valid)
+            {
+                entry.FrameHashesDigest = ComputeFrameHashesDigest(entry.Frames);
+            }
             entry.Json.append(reinterpret_cast<const char*>(objects[i].data()), objects[i].size());
         }
         if (m_Videos.size() != videoCount)
@@ -238,10 +262,23 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return it == m_Videos.end() ? nullptr : &it->second;
     }
 
-    FrameHashStatus VideoManifestMetadata::Status(const AssetCookedReference& row) const
+    bool VideoManifestMetadata::TryGetFrameHashesDigest(const AssetCookedReference& row, uint64_t& digest) const
     {
         const auto* entry = Find(row);
-        return entry ? entry->Status : FrameHashStatus::Missing;
+        if (!entry || entry->Status != FrameHashStatus::Valid)
+        {
+            return false;
+        }
+        digest = entry->FrameHashesDigest;
+        return true;
+    }
+
+    bool VideoManifestMetadata::FailInvalidFrameHashes(const AssetCookedReference& row, AnsiString& error)
+    {
+        error = "動画「";
+        error += row.LogicalPath;
+        error += "」の frame_hashes が不正です。この動画を cook し直してください。";
+        return false;
     }
 
     bool VideoManifestMetadata::Preserve(AssetCookedReference& row, AnsiString& error, bool requireHashes) const
@@ -256,10 +293,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (status == FrameHashStatus::Invalid || (requireHashes && status == FrameHashStatus::Missing) ||
             (status == FrameHashStatus::Valid && !sameVideo))
         {
-            error = "動画「";
-            error += row.LogicalPath;
-            error += "」の frame_hashes が不正です。この動画を cook し直してください。";
-            return false;
+            return FailInvalidFrameHashes(row, error);
         }
         if (sameVideo)
         {
