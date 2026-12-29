@@ -4,6 +4,7 @@
 #include "Cinematic/CutsceneInputController.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Engine/Engine.h"
+#include "Engine/SimulationPauseState.h"
 #include "GameMode/IGameModeController.h"
 #include "Input/InputMapper.h"
 #include "Logging/LogMacros.h"
@@ -92,13 +93,22 @@ namespace NorvesLib::Modules::Cinematic
             data.Host.reset();
         }
 
+        void UpdateWindowPause(const GameModeContext& ctx, CutsceneData& data)
+        {
+            using Core::Engine::EPauseReason;
+            constexpr uint32_t windowReasons = PauseReasonBit(EPauseReason::FocusLost) |
+                                               PauseReasonBit(EPauseReason::Minimized);
+            data.bWindowPaused = !data.Config.DrivePlayer.IsBound() &&
+                                 (ctx.EngineRef.GetSimulationPauseState().GetActiveReasons() & windowReasons) != 0;
+        }
+
         void UpdatePlaybackPause(CutsceneData& data)
         {
             if (!data.Player)
             {
                 return;
             }
-            const bool bPaused = data.bUserPaused || data.bSuspendPaused || data.bContextPaused;
+            const bool bPaused = data.bUserPaused || data.bSuspendPaused || data.bContextPaused || data.bWindowPaused;
             const auto state = data.Player->GetState();
             if (bPaused && state == CutscenePlayerState::Playing)
             {
@@ -234,6 +244,7 @@ namespace NorvesLib::Modules::Cinematic
                 data.bUserPaused = !data.bUserPaused;
             }
         }
+        UpdateWindowPause(ctx, data);
         UpdatePlaybackPause(data);
 
         if (!data.bExternalSkipSent && config.ExternalSkip.InvokeIfBound(data.ElapsedSeconds))
@@ -302,6 +313,7 @@ namespace NorvesLib::Modules::Cinematic
             data.Host->OnModeSuspendChanged(false);
         }
         SetModeSuspended(data, false);
+        UpdateWindowPause(ctx, data);
         UpdatePlaybackPause(data);
         NORVES_LOG_INFO("Cinematic", "CUTSCENE_MODE stage=resume");
     }

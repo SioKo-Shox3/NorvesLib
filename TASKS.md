@@ -12303,7 +12303,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードで確かめた不具合（起動はしていない）。元のタスクのブランチ `task/G14-GR127-VIDEO-OVERLAY`（4e0b17dfa）の `VideoOverlayPass.cpp:118–119` は `video_yuv.vert` と `video_yuv.frag` を読み込むが、同じブランチの `shaders.manifest.json` には `shaders` にも `exclude` にもこの 2 本が無い。`--shader-bundle-required` では一括ファイルに無いシェーダーの読み込みを失敗にするので、`VideoOverlayPass::Initialize` が false を返し、動画が描かれない。同じパスが使う `line_overlay.frag` は一覧にある。シェーダーのファイルは元のタスクが統合されるまで統合ブランチに無いので、`after` に元のタスクを置いた。着手の時点で 2 行が既に入っていれば、(3) の確かめだけを行う。同じ形の前例は G15-GR120-HIGHLIGHT-P2。
 
 ## G14-GR127-VIDEO-OVERLAY-P2: ウィンドウがフォーカスを失うか最小化されている間は、カットシーンの時刻も止め、戻った後に音と動画が遅れないようにする
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-OVERLAY
 - done-when: (1) `CutsceneGameMode` は、`SimulationPauseState` の有効な理由に `FocusLost` か `Minimized` がある間、再生中のプレイヤーを一時停止する。両方が外れ、ほかに止める理由（`bUserPaused`・`bSuspendPaused`・`bContextPaused`）が無ければ再開する。利用者が一時停止していた場合や、上に別のモードが積まれている場合は、フォーカスが戻っても再開しない。
   (2) 準備中（`Preparing`）にフォーカスを失っても資産の準備は進み、再生に入った時点で止まる。
@@ -12454,7 +12454,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた不具合（実行はしていない）。`CookManagedUpdate.cpp` の `DecideUpdate` は、動画の `frame_hashes` について `Status(row) != Valid` だけを見る。`VideoManifestMetadata.cpp` の `ReadFrames` が `Valid` にする条件は、欄が 1 つであること、件数、16 進の書式だけなので、書式の正しい別の値は通る。続く `Preserve` は `metadata` の原文をそのまま引き継ぐため、書き出す内容が今のマニフェストと一致し、`unchanged` で終わる。フレーム数やフレームレートなど、ほかの欄の違いは `CookCacheDecision.cpp` の `SameReference` が見つけて焼き直すので、抜けているのは `frame_hashes` だけ。状態ファイルの `video` の欄は `frames`・`fps_numerator`・`fps_denominator` だけで、比べる元の値が無い。要約値は `CookRecordedOutput` に持たせ、初回と差分更新の両方が呼ぶ `CookManagedOutputs.h` の `PreserveStagedVideoMetadata` で入れると、`CookManagedBootstrap.cpp` を変えずに済む。`CookOwnedState.cpp` の `Shape` は欄の数まで照合するので、要約値は `rig` や `provenance` と同じく任意の欄として渡す。再実行のたびに全フレームを復号して比べる方法は、変更の無い実行が遅くなるので採らない。単体の `--kind video` は毎回復号して書き直すので対象外。単体の cook が同じマニフェストのほかの動画の行を引き継ぐ経路は、状態ファイルが無く比べる元が無いので対象外。`--asset-set` はこの PC の wine では動かないので、確かめはビルドとコードの読み合わせまでにする。危険地帯（資産の読み込みに使うマニフェスト）に関わるので評価者を通す。試験は作らない・回さない。
 
 ## G14-GR127-VIDEO-OVERLAY-P3: カットシーンの編集画面で、`videoClip` の区間に動画の最初のコマを表示し、動画の論理 ID を変えたら新しい動画を開き直す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-OVERLAY
 - done-when: (1) `VideoPlayer` は、復号の準備が整っていて状態が `Prepared` か `Paused` であり、まだ 1 コマも取り出していないとき、今の再生位置に当たるコマを 1 枚取り出して `GetDisplayedFrame()` で返す。フォーカスを失って止まっている間（`m_bSuspended`）も同じ。再生位置・時計・音声は進めず、状態も変えない。
   (2) (1) のコマを取り出した後に `Play` か `Resume` をすると、これまでと同じく先頭から順に再生し、終端で `Finished` になる。1 コマだけの動画でも同じ。`Prepared` の間は、これまでどおり `SetPresentation` で表示を指定するまで画面に出さない。

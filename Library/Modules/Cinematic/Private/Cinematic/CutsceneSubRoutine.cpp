@@ -1,6 +1,8 @@
 ﻿// サブルーチンの寿命に合わせてカットシーンを開始、更新、中断する。
 #include "Cinematic/CutsceneSubRoutine.h"
 
+#include "Engine/Engine.h"
+#include "Engine/SimulationPauseState.h"
 #include "Logging/LogMacros.h"
 #include <utility>
 
@@ -38,11 +40,15 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    void CutsceneSubRoutine::Tick(Core::GameMode::GameModeContext&, float deltaTime)
+    void CutsceneSubRoutine::Tick(Core::GameMode::GameModeContext& ctx, float deltaTime)
     {
         if (m_Player.IsActive())
         {
-            m_Player.Tick(deltaTime);
+            using Core::Engine::EPauseReason;
+            constexpr uint32_t windowReasons = PauseReasonBit(EPauseReason::FocusLost) |
+                                               PauseReasonBit(EPauseReason::Minimized);
+            const bool bWindowPaused = (ctx.EngineRef.GetSimulationPauseState().GetActiveReasons() & windowReasons) != 0;
+            m_Player.Tick(bWindowPaused ? 0.0f : deltaTime);
         }
     }
 
