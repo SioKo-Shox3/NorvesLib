@@ -7,7 +7,7 @@
 #include "AssetCookOutput.h"
 namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
 {
-    // 所有状態には含めない動画の欄を、公開前のマニフェストから集約用の参照に戻す。
+    // 公開前のマニフェストから動画の metadata を引き継ぎ、状態ファイル用に要約値を記録する。
     inline bool PreserveStagedVideoMetadata(ByteView bytes, const Core::Asset::AssetManifest& fragment,
                                             CookOutputRecord& record, Text& error)
     {
@@ -22,6 +22,7 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
             {
                 return false;
             }
+            output.bHasFrameHashesDigest = videos.TryGetFrameHashesDigest(output.Reference, output.FrameHashesDigest);
         }
         return true;
     }

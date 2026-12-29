@@ -7,6 +7,8 @@ namespace NorvesLib::Tools::AssetCook
     {
         Core::Asset::AssetCookedReference Reference;
         CookOutputPackageFingerprint Package;
+        bool bHasFrameHashesDigest = false;
+        uint64_t FrameHashesDigest = 0;
     };
     struct CookOutputRecord
     {

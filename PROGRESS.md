@@ -24547,3 +24547,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 上の反復 3 の `Vfh0` の説明は古い。ほかの既知の限界は反復 3 のまま。
 
 - G14-GR127-DAV1D 要起票: 動画を含む `--asset-set` の初回変換後、マニフェストの `metadata.frame_hashes[0]` の先頭1桁を別の小文字の十六進数字に変え、同じコマンドを `--force` なしで再実行すると、`unchanged` と判定され、誤った値が残ります（`Tools/AssetCook/VideoManifestMetadata.cpp:77–102`、`CookManagedUpdate.cpp:125–132,385–416`）。
+- U1 動画の `frame_hashes` の要約値を状態ファイルに残し、再実行で違いを見つける: 着地(直し 1 回)

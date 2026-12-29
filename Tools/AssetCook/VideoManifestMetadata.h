@@ -17,9 +17,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
     public:
         [[nodiscard]] bool Load(Core::Container::Span<const uint8_t> bytes,
                                 const Core::Asset::AssetManifest& manifest, Core::Container::AnsiString& error);
-        [[nodiscard]] FrameHashStatus Status(const Core::Asset::AssetCookedReference& row) const;
+        [[nodiscard]] bool TryGetFrameHashesDigest(const Core::Asset::AssetCookedReference& row, uint64_t& digest) const;
         [[nodiscard]] bool Preserve(Core::Asset::AssetCookedReference& row, Core::Container::AnsiString& error,
                                     bool requireHashes = false) const;
+        [[nodiscard]] static bool FailInvalidFrameHashes(const Core::Asset::AssetCookedReference& row,
+                                                         Core::Container::AnsiString& error);
         [[nodiscard]] bool Matches(const Core::Asset::AssetCookedReference& row,
                                    Core::Container::Span<const VideoFrameHash> expected) const;
 
@@ -39,6 +41,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             Core::Container::AnsiString Json;
             Core::Asset::AssetVideoMetadata Video;
             uint64_t CookedHash = 0;
+            uint64_t FrameHashesDigest = 0;
         };
         const Entry* Find(const Core::Asset::AssetCookedReference& row) const;
         Core::Container::Map<Key, Entry> m_Videos;
