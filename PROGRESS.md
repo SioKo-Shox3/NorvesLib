@@ -24671,3 +24671,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261229-022302/verify-G14-GR127-VIDEO-OVERLAY-P2-iter2.txt`: Debug の `NorvesCinematicDomain` と `Game` のビルドが終了コード 0。変えた 2 ファイルの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
 - Next: このタスクに残りは無い。
 - Notes: 試験とアプリの起動は回さない決まり。人が見るときの見どころは反復 1 の記録と同じ。
+
+- U1 動画を描くシェーダー 2 本を焼く一覧に足し、焼きを確かめる: 着地(直し 0 回)
+
+## G14-GR127-VIDEO-OVERLAY-P1 動画を描くシェーダー 2 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-29、run 20261229-022258・反復 1）
+- Done:
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` で、`upscale.frag` と `vignette.frag` の間に `video_yuv.frag`（pixel）と `video_yuv.vert`（vertex）の 2 行を足した。ほかの項目・`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=322 listed=207 excluded=18 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=206 variants=8 entries=1648 compiles=294 skipped=1 bytes=13966268 out=build/shader-bake-check/shaders.nvspv`
+  - 単位の確かめで、焼いた一括ファイルに `video_yuv.frag` と `video_yuv.vert` の名前が入っていることも見た。
+- 証拠: `.harness/runs/20261229-022258/` の `G14-GR127-VIDEO-OVERLAY-P1-build.txt` と `G14-GR127-VIDEO-OVERLAY-P1-bake.txt`、`.harness/relay/G14-GR127-VIDEO-OVERLAY-P1-U1-verify.txt`。
+- Next: G14-GR127-VIDEO-OVERLAY-P2（フォーカスを失った間のカットシーンの時刻）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake はこの一覧を読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
+  - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
