@@ -54,6 +54,7 @@ namespace Game::Cutscene
 
         CutsceneVideoOwnership& m_Ownership;
         NorvesLib::Modules::Cinematic::EvaluatedVideo m_Clip;
+        NorvesLib::Core::Container::String m_OpenedVideoId;
         uint64_t m_OpenSerial = 0;
         bool m_bOpenPending = false;
         bool m_bPaused = false;

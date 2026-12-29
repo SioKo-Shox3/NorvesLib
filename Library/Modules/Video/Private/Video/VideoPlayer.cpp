@@ -323,6 +323,11 @@ namespace NorvesLib::Modules::Video::Private
         }
         if (m_Status.State != VideoPlaybackState::Playing || m_bSuspended)
         {
+            // 再生位置を進めずに最初のコマを表示できるようにする。
+            if (Container::IsNull(m_DisplayedFrame))
+            {
+                m_DisplayedFrame = m_Worker->GetQueue().Advance(GetTargetTime(m_Status.PositionNs, m_OutputLatencyNs));
+            }
             return;
         }
         AdvancePlayback(deltaSeconds, bAudioStarted);

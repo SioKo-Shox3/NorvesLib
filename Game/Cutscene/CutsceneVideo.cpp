@@ -74,6 +74,7 @@ namespace Game::Cutscene
             return;
         }
 
+        m_OpenedVideoId = clip.Video;
         Video::VideoPlaybackDesc desc;
         desc.LogicalPath = clip.Video;
         desc.Volume = clip.Volume;
@@ -92,6 +93,7 @@ namespace Game::Cutscene
             (void)ReadState(*player);
             player->Close();
         }
+        m_OpenedVideoId.clear();
         m_OpenSerial = 0;
         m_bOpenPending = false;
         m_Clip = {};
@@ -192,7 +194,8 @@ namespace Game::Cutscene
             return;
         }
 
-        const bool changed = target.TrackIndex != m_Clip.TrackIndex || target.ClipIndex != m_Clip.ClipIndex;
+        const bool changed = target.TrackIndex != m_Clip.TrackIndex || target.ClipIndex != m_Clip.ClipIndex ||
+                             clip->Video != m_OpenedVideoId;
         auto* player = GetOwnedPlayer();
         auto state = player ? ReadState(*player) : State::Idle;
         const bool reopen = m_bOpenPending || changed || (m_OpenSerial != 0 && state == State::Idle);
