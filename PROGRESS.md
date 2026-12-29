@@ -24609,3 +24609,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
 - G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。
+- U1 動画を描くシェーダー 2 本を焼く一覧に足し、焼きを確かめる: 着地(直し 0 回)
