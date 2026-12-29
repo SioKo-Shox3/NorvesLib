@@ -24417,3 +24417,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 未確認(Windows で人が確かめる): Windows PowerShell 5.1 での `CookAssets.ps1 -IncludeEnvironment`、`cl` でのビルド、GPU での転送と表示。
 
 - G19-GR117-ENV-COOK 要起票: `-IncludeEnvironment` で焼いた後、`.cookstate/_StartupEnvironment/` の状態ファイルから `embedded_assets` だけを削除して同じコマンドを実行すると、`Scripts/CookAssets.ps1:685–704` が焼き直しを省き、マニフェストから拡散とプリフィルタの登録が消えます。
+
+## 2026-12-29 G14-GR127-DAV1D（run 20261229-014933 の反復 1。統合ブランチを取り込んで完了）
+- Done（機能。前の反復で実装済み）:
+  - AV1 のデコーダ dav1d 1.5.5 の原本を `Library/ThirdParty/dav1d/` に置き、CMake で静的ライブラリに組む。既定は C だけで、`NORVES_DAV1D_ENABLE_ASM=ON` のときだけ NASM のアセンブリを使う。
+  - `IVideoDecoder` の dav1d の実装（`NorvesVideoDecoder_Dav1d`）を足し、動画の module の既定にした。受け付けるのは 10bit・4:2:0 で、寸法が IVF のヘッダと同じ映像だけ。スレッド数は `VideoModuleOptions::Decoder.ThreadCount`（0 は論理コア数の半分）。
+  - 動画の cook が全フレームを復号して検査し、各フレームの Y・U・V の FNV-1a64 をマニフェストの動画の行の `metadata.frame_hashes` に残す。復号できない IVF は終了コード 1 で、何も書き出さない。詳しくは `Docs/ThirdParty/Dav1d.md`。
+- Done（今回の取り込み）:
+  - `Tools/AssetCook/AssetCookOutput.cpp` の衝突を解いた。環境マップの `metadata` の書き出し（統合ブランチ側）と、動画の `metadata` の書き出し（こちら側）を両方残した。
+  - 第三者ライセンスの台帳 `Docs/ThirdParty/licenses.json` に dav1d の 1 項目を足した。`paths` の外のファイルだが、`Library/ThirdParty` の全フォルダが台帳に載っていることを調べる検査が統合ブランチに入ったため、足さないと取り込み後に検査が落ちる。原文は `COPYING` と AOM の特許の許諾文 `PATENTS` の 2 つ。
+- 確かめ（`.harness/runs/20261229-014933/`）:
+  - verify（`G14-GR127-DAV1D-verify.txt`）: Debug の `AssetCook` と `Game` のビルドは終了コード 0、エラー 0 件。RelWithDebInfo の `AssetCook` のビルドも終了コード 0（`build-rwdi-assetcook.txt`）。
+  - `merge-env-video-check.txt`: RelWithDebInfo の `AssetCook` を wine で回し、環境マップと動画を順番を変えて同じマニフェストへ cook した。どの行も単独で cook した行と同じで、キーの重複は無い。`frame_hashes` の 12 コマは、付属の md5 と一致した画素から別に計算した値と一致。2 回の cook はバイト単位で一致。
+  - `license-check.txt`: `CollectThirdPartyLicenses.ps1 -CheckOnly` は、台帳に足す前が終了コード 1、足した後が 0（32 件、配布対象 28 件）。
+- Notes:
+  - 1.5.5 には、複数のフレームを並列に復号している途中でエラーが起きると止まる不具合があるため、フレーム間の並列は使わない（1 枚の中の並列は使う）。
+  - 未確認: Visual Studio（本物の MSVC）でのビルド、動画の `--asset-set` の実行（この PC の wine では動かない）、復号の速さ（G14-GR127-VIDEO-CHECK で見る）。台帳の検査は PowerShell 7 で回した。Windows PowerShell 5.1 では未確認。
+  - done-when の (4) fixture と (5) 試験は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。実装の残りは無い。
