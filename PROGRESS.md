@@ -24610,3 +24610,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
 - G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。
 - U1 ウィンドウの理由で音と動画が止まる間、カットシーンの時刻も止める: 着地(直し 0 回)
+
+## 2026-12-29 G14-GR127-VIDEO-OVERLAY-P2（run 20261229-022302 の反復 1、完了）
+- Done: ウィンドウがフォーカスを失うか最小化されている間、音の全体と動画が止まるのと同じ条件（`FocusLost`・`Minimized`）で、`CutsceneGameMode` と `CutsceneSubRoutine` の演出の時刻も止めた。
+- コードを追って確かめたこと（起動はしていない）:
+  - (1) `CutsceneRoutine::Tick` と `Resume` が、止める理由から `bWindowPaused` を毎回求め直し、`UpdatePlaybackPause` がほかの 3 つの旗と合わせて判定する。どれか 1 つでも立っていれば再開しないので、利用者の一時停止中や上に別のモードが積まれている間は、フォーカスが戻っても止まったまま。
+  - (2) 準備中のプレイヤーは `Pause` を受け付けない状態なので、`Player->Tick` で準備が進む。再生に入ったフレームで、直後の `UpdatePlaybackPause` が止める。
+  - (3) `DrivePlayer` が設定されていれば `bWindowPaused` は常に false。設定しているのは連番の書き出し（`GameApplicationHandler.cpp`）と `CutsceneVideo` だけで、どちらも今までと同じ動き。
+  - (4) `CutsceneSubRoutine::Tick` は、理由がある間 `m_Player.Tick(0.0f)` を呼ぶ。準備は経過秒数によらず進み、再生中は時刻が進まない。`Pause`・`Resume` を呼ばないので、呼び出し側が止めたプレイヤーは止まったまま。
+  - (5) 見るのは 2 つの理由のビットだけなので、`Menu`・`Loading`・`Dialog` だけのときは変わらない。`bPauseOnFocusLoss` が false なら `ApplicationProcessor::DispatchInputFocusEvents` が `FocusLost` を積まないので、再生が続く。最小化したときは、この設定によらず `Minimized` で止まる。
+  - (6) 2 つのヘッダのコメントを、変えた後の動きに合わせた。
+- 証拠: `.harness/runs/20261229-022302/verify-G14-GR127-VIDEO-OVERLAY-P2.txt`: Debug の `NorvesCinematicDomain` と `Game` のビルドが終了コード 0。変えた 2 つの .cpp のコンパイルと `Game.exe` のリンクまで通っている。`git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動（どちらも回さない決まり）。
+- 人が見るときの見どころ: 音声のトラックを持つカットシーンの再生中に、別のウィンドウへ数秒切り替えて戻し、画と音が切り替える前の続きからそろって進むこと。
+- 既知の限界: 止まるときと戻るときの 1 フレーム分のずれは補正していない。
+- Next: このタスクに残りは無い。
