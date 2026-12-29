@@ -24564,7 +24564,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験（作らない・回さない決まり。`VideoOverlayPassVulkanTest` も作っていない）と、アプリの起動・撮影。色の誤差（±2/255）・検証レイヤーのエラー 0・スロットを回したときの表示は、コードを読んだだけで実際には測っていない。
 - 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>`。色、余白の黒、飛ばした後と終わった後に元の場面へ戻ること。フェードは動画のモードでは使わないので、カットシーンの `videoClip` にフェードを付けて見る。
 - 既知の限界:
-  - 本物の復号器（G14-GR127-DAV1D）が入るまで、開発ビルドでは実際の映像の代わりに確認用の模様が出る。Release では動画を開けず、すぐ続きへ進む。
+  - 復号は dav1d（G14-GR127-DAV1D）が行う。復号できない動画は、開発ビルドでも Release でもすぐ続きへ進む。
   - 動画は Canvas の UI より上に出る（別のモードを積んでいる間は隠す）。動画の終わりから元のモードが再開するまでの 1 フレームは、動画の無い下の場面が見える。
   - 途中からの再生は未対応で、先頭から流れる。
   - カットシーンの中の動画は、ウィンドウがフォーカスを失うと止まるが、タイムラインは進むので、戻ったときに動画が遅れる。動画だけを流すモードではずれない。
@@ -24580,7 +24580,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done:
   - 転送用の領域: 動画の画素は、GameThread がパケットを割り当てるとき（`VideoOverlayPass::OnAssignedToPacket`）に CPU から書けるバッファへ写し、パケットのスロットにはバッファと番号を置く。RenderThread はそのバッファから `R16_UNORM` の 3 枚へ写して描く。バッファは、GPU が使い終えたことをフレームの持ち主の回収の通知で知ってから使い回す（`VideoStagingPool`）。描かれずに捨てられたパケットの分は、動画を隠した後の空のパケットで手放す。
   - 上の「反復 1〜3」の「RenderThread がフレームの持ち主から借りた領域を通して」という説明は、この動きに置き換わった。
-  - 復号器: どの復号器を使うかを `VideoModule.cpp` の `SelectDecoderFactory` の 1 か所で決める。Game は既定の設定で登録するだけで、復号器を指定しない。
+  - 復号器: Game は既定の設定で登録するだけで、復号器を指定しない。どれを使うかは `VideoModule.cpp` が決める（未指定なら dav1d）。
   - 無名の名前空間の終わりのコメントを 2 か所そろえた（`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp`）。
 - 証拠:
   - `.harness/runs/20261228-101217/verify-5-G14-GR127-VIDEO-OVERLAY.txt`: Debug の Game のビルドが終了コード 0。変えた 6 つの .cpp のコンパイルと `Game.exe` のリンクまで通っている。
@@ -24589,5 +24589,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断:
   - 転送用のバッファは動画のモジュールが専用に持つ。フレームの持ち主の領域は RenderThread の記録中にしか借りられず、GameThread で確定する条件を満たせないため。`Library/Core` は変えていない。
   - このタスクが受け持つのは、動画の論理 ID を受け取って開き、表示・スキップ・終了まで流す結線。AV1 の映像の復号は G14-GR127-DAV1D の完了条件 (2) が受け持つ。
-- 既知の限界: G14-GR127-DAV1D が入るまで、開発ビルドでは指定した動画の映像の代わりに確認用の模様が出て、起動時に `VIDEO_MODULE decoder=fake` の警告が 1 回出る。Release では動画を開けず、すぐ続きへ進む。
-- Next: G14-GR127-DAV1D。復号器は `SelectDecoderFactory` に足せば、Game を変えずに実際の映像へ切り替わる。
+- 既知の限界: 上の「反復 1〜3」と同じ。
+- Next: G14-GR127-DAV1D の統合を待ち、dav1d を既定の復号器にする（下の 2026-12-29 の記録で済み）。
+
+## 2026-12-29 G14-GR127-VIDEO-OVERLAY（run 20261229-021323 の反復 1、完了）
+- Done:
+  - G14-GR127-DAV1D が入った統合ブランチを取り込み、`Library/Modules/Video` の 3 ファイルの衝突を直した。描画（`VideoOverlayPass`）と、dav1d の復号器の両方を残した。
+  - 復号器を指定しなければ、Debug・RelWithDebInfo・Release のどれでも `CreateDav1dVideoDecoder` を使う（`VideoModule.cpp` のコンストラクタ。ビルド構成による分岐は無い）。カットシーンの `videoClip` と場面 `video` は、指定した論理 ID の動画を dav1d で復号したフレームを表示する。
+  - 確認用の模様を選ぶ関数 `SelectDecoderFactory` と `decoder=fake` の警告を消した。`CreateFakeVideoDecoder` を呼ぶ所は `Game`・`Library`・`Tools` に無い（定義だけが残る）。
+  - 上の 2 つの記録のうち、復号器についての古い説明を今の動きに書き直した。
+- 証拠:
+  - `.harness/runs/20261229-021323/verify-G14-GR127-VIDEO-OVERLAY.txt`: Debug の Game と AssetCook のビルドが終了コード 0。`Dav1dVideoDecoder.cpp`・`VideoModule.cpp`・`VideoOverlayPass.cpp`・`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp` のコンパイルと、`Game.exe`・`AssetCook.exe` のリンクまで通っている。
+  - `.harness/runs/20261229-021323/G14-GR127-VIDEO-OVERLAY-syntax.txt`: 動画に関わる 7 つの .cpp の Release と RelWithDebInfo の構文検査が、14 件とも終了コード 0。
+  - 取り込みで入ったエンジンの変更を読み、重ねる描画のパスの呼び出しとフレームの資源の寿命に変化が無いことを確かめた。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。dav1d で復号した動画が画面に出るところは、コードを読んだだけで実際には見ていない。
+- 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` で、指定した動画の映像・色・余白の黒と、飛ばした後や終わった後に元の場面へ戻ること。
+- 既知の限界: 上の「反復 1〜3」のうち、復号器についての項目を除いて同じ。復号は C だけのビルドが既定なので、大きな動画でコマが遅れるときは `NORVES_DAV1D_ENABLE_ASM=ON` でビルドする（速さは測っていない）。
+- Next: G14-GR127-VIDEO-OVERLAY-P1（シェーダーの一覧への 2 行の追加）、G14-GR127-VIDEO-OVERLAY-P2（フォーカスを失った間のカットシーンの時刻）。
