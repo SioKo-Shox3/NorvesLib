@@ -24547,21 +24547,65 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 上の反復 3 の `Vfh0` の説明は古い。ほかの既知の限界は反復 3 のまま。
 
 - G14-GR127-DAV1D 要起票: 動画を含む `--asset-set` の初回変換後、マニフェストの `metadata.frame_hashes[0]` の先頭1桁を別の小文字の十六進数字に変え、同じコマンドを `--force` なしで再実行すると、`unchanged` と判定され、誤った値が残ります（`Tools/AssetCook/VideoManifestMetadata.cpp:77–102`、`CookManagedUpdate.cpp:125–132,385–416`）。
-- U1 動画の `frame_hashes` の要約値を状態ファイルに残し、再実行で違いを見つける: 着地(直し 1 回)
-## 2026-12-29 G14-GR127-DAV1D-P1（run 20261229-021421 の反復 1。完了）
-- Done: `--asset-set` の再実行で、マニフェストの動画の `frame_hashes` が cook したときと違えば焼き直すようにした。
-  - 全フレームの Y・U・V のハッシュを表示順に並べて計算した FNV-1a64 の要約値を、状態ファイルの動画の記録に `video.frame_hashes_digest`（16 桁の 16 進）として残す。無い状態ファイルもそのまま読める。
-  - 取引の検査（`CookManagedTransactionIntent.cpp` の `SameRecord`）も要約値の有無と値を比べる。
-  - `Docs/ThirdParty/Dav1d.md` の「比較用のハッシュ（golden）」に、焼き直しの条件と、spec に載っていない動画の扱いを書いた。
-  - verify（`.harness/runs/20261229-021421/G14-GR127-DAV1D-P1-verify-1.txt`・`-2.txt`）: Debug と RelWithDebInfo の `AssetCook` のビルドは、どちらも終了コード 0。同じライブラリを使う `ImpostorBaker` も Debug でビルドした（`G14-GR127-DAV1D-P1-U1-verify.txt`）。numstat は 2 通りで一致。`Game` は AssetCook のコードを使わないのでビルドしていない。
-- コードを追って確かめた 4 通り（行番号は `Tools/AssetCook/` のファイル）:
-  - 初回の cook: `CookManagedBootstrap.cpp:343` が呼ぶ `CookManagedOutputs.h:25` で、cook した直後のマニフェストから要約値を求めて記録に入れ、`CookManagedBootstrap.cpp:450` で状態ファイルに書く（欄を書くのは `CookOwnedState.cpp:730`）。
-  - 変更なしの再実行: `CookOwnedState.cpp:476` で要約値を読み、`CookManagedUpdate.cpp:133` の比較で一致するので作り直さない。391 行の照合も通り、411 行からの比較でマニフェストが今の内容と一致して `unchanged` で終わる。
-  - 値を 1 桁変えた再実行: 書式は正しいので読み取りは通るが、要約値が変わる。`CookManagedUpdate.cpp:133` で `ManifestMismatch` になり焼き直しに回る。公開直前の再確認（178 行）も同じ判定なので止まらない。527 行で新しい要約値を記録に入れ、マニフェストは正しい値に戻る。
-  - 要約値の無い状態ファイルからの再実行: `CookOwnedState.cpp:476-478` で欄が無いものとして読み、`CookManagedUpdate.cpp:119` の比較が成り立たないので 1 回だけ焼き直す。610 行で要約値つきの状態ファイルを書き、次の実行は「変更なし」と同じ流れになる。
-- spec に載っていない動画: 要約値があって違えば、`CookManagedUpdate.cpp:391` で作業フォルダを作る前に、動画の名前を出して失敗する。要約値が無ければ今までと同じ。
-- 動画を含まない一覧: 追加した比較と欄はどれも動画か要約値があるときだけ働くので、状態ファイル・マニフェスト・package の内容と `unchanged` の判定は変わらない（コードで確かめた）。
+
+- U1 動画のフレームを overlay のパスで全画面に描く: 着地(直し 0 回)
+- U2 タイムラインの videoClip のトラックを読み書き・検査・評価し、ホストへ渡す: 着地(直し 0 回)
+- U3 カットシーンのホストで動画を開き、タイムラインに合わせて流す: 着地(直し 1 回)
+- U4 動画だけを流す GameMode と場面 video を足し、Game に登録する: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-VIDEO-OVERLAY（run 20261228-101217 の反復 1〜3、完了）
+- Done:
+  - 動画の描画: `NorvesModule_Video` に、最後の合成の後に重ねる描画 `VideoOverlayPass` を足した。GameThread が渡すフレームをパケットのスロットごとに確定し、RenderThread がフレームの持ち主から借りた領域を通して `R16_UNORM` の 3 枚（Y・U・V）へ写し、全画面に描く。`video_yuv.frag` は BT.709 limited の YUV を RGB にし、区分的 sRGB を線形へ戻し、三角分布のディザ・不透明度・余白の黒を掛ける。
+  - タイムライン: 予約だけだった `videoClip` のトラックを使えるようにした（動画の論理 ID・開始・終了・音量・フェード）。編集画面のタイムラインにも動画の帯が出る。
+  - カットシーンのホスト: 動画の準備・再生・一時停止・終了をつないだ（`Game/Cutscene/CutsceneVideo`）。
+  - モード: 動画 1 本を流して元のモードへ戻る `CutsceneVideo` を足した（`Game/GameModes/CutsceneVideo/`）。中身はカットシーンのモードと同じクラスに「動画 1 本だけのタイムライン」を渡したもので、スキップ・一時停止・終了の通知が共用になる。時刻は動画の再生位置に合わせて進み、動画を開けない・途中で失敗したときは、飛ばしたときと同じ続きへ進む。
+  - 確認用の場面: `CinematicShowcase` に `video` を足し、起動引数 `--cinematic-video=<動画の論理 ID>`（開発ビルドだけ）で流す動画を選べるようにした。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`VideoOverlayPass.cpp`・`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで通っている（`.harness/runs/20261228-101217/verify-G14-GR127-VIDEO-OVERLAY.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各コミットで一致。
+- 回していないもの: 試験（作らない・回さない決まり。`VideoOverlayPassVulkanTest` も作っていない）と、アプリの起動・撮影。色の誤差（±2/255）・検証レイヤーのエラー 0・スロットを回したときの表示は、コードを読んだだけで実際には測っていない。
+- 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>`。色、余白の黒、飛ばした後と終わった後に元の場面へ戻ること。フェードは動画のモードでは使わないので、カットシーンの `videoClip` にフェードを付けて見る。
+- 既知の限界:
+  - 復号は dav1d（G14-GR127-DAV1D）が行う。復号できない動画は、開発ビルドでも Release でもすぐ続きへ進む。
+  - 動画は Canvas の UI より上に出る（別のモードを積んでいる間は隠す）。動画の終わりから元のモードが再開するまでの 1 フレームは、動画の無い下の場面が見える。
+  - 途中からの再生は未対応で、先頭から流れる。
+  - カットシーンの中の動画は、ウィンドウがフォーカスを失うと止まるが、タイムラインは進むので、戻ったときに動画が遅れる。動画だけを流すモードではずれない。
+  - 次のクリップの先読みは直前のクリップの終わりを基準に選ぶ。分岐で複数のクリップを飛び越すと別の動画を先読みするが、クリップが始まる時点で正しい動画を開き直す。
+  - 連番の書き出しには動画が写らない（警告を 1 回出す）。場面 `video` は連番に書き出せない（起動時にエラー）。
 - Notes:
-  - 採った判断: spec に載っていない動画で、要約値はあるのにマニフェスト（またはその動画の行・`frame_hashes`）が無いときも、違いと同じく失敗にした。残すと値の無い行になり、元の値を戻せないため。その動画を spec に載せて実行すれば直る。
-  - 既知の限界: `--asset-set` の実行は未確認（この PC の wine では動かない）。要約値つきの状態ファイルは、この変更より前の AssetCook では読めない。
-  - G14-GR127-DAV1D の「要起票」の 1 件（`frame_hashes` の違いを見落とす）は、これで直した。
+  - G14-GR127-VIDEO-OVERLAY 要起票: `Assets/Shaders/shaders.manifest.json` に `video_yuv.vert`・`video_yuv.frag` が無く、シェーダーをまとめたファイルだけを使う起動（`--shader-bundle-required`）では動画を描けない。一覧に 2 行足せば直る（このタスクの `paths` の外）。
+- Next: ランナーの評価。
+- U5 動画の転送用の領域を GameThread でパケットのスロットごとに確定する: 着地(直し 0 回)
+- U6 動画の復号器を Video のモジュールが選ぶ: 着地(直し 0 回)
+
+## 2026-12-28 G14-GR127-VIDEO-OVERLAY（run 20261228-101217 の反復 4・5、差し戻しの直しを終えて完了）
+- Done:
+  - 転送用の領域: 動画の画素は、GameThread がパケットを割り当てるとき（`VideoOverlayPass::OnAssignedToPacket`）に CPU から書けるバッファへ写し、パケットのスロットにはバッファと番号を置く。RenderThread はそのバッファから `R16_UNORM` の 3 枚へ写して描く。バッファは、GPU が使い終えたことをフレームの持ち主の回収の通知で知ってから使い回す（`VideoStagingPool`）。描かれずに捨てられたパケットの分は、動画を隠した後の空のパケットで手放す。
+  - 上の「反復 1〜3」の「RenderThread がフレームの持ち主から借りた領域を通して」という説明は、この動きに置き換わった。
+  - 復号器: Game は既定の設定で登録するだけで、復号器を指定しない。どれを使うかは `VideoModule.cpp` が決める（未指定なら dav1d）。
+  - 無名の名前空間の終わりのコメントを 2 か所そろえた（`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp`）。
+- 証拠:
+  - `.harness/runs/20261228-101217/verify-5-G14-GR127-VIDEO-OVERLAY.txt`: Debug の Game のビルドが終了コード 0。変えた 6 つの .cpp のコンパイルと `Game.exe` のリンクまで通っている。
+  - `.harness/runs/20261228-101217/G14-GR127-VIDEO-OVERLAY-syntax.txt`: 同じ 6 つの .cpp の Release と RelWithDebInfo の構文検査が、12 件とも終了コード 0。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。人が見るときの見どころは上の「反復 1〜3」と同じ。
+- 採った判断:
+  - 転送用のバッファは動画のモジュールが専用に持つ。フレームの持ち主の領域は RenderThread の記録中にしか借りられず、GameThread で確定する条件を満たせないため。`Library/Core` は変えていない。
+  - このタスクが受け持つのは、動画の論理 ID を受け取って開き、表示・スキップ・終了まで流す結線。AV1 の映像の復号は G14-GR127-DAV1D の完了条件 (2) が受け持つ。
+- 既知の限界: 上の「反復 1〜3」と同じ。
+- Next: G14-GR127-DAV1D の統合を待ち、dav1d を既定の復号器にする（下の 2026-12-29 の記録で済み）。
+
+## 2026-12-29 G14-GR127-VIDEO-OVERLAY（run 20261229-021323 の反復 1、完了）
+- Done:
+  - G14-GR127-DAV1D が入った統合ブランチを取り込み、`Library/Modules/Video` の 3 ファイルの衝突を直した。描画（`VideoOverlayPass`）と、dav1d の復号器の両方を残した。
+  - 復号器を指定しなければ、Debug・RelWithDebInfo・Release のどれでも `CreateDav1dVideoDecoder` を使う（`VideoModule.cpp` のコンストラクタ。ビルド構成による分岐は無い）。カットシーンの `videoClip` と場面 `video` は、指定した論理 ID の動画を dav1d で復号したフレームを表示する。
+  - 確認用の模様を選ぶ関数 `SelectDecoderFactory` と `decoder=fake` の警告を消した。`CreateFakeVideoDecoder` を呼ぶ所は `Game`・`Library`・`Tools` に無い（定義だけが残る）。
+  - 上の 2 つの記録のうち、復号器についての古い説明を今の動きに書き直した。
+- 証拠:
+  - `.harness/runs/20261229-021323/verify-G14-GR127-VIDEO-OVERLAY.txt`: Debug の Game と AssetCook のビルドが終了コード 0。`Dav1dVideoDecoder.cpp`・`VideoModule.cpp`・`VideoOverlayPass.cpp`・`CutsceneVideo.cpp`・`CutsceneVideoMode.cpp` のコンパイルと、`Game.exe`・`AssetCook.exe` のリンクまで通っている。
+  - `.harness/runs/20261229-021323/G14-GR127-VIDEO-OVERLAY-syntax.txt`: 動画に関わる 7 つの .cpp の Release と RelWithDebInfo の構文検査が、14 件とも終了コード 0。
+  - 取り込みで入ったエンジンの変更を読み、重ねる描画のパスの呼び出しとフレームの資源の寿命に変化が無いことを確かめた。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。dav1d で復号した動画が画面に出るところは、コードを読んだだけで実際には見ていない。
+- 人が見るときの見どころ: `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` で、指定した動画の映像・色・余白の黒と、飛ばした後や終わった後に元の場面へ戻ること。
+- 既知の限界: 上の「反復 1〜3」のうち、復号器についての項目を除いて同じ。復号は C だけのビルドが既定なので、大きな動画でコマが遅れるときは `NORVES_DAV1D_ENABLE_ASM=ON` でビルドする（速さは測っていない）。
+- Next: G14-GR127-VIDEO-OVERLAY-P1（シェーダーの一覧への 2 行の追加）、G14-GR127-VIDEO-OVERLAY-P2（フォーカスを失った間のカットシーンの時刻）。
+
+- G14-GR127-VIDEO-OVERLAY 要起票: `--imgui --cutscene-edit=<JSON>` で有効な `videoClip` を含むタイムラインを開き、動画の区間へ移動すると、最初の映像フレームを取得する前にプレイヤーが一時停止するため、プレビューが黒くなります（`CutsceneEditorSubRoutine.cpp:377–385`、`VideoPlayer.cpp:324–328`、`VideoOverlayPass.cpp:359–364`）。
+- G14-GR127-VIDEO-OVERLAY 要起票: 動画 A の再生中に `requires` とトラック・クリップの添字を保ち、動画の論理 ID だけを B に変えて `ReplaceTimeline` を呼ぶと、再生器を開き直さず A の映像が残ります（`CutscenePlayer.cpp:236–254`、`CutsceneVideo.cpp:195–212`）。

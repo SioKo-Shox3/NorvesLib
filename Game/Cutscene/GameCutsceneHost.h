@@ -7,6 +7,7 @@
 #include "CutsceneEnvironment.h"
 #include "CutscenePost.h"
 #include "CutsceneStateEvent.h"
+#include "CutsceneVideo.h"
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Object/EntityHandle.h"
@@ -41,6 +42,7 @@ namespace Game::Cutscene
         ~GameCutsceneHost() override;
 
         void RequestAssets(const NorvesLib::Modules::Cinematic::TimelineRequires& requirements) override;
+        void PrepareVideo(const NorvesLib::Modules::Cinematic::TimelineVideoClip& clip) override;
         [[nodiscard]] NorvesLib::Modules::Cinematic::CutsceneAssetLoadState GetAssetLoadState() const override;
         [[nodiscard]] NorvesLib::Modules::Cinematic::CutsceneActorHandle ResolveActor(
             const NorvesLib::Modules::Cinematic::TimelineActor& actor) override;
@@ -80,12 +82,15 @@ namespace Game::Cutscene
                        const NorvesLib::Modules::Cinematic::EvaluatedPost& post) override;
         void ApplySubtitles(const NorvesLib::Modules::Cinematic::Timeline& timeline,
                             const NorvesLib::Core::Container::VariableArray<NorvesLib::Modules::Cinematic::EvaluatedSubtitle>& subtitles) override;
+        void ApplyVideo(const NorvesLib::Modules::Cinematic::Timeline& timeline,
+                        const NorvesLib::Modules::Cinematic::EvaluatedVideo& video) override;
         void PlayAudioCue(const NorvesLib::Modules::Cinematic::TimelineAudioCue& cue,
                           const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) override;
         void ApplyLifecycle(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
                             NorvesLib::Modules::Cinematic::TimelineLifecycleAction action,
                             const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) override;
         void OnPlaybackPauseChanged(bool bPaused) override;
+        void OnModeSuspendChanged(bool bSuspended) override;
         void OnCutsceneEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) override;
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;
@@ -121,10 +126,10 @@ namespace Game::Cutscene
         CutsceneEnvironment m_Environment;
         CutscenePost m_Post;
         CutsceneAudio m_Audio;
+        CutsceneVideo m_Video;
         CutsceneStateEvent m_StateEvent;
         CutsceneEnemyPause m_EnemyPause;
         bool m_bBorrowedReleased = false;
-        bool m_bPlaybackPaused = false;
         bool m_bWarnedAssets = false;
         bool m_bWarnedSubtitles = false;
         bool m_bWarnedLifecycle = false;

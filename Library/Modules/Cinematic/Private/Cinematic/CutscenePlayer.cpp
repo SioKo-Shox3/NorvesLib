@@ -33,7 +33,8 @@ namespace NorvesLib::Modules::Cinematic
             }
             return current.Requires.Models == replacement.Requires.Models &&
                    current.Requires.Clips == replacement.Requires.Clips &&
-                   current.Requires.Audio == replacement.Requires.Audio;
+                   current.Requires.Audio == replacement.Requires.Audio &&
+                   current.Requires.Videos == replacement.Requires.Videos;
         }
     }
 
@@ -82,6 +83,14 @@ namespace NorvesLib::Modules::Cinematic
         m_Host = &host;
         m_State = CutscenePlayerState::Preparing;
         host.RequestAssets(m_Timeline.Requires);
+        for (const auto& track : m_Timeline.Tracks)
+        {
+            if (track.Kind == TimelineTrackKind::VideoClip && !track.Video.Clips.empty())
+            {
+                host.PrepareVideo(track.Video.Clips.front());
+                break;
+            }
+        }
         ApplyPendingAbort();
         return true;
     }

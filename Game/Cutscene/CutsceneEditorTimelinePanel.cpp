@@ -349,6 +349,12 @@ namespace Game::Cutscene
                     band(cue.Tick, cue.Tick + cue.Duration, IM_COL32(138, 101, 50, 255), cue.TextId.c_str());
                 }
                 break;
+            case TimelineTrackKind::VideoClip:
+                for (const auto& clip : track.Video.Clips)
+                {
+                    band(clip.Start, clip.End, IM_COL32(167, 65, 91, 255), clip.Video.c_str());
+                }
+                break;
             case TimelineTrackKind::Event:
                 for (const auto& event : track.Event.Events)
                 {

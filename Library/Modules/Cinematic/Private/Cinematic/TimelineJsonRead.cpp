@@ -408,7 +408,8 @@ namespace NorvesLib::Modules::Cinematic
 
             void Read(TimelineRequires& assets) const
             {
-                Object(Required("models", assets.Models), Required("clips", assets.Clips), Required("audio", assets.Audio));
+                Object(Required("models", assets.Models), Required("clips", assets.Clips), Required("audio", assets.Audio),
+                       Optional("videos", assets.Videos));
             }
 
             void Read(TimelineActor& actor) const
@@ -463,6 +464,12 @@ namespace NorvesLib::Modules::Cinematic
                        Optional("clipStart", clip.ClipStartSeconds), Optional("clipEnd", clip.ClipEndSeconds),
                        Optional("rate", clip.Rate), Optional("blendIn", clip.BlendIn), Optional("blendOut", clip.BlendOut),
                        Optional("loop", clip.bLoop));
+            }
+
+            void Read(TimelineVideoClip& clip) const
+            {
+                Object(Required("start", clip.Start), Required("end", clip.End), Required("video", clip.Video),
+                       Optional("volume", clip.Volume), Optional("fadeIn", clip.FadeIn), Optional("fadeOut", clip.FadeOut));
             }
 
             void Read(TimelineAudioCue& cue) const
@@ -562,11 +569,6 @@ namespace NorvesLib::Modules::Cinematic
                     Member(kindIndex).Warning(TEXT("知らないトラック種別 \"") + kindName + TEXT("\" を捨てた"));
                     return;
                 }
-                if (kind == TimelineTrackKind::VideoClip)
-                {
-                    Member(kindIndex).Warning(TEXT("未対応のトラック種別 \"") + kindName + TEXT("\" を捨てた"));
-                    return;
-                }
 
                 auto& track = tracks.emplace_back();
                 InputTrackIndices.push_back(inputIndex);
@@ -615,6 +617,7 @@ namespace NorvesLib::Modules::Cinematic
                     fields(Required("keys", track.Lifecycle.Keys));
                     break;
                 case TimelineTrackKind::VideoClip:
+                    fields(Required("clips", track.Video.Clips));
                     break;
                 }
             }

@@ -63,6 +63,7 @@ namespace NorvesLib::Modules::Cinematic
         host.ApplyEnv(frame.Env);
         host.ApplyPost(timeline, frame.Post);
         host.ApplySubtitles(timeline, frame.Subtitles);
+        host.ApplyVideo(timeline, frame.Video);
 
         const auto& camera = frame.Camera;
         if (!camera.bActive)

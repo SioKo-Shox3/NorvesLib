@@ -170,16 +170,18 @@ namespace Game::GameModes
                 return;
             }
 #endif
+            const bool bVideo = scene.CutsceneName == nullptr;
+            const char* id = bVideo ? data.m_VideoId.c_str() : scene.CutsceneName;
             GameModeParams params;
-            params.CutsceneId = Identity(scene.CutsceneName);
-            ctx.ControllerRef.RequestPush(CutsceneMode, params);
+            params.CutsceneId = Identity(id);
+            ctx.ControllerRef.RequestPush(bVideo ? CutsceneVideo : CutsceneMode, params);
             if (scene.ApplyEnvironment)
             {
                 ctx.ControllerRef.RequestPushSubRoutine(
                     Container::MakeUnique<ShowcaseEnvironmentRoutine>(ctx.ScopeRef, data));
             }
-            Container::AnsiString values("cutscene=");
-            values += scene.CutsceneName;
+            Container::AnsiString values(bVideo ? "video=" : "cutscene=");
+            values += id;
             LogCinematicShowcaseMarker(scene.Name, "cutscene_push", values.c_str());
         }
         if (data.m_bResumed && !data.m_bCameraReturned && director.GetShotCount() == 0 && !director.IsBlending())
@@ -230,11 +232,13 @@ namespace Game::GameModes
 
     CinematicShowcaseMode::CinematicShowcaseMode(Cutscene::GameCutsceneBridge& bridge,
                                                  const Container::String& sceneName,
-                                                 const Container::String& cutsceneEditPath)
+                                                 const Container::String& cutsceneEditPath,
+                                                 const Container::String& videoId)
     {
         m_Data.m_pBridge = &bridge;
         m_Data.m_SceneName = sceneName;
         m_Data.m_CutsceneEditPath = cutsceneEditPath;
+        m_Data.m_VideoId = videoId;
     }
 
     void CinematicShowcaseMode::Suspend(GameModeContext& ctx)

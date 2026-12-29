@@ -224,9 +224,11 @@ namespace Game::Cutscene
             for (size_t i = 0; i < GameModes::GetCinematicShowcaseSceneCount(); ++i)
             {
                 const auto* scene = GameModes::GetCinematicShowcaseScene(i);
+                if (!scene->CutsceneName)
+                    continue;
                 if (id == scene->CutsceneName)
                     return scene;
-                if (i != 0)
+                if (!names.empty())
                     names += "、";
                 names += scene->Name;
                 names += "（";
@@ -358,6 +360,10 @@ namespace Game::Cutscene
         if (!scene)
         {
             return Result::Invalid;
+        }
+        if (!scene->CutsceneName)
+        {
+            return invalid(entryName + " では動画の場面を連番に書き出せません。");
         }
         options.SceneName = scene->Name;
         options.CutsceneId = scene->CutsceneName;

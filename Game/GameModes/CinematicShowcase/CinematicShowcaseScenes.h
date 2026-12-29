@@ -24,7 +24,7 @@ namespace Game::GameModes
     struct CinematicShowcaseSceneEntry
     {
         const char* Name;
-        const char* CutsceneName;
+        const char* CutsceneName; // nullptr なら動画のモードを積む。
         bool (*Build)(CinematicShowcaseSceneContext&);
         void (*ApplyEnvironment)(CinematicShowcaseSceneContext&);
     };
@@ -32,7 +32,8 @@ namespace Game::GameModes
     // 場面を追加する行から、組み立て関数の宣言と対応表を作る。
 #define CINEMATIC_SHOWCASE_SCENES(X) \
     X("basic", "showcase_basic", BuildCinematicShowcaseBasicScene, ApplyCinematicShowcaseBasicEnvironment) \
-    X("outdoor", "showcase_outdoor", BuildCinematicShowcaseOutdoorScene, ApplyCinematicShowcaseOutdoorEnvironment)
+    X("outdoor", "showcase_outdoor", BuildCinematicShowcaseOutdoorScene, ApplyCinematicShowcaseOutdoorEnvironment) \
+    X("video", nullptr, BuildCinematicShowcaseBasicScene, ApplyCinematicShowcaseBasicEnvironment)
 
 #define CINEMATIC_SHOWCASE_DECLARE(name, cutscene, build, env) bool build(CinematicShowcaseSceneContext&);
     CINEMATIC_SHOWCASE_SCENES(CINEMATIC_SHOWCASE_DECLARE)

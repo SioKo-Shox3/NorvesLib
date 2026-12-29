@@ -35,6 +35,7 @@
 #include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
 #include "GameModes/AISmoke/AIFollowSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
+#include "GameModes/CutsceneVideo/CutsceneVideoMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
@@ -116,6 +117,7 @@
 #include "Cinematic/PostProcessLayers.h"
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
+#include "Video/IVideoModule.h"
 #include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
 #include "World/FastTravel/ObservedGameMode.h"
@@ -216,6 +218,7 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
         Game::Scenes::UiGalleryOptions s_UiGalleryOptions;
+        String s_CinematicVideoId;
 #endif
         bool s_bSkyOccluderDemo = false;
         // --scene=<id>: ランチャーを飛ばして直接入るシーン（Scenes/SceneCatalog.h の id。launcher でランチャー）。引数なしの起動はランチャー。
@@ -1240,6 +1243,7 @@ namespace Game
         m_SaveDirectoryOverride = {};
 #if NORVES_BUILD_DEVELOPMENT
         m_CinematicShowcaseScene = {};
+        s_CinematicVideoId.clear();
         m_CutsceneEditPath = {};
         m_CinematicShowcaseSkipAtSeconds = -1.0;
         m_bCinematicShowcaseSkipAtSet = false;
@@ -1431,7 +1435,8 @@ namespace Game
         if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Requested)
         {
             constexpr const TCHAR* incompatibleOptions[] = {
-                TEXT("--cinematic-showcase"), TEXT("--cinematic-showcase-skip-at"), TEXT("--capture-session"),
+                TEXT("--cinematic-showcase"), TEXT("--cinematic-showcase-skip-at"), TEXT("--cinematic-video"),
+                TEXT("--capture-session"),
                 TEXT("--capture-deterministic"), TEXT("--map-capture"), TEXT("--m9-world-compare"),
                 TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--camera-script"),
                 TEXT("--camera-path-capture-time"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
@@ -2115,6 +2120,27 @@ namespace Game
                 m_CinematicShowcaseScene = cinematicValue;
 #else
                 LOG_ERROR("--cinematic-showcase は開発ビルドだけで使えます");
+                return false;
+#endif
+                continue;
+            }
+            if (args[i] == TEXT("--cinematic-video") ||
+                TryStripPrefix(args[i], TEXT("--cinematic-video="), cinematicValue))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (!s_CinematicVideoId.empty())
+                {
+                    LOG_ERROR("--cinematic-video が重複しています");
+                    return false;
+                }
+                if (cinematicValue.empty())
+                {
+                    LOG_ERROR("--cinematic-video には動画の論理 ID を指定してください");
+                    return false;
+                }
+                s_CinematicVideoId = cinematicValue;
+#else
+                LOG_ERROR("--cinematic-video は開発ビルドだけで使えます");
                 return false;
 #endif
                 continue;
@@ -4043,6 +4069,17 @@ namespace Game
         }
 #endif
 
+        {
+            if (NorvesLib::Modules::Video::RegisterVideoModule(NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+            {
+                LOG_WARNING("VIDEO_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("VIDEO_MODULE register=ok");
+            }
+        }
+
         auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
             NorvesLib::Core::Module::GetModuleRegistry());
         if (cinematic == nullptr)
@@ -4614,6 +4651,18 @@ namespace Game
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
+        const bool bVideoScene = m_CinematicShowcaseScene == TEXT("video");
+        const bool bHasVideoId = !s_CinematicVideoId.empty();
+        if (bVideoScene != bHasVideoId)
+        {
+            LOG_ERROR("--cinematic-showcase=video と --cinematic-video は一緒に指定してください");
+            return false;
+        }
+        if (bVideoScene && !m_CutsceneEditPath.empty())
+        {
+            LOG_ERROR("--cutscene-edit は --cinematic-showcase=video と併用できません");
+            return false;
+        }
         if (m_bCinematicShowcaseSkipAtSet && m_CinematicShowcaseScene.empty())
         {
             LOG_ERROR("--cinematic-showcase-skip-at には --cinematic-showcase が必要です");
@@ -7033,23 +7082,25 @@ namespace Game
             });
         }
         // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
-        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
-        if (!cutsceneCreator)
+        const auto registerCutsceneMode = [this, &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
-            LOG_ERROR("カットシーンのモードを登録できませんでした");
-        }
-        else
-        {
-            cutsceneCreator = FastTravel::WrapGameModeCreatorWithObserver(
+            if (!creator)
+            {
+                LOG_ERROR("カットシーンのモードを登録できませんでした id=%s", id.ToString().c_str());
+                return;
+            }
+            creator = FastTravel::WrapGameModeCreatorWithObserver(
                 {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginCutscene},
                  .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndCutscene}},
-                std::move(cutsceneCreator));
+                std::move(creator));
             if (!s_bPostProcessProfileArgument)
             {
-                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
             }
-            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
-        }
+            stateMachine->Registry().Register(id, std::move(creator));
+        };
+        registerCutsceneMode(CutsceneMode, Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig));
+        registerCutsceneMode(CutsceneVideo, MakeCutsceneVideoModeCreator(cutsceneConfig));
 
         const auto registerMode = [this, &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
@@ -7125,9 +7176,9 @@ namespace Game
         registerMode(
             CinematicShowcase,
             [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene,
-             editPath = m_CutsceneEditPath](const GameModeParams&)
+             editPath = m_CutsceneEditPath, videoId = s_CinematicVideoId](const GameModeParams&)
             {
-                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName, editPath);
+                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName, editPath, videoId);
             });
 #endif
         registerMode(

@@ -108,6 +108,8 @@ namespace NorvesLib::Modules::Cinematic
 
         /// 再生に必要な資源の読み込みを要求する。
         virtual void RequestAssets(const TimelineRequires& requirements) = 0;
+        /// 再生準備中に先頭の動画クリップを 1 回だけ渡す。
+        virtual void PrepareVideo(const TimelineVideoClip& clip) { (void)clip; }
         /// 要求した資源の読み込み状態を返す。
         [[nodiscard]] virtual CutsceneAssetLoadState GetAssetLoadState() const = 0;
 
@@ -173,6 +175,12 @@ namespace NorvesLib::Modules::Cinematic
             (void)timeline;
             (void)subtitles;
         }
+        /// 字幕の反映後に毎回呼ぶ。bActive が偽なら表示する動画はない。
+        virtual void ApplyVideo(const Timeline& timeline, const EvaluatedVideo& video)
+        {
+            (void)timeline;
+            (void)video;
+        }
         /// 指定時刻の音声キューを処理する。
         virtual void PlayAudioCue(const TimelineAudioCue& cue, const CutsceneDispatchContext& context)
         {
@@ -189,6 +197,9 @@ namespace NorvesLib::Modules::Cinematic
         /// プレイヤーの状態が変わったときに、一時停止（true）または再開（false）を通知する。
         /// 演出が所有する再生中の音などの停止・再開に使う。終了（Finished・Skipped・Aborted）は OnCutsceneEnded で通知する。
         virtual void OnPlaybackPauseChanged(bool bPaused) { (void)bPaused; }
+        /// 別のモードが重なったとき（true）と戻ったとき（false）に通知する。
+        /// OnPlaybackPauseChanged とは別に、モードが重なっている間だけ動画を隠すために使う。
+        virtual void OnModeSuspendChanged(bool bSuspended) { (void)bSuspended; }
         /// カットシーンの終了理由をゲーム側へ通知する。
         virtual void OnCutsceneEnded(CutsceneEndReason reason)
         {

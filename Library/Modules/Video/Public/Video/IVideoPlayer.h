@@ -17,6 +17,12 @@ namespace NorvesLib::Modules::Video
         Audio::AudioBusId OutputBus = Audio::AudioBusId::Music;
     };
 
+    struct VideoPresentation
+    {
+        bool bVisible = false;
+        float Opacity = 1.0f;
+    };
+
     struct VideoPlaybackStatus
     {
         VideoPlaybackState State = VideoPlaybackState::Idle;
@@ -43,6 +49,10 @@ namespace NorvesLib::Modules::Video
         virtual bool Skip() = 0;
         /// 復号スレッドの終了を待ち、表示中のフレームを手放す。
         virtual bool Close() = 0;
+
+        /// 表示の指定は Close で初期値に戻る。再生が終了しても指定は保たれる。
+        virtual void SetPresentation(const VideoPresentation& presentation) = 0;
+        [[nodiscard]] virtual VideoPresentation GetPresentation() const = 0;
 
         [[nodiscard]] virtual VideoPlaybackStatus GetStatus() const = 0;
         /// 再生終了、スキップ、失敗の後も Close または次の Open まで最後の表示を保つ。

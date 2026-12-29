@@ -80,7 +80,7 @@ namespace NorvesLib::Modules::Cinematic
     using TimelineQuaternionChannel = TimelineChannel<Math::Quaternion>;
     using TimelineBoolChannel = TimelineChannel<bool>;
 
-    /// VideoClip は形式上の予約。読み込み時は警告を返してトラックを無視する。
+    /// VideoClip はタイムラインに 1 本だけ置ける全画面の動画トラック。
     enum class TimelineTrackKind : uint8_t
     {
         Camera, Transform, Visibility, Animation, Env, Post, Audio, Subtitle, Event, Control, Lifecycle, VideoClip
@@ -104,6 +104,7 @@ namespace NorvesLib::Modules::Cinematic
         Container::VariableArray<Container::String> Models;
         Container::VariableArray<Container::String> Clips;
         Container::VariableArray<Container::String> Audio;
+        Container::VariableArray<Container::String> Videos;
     };
 
     enum class TimelineShotBlendMode : uint8_t { Cut, Blend };
@@ -333,6 +334,22 @@ namespace NorvesLib::Modules::Cinematic
         Container::VariableArray<TimelineLifecycleKey> Keys;
     };
 
+    /// [Start, End) で動画を全画面に流す。フェードは不透明度を直線で上げ下げする。
+    struct TimelineVideoClip
+    {
+        TimelineTick Start = 0;
+        TimelineTick End = 0;
+        Container::String Video; // 動画の論理 ID。
+        float Volume = 1.0f;     // 0 なら音を出さない。
+        TimelineTick FadeIn = 0;
+        TimelineTick FadeOut = 0;
+    };
+
+    struct TimelineVideoTrack
+    {
+        Container::VariableArray<TimelineVideoClip> Clips;
+    };
+
     /// Kind に対応する欄だけを使う。Name は tick と組にして乱数の種をハッシュするほか、
     /// エディタに表示する。イベントの実行順は時刻、トラックの並び順、キーの並び順で決まる。
     struct TimelineTrack
@@ -350,6 +367,7 @@ namespace NorvesLib::Modules::Cinematic
         TimelineEventTrack Event;
         TimelineControlTrack Control;
         TimelineLifecycleTrack Lifecycle;
+        TimelineVideoTrack Video;
     };
 
     struct Timeline

@@ -284,6 +284,17 @@ namespace NorvesLib::Modules::Cinematic
                 writer.WriteBool("loop", clip.bLoop);
         }
 
+        void WriteVideoClip(TimelineJsonWriter& writer, const TimelineVideoClip& clip)
+        {
+            const TimelineVideoClip defaults{};
+            writer.WriteTick("start", clip.Start);
+            writer.WriteTick("end", clip.End);
+            writer.WriteString("video", clip.Video);
+            WriteOptionalNumber(writer, "volume", clip.Volume, defaults.Volume);
+            writer.WriteOptionalTick("fadeIn", clip.FadeIn, defaults.FadeIn);
+            writer.WriteOptionalTick("fadeOut", clip.FadeOut, defaults.FadeOut);
+        }
+
         void WriteAudioCue(TimelineJsonWriter& writer, const TimelineAudioCue& cue)
         {
             const TimelineAudioCue defaults{};
@@ -351,8 +362,6 @@ namespace NorvesLib::Modules::Cinematic
 
         void WriteTrack(TimelineJsonWriter& writer, const TimelineTrack& track)
         {
-            if (track.Kind == TimelineTrackKind::VideoClip)
-                return;
             writer.BeginObject();
             writer.WriteString("kind", ToTimelineJsonName(track.Kind));
             writer.WriteString("name", track.Name);
@@ -405,6 +414,7 @@ namespace NorvesLib::Modules::Cinematic
                 WriteObjects(writer, "keys", track.Lifecycle.Keys, WriteLifecycleKey);
                 break;
             case TimelineTrackKind::VideoClip:
+                WriteObjects(writer, "clips", track.Video.Clips, WriteVideoClip);
                 break;
             }
             writer.EndObject();
@@ -426,6 +436,8 @@ namespace NorvesLib::Modules::Cinematic
         WriteStrings(writer, "models", timeline.Requires.Models);
         WriteStrings(writer, "clips", timeline.Requires.Clips);
         WriteStrings(writer, "audio", timeline.Requires.Audio);
+        if (!timeline.Requires.Videos.empty())
+            WriteStrings(writer, "videos", timeline.Requires.Videos);
         writer.EndObject();
         WriteObjects(writer, "actors", timeline.Actors, WriteActor);
         writer.BeginArray("tracks");

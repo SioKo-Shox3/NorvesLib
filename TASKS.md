@@ -9006,7 +9006,7 @@
 - notes: ロードマップ 2869 行（再生は Domain・Decoder_Dav1d・Module、専用のデコードのスレッド、音声を基準の時計に `IAudioService::GetVoicePlayedSamples` を足す、無ければ FrameClock）、要件 `#### GR127` の設計案の (4)。試験のソースは `Test/Modules/Video/` に置き、新しい束は作らずに音の偽物（FakeAudioBackend）がある `AudioBackendLifetimeTest` の束へ入れる（実行ファイルを増やさない決まり）。`needs-gr: GR72` は G8 の GR72 が同じ IAudioService とバックエンドに口を足す（G8-GR72-AUDIO-SPI）ので、その後に載せるため。`needs-gr: GR111` は範囲読み（G12-GR111-PACKAGE-READ）。NVPKG v1 の全読みのままでは 1 本 60〜140 MB を一度に読む（要件のリスク）。XAudio2 の SamplesPlayed の精度と出力の遅延は未検証（G14-GR127-VIDEO-CHECK で測る）。決まったデコーダの実装は G14-GR127-DAV1D。試験を足す理由: 時計のずれ・停止の後の追い付きの誤りは、短い再生では見えず長い動画で口の動きと音がずれる形で黙って起きる。危険地帯（スレッド・Public API の IAudioService・資産の読み込み）。評価者を通す。
 
 ## G14-GR127-VIDEO-OVERLAY: 動画のフレームを overlay のパスで全画面に描き、カットシーンの VideoClip のトラックと動画の GameMode で流す
-- status: todo
+- status: done
 - after: G14-GR127-VIDEO-RUNTIME, G14-GR66-GAMEMODE, G14-GR127-DAV1D
 - gr: GR127
 - done-when: (1) `NorvesModule_Video` に `IRenderModule`（Library/Core/Public/Module/IRenderModule.h の `GetOverlayPass`）を実装し、`VideoOverlayPass`（IViewPass）を返す。スロットごとに GameThread が「表示するフレームの番号と host-visible のステージング」を確定し（`OnAssignedToPacket`）、RenderThread の Execute で `CopyBufferToTexture` で Y・U・V の `R16_UNORM` 3 枚へ写し、明示の `TextureBarrier` のあと全画面の三角形で描く。`ITexture::Update`（毎回の waitIdle）も RenderWorld のアセットの窓も使わない。ステージングは GPU が使い終えてから再利用する（絶対規則 9）。(2) `Assets/Shaders/video_yuv.vert`・`video_yuv.frag`: BT.709 limited の YUV から RGB（U・V は半解像度を線形に標本）→ 区分的 sRGB を display-linear へ戻す（ImGuiOverlayPass と同じ出力の空間）、8bit の提示の前に三角分布のディザ、フェードの係数、画面のアスペクトから決めたレターボックスの矩形。(3) GR66 のタイムラインの `videoClip` のトラック（動画の論理 ID・開始・音声）を Game の host で結線し、Game の `CutsceneVideo` の GameMode（`Game/GameModes/CutsceneVideo/`、GameModeIds.h に ID。RequestPush で積み、Skip は GR66 と同じ入力と同じ続きに合流）を足す。CinematicShowcase に場面 `video`（`--cinematic-video=<論理 ID>` の動画を流す）を足す。Game で Video の module を登録する。(4) G14-GR127-DAV1D の `CreateDav1dVideoDecoder` が、どのビルド構成でも Video の module の既定の復号器になり、`videoClip` と場面 `video` が指定した論理 ID の動画を復号したフレームを表示の経路へ渡す。`CreateFakeVideoDecoder` を既定で選ぶ経路と `decoder=fake` の警告が残っていない（コードで確かめる）。(5) Game と AssetCook が Debug でビルドできる。試験の追加と実行、アプリの起動、撮影は条件に含めない。`shaders.manifest.json` への追加は G14-GR127-VIDEO-OVERLAY-P1 が受け持つ。
@@ -12452,3 +12452,27 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: G14-GR127-DAV1D
 - notes: コードを読んで確かめた不具合（実行はしていない）。`CookManagedUpdate.cpp` の `DecideUpdate` は、動画の `frame_hashes` について `Status(row) != Valid` だけを見る。`VideoManifestMetadata.cpp` の `ReadFrames` が `Valid` にする条件は、欄が 1 つであること、件数、16 進の書式だけなので、書式の正しい別の値は通る。続く `Preserve` は `metadata` の原文をそのまま引き継ぐため、書き出す内容が今のマニフェストと一致し、`unchanged` で終わる。フレーム数やフレームレートなど、ほかの欄の違いは `CookCacheDecision.cpp` の `SameReference` が見つけて焼き直すので、抜けているのは `frame_hashes` だけ。状態ファイルの `video` の欄は `frames`・`fps_numerator`・`fps_denominator` だけで、比べる元の値が無い。要約値は `CookRecordedOutput` に持たせ、初回と差分更新の両方が呼ぶ `CookManagedOutputs.h` の `PreserveStagedVideoMetadata` で入れると、`CookManagedBootstrap.cpp` を変えずに済む。`CookOwnedState.cpp` の `Shape` は欄の数まで照合するので、要約値は `rig` や `provenance` と同じく任意の欄として渡す。再実行のたびに全フレームを復号して比べる方法は、変更の無い実行が遅くなるので採らない。単体の `--kind video` は毎回復号して書き直すので対象外。単体の cook が同じマニフェストのほかの動画の行を引き継ぐ経路は、状態ファイルが無く比べる元が無いので対象外。`--asset-set` はこの PC の wine では動かないので、確かめはビルドとコードの読み合わせまでにする。危険地帯（資産の読み込みに使うマニフェスト）に関わるので評価者を通す。試験は作らない・回さない。
+
+## G14-GR127-VIDEO-OVERLAY-P3: カットシーンの編集画面で、`videoClip` の区間に動画の最初のコマを表示し、動画の論理 ID を変えたら新しい動画を開き直す
+- status: todo
+- after: G14-GR127-VIDEO-OVERLAY
+- done-when: (1) `VideoPlayer` は、復号の準備が整っていて状態が `Prepared` か `Paused` であり、まだ 1 コマも取り出していないとき、今の再生位置に当たるコマを 1 枚取り出して `GetDisplayedFrame()` で返す。フォーカスを失って止まっている間（`m_bSuspended`）も同じ。再生位置・時計・音声は進めず、状態も変えない。
+  (2) (1) のコマを取り出した後に `Play` か `Resume` をすると、これまでと同じく先頭から順に再生し、終端で `Finished` になる。1 コマだけの動画でも同じ。`Prepared` の間は、これまでどおり `SetPresentation` で表示を指定するまで画面に出さない。
+  (3) 編集画面で有効な `videoClip` の区間へ再生ヘッドを移すと、読み込みが済んだ後に動画の最初のコマが出る。クリップが 0 tick から始まる場合と、途中から始まる場合の両方で成り立つ。
+  (4) `CutsceneVideo` は開いた動画の論理 ID を覚え、`Apply` で同じトラック・クリップの添字でも ID が違えば、前の動画を閉じて新しい動画を開く。クリップの区間に入る前の先読みでも同じ。開き直すのは ID が変わった 1 回だけで、ID が同じままの `Seek`・開始や終了の変更・フェードの変更では開き直さない。
+  (5) 通常のカットシーンと `CutsceneVideo` モードの、再生・一時停止・スキップ・終了の動きは変わらない。`IVideoPlayer.h` のコメントは、再生を始める前にも最初のコマを返すことに合わせて直す。
+  (6) Debug の Game のビルドが通る。変えたファイルで `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。(1)〜(5) はコードを追って確かめ、結果を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Video/Private/Video/VideoPlayer.cpp, Library/Modules/Video/Private/Video/VideoPlayer.h, Library/Modules/Video/Public/Video/IVideoPlayer.h, Game/Cutscene/CutsceneVideo.cpp, Game/Cutscene/CutsceneVideo.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G14-GR127-VIDEO-OVERLAY
+- notes: 2 つの不具合は、統合ブランチの e5ecfebf5 のコードを読んで確かめた（起動はしていない）。どちらも編集画面の動画の表示の不具合で、直すファイルが重なるので 1 つにまとめた。
+  - 黒くなる原因: 編集画面の `PreparePlayer`（`CutsceneEditorSubRoutine.cpp:377`）は、準備が済むとすぐ `m_Player.Pause()` を呼び、以後は `Seek` だけで動かす。0 tick から始まるクリップは、`Play` の直後に `Paused` になる。途中から始まるクリップは、`CutsceneVideo::StartIfReady` が一時停止中は何もしないので `Prepared` のまま残る。`VideoPlayer::Tick`（`VideoPlayer.cpp:324`）は `Playing` 以外で戻るため、どちらも `m_DisplayedFrame` が空のままになる。一方、`UpdatePresentation` は表示を有効にするので、`VideoOverlayPass::Execute` がコマの無いときの黒を全画面に描く。
+  - 前の動画が残る原因: `CutsceneVideo::Apply`（`CutsceneVideo.cpp:195`）は、トラックとクリップの添字だけで開き直すかを決める。`CutscenePlayer::ReplaceTimeline` は `requires` が同じなら差し替えを受け付ける。`TimelineLint` は、クリップの動画が `requires.videos` に載っているかを調べないので、クリップの `video` だけを変えた JSON もそのまま通る。
+  - 前の動画が残る再現手順: `--imgui --cutscene-edit=<JSON>` で開いたまま、別のエディタで `videoClip` の `video` だけを別の動画に変えて保存する。編集画面が変更を取り込んでも、前の動画を開いたままになる。
+  - 直し方の案: `VideoPlayer::Tick` で、再生中でないと判断して戻る前に、`m_DisplayedFrame` が空なら `GetTargetTime(m_Status.PositionNs, m_OutputLatencyNs)` を渡して `VideoFrameQueue::Advance` を 1 回呼ぶ。NVVID の先頭のコマは必ず pts 0 なので、位置 0 で最初のコマが取れる。`CutsceneVideo` は論理 ID を 1 つ持ち、`Prepare` と `Open` で書き、`Close` で空にして、`Apply` の `changed` の条件に加える。
+  - 編集画面は再生ヘッドを動かしても音を出さず、動画も再生しない作りなので、区間のどこでも最初のコマが出れば足りる。
+  - やらないこと: 動画の途中からの再生や、再生ヘッドの時刻に合わせたコマの表示（機能の追加）、読み込み中の黒の扱いの変更、音量だけを変えたときの開き直し、`CutscenePlayer`・`TimelineLint`・編集画面の変更、試験の追加、Game の起動。
+  - G14-GR127-VIDEO-OVERLAY-P2 は `Library/Modules/Cinematic` だけを変えるので、`TASKS.md` と `PROGRESS.md` のほかに重なるファイルは無い。
+  - 5 つのソースは UTF-8 の BOM と CRLF。動画の復号と表示の受け渡しに触るので、評価者を通す。
+  - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
