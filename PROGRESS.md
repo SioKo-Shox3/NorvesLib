@@ -25278,3 +25278,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: メッシュの点検と縁の輪を返す関数（`Math/TriangleMeshTopology.h`）と、升目 1 つの中の計算（`Private/Math/IsoSurfaceCell.h`）を入れた。Core の Debug のビルドは終了コード 0。リポジトリの外の使い捨ての計算は不一致 0 件（`.harness/relay/W4-WR20-CAVE-MESH-U1-verify.txt`、同 `U2-verify.txt`）。
 - Next: U3（格子からメッシュを帯ごとに作る公開の関数）、その後に U4（勾配と逆を向く三角形の直しと、AssetCook・Game のビルド）。指示書は `.harness/relay/` に用意済みで、そのまま渡せる。
 - Notes: 置き場所は Core の Math にした。並列の計算は、呼ぶ側が渡す `JobSystem` を使い、渡さなければ直列で動く形にする。
+- U3 格子から等値面のメッシュを帯ごとに作る: 着地(直し 0 回)
