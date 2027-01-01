@@ -13342,3 +13342,26 @@ TASK にした理由（判断の根拠）:
   - この直しの後の最初の実行では、草原の区画が 1 回焼き直しになる。`TerrainSpec.cpp` と `TerrainCooker.cpp` が W0-WR00-TERRAIN-LAYERS で変わっていて印は既に古いので、余分な焼き直しは増えない。
   - 高さを変える最初の層（W4-WR17-HOLE-COOK・W5-WR26-CARVE）より前に済ませたい。前提のタスクは無いので、すぐ始められる。
   - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。
+
+## W1-WR05-VEGETATION-STATE-P1: 草の一部が変わったとき、空の遮蔽の下草の層を、変わった区画だけ描画側と GPU へ渡して作り直す
+- status: todo
+- after: W1-WR06-CHUNK-REVISION
+- done-when: (1) 下草の層（`SkyOcclusionUndergrowthTexel` の格子）を、決まった大きさの区画（例: 64×64 点。仮の値で、定数 1 か所で変えられる）に分けて持つ。区画ごとに、書き換えない共有の配列と版を持つ。草の 1 チャンクが変わったときに確保・複製・比較する点は、そのチャンクと補間の縁が掛かる区画の分だけにする。全域の配列を `SetExtensionArray` へ渡す処理は無くす。
+  (2) `SkyOcclusionMapPass` は、最後に GPU へ送った区画の版と今の写しの版を比べて、送る区画を決める。公開した側の「変わった一覧」だけには頼らない。描かれずに飛ばされた公開があっても、変更を取りこぼさない。
+  (3) 配置（原点・1 点の大きさ・幅・高さ）が同じ間は `SkyOcclusion.UndergrowthInput` のテクスチャを作り直さず、変わった区画だけを `CopyBufferToTextureRegion` で送る。
+  (4) 下草の一部だけが変わったフレームでは、遮蔽のマップを全段作り直さない（今は `bUndergrowthChanged` が `bFull` を立てる）。変わった区画の範囲を、線形補間が届く入力の 1 点分だけ広げて写し直し、積分は既存の `AddIntegrationFromSplat` で影響の届く範囲だけやり直す。
+  (5) 次のときは、今と同じに全域を送り、全段を作り直す: 初回、配置が変わったとき、下草の有無が変わったとき、草の場が別の場に替わったとき、前の更新の提出が中止されてテクスチャを捨てたとき。
+  (6) 下草の層の値・シェーダーの式・草の描画・地形の高さと散布の遮蔽物の扱いは変えない。下草が変わらないフレームでは、送信も作り直しもしない。
+  (7) (1)〜(6) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/SkyOcclusion.h, Library/Core/Private/Rendering/SkyOcclusion.cpp, Library/Core/Public/Rendering/SkyOcclusionMapPass.h, Library/Core/Private/Rendering/SkyOcclusionMapPass.cpp, Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Vegetation/GrassField.h, Library/Core/Private/Vegetation/GrassField.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, TASKS.md, PROGRESS.md
+- from: W1-WR05-VEGETATION-STATE
+- notes: 統合ブランチの 68224aeae と、`task/W1-WR06-CHUNK-REVISION` の ee7f092d5 のコードを読んで確かめた。実行はしていない。
+  - 根拠: W1-WR06-CHUNK-REVISION の評価で、完了条件 (3) を満たさない点として指摘された（`blocked/W1-WR06-CHUNK-REVISION.md` の 1 番）。受け取る側のファイルは、そのタスクの `paths` の外にある。計画書 `Docs/Plans/WorldFeatureRoadmap.md` の WR06 も、少し変えただけで変わっていない草まで送り直すことを直す対象に挙げている。
+  - 今の費用: `RenderExtensionDataStore::SetBytes` は、値が 1 点でも違うと全要素を複製する（最大 1024×1024 点で 8 MiB）。`SkyOcclusionMapPass.cpp` の 959〜979 行は、テクスチャを作り直して全域を送る。提案に無い費用がもう 1 つある。1032〜1033 行で全段（既定は 3 段 × 256²）の写し込みと積分もやり直しになる。
+  - 渡し方の案: 区画の一覧を `GrassFieldRenderData` に載せる。この写しは `FramePacket::GrassField` から `ViewRenderContext::SnapshotGrassField` へ届いているので、`RenderWorld`・`FramePacket`・`RenderingCoordinator` を変えずに済む。下草用の拡張データの鍵 2 つ（`kSkyOcclusionUndergrowthLayoutKey`・`kSkyOcclusionUndergrowthKey`）は、使う所が `Vegetation.cpp` と `SkyOcclusionMapPass.cpp` だけなので消してよい。汎用の `RenderExtensionData.cpp` は変えない。
+  - 前提のタスクが足す `GrassField::CollectChangedChunks` と `UpdateSkyOcclusionUndergrowth` を使う。前提のタスクの進め方が変わり、この一部がそちらで済んでいたら、差分で確かめて残りだけを直す。
+  - 端のチャンクが消えて配置が変わったときの全域の作り直しは、この項目では残してよい。
+  - W1-WR06-GRASS-APPLY が草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。今は途中で草を差し替える呼び手が無いので、画面に出る不具合はまだ無い。
+  - RenderThread と、フレームをまたいで使うテクスチャに触るので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
+  - 人が後で見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
