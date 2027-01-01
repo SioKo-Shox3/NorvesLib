@@ -24879,3 +24879,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W0-WR00-TERRAIN-LAYERS 要起票: `Scripts/CookAssets.ps1:178–197,687–704` の変更検出対象に `TerrainLayers/` が含まれていない。草原の区画を焼いた後、`TerrainSpecInput.cpp` の高さの読み取り処理だけを変更して AssetCook を再ビルドしても、`-CheckStamps` で既存の区画が `match` となり、通常の差分処理では焼き直されない。
 - U1 `ENV0` の識別子と、実行時に標本を引く口を足す: 着地(直し 0 回)
 - U2 高さの格子から 4 つの値を求める関数を足す: 着地(直し 0 回)
+- U3 記述の `environment` の節から `ENV0` を焼く層を登録し、文書に書く: 着地(直し 0 回)
