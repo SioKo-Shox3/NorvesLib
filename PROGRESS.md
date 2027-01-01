@@ -25079,3 +25079,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - まだ回していないもの: タスクの verify、本物の AssetCook を使った `CookAssets.ps1` の通し。Windows PowerShell 5.1 での動作は、この PC では確かめられない。
 - U3 領域の一覧を地形のパッケージと manifest に書く: 着地(直し 0 回)
 - U4 保護の領域の書き方・`PRT0`・一覧・後の段への渡し方を NVTRN の文書に書く: 着地(直し 0 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 2、完了）
+- Done: U3（`ed21275fd`）と U4（`fdc4fdbc6`）を着地させ、4 つの単位がすべて入った。verify の AssetCook の Debug のビルドは終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。
+  - 完了条件 (1): 地形の記述の `protection` から、凍結の強さを `PRT0`（R8・線形）に焼く。計算は `ProtectionMap` と同じ `ProtectionRegionSet::Sample` を使う。
+  - 完了条件 (2): 「道を作らせない」の強さは、計算用の格子の値 `NoTrail` として後の踏み跡の cook に渡す。領域の一覧は地形と同じパッケージに入れ、manifest に `<地形の論理パス>.protection.json` の行を足す。この論理パスは、実行時の `TerrainComponent` が読む場所と同じ。
+  - 完了条件 (3): 節の無い `GrasslandTerrain.json` は、変更前の道具で焼いたものとパッケージも manifest もバイト単位で同じ。
+  - 完了条件 (4): 頂点が 2 つ、交わる多角形、`float` に収まらない数は、領域の番号と欄を添えて止まる。`NaN` のように JSON として読めない数は、行と文字の位置を添えて止まる。
+  - 節を消して焼き直すと、前に地形と一緒に書いた一覧の行も消える。別のパッケージで登録された一覧の行は残す。
+  - 本物の AssetCook（RelWithDebInfo、wine）を使った `Scripts/CookAssets.ps1` の通しも確かめた。節ありで 2 行、変更なしの焼き直しで `skipped=1`、節を消して 1 行になる（`.harness/relay/W2-WR08-PROTECTION-COOK-U3-verify.txt`）。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。踏み跡の cook を作るときは、格子の値 `Protection` と `NoTrail` を読む。書き方は `Docs/Architecture/NVTRNv0.md` の「保護の領域」の節にある。
+- Notes:
+  - 変えたのは AssetCook・焼き込みの台本・文書だけで、Game が使うコードは変えていないため、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
+  - 焼いた一覧を Game が読み込む所は動かして確かめていない。AssetCook の中で、manifest から一覧を読み戻して書いたバイトと同じことは確かめている。
+  - 人が見るときの見どころ: 今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。植生への効き目は W2-WR09 が入ってから、`protection` を足した地形で見る。
+  - Windows PowerShell 5.1 での `CookAssets.ps1` の動作は、この PC では確かめられない（PowerShell 7 で確かめた）。
