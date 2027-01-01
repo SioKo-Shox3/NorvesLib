@@ -301,7 +301,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-FORMAT: `NVCOL` に三角形メッシュと境界の木を足し、cook で焼く
-- status: todo
+- status: done
 - gr: WR19
 - done-when: (1) `NVCOL` に三角形メッシュの種類を足す。頂点は塊ごとの範囲で 16bit に量子化し、隣の三角形の番号、三角形の組ごとの表面の名前、焼いた境界の木を持つ。1 つの塊は 64 k 三角形までで、超えたら分ける。(2) 読み込みが、範囲外の番号・つぶれた三角形・木の輪・大きさの食い違いを、理由を分けて断る。(3) 取り込みの設定（sidecar）で、静的なモデルの当たりに三角形メッシュを選べる。(4) 既存の形の読み書きとバイト列は変わらない。(5) `Docs/Architecture/NVCOLv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
