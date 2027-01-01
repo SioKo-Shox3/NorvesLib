@@ -13322,3 +13322,23 @@ TASK にした理由（判断の根拠）:
 - paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
 - effort: medium
 - from: W0-WR02-CANOPY-DENSITY
+
+## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
+  (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
+  (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
+  (4) NVTRN を使わない地形の区画（荒野の `terrain-tile:<x>,<z>` と `terrain-tile:dem:`）と、textures・worlds・ほかのモデルの印は変えない。荒野の区画を焼き直させない。
+  (5) 場所が変わって古くなった説明を直す。`Get-TerrainPaintStampTexts` の上のコメントにある `ReadSpecPath` の置き場所は `Tools/AssetCook/TerrainLayers/TerrainSpecInput.cpp`。`$NvtrnTerrainStampSourcePaths` の上のコメントと冒頭の「差分クック」の説明には、地形の層のソースも含むことを書く。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。確かめの台本と試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR00-TERRAIN-LAYERS
+- notes: 統合ブランチの c19cd79fa のコードを読んで確かめた不具合。実行はしていない。
+  - 原因: 高さの入力の読み取り（`ReadSpecPath`・`ReadBinary`・`ReadNumber` など）は 9f5c33f38 で `TerrainSpec.cpp` から `TerrainLayers/TerrainSpecInput.cpp` へ移ったが、`$NvtrnTerrainStampSourcePaths`（178〜197 行）は移す前のファイルだけを挙げている。地形の印は exe の内容を含まないので、AssetCook をビルドし直しても印は変わらない。
+  - 影響: 区画のメッシュは `MeshCooker.cpp` の 4912 行付近で `CookTerrainSpecFile` を呼んで作る。高さは `TerrainSpec.cpp` の 577 行で層の格子（`grid.GetHeights()`）から取る。層は `ReplaceHeights` で高さを変えられる。今のままだと、層を直しても古い区画が黙って使われ、エラーも出ない。対象は `Assets/AssetSets/GrasslandTerrain.json` の区画。
+  - `TerrainMasks` を入れる理由: `TerrainLayerGrid.cpp` が `ComputeTerrainFlow` を呼び、その結果を層が使える。区画の `SourceHash` も NVTRN の全バイトから求めている。
+  - この直しの後の最初の実行では、草原の区画が 1 回焼き直しになる。`TerrainSpec.cpp` と `TerrainCooker.cpp` が W0-WR00-TERRAIN-LAYERS で変わっていて印は既に古いので、余分な焼き直しは増えない。
+  - 高さを変える最初の層（W4-WR17-HOLE-COOK・W5-WR26-CARVE）より前に済ませたい。前提のタスクは無いので、すぐ始められる。
+  - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。
