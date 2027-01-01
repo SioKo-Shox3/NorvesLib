@@ -25443,3 +25443,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Windows PowerShell 5.1 での台本の実行は、この PC では確かめられない。5.1 に無い書き方は使っていない。
 - U3 地形の記述の `holes` を読み、`HOL0` と穴の表を焼く: 着地(直し 0 回)
 - U4 穴の書き方・`HOL0`・穴の表・蓋の焼き方を NVTRN の文書に書く: 着地(直し 0 回)
+## 2027-01-01 W4-WR17-HOLE-COOK（run 20270101-145108 の反復 2、途中）
+- Done: 地形の記述（JSON）の `holes` に書いた円・箱・多角形・PNG の穴を、升目ごとの印の層 `HOL0` と NVTRN の穴の表に焼けるようにした（`Tools/AssetCook/TerrainLayers/TerrainHoleLayer.cpp`）。書き方・ファイルの並び・誤りの一覧は `Docs/Architecture/NVTRNv0.md` に書いた。
+  - 誤りにするもの: 近景の外（外周の帯を含む）に出る穴、升目を 1 つも含まない穴、同じ升目を 2 つの穴が持つ記述、1 つの区画の升目が全部穴になる記述。名前・番号・蓋の論理パスの重複も断る。
+  - 確かめ: 穴の節が無い草原の地形は、外周あり・なしとも変更前とバイト単位で同じ。穴のある地形 8 つで、升目・粗い段・表が、別に書いた計算と全部一致した。穴を足しても、ほかの層のバイト列は変わらない。不正な記述 31 件は全部断り、ファイルを書かない。AssetCook の Debug と RelWithDebInfo のビルドは終了コード 0（`.harness/relay/W4-WR17-HOLE-COOK-U3-verify.txt`）。
+- Next: U5（区画のメッシュから穴の升目を抜く・蓋のメッシュを焼く・通しの確かめと AssetCook・Game のビルド）。指示書は `.harness/relay/W4-WR17-HOLE-COOK-U5.brief.md` に用意済みで、そのまま渡せる。
+- Notes: 今の時点では、穴を書いても区画のメッシュは穴の所を描いたまま。蓋もまだ焼けない（どちらも U5）。
+  - 文書と実装が違う所が 2 つ残っている（蓋の論理パスの長さの数え方と、区画のメッシュが穴の升目をどこから読むか）。U5 で文書を実装に合わせる。
