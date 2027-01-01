@@ -58,7 +58,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::VariableArray<GrassTileInfo>> m_ChunkTiles;
         Container::VariableArray<uint8_t> m_ChunkMaxDensities;
         const GrassFieldRenderData* m_CachedField = nullptr;
-        const GrassFieldChunkRenderData* m_CachedChunks = nullptr;
+        uint64_t m_CachedFieldId = 0;
         const uint8_t* m_CachedLayerAPixels = nullptr;
         uint64_t m_CachedContentRevision = 0;
         size_t m_CachedLayerAByteCount = 0;

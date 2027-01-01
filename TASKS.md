@@ -109,7 +109,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR06-CHUNK-REVISION: 草の場に、チャンクごとの版と、まとめて差し替える口を足す
-- status: todo
+- status: done
 - gr: WR06
 - done-when: (1) `GrassField` が、チャンクごとの版と、複数のチャンクを1回の版の更新で差し替える口を持つ。(2) 描画の写しと `GrassFieldGpuWindow` が、チャンクの版で常駐を判断し、変わっていないチャンクを送り直さない。種の表が変わったときは今と同じに全部を作り直す。(3) 草の描画の写し（`GrassFieldRenderData`）を作る費用が、変わったチャンクの数に比例する（一覧は、変わったチャンクへ至る節の複製まで。空きの区画が足りずに画素の領域を作り直すときは除く）。空の遮蔽に渡す下草の層は、前回の層が有効で、場・種の表・配置が同じで、変更の記録が足りる間、計算し直す範囲を変わったチャンク（足した・消したものを含む）とその縁に限る。縁は、補間で隣を読む分と丸めの余裕（今の実装の、粗い層の3画素分と点の中心への丸め）とする。変わったチャンクの件数や点数の合計を理由に全域の計算へ切り替えず、範囲が重なる点は1回だけ計算する。初回、前回の層が無いとき、場・種の表・配置が変わったとき、変更の記録が足りないときは、全域を計算し直してよい。下草の配列を `RenderWorld` へ渡すときの全域の比較と複製、GPU への全域の送り直しは、このタスクでは扱わない。(4) 既存の呼び手の結果は変わらない。チャンクの一覧は連続した配列ではなくなるので、先頭の番地を返す `data()` は残さず、使っている `GrassTileSelector` は場の番号と版で同じ写しかを判断する。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -126,7 +126,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR05 と「段をまたぐ決まり」。計画書の「時間の進め方」に従う。`EnvironmentSystem` の時刻（`SkipTime` など）とは別物で、つなぐのは呼び手の仕事。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR06-GRASS-APPLY: 植生の状態が変わったチャンクだけ、草の密度と丈を差し替える
-- status: todo
+- status: done
 - after: W1-WR05-VEGETATION-STATE, W1-WR06-CHUNK-REVISION
 - gr: WR06
 - done-when: (1) 変わったチャンクについて、焼いた画素に割合を掛けた画素を作り `GrassField::SetChunk` を呼ぶ。焼いた画素は別に持ち、何度変えても劣化しない。(2) 1 フレームに直す数の上限と、見えていないチャンクを先にする設定を持つ。まとめて差し替える口を使う。(3) 割合が 0 のチャンクは消し、戻ったら置き直す。(4) 出し入れされたチャンクにも、状態の割合が当たる。(5) 状態が既定のときは `SetChunk` を呼ばず、今と同じ。
@@ -135,13 +135,13 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR07-SCATTER-APPLY: 植生の状態に合わせて、散布の個体を順位の順に出し入れする
-- status: todo
+- status: blocked
 - after: W1-WR05-VEGETATION-STATE
 - gr: WR07
-- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。
+- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。1 フレームの上限で切り替えが数フレームに分かれるときは、そのフレームで見直しが済み、同じ段（常駐中で画面の外・常駐中で待ち時間切れ・常駐の要求なし）で切り替えられる候補を、チャンクをまたいで比べ、隠すときは順位の高い個体から、戻すときは低い個体から選ぶ。描画を始めるのを待つ組は、常駐の候補の順に先に合わせてよく、この比較に含めない。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。分類のある個体を密度で出し入れしても、分類の無い散布の当たりと、セルの記述に直接書いた当たりは登録し直さず、続いている重なりに `OverlapBegin`・`OverlapEnd` を出さない（セルの当たりと散布チャンクの当たりの両方）。同じ鍵で登録した分類のある個体どうしは、まとめて登録し直してよい。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Private/Engine/Engine.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR07 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR03-ENV-LAYER: 地形から流れ・日当たり・風当たり・土の深さの層 `ENV0` を焼く
@@ -180,7 +180,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。後の段の `-SCENE` の項目が、この組に水・洞窟・道を足す。特定の作品の物は置かない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR08-PROTECTION-MAP: 凍結・道を作らせない、の領域を置いて引ける仕組みを足す
-- status: todo
+- status: done
 - gr: WR08
 - done-when: (1) `Vegetation::ProtectionMap` が、円・箱・多角形の領域（優先度、縁のぼかし幅、段階）を持ち、位置から「凍結の強さ 0〜1」「道を作らせない強さ 0〜1」を返す。重なりは優先度が高い方、同じなら強い方。多数の領域でも全走査しない。(2) `ProtectionRegionComponent` を足し、シーンの保存・読み込み・レベルの配置の道具（マーカーの表示と検査）で扱える。(3) 焼いた層 `PRT0` と、地形の資産に添えた領域の一覧があれば、置いた領域と合わせて強い方を返す（読み口だけ。焼く側は別の項目）。(4) 領域が変わったことを版で知らせる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -13418,3 +13418,18 @@ TASK にした理由（判断の根拠）:
   - 影響: `SceneView` は描画の登録を `ComponentId` で引く(`SceneView.h` の `m_MeshProxyIndex` など)ので、番号が重なると 2 つの部品の登録が同じ鍵になる。`bBegunPlay` が写ると、開始していない部品が開始済みの扱いになり、開始の処理が走らない。
   - 今、リポジトリの中にこの関数を呼ぶ所は無い。公開ヘッダにある関数なので、消さずに正しく動くように直す。
   - 手本: `World.cpp` 780 行、`SceneSerializer.cpp` 1534 行、`ScriptBindingContext.cpp` 217 行が、同じ除外の関数を使っている。渡すクラスは写す先(`dstClass`)、欄は `dstProperty` にする。
+
+## W1-WR07-SCATTER-APPLY-P1: 散布やセルの当たりを登録し直しても、変わっていない当たりの重なりに `OverlapEnd` と `OverlapBegin` を出さない
+- status: todo
+- after: W1-WR07-SCATTER-APPLY
+- done-when: (1) 登録済みの鍵の静的な当たりを新しい一覧へ差し替えるとき、形・ワールドでの位置と向きと寸法・レイヤー・マスク・`UserData`・表面の指定が前と同じ当たりは、同じ `ColliderHandle`（番号と世代）を引き継ぐ。同じ内容の当たりが複数あるときは 1 対 1 で対応させ、1 つのハンドルを 2 つの当たりに使わない。一覧から消えた当たりのハンドルは今と同じく世代を進めて無効にし、増えた当たりには新しいハンドルを割り当てる。
+  (2) 次の 3 つの登録し直しが (1) の差し替えを通る。`ScatterSystem::SetInstanceHidden` などで個体を隠す・戻すとき（`RefreshColliderChunk`）。チャンクの中で当たりを持つ種の組が変わったとき（`ReconcileColliderChunk`）。セルの記述の散布から作る当たりを作り直すとき（`StaticColliderPayloadHandler` の作り直し）。
+  (3) 当たりのある種を 2 本置いたチャンクで、トリガーを片方だけに重ね、もう片方を隠して固定ステップを 1 回進めても、重なりが続く側に `OverlapEnd` と `OverlapBegin` が出ない。もう片方を戻したときも同じ。トリガーが重なっている個体そのものを隠したときは `OverlapEnd` が 1 回、戻したときは `OverlapBegin` が 1 回出る。
+  (4) 固定ステップ・可変キャラクター処理・入力収集の最中に頼まれた差し替えは、今と同じく次のステップの入口で頼まれた順に反映し、そのときも (1) を満たす。同じ鍵の登録・解除・差し替えが続けて保留されても、最後の状態が頼まれた順の結果と一致する。
+  (5) 差し替える一覧に不正な当たりがあれば、前の登録を残したまま失敗を返す。登録していない鍵の扱い、同じ鍵の二重登録を断る動き、チャンクを外す・散布を外す・受け手を替えるときの解除の動きは変えない。
+  (6) 差し替えの約束（引き継ぐ条件と、ハンドルが無効になる条件）を、宣言のコメントと `Docs/Architecture/PhysicsQueries.md` に日本語で書く。
+  (7) (1)〜(5) をコードの追跡で確かめ、(3) の例の 1 歩ごとの組とハンドルを `PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics/Public/Physics/IPhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Core/Public/Scatter/ScatterSystem.h, Library/Core/Private/Scatter/ScatterSystem.cpp, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
+- from: W1-WR07-SCATTER-APPLY
+- notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。

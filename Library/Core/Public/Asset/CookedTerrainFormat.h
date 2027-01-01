@@ -34,6 +34,12 @@ namespace NorvesLib::Core::Asset
         // R8UNorm・線形の埋め込み NVTEX。R は凹み度（0..255 → 0..1）、層が無い古いデータは 0 として読む。
         inline constexpr AssetPackageFourCC PuddleLayerFourCC = MakeAssetPackageFourCC('P', 'D', 'L', '0');
         inline constexpr const char* PuddleSemantic = "terrain.puddle.potential";
+        // PRT0 は線形の R8UNorm を埋め込んだ NVTEX で、0～255 が凍結の強さ 0～1 に対応する。
+        // 層が無ければ格子による保護は無い。「道を作らせない」は領域の一覧で表す。
+        inline constexpr AssetPackageFourCC ProtectionLayerFourCC = MakeAssetPackageFourCC('P', 'R', 'T', '0');
+        inline constexpr const char* ProtectionSemantic = "terrain.protection.freeze";
+        // 地形の論理パスの末尾に付けて、保護領域の一覧を探す。
+        inline constexpr const char* ProtectionRegionListSuffix = ".protection.json";
         // RGBA8UNorm・線形の埋め込み NVTEX。各成分は無次元で、0..255 を 0..1 として読む。
         // R は流れの集積を対数で正規化した値。大きいほど水が集まる。
         // G は日当たり、B は風当たり、A は土の深さ。いずれも平地を 0.5 とする。

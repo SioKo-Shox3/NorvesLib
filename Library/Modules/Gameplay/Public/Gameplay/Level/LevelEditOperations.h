@@ -25,10 +25,10 @@ namespace NorvesLib::Modules::Gameplay::Level
     /// 配置操作で扱うマーカーの種類。
     enum class ELevelMarkerKind : uint8_t
     {
-        Territory, RestPoint, FastTravel, Poi, AnimalSpawn, ScentTrail, ScentTrailPoint
+        Territory, RestPoint, FastTravel, Poi, AnimalSpawn, ScentTrail, ScentTrailPoint, ProtectionRegion
     };
 
-    inline constexpr uint32_t kLevelMarkerKindCount = 7;
+    inline constexpr uint32_t kLevelMarkerKindCount = 8;
 
     /// Key の接頭辞に使う英語の識別子を返す。無効な種類では空文字列を返す。
     const char* GetLevelMarkerKindId(ELevelMarkerKind kind);

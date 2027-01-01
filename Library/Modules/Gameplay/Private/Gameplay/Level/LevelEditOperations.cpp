@@ -1,6 +1,7 @@
 ﻿// レベルマーカーと地形マスクの編集・保存・読み込みを実装する。
 #include "Gameplay/Level/LevelEditOperations.h"
 
+#include "Component/ProtectionRegionComponent.h"
 #include "Gameplay/Level/AnimalSpawnPointComponent.h"
 #include "Gameplay/Level/GameplayComponentClasses.h"
 #include "Gameplay/Level/LevelMarkerComponent.h"
@@ -295,6 +296,7 @@ namespace NorvesLib::Modules::Gameplay::Level
         case ELevelMarkerKind::AnimalSpawn: return "spawn";
         case ELevelMarkerKind::ScentTrail: return "trail";
         case ELevelMarkerKind::ScentTrailPoint: return "trailpoint";
+        case ELevelMarkerKind::ProtectionRegion: return "protection";
         default: return "";
         }
     }
@@ -328,6 +330,10 @@ namespace NorvesLib::Modules::Gameplay::Level
         else if (GetLiveComponent<ScentTrailComponent>(entity) != nullptr)
         {
             outKind = ELevelMarkerKind::ScentTrail;
+        }
+        else if (GetLiveComponent<Core::Component::ProtectionRegionComponent>(entity) != nullptr)
+        {
+            outKind = ELevelMarkerKind::ProtectionRegion;
         }
         else
         {
@@ -501,6 +507,9 @@ namespace NorvesLib::Modules::Gameplay::Level
             bCreated = world.CreateComponent<ScentTrailPointComponent>(entity) != nullptr;
             // 点は親の設定で吸着するため、共通マーカーの列との二重吸着を防ぐ。
             marker->getbSnapToGround() = false;
+            break;
+        case ELevelMarkerKind::ProtectionRegion:
+            bCreated = world.CreateComponent<Core::Component::ProtectionRegionComponent>(entity) != nullptr;
             break;
         default:
             break;

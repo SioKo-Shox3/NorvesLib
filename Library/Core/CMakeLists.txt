@@ -95,10 +95,15 @@ set(PRIVATE_SOURCES
     Private/Vegetation/WorldSimulationClock.cpp
     Private/Vegetation/VegetationState.cpp
     Private/Vegetation/GrassField.cpp
+    Private/Vegetation/GrassVegetationApplier.cpp
     Private/Vegetation/GrassFieldAsset.cpp
     Private/Vegetation/TerrainGroundHeightSource.cpp
     Private/Vegetation/Vegetation.cpp
     Private/Vegetation/DrynessMap.cpp
+    Private/Vegetation/ProtectionRegion.cpp
+    Private/Vegetation/ProtectionRegionSet.cpp
+    Private/Vegetation/ProtectionTerrainData.cpp
+    Private/Vegetation/ProtectionMap.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
     Private/Particle/VfxSchema.cpp
@@ -658,6 +663,7 @@ set(PRIVATE_SOURCES
     Private/Component/TerrainComponent.cpp
     Private/Component/GrassFieldComponent.cpp
     Private/Component/WitherSourceComponent.cpp
+    Private/Component/ProtectionRegionComponent.cpp
     Private/Component/FootSplashComponent.cpp
     Private/Component/GroundContactComponent.cpp
     Private/Component/FurCoatComponent.cpp
@@ -876,10 +882,15 @@ set(PUBLIC_HEADERS
     Public/Vegetation/WorldSimulationClock.h
     Public/Vegetation/VegetationState.h
     Public/Vegetation/GrassField.h
+    Public/Vegetation/GrassVegetationApplier.h
     Public/Vegetation/GrassFieldAsset.h
     Public/Vegetation/TerrainGroundHeightSource.h
     Public/Vegetation/Vegetation.h
     Public/Vegetation/DrynessMap.h
+    Public/Vegetation/ProtectionRegion.h
+    Public/Vegetation/ProtectionRegionSet.h
+    Public/Vegetation/ProtectionTerrainData.h
+    Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h
@@ -1227,6 +1238,7 @@ set(PUBLIC_HEADERS
     Public/Component/MegaGeometryComponent.h
     Public/Component/GrassFieldComponent.h
     Public/Component/WitherSourceComponent.h
+    Public/Component/ProtectionRegionComponent.h
     Public/Component/FootSplashComponent.h
     Public/Component/GroundContactComponent.h
     Public/Component/FurCoatComponent.h
