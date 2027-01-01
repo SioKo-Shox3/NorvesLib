@@ -24710,3 +24710,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 同梱の `GrassSpecies.json` には `habitat` を書いていない。書くと、cook がこの節を使い始めたときに今の草原の見た目が変わるため。
   - 中が空の `habitat` は「規則あり・どこでも適性 1」と読む。
   - `EvaluateHabitatAt` の `seed` には、種ごとに違う値を渡す。同じ値だと、どの種にも同じ雑音が足されるので、種どうしの境が崩れにくい。
+- U2 double に入らない数と NaN・Infinity でも、habitat の誤りに種の名前と欄を出す: 着地(直し 0 回)

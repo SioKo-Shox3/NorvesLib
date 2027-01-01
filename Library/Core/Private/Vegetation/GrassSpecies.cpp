@@ -2,6 +2,9 @@
 
 #include "FileStream/FileStream.h"
 #include "Text/JsonDocument.h"
+#include "Text/UnicodeText.h"
+#include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -256,6 +259,112 @@ namespace NorvesLib::Core::Vegetation
             return true;
         }
 
+        bool ReplaceNonFiniteNumbers(Container::String& text)
+        {
+            using TextDetail::IsJsonDigit;
+            const auto isWordChar = [](char ch)
+            {
+                return IsJsonDigit(ch) || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                       ch == '+' || ch == '-' || ch == '.';
+            };
+
+            bool replaced = false;
+            auto cursor = text.begin();
+            const auto end = text.end();
+            while (cursor != end)
+            {
+                const auto begin = cursor;
+                const char ch = *cursor++;
+                if (ch == '"')
+                {
+                    while (cursor != end)
+                    {
+                        const char unit = *cursor++;
+                        if (unit == '"')
+                        {
+                            break;
+                        }
+                        if (unit == '\\' && cursor != end)
+                        {
+                            ++cursor;
+                        }
+                    }
+                    continue;
+                }
+                if (!isWordChar(ch))
+                {
+                    continue;
+                }
+                while (cursor != end && isWordChar(*cursor))
+                {
+                    ++cursor;
+                }
+
+                double value = 0.0;
+                const auto parsed = std::from_chars(begin, cursor, value, std::chars_format::general);
+                const bool outOfRange = parsed.ec == std::errc::result_out_of_range;
+                const bool nonFinite = parsed.ec == std::errc{} && !std::isfinite(value);
+                if (parsed.ptr != cursor || (!outOfRange && !nonFinite) || cursor - begin < 2)
+                {
+                    continue;
+                }
+
+                // from_chars が許す余分な先頭の 0 や整数部・小数部の欠落は JSON の文法エラーとして残す。
+                const auto integer = ch == '-' ? begin + 1 : begin;
+                const auto dot = std::find(integer, cursor, '.');
+                if (dot == integer || (*integer == '0' && integer + 1 != cursor && IsJsonDigit(integer[1])) ||
+                    (dot != cursor && (dot + 1 == cursor || !IsJsonDigit(dot[1]))))
+                {
+                    continue;
+                }
+
+                // 空文字列なら habitat の数値・配列・オブジェクトのどの検査でも必ず拒否される。
+                begin[0] = '"';
+                begin[1] = '"';
+                std::fill(begin + 2, cursor, ' ');
+                replaced = true;
+            }
+            return replaced;
+        }
+
+        bool DiagnoseHabitatNumbers(const Container::String& jsonText, Container::String* pOutError)
+        {
+            Container::String copy = jsonText;
+            if (!ReplaceNonFiniteNumbers(copy))
+            {
+                return false;
+            }
+            JsonDocument document;
+            if (!JsonDocument::TryParse(copy, document))
+            {
+                return false;
+            }
+            const JsonValue species = document.GetRoot().FindMember("species");
+            if (!species.IsArray())
+            {
+                return false;
+            }
+            for (size_t index = 0; index < species.GetArraySize(); ++index)
+            {
+                const JsonValue object = species.GetArrayElement(index);
+                if (!object.IsObject())
+                {
+                    continue;
+                }
+                GrassSpecies entry;
+                const JsonValue name = object.FindMember("name");
+                if (name.IsString())
+                {
+                    entry.Name = name.AsString();
+                }
+                if (!ReadHabitat(object, entry, pOutError))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         bool ReadSpecies(JsonValue object, GrassSpecies& outSpecies, Container::String* pOutError)
         {
             if (!object.IsObject())
@@ -377,6 +486,10 @@ namespace NorvesLib::Core::Vegetation
         JsonDocument document;
         if (!JsonDocument::TryParse(jsonText, document))
         {
+            if (pOutError != nullptr && DiagnoseHabitatNumbers(jsonText, pOutError))
+            {
+                return false;
+            }
             return Fail(pOutError, "草種別の JSON を解析できません");
         }
         const JsonValue root = document.GetRoot();
