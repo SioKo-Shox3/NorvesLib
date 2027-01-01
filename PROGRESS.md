@@ -24949,3 +24949,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定値は仮の値。植物の生え方に使い始めてから、節の値を調整する。
 - Next: W1-WR04-HABITAT-COOK（`ENV0` を読んで、草と散布の種と密度を決める）。
 - Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
+- U1 地形から生育条件の値を引く関数と、散布の種の規則の `habitat` の節を足す: 着地(直し 0 回)
