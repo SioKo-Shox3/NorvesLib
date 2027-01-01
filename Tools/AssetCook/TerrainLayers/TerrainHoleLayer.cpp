@@ -1,6 +1,7 @@
 ﻿// 穴に含まれる升目を行ごとにまとめ、地形の穴の表と HOL0 に同じ印を記録する。
 #include "TerrainLayerRegistry.h"
 
+#include "MeshCooker.h"
 #include "TerrainMasks.h"
 #include "TerrainSpecInput.h"
 #include "Asset/AssetPath.h"
@@ -35,31 +36,36 @@ namespace NorvesLib::Tools::AssetCook
         struct HoleItem
         {
             CookedTerrainSurfaceHole Hole;
+            // 中心は倍精度で保持し、形は中心を原点とする座標で扱う。
+            double CenterX = 0, CenterZ = 0;
             Vegetation::ProtectionRegion Region;
             std::filesystem::path PngPath;
             uint32_t Threshold = 128;
         };
 
-        bool ReadHoleFloat(const JsonValue& value, float& out)
+        template <typename Number>
+        bool ReadHoleNumber(const JsonValue& value, Number& out)
         {
             const double number = value.AsNumber();
             if (!value.IsNumber() || !std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max())
             {
                 return false;
             }
-            out = static_cast<float>(number);
-            return number == 0 || out != 0;
+            out = static_cast<Number>(number);
+            return number == 0 || static_cast<float>(number) != 0;
         }
 
-        bool ReadHolePair(const JsonValue& value, float& x, float& z)
+        template <typename Number>
+        bool ReadHolePair(const JsonValue& value, Number& x, Number& z)
         {
             return value.IsArray() && value.GetArraySize() == 2 &&
-                   ReadHoleFloat(value.GetArrayElement(0), x) && ReadHoleFloat(value.GetArrayElement(1), z);
+                   ReadHoleNumber(value.GetArrayElement(0), x) && ReadHoleNumber(value.GetArrayElement(1), z);
         }
 
         bool ReadHoleRegion(const JsonValue& item, const AnsiString& field, const std::filesystem::path& path,
-                            Vegetation::ProtectionRegion& region, AnsiString& error)
+                            HoleItem& out, AnsiString& error)
         {
+            auto& region = out.Region;
             const auto& shape = item.FindMember("shape").AsString();
             const bool bCircle = shape == "circle";
             const bool bBox = shape == "box";
@@ -78,19 +84,19 @@ namespace NorvesLib::Tools::AssetCook
             constexpr const char* PairError = "float に収まる有限の数を [x, z] の形で指定してください。";
             constexpr const char* NumberError = "float に収まる有限の数を指定してください。";
             const auto center = item.FindMember("center");
-            if ((bCircle || bBox || center.IsValid()) && !ReadHolePair(center, region.CenterX, region.CenterZ))
+            if ((bCircle || bBox || center.IsValid()) && !ReadHolePair(center, out.CenterX, out.CenterZ))
             {
                 return FailField(path, field + ".center", center, PairError, error);
             }
             const auto yaw = item.FindMember("yaw_degrees");
             if (yaw.IsValid())
             {
-                float degrees;
-                if (!ReadHoleFloat(yaw, degrees))
+                double degrees;
+                if (!ReadHoleNumber(yaw, degrees))
                 {
                     return FailField(path, field + ".yaw_degrees", yaw, NumberError, error);
                 }
-                region.Yaw = static_cast<float>(degrees * (std::numbers::pi / 180.0));
+                region.Yaw = static_cast<float>(std::remainder(degrees, 360.0) * (std::numbers::pi / 180.0));
             }
 
             const auto value = item.FindMember(geometry);
@@ -98,7 +104,7 @@ namespace NorvesLib::Tools::AssetCook
             if (bCircle)
             {
                 region.Shape = Vegetation::ProtectionShape::Circle;
-                if (!ReadHoleFloat(value, region.Radius))
+                if (!ReadHoleNumber(value, region.Radius))
                 {
                     return FailField(path, location, value, NumberError, error);
                 }
@@ -164,7 +170,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
-            else if (!ReadHoleRegion(item, field, path, out.Region, error))
+            else if (!ReadHoleRegion(item, field, path, out, error))
             {
                 return false;
             }
@@ -192,10 +198,11 @@ namespace NorvesLib::Tools::AssetCook
                 return FailField(path, field + ".name", name, "印字可能な ASCII 文字で 1～255 バイトの名前を指定してください。", error);
             }
             const auto normalized = Core::Asset::AssetPath::Normalize(input.c_str());
-            if (!normalized.HasLogicalPath() || !printable(input))
+            if (!normalized.HasLogicalPath() || !printable(input) ||
+                !ValidateMeshLogicalPath(normalized.GetLogicalPath(), error))
             {
                 return FailField(path, field + ".lid", lid,
-                                 "印字可能な ASCII 文字で 1～255 バイトの相対の論理パスを指定してください。", error);
+                                 "印字可能な ASCII 文字で 1～255 バイトの相対論理パスを指定してください。「:」は使えません。", error);
             }
             hole.LidLogicalPath = normalized.GetLogicalPath();
             return true;
@@ -342,6 +349,7 @@ namespace NorvesLib::Tools::AssetCook
                 uint32_t beginX = 0, beginZ = 0;
                 uint32_t endX = grid.Width - 1, endZ = grid.Height - 1;
                 TerrainPaintImage image;
+                auto region = item.Region;
                 const bool bFromPng = !item.PngPath.empty();
                 if (bFromPng)
                 {
@@ -353,8 +361,12 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 else
                 {
-                    const auto bounds = Vegetation::GetProtectionBounds(item.Region);
-                    // 回転で生じる丸め誤差だけを許し、外周の帯にかかる形は切り詰めずに断る。
+                    // はみ出しは境界の外にぼかしを加える前の形で調べる。
+                    auto bounds = Vegetation::GetProtectionBounds(region);
+                    bounds.MinX += item.CenterX;
+                    bounds.MaxX += item.CenterX;
+                    bounds.MinZ += item.CenterZ;
+                    bounds.MaxZ += item.CenterZ;
                     const double tolerance = cell / 1000;
                     if (bounds.MinX < -tolerance || bounds.MinZ < -tolerance ||
                         bounds.MaxX > endX * cell + tolerance || bounds.MaxZ > endZ * cell + tolerance)
@@ -362,19 +374,12 @@ namespace NorvesLib::Tools::AssetCook
                         error = " の外接矩形が近景の範囲を超えています。外周の帯には穴を開けられません。";
                         return false;
                     }
-                    // 境界上の升目を落とさないよう、中心は内外判定と同じ精度で辺と比べる。
-                    const auto limitRange = [cell](double minimum, double maximum, uint32_t& begin, uint32_t& end)
+                    // 丸め誤差で境界上の升目を落とさないよう、探索範囲と内外判定に同じ許容幅を使う。
+                    region.Falloff = static_cast<float>(tolerance);
+                    const auto limitRange = [cell, tolerance](double minimum, double maximum, uint32_t& begin, uint32_t& end)
                     {
-                        begin = static_cast<uint32_t>(std::max(0.0, std::floor(minimum / cell)));
-                        end = static_cast<uint32_t>(std::min<double>(end, std::ceil(maximum / cell)));
-                        if (begin < end && static_cast<float>((begin + 0.5) * cell) < minimum)
-                        {
-                            ++begin;
-                        }
-                        if (begin < end && static_cast<float>((end - 0.5) * cell) > maximum)
-                        {
-                            --end;
-                        }
+                        begin = static_cast<uint32_t>(std::max(0.0, std::floor((minimum - tolerance) / cell)));
+                        end = static_cast<uint32_t>(std::min<double>(end, std::ceil((maximum + tolerance) / cell)));
                     };
                     limitRange(bounds.MinX, bounds.MaxX, beginX, endX);
                     limitRange(bounds.MinZ, bounds.MaxZ, beginZ, endZ);
@@ -388,8 +393,9 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         const bool bInside = bFromPng
                             ? image.Values[static_cast<size_t>(z) * image.Width + x] >= item.Threshold
-                            : Vegetation::EvaluateProtectionCoverage(item.Region, static_cast<float>((x + 0.5) * cell),
-                                                                     static_cast<float>((z + 0.5) * cell)) > 0;
+                            : Vegetation::EvaluateProtectionCoverage(region,
+                                static_cast<float>((x + 0.5) * cell - item.CenterX),
+                                static_cast<float>((z + 0.5) * cell - item.CenterZ)) > 0;
                         if (!bInside)
                         {
                             continue;

@@ -25462,3 +25462,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころ: 草原の地形の記述に `holes` を足して区画を焼き直し、近くと遠くの両方で、穴が開いたままか、縁にすき間やちらつきが無いかを見る。蓋を置いたときは、地面との継ぎ目の色と陰影がそろっているかを見る。
   - タスクの `paths` の外で変えたもの: `CookedTerrainWriter.cpp`・`CookedTerrainLoader.cpp`・`Scripts/CookAssets.ps1`・`SingleAssetCook.cpp`・`Main.cpp`・`Tools/AssetCook/CMakeLists.txt`・`CookMeshDag.h`・`CookMeshDag.cpp`。どれも完了条件に要る分だけ。
   - 要起票: 穴が掛からない地形の区画では、簡略化で裏返った三角形が残る（この変更より前から）。草原の地形を `terrain-tile:nvtrn:3,1` と `3,3` で焼くと、段 2 と段 5・6 に裏返った三角形が 1 枚ずつあり、地面が小さく重なる。`BakeMeshLodDag` の `bRejectTopViewFolds` を穴の無い区画にも渡せば防げるが、焼いた結果が変わるので、このタスクでは「穴が無ければバイト単位で同じ」を優先した。
+- U6 形の境界に中心が乗る升目を丸め誤差で落とさず、生成できない蓋の論理パスを断る: 着地(直し 0 回)

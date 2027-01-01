@@ -30,6 +30,9 @@ namespace NorvesLib::Core::AssetImport
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 正規化済みの論理パスをメッシュの焼き込みに使えるか調べる。
+    [[nodiscard]] bool ValidateMeshLogicalPath(Core::Container::AnsiStringView logicalPath, Core::Container::AnsiString& error);
+
     // 拡張子（大文字小文字を問わない）または先頭の識別文字列で FBX を判定する。
     [[nodiscard]] bool IsFbxModelSource(const std::filesystem::path& path,
                                       Core::Container::Span<const uint8_t> head) noexcept;

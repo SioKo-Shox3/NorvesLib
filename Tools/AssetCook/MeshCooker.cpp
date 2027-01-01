@@ -5173,7 +5173,7 @@ namespace NorvesLib::Tools::AssetCook
                 error = "terrain-tile:nvtrn は nvmesh.v1.mesh3d.pnt.u32.lodgraph だけを焼けます";
                 return false;
             }
-            if (!ValidateRelativePath(logicalPath, "model logical path", error))
+            if (!ValidateMeshLogicalPath(logicalPath, error))
             {
                 return false;
             }
@@ -6706,6 +6706,11 @@ namespace NorvesLib::Tools::AssetCook
             outGeometry.EdgeVertexCount = fineCells + 1;
         }
         return true;
+    }
+
+    bool ValidateMeshLogicalPath(Core::Container::AnsiStringView logicalPath, Core::Container::AnsiString& error)
+    {
+        return ValidateRelativePath(logicalPath, "model logical path", error);
     }
 
     bool CookTerrainNvtrnTileToNvmesh(const uint8_t* inputBytes, size_t inputSize,
