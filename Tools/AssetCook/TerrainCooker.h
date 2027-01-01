@@ -22,12 +22,15 @@ namespace NorvesLib::Tools::AssetCook
         double BlendM = 256.0;
     };
 
+    struct TerrainLayerInstance;
+
     struct TerrainBuildSettings
     {
         double CellSizeM = 1.0;    // 有限で正。
         uint32_t TileCells = 128;  // 2 の冪で 8..1024。grid の幅・高さは TileCells*N+1。
-        const TerrainMaskFields* Masks = nullptr; // null なら HGT0・NRM0 だけ。
+        const TerrainMaskFields* Masks = nullptr; // null なら recipe 由来の層を省く。
         const TerrainOuterRingInput* OuterRing = nullptr; // null なら従来の v0.0 経路。
+        Core::Container::Span<const TerrainLayerInstance> Layers{}; // 計算済みの層を登録順に借りる。
     };
 
     struct TerrainBuildResult
@@ -40,7 +43,9 @@ namespace NorvesLib::Tools::AssetCook
         float HeightMaxM = 0.0f;
     };
 
-    // 地図全体で法線・量子化を行い、タイルへ切って LOD 誤差・AABB を求め、NVTRN v0 を書く。同じ入力なら同じバイト。
+    // 計算後の高さから法線・量子化した高さ・外周との境界を作り、タイルごとに LOD 誤差・AABB を求める。
+    // NVTRN v0 には HGT0・NRM0、マスク、登録した層の順で書く。各層の出力は GetOutputs の順に並べる。
+    // 同じ入力からは同じバイト列を生成する。
     [[nodiscard]] bool BuildCookedTerrain(const TerrainHeightGrid& grid, const TerrainBuildSettings& settings,
                                           TerrainBuildResult& outResult, Core::Container::AnsiString& outError);
 } // namespace NorvesLib::Tools::AssetCook

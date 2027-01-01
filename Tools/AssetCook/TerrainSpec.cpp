@@ -1,17 +1,12 @@
 ﻿// 地形スペックを解析し、参照入力を地形データへまとめる。
 #include "TerrainSpec.h"
-#include "NativeCookPath.h"
-#include "Asset/CookedSkeletalNameCodec.h"
+#include "TerrainLayers/TerrainSpecInput.h"
 #include "Asset/CookedTextureFormat.h"
+#include "Resource/GltfNativePath.h"
 #include "Text/JsonDocument.h"
-#include "Text/UnicodeText.h"
-#include <charconv>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
-#include <limits>
-#include <new>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -22,132 +17,22 @@ namespace NorvesLib::Tools::AssetCook
         using Core::JsonValue;
         using Core::Container::AnsiString;
         using Core::Container::Span;
-        using Core::Container::String;
         using Core::Container::VariableArray;
-
-        void AppendUtf8(uint32_t scalar, AnsiString& out)
-        {
-            if (scalar < 0x80)
-            {
-                out.push_back(static_cast<char>(scalar));
-            }
-            else if (scalar < 0x800)
-            {
-                out.push_back(static_cast<char>(0xc0 | (scalar >> 6)));
-                out.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-            }
-            else if (scalar < 0x10000)
-            {
-                out.push_back(static_cast<char>(0xe0 | (scalar >> 12)));
-                out.push_back(static_cast<char>(0x80 | ((scalar >> 6) & 0x3f)));
-                out.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-            }
-            else
-            {
-                out.push_back(static_cast<char>(0xf0 | (scalar >> 18)));
-                out.push_back(static_cast<char>(0x80 | ((scalar >> 12) & 0x3f)));
-                out.push_back(static_cast<char>(0x80 | ((scalar >> 6) & 0x3f)));
-                out.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-            }
-        }
-
-        void AppendDiagnosticText(const String& text, AnsiString& out)
-        {
-            constexpr char Hex[] = "0123456789abcdef";
-            const bool bValid = Core::TextDetail::ForEachUnicodeScalar<String::value_type>(
-                {text.data(), text.size()}, [&](uint32_t scalar)
-                {
-                    if (scalar < 0x20)
-                    {
-                        out.append("\\u00");
-                        out.push_back(Hex[(scalar >> 4) & 15]);
-                        out.push_back(Hex[scalar & 15]);
-                    }
-                    else if (scalar == '"' || scalar == '\\')
-                    {
-                        out.push_back('\\');
-                        out.push_back(static_cast<char>(scalar));
-                    }
-                    else
-                    {
-                        AppendUtf8(scalar, out);
-                    }
-                });
-            if (!bValid)
-            {
-                out.append("<不正な Unicode>");
-            }
-        }
-
-        AnsiString DescribeValue(const JsonValue& value)
-        {
-            AnsiString description;
-            if (!value.IsValid())
-            {
-                description = "<未指定>";
-            }
-            else if (value.IsString())
-            {
-                description.push_back('"');
-                AppendDiagnosticText(value.AsString(), description);
-                description.push_back('"');
-            }
-            else if (value.IsNumber())
-            {
-                char buffer[64];
-                const auto converted = std::to_chars(buffer, buffer + sizeof(buffer), value.AsNumber(),
-                                                     std::chars_format::general, std::numeric_limits<double>::max_digits10);
-                if (converted.ec == std::errc{})
-                {
-                    description.append(buffer, static_cast<size_t>(converted.ptr - buffer));
-                }
-                else
-                {
-                    description = "<数値>";
-                }
-            }
-            else if (value.IsBoolean())
-            {
-                description = value.AsBool() ? "true" : "false";
-            }
-            else if (value.IsNull())
-            {
-                description = "null";
-            }
-            else if (value.IsArray())
-            {
-                description = value.GetArraySize() == 0 ? "[]" : "[...]";
-            }
-            else
-            {
-                description = value.GetObjectSize() == 0 ? "{}" : "{...}";
-            }
-            return description;
-        }
-
-        AnsiString DescribePath(const std::filesystem::path& path)
-        {
-            AnsiString text;
-            if (!Detail::EncodeCookPathUtf8(path, text))
-            {
-                text = "<パスの Unicode が不正>";
-            }
-            return text;
-        }
-
-        bool FailField(const std::filesystem::path& path, const AnsiString& field, const JsonValue& value,
-                       const char* guidance, AnsiString& error)
-        {
-            error = "地形スペック「";
-            error += DescribePath(path);
-            error += "」の ";
-            error += field;
-            error += " = ";
-            error += DescribeValue(value);
-            error += "。";
-            error += guidance;
-            return false;
-        }
+        using TerrainSpecInput::CheckKeys;
+        using TerrainSpecInput::CheckObject;
+        using TerrainSpecInput::ChildField;
+        using TerrainSpecInput::DescribePath;
+        using TerrainSpecInput::FailField;
+        using TerrainSpecInput::HashFile;
+        using TerrainSpecInput::IndexedField;
+        using TerrainSpecInput::NumberField;
+        using TerrainSpecInput::NumberRange;
+        using TerrainSpecInput::ReadBinary;
+        using TerrainSpecInput::ReadInteger;
+        using TerrainSpecInput::ReadNumber;
+        using TerrainSpecInput::ReadNumberFields;
+        using TerrainSpecInput::ReadSpecPath;
+        using TerrainSpecInput::ReadText;
 
         bool FailStage(const char* stage, const std::filesystem::path& path, const AnsiString& detail, AnsiString& error)
         {
@@ -160,214 +45,6 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
 
-        bool KeyEquals(const String& name, const char* key)
-        {
-            const size_t length = std::strlen(key);
-            if (name.size() != length)
-            {
-                return false;
-            }
-            for (size_t i = 0; i < length; ++i)
-            {
-                if (name[i] != key[i])
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        bool CheckKeys(const JsonValue& object, const char* parent, const char* const* keys, size_t count,
-                       const std::filesystem::path& path, AnsiString& error)
-        {
-            for (size_t i = 0; i < object.GetObjectSize(); ++i)
-            {
-                const auto& name = object.GetMemberName(i);
-                AnsiString field = parent;
-                if (!field.empty())
-                {
-                    field += ".";
-                }
-                AppendDiagnosticText(name, field);
-                bool bKnown = false;
-                for (size_t k = 0; k < count; ++k)
-                {
-                    if (KeyEquals(name, keys[k]))
-                    {
-                        bKnown = true;
-                        break;
-                    }
-                }
-                if (!bKnown)
-                {
-                    AnsiString guidance = "未知のキーです。許されるキー: ";
-                    for (size_t k = 0; k < count; ++k)
-                    {
-                        if (k != 0)
-                        {
-                            guidance += ", ";
-                        }
-                        guidance += keys[k];
-                    }
-                    guidance += "。未知のキーを削除してください。";
-                    return FailField(path, field, object.GetMemberValue(i), guidance.c_str(), error);
-                }
-                for (size_t previous = 0; previous < i; ++previous)
-                {
-                    if (name == object.GetMemberName(previous))
-                    {
-                        return FailField(path, field, object.GetMemberValue(i),
-                                         "同じキーが重複しています。指定を一つにしてください。", error);
-                    }
-                }
-            }
-            return true;
-        }
-
-        bool ReadText(const JsonValue& value, const std::filesystem::path& path, const char* field,
-                      AnsiString& out, AnsiString& error)
-        {
-            if (!value.IsString() || value.AsString().empty())
-            {
-                return FailField(path, field, value, "空でない文字列を指定してください。", error);
-            }
-            const auto& text = value.AsString();
-            const Span<const String::value_type> units{text.data(), text.size()};
-            const auto measured = Core::Asset::MeasureSkeletalNameEncoding(2, units);
-            if (!measured.Succeeded())
-            {
-                return FailField(path, field, value, "NUL を含まない有効な Unicode 文字列を指定してください。", error);
-            }
-            VariableArray<uint8_t> bytes(measured.ByteCount);
-            if (!Core::Asset::EncodeSkeletalWireName(2, units, {bytes.data(), bytes.size()}).Succeeded())
-            {
-                return FailField(path, field, value, "有効な Unicode 文字列を指定してください。", error);
-            }
-            out.clear();
-            if (!bytes.empty())
-            {
-                out.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            }
-            return true;
-        }
-
-        bool ReadNumber(const JsonValue& value, const std::filesystem::path& path, const char* field,
-                        double& out, AnsiString& error)
-        {
-            if (!value.IsNumber() || !std::isfinite(value.AsNumber()))
-            {
-                return FailField(path, field, value, "有限の数値を指定してください。", error);
-            }
-            out = value.AsNumber();
-            return true;
-        }
-
-        bool ReadInteger(const JsonValue& value, const std::filesystem::path& path, const char* field,
-                         uint32_t minimum, uint32_t maximum, uint32_t& out, const char* guidance, AnsiString& error)
-        {
-            if (!value.IsIntegerLiteral() || !std::isfinite(value.AsNumber()) ||
-                value.AsNumber() < static_cast<double>(minimum) || value.AsNumber() > static_cast<double>(maximum))
-            {
-                return FailField(path, field, value, guidance, error);
-            }
-            out = static_cast<uint32_t>(value.AsNumber());
-            return true;
-        }
-
-        bool ReadSpecPath(const JsonValue& value, const std::filesystem::path& specPath, const AnsiString& field,
-                          std::filesystem::path& out, AnsiString& error)
-        {
-            AnsiString text;
-            if (!ReadText(value, specPath, field.c_str(), text, error))
-            {
-                return false;
-            }
-            try
-            {
-                const auto* pathBegin = reinterpret_cast<const char8_t*>(text.data());
-                const std::filesystem::path input(pathBegin, pathBegin + text.size());
-                if (!input.is_absolute() && (input.has_root_name() || input.has_root_directory()))
-                {
-                    return FailField(specPath, field, value,
-                                     "完全な絶対パスか、スペックの親からの相対パスを指定してください。", error);
-                }
-                out = (input.is_absolute() ? input : specPath.parent_path() / input).lexically_normal();
-            }
-            catch (const std::filesystem::filesystem_error&)
-            {
-                return FailField(specPath, field, value, "ファイルパスとして使える文字列に修正してください。", error);
-            }
-            return true;
-        }
-
-        AnsiString ChildField(const AnsiString& parent, const char* key)
-        {
-            AnsiString field = parent;
-            field += ".";
-            field += key;
-            return field;
-        }
-
-        AnsiString IndexedField(const AnsiString& parent, size_t index)
-        {
-            AnsiString field = parent;
-            char buffer[32];
-            const auto converted = std::to_chars(buffer, buffer + sizeof(buffer), index);
-            field += "[";
-            field.append(buffer, static_cast<size_t>(converted.ptr - buffer));
-            field += "]";
-            return field;
-        }
-
-        bool CheckRecipeObject(const JsonValue& value, const AnsiString& field, const char* const* keys, size_t count,
-                               const std::filesystem::path& path, AnsiString& error)
-        {
-            if (!value.IsObject())
-            {
-                return FailField(path, field, value, "オブジェクトを指定してください。", error);
-            }
-            return CheckKeys(value, field.c_str(), keys, count, path, error);
-        }
-
-        enum class NumberRange { Any, NonNegative, Positive, Unit };
-
-        struct RecipeNumber
-        {
-            const char* Key;
-            double* Destination;
-            NumberRange Range = NumberRange::Any;
-        };
-
-        bool ReadRecipeNumbers(const JsonValue& object, const AnsiString& parent, const RecipeNumber* numbers, size_t count,
-                               const std::filesystem::path& path, AnsiString& error)
-        {
-            for (size_t i = 0; i < count; ++i)
-            {
-                const RecipeNumber& number = numbers[i];
-                const JsonValue value = object.FindMember(number.Key);
-                if (!value.IsValid())
-                {
-                    continue;
-                }
-                const AnsiString field = ChildField(parent, number.Key);
-                if (!ReadNumber(value, path, field.c_str(), *number.Destination, error))
-                {
-                    return false;
-                }
-                const double result = *number.Destination;
-                if ((number.Range == NumberRange::NonNegative && result < 0.0) ||
-                    (number.Range == NumberRange::Positive && result <= 0.0) ||
-                    (number.Range == NumberRange::Unit && (result < 0.0 || result > 1.0)))
-                {
-                    const char* guidance = number.Range == NumberRange::NonNegative ? "0 以上の数値を指定してください。" :
-                                           number.Range == NumberRange::Positive ? "0 より大きい数値を指定してください。" :
-                                           "0 以上 1 以下の数値を指定してください。";
-                    return FailField(path, field, value, guidance, error);
-                }
-            }
-            return true;
-        }
-
         bool ParseNoise(const JsonValue& value, const AnsiString& field, const std::filesystem::path& path,
                         TerrainNoiseRule& out, AnsiString& error)
         {
@@ -376,13 +53,13 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
             const char* keys[] = {"amplitude", "scale_m"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"amplitude", &out.Amplitude, NumberRange::NonNegative},
+            const NumberField numbers[] = {{"amplitude", &out.Amplitude, NumberRange::NonNegative},
                                             {"scale_m", &out.ScaleM, NumberRange::Positive}};
-            return ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error);
+            return ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error);
         }
 
         bool ParseBand(const JsonValue& value, const AnsiString& field, const std::filesystem::path& path,
@@ -393,15 +70,15 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
             const char* keys[] = {"min", "max", "soft"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
             out.bEnabled = true;
             out.Min = defaultMin;
             out.Max = defaultMax;
-            const RecipeNumber numbers[] = {{"min", &out.Min}, {"max", &out.Max}, {"soft", &out.Soft, NumberRange::NonNegative}};
-            if (!ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
+            const NumberField numbers[] = {{"min", &out.Min}, {"max", &out.Max}, {"soft", &out.Soft, NumberRange::NonNegative}};
+            if (!ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
             {
                 return false;
             }
@@ -424,15 +101,15 @@ namespace NorvesLib::Tools::AssetCook
             const AnsiString field = "recipe.wetness";
             const char* keys[] = {"flow_weight", "flow_ref_cells", "low_weight", "low_full_m", "low_zero_m",
                                   "concave_weight", "concave_full_per_m"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"flow_weight", &out.FlowWeight}, {"flow_ref_cells", &out.FlowRefCells, NumberRange::Positive},
+            const NumberField numbers[] = {{"flow_weight", &out.FlowWeight}, {"flow_ref_cells", &out.FlowRefCells, NumberRange::Positive},
                                             {"low_weight", &out.LowWeight}, {"low_full_m", &out.LowFullM},
                                             {"low_zero_m", &out.LowZeroM}, {"concave_weight", &out.ConcaveWeight},
                                             {"concave_full_per_m", &out.ConcaveFullPerM, NumberRange::Positive}};
-            if (!ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
+            if (!ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
             {
                 return false;
             }
@@ -455,16 +132,16 @@ namespace NorvesLib::Tools::AssetCook
             const AnsiString field = "recipe.puddle";
             const char* keys[] = {"blur_sigma_m", "blur_full_m", "blur_weight", "fill_full_m", "fill_weight",
                                   "flow_weight", "flow_ref_cells", "slope_start_deg", "slope_zero_deg", "noise"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"blur_sigma_m", &out.BlurSigmaM}, {"blur_full_m", &out.BlurFullM},
+            const NumberField numbers[] = {{"blur_sigma_m", &out.BlurSigmaM}, {"blur_full_m", &out.BlurFullM},
                                             {"blur_weight", &out.BlurWeight}, {"fill_full_m", &out.FillFullM},
                                             {"fill_weight", &out.FillWeight}, {"flow_weight", &out.FlowWeight},
                                             {"flow_ref_cells", &out.FlowRefCells}, {"slope_start_deg", &out.SlopeStartDeg},
                                             {"slope_zero_deg", &out.SlopeZeroDeg}};
-            return ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) &&
+            return ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) &&
                    ParseNoise(value.FindMember("noise"), ChildField(field, "noise"), path, out.Noise, error);
         }
 
@@ -476,12 +153,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             const AnsiString field = "recipe.dry_grass";
             const char* keys[] = {"base", "noise"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"base", &out.Base}};
-            return ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) &&
+            const NumberField numbers[] = {{"base", &out.Base}};
+            return ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) &&
                    ParseNoise(value.FindMember("noise"), ChildField(field, "noise"), path, out.Noise, error);
         }
 
@@ -493,12 +170,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             const AnsiString field = "recipe.rock";
             const char* keys[] = {"slope_start_deg", "slope_full_deg"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"slope_start_deg", &out.SlopeStartDeg}, {"slope_full_deg", &out.SlopeFullDeg}};
-            if (!ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
+            const NumberField numbers[] = {{"slope_start_deg", &out.SlopeStartDeg}, {"slope_full_deg", &out.SlopeFullDeg}};
+            if (!ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
             {
                 return false;
             }
@@ -520,7 +197,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             const AnsiString field = "recipe.splat";
             const char* keys[] = {"layers"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
@@ -539,7 +216,7 @@ namespace NorvesLib::Tools::AssetCook
                 const JsonValue layer = layers.GetArrayElement(i);
                 const AnsiString layerField = IndexedField(layersField, i);
                 const char* layerKeys[] = {"name", "weight", "slope_deg", "height_m", "wetness", "noise"};
-                if (!CheckRecipeObject(layer, layerField, layerKeys, sizeof(layerKeys) / sizeof(layerKeys[0]), path, error))
+                if (!CheckObject(layer, layerField, layerKeys, sizeof(layerKeys) / sizeof(layerKeys[0]), path, error))
                 {
                     return false;
                 }
@@ -570,8 +247,8 @@ namespace NorvesLib::Tools::AssetCook
                         return FailField(path, nameField, nameValue, "層の名前が重複しています。異なる名前を指定してください。", error);
                     }
                 }
-                const RecipeNumber numbers[] = {{"weight", &rule.Weight, NumberRange::NonNegative}};
-                if (!ReadRecipeNumbers(layer, layerField, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) ||
+                const NumberField numbers[] = {{"weight", &rule.Weight, NumberRange::NonNegative}};
+                if (!ReadNumberFields(layer, layerField, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error) ||
                     !ParseBand(layer.FindMember("slope_deg"), ChildField(layerField, "slope_deg"), path, 0.0, 90.0, rule.SlopeDeg, error) ||
                     !ParseBand(layer.FindMember("height_m"), ChildField(layerField, "height_m"), path, -1e9, 1e9, rule.HeightM, error) ||
                     !ParseBand(layer.FindMember("wetness"), ChildField(layerField, "wetness"), path, 0.0, 1.0, rule.Wetness, error) ||
@@ -592,15 +269,15 @@ namespace NorvesLib::Tools::AssetCook
             }
             const AnsiString field = "recipe.grass_density";
             const char* keys[] = {"base", "slope_start_deg", "slope_zero_deg", "wet_start", "wet_zero", "road_suppress", "rock_suppress"};
-            if (!CheckRecipeObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, field, keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
-            const RecipeNumber numbers[] = {{"base", &out.Base}, {"slope_start_deg", &out.SlopeStartDeg},
+            const NumberField numbers[] = {{"base", &out.Base}, {"slope_start_deg", &out.SlopeStartDeg},
                                             {"slope_zero_deg", &out.SlopeZeroDeg}, {"wet_start", &out.WetStart},
                                             {"wet_zero", &out.WetZero}, {"road_suppress", &out.RoadSuppress, NumberRange::Unit},
                                             {"rock_suppress", &out.RockSuppress, NumberRange::Unit}};
-            if (!ReadRecipeNumbers(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
+            if (!ReadNumberFields(value, field, numbers, sizeof(numbers) / sizeof(numbers[0]), path, error))
             {
                 return false;
             }
@@ -637,7 +314,7 @@ namespace NorvesLib::Tools::AssetCook
                 const JsonValue paint = value.GetArrayElement(i);
                 const AnsiString paintField = IndexedField(field, i);
                 const char* keys[] = {"target", "path", "mode"};
-                if (!CheckRecipeObject(paint, paintField, keys, sizeof(keys) / sizeof(keys[0]), path, error))
+                if (!CheckObject(paint, paintField, keys, sizeof(keys) / sizeof(keys[0]), path, error))
                 {
                     return false;
                 }
@@ -735,7 +412,7 @@ namespace NorvesLib::Tools::AssetCook
         bool ParseRecipe(const JsonValue& value, const std::filesystem::path& path, TerrainRecipe& out, AnsiString& error)
         {
             const char* keys[] = {"wetness", "dry_grass", "rock", "splat", "grass_density", "puddle", "paint"};
-            if (!CheckRecipeObject(value, "recipe", keys, sizeof(keys) / sizeof(keys[0]), path, error))
+            if (!CheckObject(value, "recipe", keys, sizeof(keys) / sizeof(keys[0]), path, error))
             {
                 return false;
             }
@@ -753,64 +430,6 @@ namespace NorvesLib::Tools::AssetCook
         {
             const JsonValue value = object.FindMember(key);
             return !value.IsValid() || FailField(path, field, value, guidance, error);
-        }
-
-        bool ReadBinary(const std::filesystem::path& path, VariableArray<uint8_t>& bytes, AnsiString& detail)
-        {
-            std::ifstream input(path, std::ios::binary | std::ios::ate);
-            if (!input)
-            {
-                detail = "ファイルを開けません。パスと読み取り権限を確認してください。";
-                return false;
-            }
-            const std::streamoff length = input.tellg();
-            if (length < 0 || static_cast<uint64_t>(length) > bytes.max_size() ||
-                static_cast<uint64_t>(length) > static_cast<uint64_t>(std::numeric_limits<std::streamsize>::max()))
-            {
-                detail = "ファイルの大きさを取得できないか、扱える大きさを超えています。入力を確認してください。";
-                return false;
-            }
-            try
-            {
-                bytes.resize(static_cast<size_t>(length));
-            }
-            catch (const std::bad_alloc&)
-            {
-                detail = "ファイルを読むメモリを確保できません。入力を小さくしてください。";
-                return false;
-            }
-            catch (const std::length_error&)
-            {
-                detail = "ファイルが配列の上限を超えます。入力を小さくしてください。";
-                return false;
-            }
-            input.seekg(0, std::ios::beg);
-            if (!bytes.empty())
-            {
-                input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            }
-            if (!input)
-            {
-                detail = "ファイルを最後まで読めません。入力と読み取り権限を確認してください。";
-                return false;
-            }
-            return true;
-        }
-
-        void HashFile(uint64_t& hash, Span<const uint8_t> bytes)
-        {
-            constexpr uint64_t Prime = Core::Asset::CookedTextureFormatV0::Fnv1a64Prime;
-            const uint64_t size = static_cast<uint64_t>(bytes.size());
-            for (unsigned i = 0; i < 8; ++i)
-            {
-                hash ^= static_cast<uint8_t>(size >> (i * 8));
-                hash *= Prime;
-            }
-            for (uint8_t byte : bytes)
-            {
-                hash ^= byte;
-                hash *= Prime;
-            }
         }
 
         bool ParseHeightInput(const JsonValue& root, const std::filesystem::path& absoluteSpec,
@@ -1025,6 +644,19 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool PublishMaskFields(TerrainLayerGrid& grid, TerrainMaskIntermediates& values, AnsiString& error)
+        {
+            // EnsureFlow の後は高さが変わらないので、公開済みの流れと埋めた高さをそのまま使う。
+            using Field = TerrainGridField;
+            return (grid.HasField(Field::FlowAccumulation) ||
+                    grid.PublishField(Field::FlowAccumulation, std::move(values.FlowAccumulation), error)) &&
+                   (grid.HasField(Field::FilledHeightM) ||
+                    grid.PublishField(Field::FilledHeightM, std::move(values.FilledHeightsM), error)) &&
+                   grid.PublishField(Field::Wetness, std::move(values.Wetness), error) &&
+                   grid.PublishField(Field::DryGrass, std::move(values.DryGrass), error) &&
+                   grid.PublishField(Field::Road, std::move(values.Road), error) &&
+                   grid.PublishField(Field::Rock, std::move(values.Rock), error);
+        }
     } // namespace
 
     bool ParseTerrainSpec(Span<const uint8_t> specBytes, const std::filesystem::path& specPath,
@@ -1059,9 +691,30 @@ namespace NorvesLib::Tools::AssetCook
         {
             return FailField(absoluteSpec, "$", root, "ルートをオブジェクトにしてください。", outError);
         }
-        const char* rootKeys[] = {"version", "height_source", "height_mapping", "cell_size_m", "tile_cells",
-                                  "fit", "require_bit_depth", "smooth", "seed", "recipe", "outer_ring"};
-        if (!CheckKeys(root, "", rootKeys, sizeof(rootKeys) / sizeof(rootKeys[0]), absoluteSpec, outError))
+        TerrainLayerRegistrations registrations;
+        if (!AppendTerrainLayerRegistrations(registrations, outError))
+        {
+            return false;
+        }
+        VariableArray<const char*> rootKeys = {"version", "height_source", "height_mapping", "cell_size_m", "tile_cells",
+                                              "fit", "require_bit_depth", "smooth", "seed", "recipe", "outer_ring"};
+        for (const auto* registration : registrations)
+        {
+            if (!registration || !registration->SpecKey)
+            {
+                continue;
+            }
+            const char* key = registration->SpecKey;
+            const auto matches = [key](const char* existing)
+            {
+                return std::strcmp(existing, key) == 0;
+            };
+            if (std::none_of(rootKeys.begin(), rootKeys.end(), matches))
+            {
+                rootKeys.push_back(key);
+            }
+        }
+        if (!CheckKeys(root, "", rootKeys.data(), rootKeys.size(), absoluteSpec, outError))
         {
             return false;
         }
@@ -1231,6 +884,10 @@ namespace NorvesLib::Tools::AssetCook
             }
             candidate.bHasOuterRing = true;
         }
+        if (!CreateTerrainLayers(registrations, root, absoluteSpec, candidate.CellSizeM, candidate.TileCells, candidate.Layers, outError))
+        {
+            return false;
+        }
         outSpec = std::move(candidate);
         return true;
     }
@@ -1302,6 +959,31 @@ namespace NorvesLib::Tools::AssetCook
             outerInput.BlendM = outer.BlendM;
             settings.OuterRing = &outerInput;
         }
+        candidate.SourceWidth = imported.SourceWidth;
+        candidate.SourceHeight = imported.SourceHeight;
+        candidate.SourceBitDepth = imported.SourceBitDepth;
+        candidate.Warnings = std::move(imported.Warnings);
+        for (auto& warning : outerImported.Warnings)
+        {
+            AnsiString text = "outer_ring: ";
+            text += warning;
+            candidate.Warnings.push_back(std::move(text));
+        }
+
+        TerrainLayerGrid grid;
+        if (!grid.Initialize(std::move(imported.Grid), settings.CellSizeM, detail))
+        {
+            return FailStage("格子の初期化", absoluteSpec, detail, outError);
+        }
+        settings.Layers = candidate.Spec.Layers;
+        TerrainLayerInputReader inputs(candidate.SourceHash, candidate.InputFiles);
+        const auto seed = static_cast<uint32_t>(candidate.Spec.Seed);
+        TerrainLayerComputeContext context{grid, seed, candidate.Spec.Import.bFlipZ, inputs, candidate.Warnings};
+        if (!RunTerrainLayerStages(settings.Layers, TerrainLayerStage::Shape, TerrainLayerStage::Hole, context, detail))
+        {
+            return FailStage("層の計算", absoluteSpec, detail, outError);
+        }
+
         TerrainMaskFields fields;
         if (candidate.Spec.bHasRecipe)
         {
@@ -1323,28 +1005,26 @@ namespace NorvesLib::Tools::AssetCook
                 candidate.InputFiles.push_back(rule.Path);
                 paints.push_back(std::move(image));
             }
-            if (!ComputeTerrainMasks(imported.Grid, candidate.Spec.CellSizeM, static_cast<uint32_t>(candidate.Spec.Seed),
-                                     candidate.Spec.Recipe, {paints.data(), paints.size()}, fields, detail))
+            TerrainMaskIntermediates values;
+            auto* intermediates = settings.Layers.empty() ? nullptr : &values;
+            if (!ComputeTerrainMasks(grid.GetHeights(), settings.CellSizeM, seed, candidate.Spec.Recipe,
+                                     paints, fields, detail, 0, intermediates) ||
+                (intermediates && !PublishMaskFields(grid, values, detail)))
             {
                 return FailStage("マスクの計算", candidate.Spec.SpecPath, detail, outError);
             }
             settings.Masks = &fields;
         }
-        if (!BuildCookedTerrain(imported.Grid, settings, candidate.Build, detail))
+        if (!RunTerrainLayerStages(settings.Layers, TerrainLayerStage::Environment, TerrainLayerStage::SpeciesDensity, context, detail))
         {
-            return FailStage("書き出し", candidate.Spec.HeightSourcePath, detail, outError);
+            return FailStage("層の計算", absoluteSpec, detail, outError);
+        }
+        if (!BuildCookedTerrain(grid.GetHeights(), settings, candidate.Build, detail))
+        {
+            const auto& path = settings.Layers.empty() ? candidate.Spec.HeightSourcePath : absoluteSpec;
+            return FailStage("書き出し", path, detail, outError);
         }
 
-        candidate.SourceWidth = imported.SourceWidth;
-        candidate.SourceHeight = imported.SourceHeight;
-        candidate.SourceBitDepth = imported.SourceBitDepth;
-        candidate.Warnings = std::move(imported.Warnings);
-        for (auto& warning : outerImported.Warnings)
-        {
-            AnsiString text = "outer_ring: ";
-            text += warning;
-            candidate.Warnings.push_back(std::move(text));
-        }
         outResult = std::move(candidate);
         return true;
     }

@@ -24824,3 +24824,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 反復 1 に書いた場所と同じ。`--rendering3dtest-physics-smoke` を付けた Rendering3DTest で、積まれた箱・球・カプセルが震えたり横へ流れたり跳ねたりせずに止まること。斜面に箱を積んだ場面はまだ無い。
 - 既知の限界: 段が多いほど、置いた直後に止まるまでのずれが大きい（上の数字）。減らすときは `PhysicsContactSolverSettings::IterationCount` を増やす。
 - Next: W0-WR01-SLEEP（ほぼ止まった剛体を休ませる）。接触の計算を飛ばした組は前の歩の力積を持たないので、起きた直後の積み重なりでわずかにずれることがある。
+
+- U1 地形の記述を読む共通の関数を、層のファイルからも使える場所へ移す: 着地(直し 0 回)
+- U2 流れの集積と湿りなどの途中の値を、マスクの計算の外から使えるようにする: 着地(直し 0 回)
+- U3 層の登録の形・共通の格子・段の順に回す処理・タイルへの切り出しを作る: 着地(直し 0 回)
+- U4 登録した層を、地形の記述の解析と NVTRN の書き出しにつなぐ: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR00-LAYER-REGISTRY（run 20270101-090013 の反復 1・2、完了）
+- Done:
+  - `Tools/AssetCook/TerrainLayers/` に、地形の層を 1 ファイルずつ登録する仕組みを作り、地形の cook につないだ。登録の一覧は今は空で、既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）は今までのコードのまま動く。
+  - 記述を読む共通の関数を `TerrainSpec.cpp` から `TerrainLayers/TerrainSpecInput` へ移し、層のファイルからも使えるようにした。
+  - `TerrainMasks` に、流れの集積と窪地を埋めた高さを単独で求める `ComputeTerrainFlow` と、8bit に落とす前の値を受け取る任意の出力 `TerrainMaskIntermediates` を足した。
+- 完了条件との対応（番号順）:
+  - (1) 層は `ITerrainLayer` を 1 つ実装する。`ParseSpec`（節を読む）、`Compute`（計算する）、`GetOutputs`（FourCC・画素の形式・意味を宣言する）、`CutTile`（タイルへ切り出す）の 4 つ。切り出しには `CutTerrainLayerTile8`（R8・RG8・RGBA8）と `CutTerrainLayerTile16`（16bit のまま）が使える。
+  - (2) 前の段の結果は `TerrainLayerGrid` で渡す。一度載せた値は書き換えられず、高さを変えられるのは地形の形と水域の彫り込みの段で、流れを求める前だけ。`RunTerrainLayerStages` が、地形の形 → 水域の彫り込み → 穴 → 環境 → 保護 → 踏み跡 → 種の密度の順に回す。既存の `recipe` の計算は、穴と環境の間で動く。
+  - (3) `recipe` の節の無い記述に一時の層の節を 2 つ足して焼き、`HGT0`・`NRM0` の後ろに 2 層が並んだ。
+  - (4) 草原の地形（`Assets/TerrainSpecs/Grassland/GrasslandTerrain.json`）を、作業前のコミット `bc6a4106a` の exe と変更後の exe で焼き、.nvpkg がバイト単位で一致した（SHA-256 `234f0cf96a9a8f9c98eaf4294a3255b7ec3f416062520f44f5f3892444a6ca7f`）。
+  - (5) `recipe` のある記述に同じ一時の層を足して焼き、既存の 7 層の後ろに 2 層が登録の順で並んだ。一時の層と登録は消してある。
+- 証拠: `.harness/runs/20270101-090013/verify-W0-WR00-LAYER-REGISTRY-1-AssetCook.txt`（Debug の AssetCook のビルドが終了コード 0。変えた 7 つの .cpp のコンパイルと AssetCook.exe のリンクまで通った）。焼いて比べた記録は 同じフォルダの `W0-WR00-LAYER-REGISTRY-U4-cook-compare.txt`。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。壊れた記述を渡したときの誤りの文が前と同じことは、コードを読んで確かめただけで、実行しては比べていない。
+- 人が見るときの見どころ: 画面に出る変化は無い。
+- Next: 既存の層をこの登録の形へ移し替える項目。移し替えの後も、草原の .nvpkg が上の SHA-256 と同じになることを目安にできる。
+- Notes:
+  - 層の足し方: 層の .cpp に `extern const TerrainLayerRegistration` の定数を定義し、`TerrainLayerRegistry.cpp` の `AppendTerrainLayerRegistrations` に 1 行足し、`CMakeLists.txt` にファイルを足す。静的な初期化で登録する形は、静的ライブラリでは参照の無いファイルがリンクされず登録が消えるので、使っていない。
+  - ファイルの中の層の並びは登録の順で、計算の段の順ではない。既存の層の並びを保つため、新しい層は一覧の後ろに足す。
+  - 水面の高さのように、高さの範囲で量子化する層は、`CutTile` に渡る `HeightMinM`・`HeightMaxM` を使い、そのタイルの分だけを量子化して `BuildCookedTerrainLayerR16` に渡す（`CutTerrainLayerTile16` は量子化済みの全体の配列を受け取る）。
+  - 穴の段までの層が `Wetness` など `recipe` も出す値を載せると、`recipe` のある記述では「公開済み」として止まる。岸の湿りのような追加の値は、別の値（`WaterDistanceM` など）で渡す。

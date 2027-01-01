@@ -1,7 +1,9 @@
 ﻿// 地形格子を全体で量子化し、法線・LOD 誤差付きの NVTRN v0 を生成する。
 #include "TerrainCooker.h"
 
+#include "TerrainLayers/TerrainLayerRegistry.h"
 #include "TextureCooker.h"
+#include "Asset/AssetManifest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -68,7 +70,44 @@ namespace NorvesLib::Tools::AssetCook
             VariableArray<uint8_t> Splat1Bytes;
             VariableArray<uint8_t> GrassBytes;
             VariableArray<uint8_t> PuddleBytes;
+            VariableArray<VariableArray<uint8_t>> RegisteredLayerBytes;
         };
+
+        AnsiString DescribeOutput(const TerrainLayerOutputBinding& binding)
+        {
+            return AnsiString("地形の層「") + binding.Name + "」（FourCC「" +
+                   Core::Asset::FormatAssetPackageFourCCText(binding.Output.FourCC) + "」）";
+        }
+
+        bool ValidateOutput(const TerrainLayerOutputBinding& binding, Span<const Core::Asset::CookedTerrainLayerDesc> layers,
+                            AnsiString& error)
+        {
+            namespace Format = Core::Asset::CookedTerrainFormatV0;
+            if (layers.size() >= Format::MaxLayerCount)
+            {
+                return Fail(error, "%s を追加すると層の合計が上限の %u 層を超えます。",
+                            DescribeOutput(binding).c_str(), Format::MaxLayerCount);
+            }
+            for (const auto& layer : layers)
+            {
+                if (layer.FourCC == binding.Output.FourCC)
+                {
+                    return Fail(error, "%s の FourCC が他の層と重複しています。", DescribeOutput(binding).c_str());
+                }
+            }
+            const auto& semantic = binding.Output.Semantic;
+            const auto printable = [](unsigned char ch)
+            {
+                return ch >= 0x20 && ch <= 0x7e;
+            };
+            if (semantic.empty() || semantic.size() > Format::MaxSemanticBytes ||
+                !std::all_of(semantic.begin(), semantic.end(), printable))
+            {
+                return Fail(error, "%s の意味文字列には印字可能な ASCII 文字を 1～%u 文字指定してください。",
+                            DescribeOutput(binding).c_str(), Format::MaxSemanticBytes);
+            }
+            return true;
+        }
 
         uint8_t EncodeNormalComponent(double value)
         {
@@ -411,19 +450,19 @@ namespace NorvesLib::Tools::AssetCook
             desc.Layers[1].PixelFormat = CookedTexturePixelFormat::RG8UNorm;
             desc.Layers[1].ColorSpace = CookedTextureColorSpace::Linear;
             desc.Layers[1].Semantic = TerrainNormalSemantic;
+            const auto appendLayer = [&](AssetPackageFourCC fourCC, CookedTexturePixelFormat pixelFormat,
+                                         const AnsiString& semantic)
+            {
+                CookedTerrainLayerDesc layer;
+                layer.FourCC = fourCC;
+                layer.Encoding = Format::LayerEncodingEmbeddedNvtex;
+                layer.PixelFormat = pixelFormat;
+                layer.ColorSpace = CookedTextureColorSpace::Linear;
+                layer.Semantic = semantic;
+                desc.Layers.push_back(std::move(layer));
+            };
             if (masks != nullptr)
             {
-                const auto appendLayer = [&](AssetPackageFourCC fourCC, CookedTexturePixelFormat pixelFormat,
-                                             const AnsiString& semantic)
-                {
-                    CookedTerrainLayerDesc layer;
-                    layer.FourCC = fourCC;
-                    layer.Encoding = Format::LayerEncodingEmbeddedNvtex;
-                    layer.PixelFormat = pixelFormat;
-                    layer.ColorSpace = CookedTextureColorSpace::Linear;
-                    layer.Semantic = semantic;
-                    desc.Layers.push_back(std::move(layer));
-                };
                 const auto appendSplatLayer = [&](size_t firstLayer, AssetPackageFourCC fourCC)
                 {
                     AnsiString semantic = TerrainSplatSemanticPrefix;
@@ -459,6 +498,21 @@ namespace NorvesLib::Tools::AssetCook
                     appendLayer(TerrainPuddleLayerFourCC, CookedTexturePixelFormat::R8UNorm, Core::Asset::CookedTerrainFormatV0::PuddleSemantic);
                 }
             }
+            VariableArray<TerrainLayerOutputBinding> outputs;
+            if (!CollectTerrainLayerOutputs(settings.Layers, outputs, outError))
+            {
+                return false;
+            }
+            for (const auto& binding : outputs)
+            {
+                if (!ValidateOutput(binding, desc.Layers, outError))
+                {
+                    return false;
+                }
+                const auto& output = binding.Output;
+                appendLayer(output.FourCC, output.PixelFormat, output.Semantic);
+            }
+
             desc.Tiles.resize(tileCount);
             for (uint32_t tz = 0; tz < tileCountZ; ++tz)
             {
@@ -553,6 +607,22 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return false;
                         }
+                    }
+
+                    // 全出力の置き場を先に確保し、書き出しが終わるまで各 Span の参照先を動かさない。
+                    data.RegisteredLayerBytes.resize(outputs.size());
+                    const TerrainLayerTile region{tx, tz, tileCells, grid.Width, grid.Height, heightMin, heightMax};
+                    for (size_t i = 0; i < outputs.size(); ++i)
+                    {
+                        const auto& binding = outputs[i];
+                        auto& bytes = data.RegisteredLayerBytes[i];
+                        AnsiString detail;
+                        if (!binding.Layer->CutTile(binding.OutputIndex, region, bytes, detail))
+                        {
+                            return Fail(outError, "%s のタイル %zu (%u, %u) を切り出せません。%s",
+                                        DescribeOutput(binding).c_str(), tileIndex, tx, tz, detail.c_str());
+                        }
+                        tile.LayerBytes.push_back(bytes);
                     }
                 }
             }
