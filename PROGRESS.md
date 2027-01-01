@@ -24877,3 +24877,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: `Scripts/CookAssets.ps1` の `$NvtrnTerrainStampSourcePaths`（地形の区画を焼き直すかを決めるソースの一覧）に `Tools/AssetCook/TerrainLayers/` のファイルが 1 つも無い。高さの入力を読む `TerrainSpecInput.cpp` や、高さを変える層を直しても、区画が焼き直されない（`grep TerrainLayers Scripts/CookAssets.ps1` が 0 件。一覧には、移す前の置き場所の `TerrainSpec.cpp`・`TerrainCooker.cpp` だけがある）。高さを変える最初の層（水域の彫り込み）より前に直す必要がある。
 
 - W0-WR00-TERRAIN-LAYERS 要起票: `Scripts/CookAssets.ps1:178–197,687–704` の変更検出対象に `TerrainLayers/` が含まれていない。草原の区画を焼いた後、`TerrainSpecInput.cpp` の高さの読み取り処理だけを変更して AssetCook を再ビルドしても、`-CheckStamps` で既存の区画が `match` となり、通常の差分処理では焼き直されない。
+- U1 `ENV0` の識別子と、実行時に標本を引く口を足す: 着地(直し 0 回)

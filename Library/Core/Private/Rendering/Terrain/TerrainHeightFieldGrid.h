@@ -28,6 +28,8 @@ namespace NorvesLib::Core::Rendering::Terrain
         Container::VariableArray<Container::AnsiString> SplatLayerNames;
         /// 頂点ごとに 1 バイト、行優先（Columns × Rows）。層が無ければ空
         Container::VariableArray<uint8_t> PuddlePotential;
+        /// 環境条件は頂点ごとに RGBA の 4 バイト、行優先。ENV0 が無ければ空
+        Container::VariableArray<uint8_t> Environment;
         uint32_t TileCells = 0;
         uint32_t TileCountX = 0;
         uint32_t TileCountZ = 0;
@@ -54,6 +56,9 @@ namespace NorvesLib::Core::Rendering::Terrain
         float MaxHeight = 0.0f;
         /// 段 0 は表を持たず、段 1〜3 はそれぞれ stride 2・4・8
         LodLevel Lods[kLodCount];
+
+        /// 格子の範囲内の点に最も近い頂点の、行優先の添字
+        size_t NearestVertexIndex(float x, float z) const;
 
         /// 最細の升目が属するタイルの番号
         uint32_t CellTileId(uint32_t column, uint32_t row) const
