@@ -60,7 +60,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR02-CANOPY-DENSITY: 聞き手の周りの樹冠の密度を求め、環境音と残響に渡す
-- status: todo
+- status: done
 - gr: WR02
 - done-when: (1) 登録済みの空の遮蔽物のうち樹冠（`SkyOccluderClass::Canopy`）が、聞き手の周り（既定の半径 12 m）を上から覆う面積の割合を 0〜1 で返す問い合わせを足す。毎回全部を数えず、格子の索引から引く。(2) `Game/Gameplay/Audio/AmbienceEnvironmentSource` がその値を `CanopyDensity` に返す。残響の側に既にある滑らかにする処理と二重に掛けない。(3) 樹冠の無い場面では今と同じ 0。(4) `AmbienceEnvironmentSource.h` の「樹冠の密度は未実装」の注記を消す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
