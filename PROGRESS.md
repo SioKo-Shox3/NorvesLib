@@ -25274,3 +25274,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころは反復 2 の記録と同じ。今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。
 - U1 三角形メッシュの点検と、開いた縁の輪を取り出す関数を足す: 着地(直し 0 回)
 - U2 升目の中の面の分け方と、角を保つ点の決め方を作る: 着地(直し 0 回)
+## 2027-01-01 W4-WR20-CAVE-MESH（run 20270101-131959 の反復 1、途中）
+- Done: メッシュの点検と縁の輪を返す関数（`Math/TriangleMeshTopology.h`）と、升目 1 つの中の計算（`Private/Math/IsoSurfaceCell.h`）を入れた。Core の Debug のビルドは終了コード 0。リポジトリの外の使い捨ての計算は不一致 0 件（`.harness/relay/W4-WR20-CAVE-MESH-U1-verify.txt`、同 `U2-verify.txt`）。
+- Next: U3（格子からメッシュを帯ごとに作る公開の関数）、その後に U4（勾配と逆を向く三角形の直しと、AssetCook・Game のビルド）。指示書は `.harness/relay/` に用意済みで、そのまま渡せる。
+- Notes: 置き場所は Core の Math にした。並列の計算は、呼ぶ側が渡す `JobSystem` を使い、渡さなければ直列で動く形にする。
