@@ -234,12 +234,12 @@ namespace NorvesLib::Core::Vegetation
         };
 
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock,
-                                        Container::VariableArray<DetachedChunk>& pending) noexcept;
+        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept;
         uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
         void UnregisterProtectionMap() noexcept;
         bool OnBeforeProtectionChange(const ProtectionBounds& bounds) noexcept override;
         void ResumeChunk(Chunk& chunk) noexcept;
+        ProtectionPlane SampleFreeze(VegetationChunkCoord coord) const noexcept;
         const ProtectionPlane& GetFreeze(VegetationChunkCoord coord) noexcept;
         void SetStepDays(double days) noexcept;
         Channel* FindChannel(VegetationInputId id) noexcept;
@@ -250,8 +250,8 @@ namespace NorvesLib::Core::Vegetation
         bool IsCurrentInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) const noexcept;
         void RebuildTargets(Chunk& chunk, bool bStartSettled = false, bool bPending = false) noexcept;
         void MarkChanged(VegetationChunkCoord coord, uint32_t kind) noexcept;
-        void Approach(Chunk& chunk) noexcept;
-        void CatchUp(DetachedChunk& detached) noexcept;
+        void Approach(Chunk& chunk, const ProtectionPlane& freeze) noexcept;
+        void CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
         void CatchUpAllDetached() noexcept;
 
         ProtectionMap* m_pProtectionMap = nullptr;

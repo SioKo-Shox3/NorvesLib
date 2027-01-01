@@ -54,7 +54,8 @@ namespace NorvesLib::Core::Vegetation
             return true;
         }
 
-        void Compact(VegetationPlane& plane) noexcept
+        template<typename Plane>
+        void Compact(Plane& plane) noexcept
         {
             if (plane.Cells.empty())
             {
@@ -68,7 +69,7 @@ namespace NorvesLib::Core::Vegetation
                     return;
                 }
             }
-            plane = VegetationPlane{first, {}};
+            plane = Plane{first, {}};
         }
 
         VegetationInput CompactInput(VegetationInput input) noexcept
@@ -113,9 +114,11 @@ namespace NorvesLib::Core::Vegetation
             return a.Z == b.Z ? a.X < b.X : a.Z < b.Z;
         }
 
-        // NVVS 版 1。整数と float のビット列はリトルエンディアン。個数と名前の長さは 32 ビット。
+        // NVVS 版 2。整数と float のビット列はリトルエンディアン。個数と名前の長さは 32 ビット。
         // 各入力の名前の直後に、始まりの値の有無を 1 バイトで記す（なしは 0、受領済み・復元後の待機中は 1）。
-        constexpr uint32_t SaveVersion = 1;
+        // 最後に進めた刻みが保存時の刻みより前なら、3 種別の割合の後に凍結の強さを記す。
+        // 各面は先頭の 1 バイトが 1 なら一様な値を 1 個、0 なら全升目の値を順に並べる。
+        constexpr uint32_t SaveVersion = 2;
         using Bytes = Container::VariableArray<uint8_t>;
 
         template<typename T>
@@ -129,7 +132,8 @@ namespace NorvesLib::Core::Vegetation
             }
         }
 
-        void WritePlane(Bytes& bytes, const VegetationPlane& plane) noexcept
+        template<typename Plane>
+        void WritePlane(Bytes& bytes, const Plane& plane) noexcept
         {
             bytes.push_back(plane.Cells.empty() ? 1 : 0);
             if (plane.Cells.empty())
@@ -155,6 +159,7 @@ namespace NorvesLib::Core::Vegetation
             uint64_t LastStep;
             Container::Map<Container::AnsiString, SavedInput> Inputs;
             VegetationPlane Ratios[VegetationKindCount];
+            ProtectionPlane Freeze;
         };
 
         struct SaveReader
@@ -194,7 +199,8 @@ namespace NorvesLib::Core::Vegetation
                 return true;
             }
 
-            bool ReadPlane(VegetationPlane& plane, uint32_t cellCount) noexcept
+            template<typename Plane>
+            bool ReadPlane(Plane& plane, uint32_t cellCount) noexcept
             {
                 bool bUniform;
                 if (!ReadFlag(bUniform))
@@ -264,7 +270,7 @@ namespace NorvesLib::Core::Vegetation
                         return false;
                     }
                 }
-                return true;
+                return chunk.LastStep == stepIndex || ReadPlane(chunk.Freeze, cellCount);
             }
         };
     } // namespace
@@ -523,7 +529,8 @@ namespace NorvesLib::Core::Vegetation
             }
             Write(bytes, coord.X);
             Write(bytes, coord.Z);
-            Write(bytes, GetLastStepIndex(coord));
+            const uint64_t lastStep = GetLastStepIndex(coord);
+            Write(bytes, lastStep);
             Write(bytes, static_cast<uint32_t>(count));
             // 外した時点の入力も 1 を含めて保存し、復元後に今の入力で過去を計算し直さずに済むようにする。
             if (chunk)
@@ -553,13 +560,17 @@ namespace NorvesLib::Core::Vegetation
             {
                 WritePlane(bytes, chunk ? chunk->Layers[k].Ratio : initial);
             }
+            if (lastStep < m_StepIndex)
+            {
+                // 保護が変わる直前に追いつくため、未計算の刻みには今の地図の値が使える。
+                WritePlane(bytes, SampleFreeze(coord));
+            }
         }
         outBytes = std::move(bytes);
         return true;
     }
 
-    VegetationRestoreResult VegetationState::Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock,
-                                                     Container::VariableArray<DetachedChunk>& pending) noexcept
+    VegetationRestoreResult VegetationState::Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept
     {
         using Result = VegetationRestoreResult;
         if (bytes.size() < 8 || !bytes.data() ||
@@ -697,18 +708,18 @@ namespace NorvesLib::Core::Vegetation
                 }
             }
 
-            const auto detached = m_Detached.find(key);
-            const bool bPending = detached == m_Detached.end() && entry.LastStep < m_StepIndex;
-            if (detached != m_Detached.end())
-            {
-                detached->second.LastStep = entry.LastStep;
-            }
-            else if (bPending)
-            {
-                pending.push_back({chunk.Coord, entry.LastStep});
-            }
-            RebuildTargets(chunk, false, bPending);
+            RebuildTargets(chunk, false, entry.LastStep < m_StepIndex);
             ++it;
+        }
+
+        // 全座標の入力と割合を復元してから、付け外しの状態を変えずに遅れた分を進める。
+        for (const auto& [key, entry] : saved)
+        {
+            if (entry.LastStep < m_StepIndex)
+            {
+                DetachedChunk pending{entry.Coord, entry.LastStep};
+                CatchUp(pending, &entry.Freeze);
+            }
         }
         return result;
     }
@@ -972,6 +983,18 @@ namespace NorvesLib::Core::Vegetation
         }
     }
 
+    ProtectionPlane VegetationState::SampleFreeze(VegetationChunkCoord coord) const noexcept
+    {
+        ProtectionGrid grid;
+        if (m_pProtectionMap)
+        {
+            const double size = m_Config.ChunkSizeMeters;
+            m_pProtectionMap->SampleGrid(coord.X * size, coord.Z * size, m_Config.CellSizeMeters,
+                                        m_CellsPerSide, m_CellsPerSide, grid);
+        }
+        return std::move(grid.Freeze);
+    }
+
     const ProtectionPlane& VegetationState::GetFreeze(VegetationChunkCoord coord) noexcept
     {
         if (!m_pProtectionMap)
@@ -983,18 +1006,13 @@ namespace NorvesLib::Core::Vegetation
         auto [it, bInserted] = m_FreezeByChunk.try_emplace(MakeChunkKey(coord));
         if (bInserted)
         {
-            const double size = m_Config.ChunkSizeMeters;
-            ProtectionGrid grid;
-            m_pProtectionMap->SampleGrid(coord.X * size, coord.Z * size, m_Config.CellSizeMeters,
-                                        m_CellsPerSide, m_CellsPerSide, grid);
-            it->second = std::move(grid.Freeze);
+            it->second = SampleFreeze(coord);
         }
         return it->second;
     }
 
-    void VegetationState::Approach(Chunk& chunk) noexcept
+    void VegetationState::Approach(Chunk& chunk, const ProtectionPlane& freeze) noexcept
     {
-        const ProtectionPlane& freeze = GetFreeze(chunk.Coord);
         for (uint32_t k = 0; k < VegetationKindCount; ++k)
         {
             Layer& layer = chunk.Layers[k];
@@ -1108,7 +1126,7 @@ namespace NorvesLib::Core::Vegetation
         for (auto it = m_Active.begin(); it != m_Active.end();)
         {
             Chunk& chunk = **it;
-            Approach(chunk);
+            Approach(chunk, GetFreeze(chunk.Coord));
             if (!chunk.NeedsStep())
             {
                 it = m_Active.erase(it);
@@ -1211,7 +1229,7 @@ namespace NorvesLib::Core::Vegetation
         return through;
     }
 
-    void VegetationState::CatchUp(DetachedChunk& detached) noexcept
+    void VegetationState::CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze) noexcept
     {
         if (detached.LastStep >= m_StepIndex || m_CoefficientDays <= 0.0)
         {
@@ -1274,14 +1292,15 @@ namespace NorvesLib::Core::Vegetation
             }
             if (chunk && chunk->NeedsStep())
             {
-                Approach(*chunk);
+                Approach(*chunk, pSavedFreeze ? *pSavedFreeze : GetFreeze(coord));
             }
             detached.LastStep = next;
         }
         m_bInSource = false;
-        if (chunk && chunk->NeedsStep() && IsAttached(coord))
+        if (chunk && pSavedFreeze)
         {
-            m_Active.insert(chunk);
+            // 保存時の凍結で止まった場合も、次の刻みには今の地図で動けるかを調べ直す。
+            ResumeChunk(*chunk);
         }
     }
 

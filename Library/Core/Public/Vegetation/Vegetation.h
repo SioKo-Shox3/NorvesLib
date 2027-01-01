@@ -45,7 +45,12 @@ namespace NorvesLib::Core::Vegetation
         bool ResetSimulation() noexcept;
         /** @brief 時計と植生を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        /** @brief 時計と植生を復元し、付いているチャンクを今の刻みまで進める。Advance 中や入力の問い合わせ中は断る。 */
+        /**
+         * @brief 時計と植生を復元し、外れているチャンクも含めて保存時の刻みまで進める。
+         * 遅れていた刻みの入力を問い合わせるため、入力の持ち主は先に復元しておくこと。
+         * その間の凍結の強さは保存した値を使うので、保護領域の登録は復元の前でも後でもよい。
+         * Advance 中や入力の問い合わせ中は断る。
+         */
         VegetationRestoreResult RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept;
 
         /** @brief 場を借用して登録する。null または別の場が登録済みなら false。同じ場の再登録は成功する。 */
