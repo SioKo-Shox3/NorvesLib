@@ -102,7 +102,7 @@ namespace NorvesLib::Core::Vegetation
         VegetationState(VegetationState&&) = delete;
         VegetationState& operator=(VegetationState&&) = delete;
 
-        /** @brief 記録がないときだけ変更できる。チャンクの一辺は升目の一辺の 1〜256 倍の整数倍。 */
+        /** @brief チャンクの記録も外れた印もないときだけ変更できる。チャンクの一辺は升目の一辺の 1〜256 倍の整数倍。 */
         bool SetConfig(const VegetationStateConfig& config) noexcept;
         /** @brief 入力の登録、設定と資産のハッシュを残し、チャンクの記録と外れた印を消す。 */
         bool Reset(uint64_t stepIndex) noexcept;
@@ -123,7 +123,14 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 今の刻みまで進めてから目標を変更する。割合が動くのは次の刻みから。 */
         bool SetInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) noexcept;
         bool ClearInput(VegetationInputId id, VegetationChunkCoord coord) noexcept;
-        /** @brief 始まりからあった入力を記録する。すでに変化したチャンクの経過を保つ。 */
+        /**
+         * @brief 始まりの値は、その座標の SetInput・ClearInput や、AttachChunk・CatchUpChunk などで
+         * 追いつく処理より先に渡す。保存に含まれる口だけは復元後に渡してもよい。
+         * 記録のない口に初めて渡す値は、まだ追いついていない刻みにも始まりからあった入力として使う。
+         * 復元・SetInput・入力元のいずれかで既に記録がある口に初めて渡すときは、
+         * 控えだけを更新し、現在の入力・割合・版を保つ。
+         * 受け取り済みの始まりの値を変えるときは、古い入力で今の刻みまで追いついてから変更する。
+         */
         bool SetInitialInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) noexcept;
 
         bool DetachChunk(VegetationChunkCoord coord) noexcept;
@@ -141,7 +148,10 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 初回、種別変更、設定変更、Reset 後は true（全部見直す）。通常は差分を Z、X 順に返す。 */
         bool CollectChanges(VegetationKind kind, VegetationChangeCursor& cursor,
                             Container::VariableArray<VegetationChunkCoord>& outChunks) const noexcept;
-        /** @brief 目標へ近づいているか、いずれかの入力が始まりの値と異なるときに true。 */
+        /**
+         * @brief 目標へ近づいているか、いずれかの入力が始まりの値と異なるときに true。
+         * 復元した口の始まりの値を待っている間も true を返す。
+         */
         bool HasDifference(VegetationChunkCoord coord) const noexcept;
         bool IsAttached(VegetationChunkCoord coord) const noexcept;
         uint64_t GetLastStepIndex(VegetationChunkCoord coord) const noexcept;
@@ -171,11 +181,18 @@ namespace NorvesLib::Core::Vegetation
             IVegetationInputSource* pSource = nullptr;
         };
 
+        enum class InitialInputState : uint8_t
+        {
+            None,
+            Pending, // 復元した入力に対応する始まりの値がまだ届いていない。
+            Received
+        };
+
         struct InputRecord
         {
             VegetationInput Current;
             VegetationInput Initial;
-            bool bHasInitial = false;
+            InitialInputState InitialState = InitialInputState::None;
         };
 
         struct Layer

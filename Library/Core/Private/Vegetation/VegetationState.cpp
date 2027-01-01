@@ -113,6 +113,7 @@ namespace NorvesLib::Core::Vegetation
         }
 
         // NVVS 版 1。整数と float のビット列はリトルエンディアン。個数と名前の長さは 32 ビット。
+        // 各入力の名前の直後に、始まりの値の有無を 1 バイトで記す（なしは 0、受領済み・復元後の待機中は 1）。
         constexpr uint32_t SaveVersion = 1;
         using Bytes = Container::VariableArray<uint8_t>;
 
@@ -141,11 +142,17 @@ namespace NorvesLib::Core::Vegetation
             }
         }
 
+        struct SavedInput
+        {
+            VegetationInput Current;
+            bool bHasInitial = false;
+        };
+
         struct SavedChunk
         {
             VegetationChunkCoord Coord;
             uint64_t LastStep;
-            Container::Map<Container::AnsiString, VegetationInput> Inputs;
+            Container::Map<Container::AnsiString, SavedInput> Inputs;
             VegetationPlane Ratios[VegetationKindCount];
         };
 
@@ -176,13 +183,24 @@ namespace NorvesLib::Core::Vegetation
                 return true;
             }
 
-            bool ReadPlane(VegetationPlane& plane, uint32_t cellCount) noexcept
+            bool ReadFlag(bool& value) noexcept
             {
                 if (Remaining() == 0 || Data[Offset] > 1)
                 {
                     return false;
                 }
-                if (Data[Offset++] == 1)
+                value = Data[Offset++] == 1;
+                return true;
+            }
+
+            bool ReadPlane(VegetationPlane& plane, uint32_t cellCount) noexcept
+            {
+                bool bUniform;
+                if (!ReadFlag(bUniform))
+                {
+                    return false;
+                }
+                if (bUniform)
                 {
                     return Read(plane.Uniform) && IsRatio(plane.Uniform);
                 }
@@ -226,11 +244,11 @@ namespace NorvesLib::Core::Vegetation
                         return false;
                     }
                     auto [it, bInserted] = chunk.Inputs.try_emplace(std::move(name));
-                    if (!bInserted)
+                    if (!bInserted || !ReadFlag(it->second.bHasInitial))
                     {
                         return false;
                     }
-                    for (auto& plane : it->second.Planes)
+                    for (auto& plane : it->second.Current.Planes)
                     {
                         if (!ReadPlane(plane, cellCount))
                         {
@@ -270,7 +288,7 @@ namespace NorvesLib::Core::Vegetation
         }
         for (const auto& [id, record] : Inputs)
         {
-            if (!SameInput(record.Current, record.Initial))
+            if (record.InitialState == InitialInputState::Pending || !SameInput(record.Current, record.Initial))
             {
                 return true;
             }
@@ -280,7 +298,7 @@ namespace NorvesLib::Core::Vegetation
 
     bool VegetationState::SetConfig(const VegetationStateConfig& config) noexcept
     {
-        if (m_bInSource || !m_Chunks.empty() ||
+        if (m_bInSource || !m_Chunks.empty() || !m_Detached.empty() ||
             !std::isfinite(config.ChunkSizeMeters) || config.ChunkSizeMeters <= 0.0f ||
             !std::isfinite(config.CellSizeMeters) || config.CellSizeMeters <= 0.0f ||
             !std::isfinite(config.SettleThreshold) || config.SettleThreshold <= 0.0f)
@@ -302,7 +320,7 @@ namespace NorvesLib::Core::Vegetation
 
         m_Config = config;
         m_CellsPerSide = static_cast<uint32_t>(side);
-        // 入力の記録がなくても、外れた座標に追いつきが残っている場合がある。
+        // 刻みの日数が同じでも、新しい時定数で係数を計算し直す。
         const double days = m_CoefficientDays;
         m_CoefficientDays = 0.0;
         SetStepDays(days);
@@ -419,6 +437,7 @@ namespace NorvesLib::Core::Vegetation
                     }
                     Write(bytes, static_cast<uint32_t>(channel.Name.size()));
                     bytes.insert(bytes.end(), channel.Name.begin(), channel.Name.end());
+                    bytes.push_back(it->second.InitialState == InitialInputState::None ? 0 : 1);
                     for (const auto& plane : it->second.Current.Planes)
                     {
                         WritePlane(bytes, plane);
@@ -520,7 +539,7 @@ namespace NorvesLib::Core::Vegetation
             // 復元前の入力は控えだけ残す。保存にない座標はこの値で落ち着かせる。
             for (auto input = chunk.Inputs.begin(); input != chunk.Inputs.end();)
             {
-                if (!input->second.bHasInitial)
+                if (input->second.InitialState != InitialInputState::Received)
                 {
                     input = chunk.Inputs.erase(input);
                     continue;
@@ -544,7 +563,12 @@ namespace NorvesLib::Core::Vegetation
             SavedChunk& entry = found->second;
             for (auto& [name, input] : entry.Inputs)
             {
-                chunk.Inputs[RegisterInput(name)].Current = std::move(input);
+                InputRecord& record = chunk.Inputs[RegisterInput(name)];
+                record.Current = std::move(input.Current);
+                if (input.bHasInitial && record.InitialState != InitialInputState::Received)
+                {
+                    record.InitialState = InitialInputState::Pending;
+                }
             }
             // 保存にない口の控えは、始まりから掛かっていた値として割合にも反映する。
             for (const auto& channel : m_Channels)
@@ -740,9 +764,17 @@ namespace NorvesLib::Core::Vegetation
         }
 
         const InputRecord* previous = FindInput(id, coord);
-        if (previous && previous->bHasInitial && SameInput(previous->Initial, input))
+        const bool bHasInitial = previous && previous->InitialState == InitialInputState::Received;
+        if (bHasInitial && SameInput(previous->Initial, input))
         {
             return true;
+        }
+
+        // 初めて渡された値は未計算の刻みにも使う。受け取り済みの値を変えるときだけ、
+        // 古い入力で追いついてから、今の刻みで差が残っているかを調べる。
+        if (bHasInitial)
+        {
+            CatchUpChunk(coord);
         }
 
         Chunk& chunk = m_Chunks[MakeChunkKey(coord)];
@@ -750,11 +782,11 @@ namespace NorvesLib::Core::Vegetation
         const bool bHasDifference = chunk.HasDifference();
         auto [it, bInserted] = chunk.Inputs.try_emplace(id);
         InputRecord& record = it->second;
+        const bool bKeepCurrent = !bInserted && (record.InitialState != InitialInputState::Received || bHasDifference);
         record.Initial = CompactInput(input);
-        record.bHasInitial = true;
-        if (bHasDifference && !bInserted)
+        record.InitialState = InitialInputState::Received;
+        if (bKeepCurrent)
         {
-            // 復元などですでに経過がある口は、始まりの控えだけを更新する。
             return true;
         }
 

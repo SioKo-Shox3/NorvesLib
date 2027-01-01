@@ -72,7 +72,9 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 完了した刻みの番号。N 番の刻みを実行中は N − 1 を返す。 */
         uint64_t GetStepIndex() const noexcept;
         double GetStepDays() const noexcept;
+        /** @brief 段の実行中は端数を 0 として返す。 */
         double GetRemainderDays() const noexcept;
+        /** @brief N 番の刻みの段では、直前の境目（N − 1 刻み分）の通算日数を返す。 */
         double GetTotalDays() const noexcept;
 
         /**
@@ -81,6 +83,7 @@ namespace NorvesLib::Core::Vegetation
          */
         bool Reset() noexcept;
 
+        /** @brief N 番の刻みの段では、完了した刻みの番号を N − 1、端数を 0 として記録する。 */
         WorldSimulationClockState CaptureState() const noexcept;
         /**
          * @brief 通算を保って現在の刻みで復元する。刻みが異なれば出力先に true を書く。

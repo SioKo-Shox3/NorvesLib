@@ -24811,3 +24811,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 呼ぶ順: 場面を読み込んだら `SetBakedAssetHash` を先に呼び、次に `SetInitialInput` を呼ぶ。ハッシュが変わると、それまでの始まりの値も消える。
   - 復元の前に、外れている間も自分で変わる入力（踏み跡など）の `IVegetationInputSource` を登録しておく。登録が無いと、その間の入力の変化を再現できない。踏み跡の状態を足すときは、`RestoreSimulation` の中で、植生を追いつかせる前に踏み跡を復元する。
   - 入力が刻みごとに変わり続けるチャンクは飛ばせないので、追いつきの時間は外れていた刻みの数に比例する。
+- U4 評価で指摘された3件（復元後の始まりの値・段が読む時刻・外れたチャンクがあるときの設定変更）を直す: 着地(直し 1 回)

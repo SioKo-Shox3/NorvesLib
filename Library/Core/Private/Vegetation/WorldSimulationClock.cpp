@@ -96,6 +96,8 @@ namespace NorvesLib::Core::Vegetation
         m_bAdvancing = true;
         for (uint64_t index = previousStep + 1; index <= lastStep && !m_Stages.empty(); ++index)
         {
+            // 最初の刻みも含め、すべての段に直前の境目を見せる。
+            m_TotalMicroseconds = static_cast<int64_t>(index - 1) * m_StepMicroseconds;
             const WorldSimulationStep step{index, stepDays};
             for (const Registration& entry : m_Stages)
             {
@@ -105,8 +107,6 @@ namespace NorvesLib::Core::Vegetation
                 }
             }
 
-            // すべての段が終わってから、その刻みの終了時刻を公開する。
-            m_TotalMicroseconds = static_cast<int64_t>(index) * m_StepMicroseconds;
             if (m_bNeedsCompaction)
             {
                 const auto removed = std::remove_if(m_Stages.begin(), m_Stages.end(), [](const Registration& entry)
