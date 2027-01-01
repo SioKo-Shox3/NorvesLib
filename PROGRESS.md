@@ -24949,3 +24949,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定値は仮の値。植物の生え方に使い始めてから、節の値を調整する。
 - Next: W1-WR04-HABITAT-COOK（`ENV0` を読んで、草と散布の種と密度を決める）。
 - Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
+
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-105112 の反復 2、統合ブランチの取り込み、完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突したのは `Library/Core/Public/Vegetation/Vegetation.h` と `PROGRESS.md`。`Vegetation.h` は、統合ブランチ側の植生の状態と世界の時計（`m_State`・`m_Clock`）と、このタスクの下草の層の控え（`Undergrowth`・`m_PublishedData`・`m_Undergrowth`）の両方を残した。`PROGRESS.md` は統合ブランチ側を採った。
+  - 衝突を解いたほかに、コードは変えていない。完了条件 (1)〜(4) に当たる実装は、反復 1 で評価に合格したものと同じ。
+- 証拠: `.harness/runs/20270101-105112/verify-W1-WR06-CHUNK-REVISION-iter2.txt`（Debug の `Game`）と `W1-WR06-CHUNK-REVISION-iter2-assetcook.txt`（Debug の `AssetCook`）。どちらも取り込みの後の版で終了コード 0、exe のリンクまで通った。統合ブランチとの差の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。
+- 人が見る場所: 草原（`--scene=grassland`、開発ビルドだけ）。草の密度・丈・色と根元の暗さが前と同じで、視点を動かしても草の抜けた四角い区画が残らないこと。
+- Next: W1-WR06-GRASS-APPLY。その前に W1-WR05-VEGETATION-STATE-P1（下草の変わった区画だけを描画側と GPU へ渡す）を済ませたい。
+- Notes: 草の一覧から `data()` を消したので、リポジトリの外に `Chunks.data()` を使うコードがあればビルドが通らなくなる。添字か範囲 for に替える。
