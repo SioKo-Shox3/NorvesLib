@@ -25209,3 +25209,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
 - U1 三角形メッシュの型・復号・検査を Math に足す: 着地(直し 0 回)
 - U2 取り込みの設定に collision.mode の triangle_mesh を足す: 着地(直し 0 回)
+- U3 NVCOL v0 に三角形メッシュの区画の読み書きを足し、資産から共有ポインタで渡す: 着地(直し 0 回)
