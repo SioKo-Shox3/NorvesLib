@@ -25670,3 +25670,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 瞬間移動とみなす距離の既定は 3 m（仮）にする。1 フレームに 1 回まとめて動く物は、フレームが遅いと 1 歩で 1 m を超えるため。飛ぶ・休むなどで線分を切るときは、それまでに接地して進んだ端数も足す。
   - 移動をためた後に升目やチャンクの寸法を変え、線分が世界の端の外に出た場合は、その線分を次の刻みで捨てるまで保存できない。
 - U3 TrailDepositComponent と、固定歩ごとの収集を足す: 着地(直し 0 回)
+
+## 2027-01-01 W3-WR16-TRAIL-DEPOSIT（run 20270101-172221 の反復 3、完了）
+
+- Done:
+  - U3: 動くものに付ける `TrailDepositComponent`（重さ・幅・通り手の ID・有効）を足した。World の固定歩の終わり（段 `FixedEnd`）ごとに持ち主の位置を読み、接地したまま進んだ分だけを `TrailDepositQueue` にためる。`TrailField` が変わるのは、次に `Advance` で世界の時計が 1 刻み進むとき。
+  - 足さない移動: 飛び上がる歩・飛んでいる間・着地する歩、1 歩で `TeleportDistance`（既定 3 m、仮）を超えた移動、`MarkTeleported()` を呼んだ直後の歩、Entity か Component が無効か Tick を止めている間。切る前に接地して進んだ端数は足す。
+  - 橋や建物の床のように、真下の地形より `GroundTolerance`（既定 0.3 m、仮）を超えて高い所を歩いた分は足さない。踏み跡は地形の面にしか残せないため。
+  - 付けた Component が 1 つも無ければ、World に系（毎歩の処理）を登録しない。
+  - `ResetSimulation` と、状態を置き換えた `RestoreSimulation` の後は、読み込みの前後の位置を線分でつながない。
+- 証拠:
+  - `verify`（Game の Debug のビルド）は終了コード 0。`.harness/runs/20270101-172221/W3-WR16-TRAIL-DEPOSIT-verify.txt`
+  - 本物の World・地形・`SceneQuery` を使い捨てのプログラムで動かし、線分の本数と長さの合計を 58 回照合して全部一致。Component・Entity・World・`Vegetation` を壊す順を変えた 18 通りでも落ちない。`.harness/runs/20270101-172221/W3-WR16-TRAIL-DEPOSIT-U3-verify.txt`
+- Next: このタスクに残りは無い。走行体に付けて草原で見られるようにするのは、`W3-SCENE` が受け持つ。
+- Notes:
+  - 撮影・計測の確かめは回さない決まり。今はどのシーンにも付けていないので、見た目は変わらない。付けた後の見どころは、歩いた所だけに跡が付くこと、跳んだ区間と橋の上では真下の地面に付かないこと、着地の次の歩からまた付くこと。
+  - 接地の照会で無視する当たりは、この Component を付けた Entity のものだけ。体の当たりを別の Entity に持たせている物では、その当たりを地面と取り違えることがあるので、当たりを持つ Entity の方に付ける。
+  - 床の上の判定は、固定の高さを返す照会先で確かめた。本物の物理の当たりとの組み合わせは確かめていない。
+  - 可変の更新で動く物は、1 フレーム分の移動が 1 歩に入る。速い物では、遅いフレームの 1 フレーム分より `TeleportDistance` を大きくする。
