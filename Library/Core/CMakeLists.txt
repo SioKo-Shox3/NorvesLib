@@ -124,6 +124,7 @@ set(PRIVATE_SOURCES
     Private/Particle/FootSplashPlanner.cpp
     Private/Particle/HitEffectEmitter.cpp
     Private/Particle/VfxEffectSystem.cpp
+    Private/Particle/VfxFlipbookLibrary.cpp
     Private/Particle/DefeatBloodSequence.cpp
     Private/Particle/DefeatBloodPresenter.cpp
     Private/Particle/VanishEffectDefinition.cpp
