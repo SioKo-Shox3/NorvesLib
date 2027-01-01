@@ -205,18 +205,28 @@ namespace Game::LevelEdit
             }
 
             // 円弧の両端には隣の線と同じ座標を使う。
-            void AddArc(PointXZ center, double radius, double angle, double sweep, uint32_t segments,
-                        PointXZ start, PointXZ end) const
+            template<class Emit>
+            static void ForEachArcSegment(PointXZ center, double radius, double angle, double sweep,
+                                          uint32_t segments, PointXZ start, PointXZ end, Emit emit)
             {
                 PointXZ previous = start;
                 for (uint32_t i = 1; i < segments; ++i)
                 {
                     const double t = angle + sweep * i / segments;
                     const PointXZ next{center.X + radius * std::cos(t), center.Z + radius * std::sin(t)};
-                    Add(previous, next);
+                    emit(previous, next);
                     previous = next;
                 }
-                Add(previous, end);
+                emit(previous, end);
+            }
+
+            void AddArc(PointXZ center, double radius, double angle, double sweep, uint32_t segments,
+                        PointXZ start, PointXZ end) const
+            {
+                ForEachArcSegment(center, radius, angle, sweep, segments, start, end, [this](PointXZ a, PointXZ b)
+                {
+                    Add(a, b);
+                });
             }
 
             void AddCircle(PointXZ center, double radius) const
@@ -226,8 +236,206 @@ namespace Game::LevelEdit
             }
         };
 
+        bool HasConcaveCorner(RegionPoints points, double winding)
+        {
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                const auto& a = points[i];
+                const auto& b = points[(i + 1) % points.size()];
+                const auto& c = points[(i + 2) % points.size()];
+                const double cross = (double(b.x) - a.x) * (double(c.y) - b.y) -
+                                     (double(b.y) - a.y) * (double(c.x) - b.x);
+                if (winding * cross < 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // 外の縁の候補を始点から終点まで t = 0～1 で表す。
+        struct LineInterval
+        {
+            double Begin = 0;
+            double End = 1;
+
+            // 座標が low から high の間にある部分だけを残す。
+            bool ClipAxis(double origin, double delta, double low, double high)
+            {
+                if (delta == 0)
+                {
+                    return low <= origin && origin <= high;
+                }
+                const double a = (low - origin) / delta;
+                const double b = (high - origin) / delta;
+                Begin = std::max(Begin, std::min(a, b));
+                End = std::min(End, std::max(a, b));
+                return Begin < End;
+            }
+        };
+
+        // 辺の近くにある範囲は、辺に沿った長方形と両端の円を合わせた凸の形になる。
+        // どの部分と重なっても、最初に入る点から最後に出る点までが一つの区間になる。
+        LineInterval CoveredInterval(PointXZ start, PointXZ delta, double lengthSquared,
+                                     PointXZ a, PointXZ b, double radius)
+        {
+            const double dx = b.X - a.X;
+            const double dz = b.Z - a.Z;
+            const double edgeSquared = dx * dx + dz * dz;
+            const double x = start.X - a.X;
+            const double z = start.Z - a.Z;
+            // 内積と外積で辺に沿う座標と垂直な座標を求める。どちらも辺の長さを掛けた値になる。
+            const double limit = radius * std::sqrt(edgeSquared);
+            LineInterval covered;
+            if (edgeSquared == 0 ||
+                !covered.ClipAxis(x * dx + z * dz, delta.X * dx + delta.Z * dz, 0, edgeSquared) ||
+                !covered.ClipAxis(x * dz - z * dx, delta.X * dz - delta.Z * dx, -limit, limit))
+            {
+                covered = {1, 0};
+            }
+
+            // 円の中心から直線へ下ろした垂線の足を中心に、円内にある区間を求める。
+            for (const PointXZ center : {a, b})
+            {
+                const double cx = center.X - start.X;
+                const double cz = center.Z - start.Z;
+                const double cross = cx * delta.Z - cz * delta.X;
+                const double remaining = radius * radius * lengthSquared - cross * cross;
+                if (remaining > 0)
+                {
+                    const double dot = cx * delta.X + cz * delta.Z;
+                    const double half = std::sqrt(remaining);
+                    const double begin = std::max(0.0, (dot - half) / lengthSquared);
+                    const double end = std::min(1.0, (dot + half) / lengthSquared);
+                    if (begin < end)
+                    {
+                        covered.Begin = std::min(covered.Begin, begin);
+                        covered.End = std::max(covered.End, end);
+                    }
+                }
+            }
+            return covered;
+        }
+
+        struct FalloffScratch
+        {
+            VariableArray<Vegetation::ProtectionBounds> Bounds;
+            VariableArray<LineInterval> Intervals;
+        };
+
+        struct FalloffClipper
+        {
+            RegionPoints Points;
+            const RegionTransform& Transform;
+            const ProtectionLines& Lines;
+            FalloffScratch& Scratch;
+
+            // 連続する辺を一つの矩形で囲み、候補から離れた辺をまとめて飛ばす。
+            static constexpr size_t kGroupSize = 16;
+
+            void BuildBounds() const
+            {
+                Scratch.Bounds.clear();
+                for (size_t first = 0; first < Points.size(); first += kGroupSize)
+                {
+                    const auto& p = Points[first];
+                    Vegetation::ProtectionBounds bounds{p.x, p.y, p.x, p.y};
+                    const size_t end = std::min(first + kGroupSize, Points.size());
+                    for (size_t i = first + 1; i <= end; ++i)
+                    {
+                        const auto& q = Points[i % Points.size()];
+                        bounds.MinX = std::min(bounds.MinX, double(q.x));
+                        bounds.MinZ = std::min(bounds.MinZ, double(q.y));
+                        bounds.MaxX = std::max(bounds.MaxX, double(q.x));
+                        bounds.MaxZ = std::max(bounds.MaxZ, double(q.y));
+                    }
+                    Scratch.Bounds.push_back(bounds);
+                }
+            }
+
+            void Add(PointXZ a, PointXZ b, double radius, size_t source, size_t adjacent) const
+            {
+                const PointXZ delta{b.X - a.X, b.Z - a.Z};
+                const double lengthSquared = delta.X * delta.X + delta.Z * delta.Z;
+                if (Lines.Vertices.size() > Lines.Budget || !(lengthSquared > 0))
+                {
+                    return;
+                }
+
+                // 丸めで、ちょうどぼかし幅だけ離れた線まで消さないようにする。
+                radius *= 1.0 - 1e-7;
+                const double minX = std::min(a.X, b.X) - radius;
+                const double minZ = std::min(a.Z, b.Z) - radius;
+                const double maxX = std::max(a.X, b.X) + radius;
+                const double maxZ = std::max(a.Z, b.Z) + radius;
+                auto& intervals = Scratch.Intervals;
+                intervals.clear();
+                for (size_t group = 0; group < Scratch.Bounds.size(); ++group)
+                {
+                    const auto& bounds = Scratch.Bounds[group];
+                    if (bounds.MaxX < minX || bounds.MinX > maxX || bounds.MaxZ < minZ || bounds.MinZ > maxZ)
+                    {
+                        continue;
+                    }
+                    const size_t first = group * kGroupSize;
+                    const size_t end = std::min(first + kGroupSize, Points.size());
+                    for (size_t i = first; i < end; ++i)
+                    {
+                        if (i == source || i == adjacent)
+                        {
+                            continue;
+                        }
+                        const auto& p = Points[i];
+                        const auto& q = Points[(i + 1) % Points.size()];
+                        if (std::max(p.x, q.x) < minX || std::min(p.x, q.x) > maxX ||
+                            std::max(p.y, q.y) < minZ || std::min(p.y, q.y) > maxZ)
+                        {
+                            continue;
+                        }
+                        const auto interval = CoveredInterval(a, delta, lengthSquared,
+                                                              {p.x, p.y}, {q.x, q.y}, radius);
+                        if (interval.Begin == 0 && interval.End == 1)
+                        {
+                            return;
+                        }
+                        if (interval.Begin < interval.End)
+                        {
+                            intervals.push_back(interval);
+                        }
+                    }
+                }
+
+                // 辺に近い区間を始点順にたどり、どの区間にも含まれない部分だけを描く。
+                std::sort(intervals.begin(), intervals.end(), [](LineInterval left, LineInterval right)
+                {
+                    return left.Begin < right.Begin;
+                });
+                const auto world = [&](double t)
+                {
+                    return Transform.ToWorld(a.X + delta.X * t, a.Z + delta.Z * t);
+                };
+                double cursor = 0;
+                for (const auto& interval : intervals)
+                {
+                    if (cursor < interval.Begin)
+                    {
+                        Lines.Add(world(cursor), world(interval.Begin));
+                        if (Lines.Vertices.size() > Lines.Budget)
+                        {
+                            return;
+                        }
+                    }
+                    cursor = std::max(cursor, interval.End);
+                }
+                if (cursor < 1)
+                {
+                    Lines.Add(world(cursor), Transform.ToWorld(b.X, b.Z));
+                }
+            }
+        };
+
         void BuildProtectionLines(const Vegetation::ProtectionRegion& region, float height, size_t budget,
-                                  VariableArray<Vector3>& vertices)
+                                  VariableArray<Vector3>& vertices, FalloffScratch& scratch)
         {
             vertices.clear();
             const ProtectionLines lines{vertices, height, budget};
@@ -288,13 +496,20 @@ namespace Game::LevelEdit
             const double winding = area > 0 ? 1.0 : -1.0;
             const size_t count = points.size();
             const size_t edgeCount = count == 2 ? 1 : count;
+            const bool bClip = region.Shape == Vegetation::ProtectionShape::Polygon &&
+                std::isfinite(area) && area != 0 && std::isfinite(region.Yaw) && HasConcaveCorner(points, winding);
+            const FalloffClipper clipper{points, transform, lines, scratch};
+            if (bClip)
+            {
+                clipper.BuildBounds();
+            }
             PointXZ previousNormal = OutwardNormal(points[count - 1], points[0], winding);
             for (size_t i = 0; i < edgeCount && vertices.size() <= budget; ++i)
             {
                 const auto& a = points[i];
                 const auto& b = points[(i + 1) % count];
                 lines.Add(transform.ToWorld(a.x, a.y), transform.ToWorld(b.x, b.y));
-                if (!std::isfinite(area) || area == 0)
+                if (vertices.size() > budget || !std::isfinite(area) || area == 0)
                 {
                     continue;
                 }
@@ -302,20 +517,47 @@ namespace Game::LevelEdit
                 const PointXZ normal = OutwardNormal(a, b, winding);
                 const auto offset = [&](const Math::Vector2& point, PointXZ direction)
                 {
-                    return transform.ToWorld(point.x + width * direction.X, point.y + width * direction.Z);
+                    const double px = point.x + width * direction.X;
+                    const double pz = point.y + width * direction.Z;
+                    return bClip ? PointXZ{px, pz} : transform.ToWorld(px, pz);
                 };
                 const auto start = offset(a, normal);
-                lines.Add(start, offset(b, normal));
+                const auto end = offset(b, normal);
+                if (bClip)
+                {
+                    // ずらした線は元の辺からちょうどぼかし幅だけ離れている。
+                    clipper.Add(start, end, width, i, i);
+                }
+                else
+                {
+                    lines.Add(start, end);
+                }
 
                 // 出っ張った角だけ、前の辺からの回転角に沿って両端をつなぐ。
                 const double cross = previousNormal.X * normal.Z - previousNormal.Z * normal.X;
-                if (winding * cross > 0)
+                if (winding * cross > 0 && vertices.size() <= budget)
                 {
+                    constexpr uint32_t segments = kCircleSegments / 4;
                     const double dot = previousNormal.X * normal.X + previousNormal.Z * normal.Z;
-                    const auto center = transform.ToWorld(a.x, a.y);
-                    const double angle = std::atan2(previousNormal.Z, previousNormal.X) - region.Yaw;
-                    lines.AddArc(center, width, angle, std::atan2(cross, dot), kCircleSegments / 4,
-                                 offset(a, previousNormal), start);
+                    const double sweep = std::atan2(cross, dot);
+                    const double angle = std::atan2(previousNormal.Z, previousNormal.X);
+                    const auto arcStart = offset(a, previousNormal);
+                    if (bClip)
+                    {
+                        // 弦の中点は円弧より角に近い。そこまでの距離を使い、角を作る二辺は除く。
+                        const double radius = width * std::cos(sweep / (2 * segments));
+                        const size_t previous = i == 0 ? count - 1 : i - 1;
+                        lines.ForEachArcSegment({a.x, a.y}, width, angle, sweep, segments, arcStart, start,
+                            [&](PointXZ from, PointXZ to)
+                            {
+                                clipper.Add(from, to, radius, i, previous);
+                            });
+                    }
+                    else
+                    {
+                        lines.AddArc(transform.ToWorld(a.x, a.y), width, angle - region.Yaw, sweep, segments,
+                                     arcStart, start);
+                    }
                 }
                 previousNormal = normal;
             }
@@ -708,13 +950,14 @@ namespace Game::LevelEdit
             ? DebugDrawQueue::kMaxDebugLineVertices - initialCount : 0;
         const size_t budget = std::min(size_t(settings.MaxVertices), available);
         VariableArray<Vector3> protectionLines;
+        FalloffScratch scratch;
         size_t used = 0;
         for (const DrawCandidate& candidate : candidates)
         {
             size_t vertexCount = candidate.VertexCount;
             if (candidate.Kind == EMarkerKind::ProtectionRegion)
             {
-                BuildProtectionLines(candidate.Region, candidate.Position.y, budget - used, protectionLines);
+                BuildProtectionLines(candidate.Region, candidate.Position.y, budget - used, protectionLines, scratch);
                 vertexCount = protectionLines.size();
             }
             if (vertexCount > budget - used)
