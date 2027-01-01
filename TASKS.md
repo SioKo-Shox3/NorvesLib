@@ -168,7 +168,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。後の段の `-SCENE` の項目が、この組に水・洞窟・道を足す。特定の作品の物は置かない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR08-PROTECTION-MAP: 凍結・道を作らせない、の領域を置いて引ける仕組みを足す
-- status: doing
+- status: done
 - gr: WR08
 - done-when: (1) `Vegetation::ProtectionMap` が、円・箱・多角形の領域（優先度、縁のぼかし幅、段階）を持ち、位置から「凍結の強さ 0〜1」「道を作らせない強さ 0〜1」を返す。重なりは優先度が高い方、同じなら強い方。多数の領域でも全走査しない。(2) `ProtectionRegionComponent` を足し、シーンの保存・読み込み・レベルの配置の道具（マーカーの表示と検査）で扱える。(3) 焼いた層 `PRT0` と、地形の資産に添えた領域の一覧があれば、置いた領域と合わせて強い方を返す（読み口だけ。焼く側は別の項目）。(4) 領域が変わったことを版で知らせる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
