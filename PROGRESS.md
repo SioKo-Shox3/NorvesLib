@@ -25643,6 +25643,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W4-WR17-HOLE-COOK 要起票: 草原の地形で `terrain-tile:nvtrn:3,1` と `terrain-tile:nvtrn:3,3` を焼くと、前者のLOD 2、後者のLOD 5・6で三角形が反転し、地表が一部重なります。変更前からの現象です。
 - W4-WR17-HOLE-COOK 要起票: 升目が1 mの地形で `protection.regions` に中心 `[4,4]`、半寸法 `[2,2]`、回転90度、`falloff_m=0` の `freeze` の箱を指定すると、境界上の標本 `(6,6)` の保護の強さが0になります。
+
 - U1 高さ場に地表の穴の印と番号を持たせ、番号ごとの開閉を `TerrainSystem` が持つ: 着地(直し 0 回)
 
 ## 2027-01-01 W4-WR17-HOLE-FIELD（run 20270101-172225 の反復 1、途中）
