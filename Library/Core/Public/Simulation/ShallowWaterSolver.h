@@ -2,7 +2,7 @@
 
 /**
  * @file ShallowWaterSolver.h
- * @brief CPU で浅水方程式を解くための格子と境界条件を管理する。
+ * @brief CPU で浅水方程式を解き、格子の水深と流量を更新する。
  */
 
 #include "Container/Span.h"
@@ -25,7 +25,7 @@ namespace NorvesLib::Core::Simulation
         double Gravity = 9.81;     // 重力加速度（m/s²）。地表の標準重力を小数第 2 位に丸めた値。
         double ManningN = 0.035;   // マニングの粗度係数。自然の川の代表値。0 で摩擦なし。
         double DryDepth = 1.0e-4;  // 乾湿を判定する水深（m）。仮に 0.1 mm 未満を乾いた升目とする。
-        double CflNumber = 0.4;    // CFL 条件で使う係数。2 方向に流れるため余裕を見た仮の値。範囲は (0, 1]。
+        double CflNumber = 0.2;    // 範囲は (0, 0.25]。4 面からの流出を抑える上限の 8 割を仮の値とする。
         double MaxTimeStep = 0.1;  // 刻みの上限（秒）。流れが遅いときも 1 秒を少なくとも 10 分割する仮の値。
         int RowsPerBand = 8;       // 並列処理の帯の行数。等値面の計算と同じく仮に 8 行とする。
         Thread::JobSystem* Jobs = nullptr; // 呼び出し側が所有する。指定がなければ直列で計算する。
@@ -72,7 +72,19 @@ namespace NorvesLib::Core::Simulation
         InvalidBoundaryRange,
         InvalidBoundaryValue,
         OverlappingBoundaries,
-        AllocationFailed
+        AllocationFailed,
+        InvalidTimeStep,
+        NumericalFailure
+    };
+
+    /// 失敗した場合は Result に理由を返し、各計算値は 0 とする。
+    struct ShallowWaterStepResult
+    {
+        ShallowWaterResult Result = ShallowWaterResult::Success;
+        double TimeStep = 0.0;             // 実際に進めた時間（秒）
+        double MaxSurfaceChangeRate = 0.0; // 全升目での |Δh| / Δt の最大値（m/s）
+        double InflowVolume = 0.0;         // この歩で流入した水の量（m³）
+        double OutflowVolume = 0.0;        // この歩で流出した水の量（m³）
     };
 
     /// 升目の中心の値を借りる。幅は X 方向、奥行きは Z 方向で、(x, z) の添字は z * Width + x。
@@ -109,6 +121,21 @@ namespace NorvesLib::Core::Simulation
 
         /// 全区間を置き換える。同じ辺での重なりは認めず、指定のない範囲は壁とする。
         [[nodiscard]] ShallowWaterResult SetBoundaries(Container::Span<const ShallowWaterBoundary> boundaries) noexcept;
+
+        /// 有限で正の上限（秒）を指定して 1 歩進める。失敗時は格子と経過時間を変えない。
+        [[nodiscard]] ShallowWaterStepResult Step(double maxTimeStep) noexcept;
+
+        /// 初期化に成功してから進めた時間の合計（秒）。
+        double GetElapsedTime() const noexcept
+        {
+            return m_ElapsedTime;
+        }
+
+        /// 現在の水の量（m³）。乾いた升目に残った水も含む。
+        double GetWaterVolume() const noexcept
+        {
+            return m_WaterVolume;
+        }
 
         size_t GetWidth() const noexcept
         {
@@ -149,10 +176,31 @@ namespace NorvesLib::Core::Simulation
             void Apply(const ShallowWaterGridView& values) noexcept;
         };
 
+        struct Cell
+        {
+            double Depth;
+            double DischargeX;
+            double DischargeZ;
+        };
+
+        struct RowStats
+        {
+            double MaxWaveSpeed;
+            double MaxDepthChange;
+            double Volume;
+        };
+
+        bool MeasureWaveSpeeds(size_t zBegin, size_t zEnd) noexcept;
+        bool UpdateRows(size_t zBegin, size_t zEnd, double timeStep) noexcept;
+
         size_t m_Width = 0;
         size_t m_Height = 0;
         ShallowWaterConfig m_Config;
         Grid m_Grid;
+        Container::VariableArray<Cell> m_Next;
+        Container::VariableArray<RowStats> m_Rows;
+        double m_ElapsedTime = 0.0;
+        double m_WaterVolume = 0.0;
         Container::VariableArray<ShallowWaterBoundary> m_Boundaries;
     };
 } // namespace NorvesLib::Core::Simulation
