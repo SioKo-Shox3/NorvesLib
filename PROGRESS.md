@@ -24690,3 +24690,38 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 変えたのは一覧のデータだけで、CMake はこの一覧を読み込んでいないため、Game のビルドは回していない。Game も起動していない。
   - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
   - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
+
+- U1 種の適性の評価器を足し、草の種の JSON の habitat の節を読む: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR04-HABITAT-MODEL（run 20270101-083231 の反復 1、完了）
+- Done:
+  - `Vegetation/HabitatModel.h`・`.cpp` を足した。8 つの条件の値の組（`HabitatSample`）、条件ごとの 4 点の範囲を持つ種の規則（`HabitatRule`）、適性を返す関数（`EvaluateHabitat`）、位置で決まる雑音を足した適性を返す関数（`EvaluateHabitatAt`）がある。
+  - 草の種の JSON の `habitat` の節を読み、`GrassSpecies` の `bHasHabitat` と `Habitat` に入れる。
+- コードを追って確かめたこと（完了条件の番号順）:
+  - (1) 良い範囲は両端を含めて 1、下の端以下と上の端以上は 0、その間は直線。端と良い範囲の境を同じ値にすると、坂の無い段になる。規則に書かれていない条件と、値の無い条件は 1 とみなす。
+  - (2) 雑音はワールドの X・Z、格子の間隔、`seed` だけで決まる。大きさ（`noiseAmplitude`、既定 0）と間隔（`noiseScaleMeters`、既定 8 m は仮）は規則の値。足す量は適性の値までに抑えるので、適性 0 の所には生えない。
+  - (3) 節の無い種は `bHasHabitat` が false のまま。配置・描画・cook はまだこの値を読まないので、今の動きは変わらない。数が有限でない・4 点が昇順でない（等しいのは可）・知らない欄は、「種 wet_grass の habitat.wetness は…」の形の誤りになり、読み込み先の表は変わらない。
+  - (4) `HabitatModel` が include するのは標準ライブラリだけ。計算は .cpp にあり、Core をリンクする cook の道具と実行時が同じ関数を呼べる。
+- `habitat` に書ける欄: `wetness`・`flow`・`sunlight`・`windExposure`・`soilDepth`（どれも 0〜1。日当たりは平地が 0.5）、`slopeDegrees`（度）、`heightMeters`（ワールドの高さ、m）、`waterDistanceMeters`（m）。それぞれ 4 個の数の配列。ほかに `noiseAmplitude`（0〜1）と `noiseScaleMeters`（正の数）。
+- 証拠: `.harness/runs/20270101-083231/verify-W1-WR04-HABITAT-MODEL.txt`。Debug の `Game` のビルドが終了コード 0 で、`HabitatModel.cpp`・`GrassSpecies.cpp` のコンパイルと `Game.exe` のリンクまで通った。同じヘッダを読む `AssetCook` の Debug のビルドも終了コード 0（同じ場所の `W1-WR04-HABITAT-MODEL-assetcook-build.txt`）。変えたファイルの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。適性の値と誤りの文は、動かして見てはいない。
+- 人が見る場所: この変更だけでは画面に何も出ない。W1-WR04-HABITAT-COOK で草原を焼き直した後に、湿りや傾斜の変わり目で草の種が切り替わることと、境が直線に見えないことを見る。
+- Next: W1-WR04-HABITAT-COOK（草の場と散布の cook がこの規則を使う）。
+- Notes:
+  - 同梱の `GrassSpecies.json` には `habitat` を書いていない。書くと、cook がこの節を使い始めたときに今の草原の見た目が変わるため。
+  - 中が空の `habitat` は「規則あり・どこでも適性 1」と読む。
+  - `EvaluateHabitatAt` の `seed` には、種ごとに違う値を渡す。同じ値だと、どの種にも同じ雑音が足されるので、種どうしの境が崩れにくい。
+- U2 double に入らない数と NaN・Infinity でも、habitat の誤りに種の名前と欄を出す: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR04-HABITAT-MODEL（run 20270101-083231 の反復 2、差し戻しの直し、完了）
+- Done:
+  - 草の種の JSON の `habitat` に `1e400` のような大きすぎる数があるとき、「種 wet_grass の habitat.wetness は…」の形で、種の名前と欄を添えた誤りを返すようにした。これまでは JSON 全体の解析が先に失敗し、「草種別の JSON を解析できません」としか出なかった。
+  - 同じ理由で種の名前と欄が出なかった `1e-400` のような 0 に近すぎる数と、`NaN`・`Infinity`・`-Infinity` をそのまま書いた場合も、同じ形の誤りになる。
+- コードを追って確かめたこと:
+  - 読み直しは解析に失敗した後だけ、写しに対して行う。元の入力は必ず拒否し、読み込み先の表は変わらない。正しい JSON の読み込みに余分な処理は増えていない。
+  - 種の名前などの文字列の中は書き換えない。`01e400` や括弧の閉じ忘れのような文法の誤りと、`habitat` の外だけにある大きすぎる数は、今までどおり「草種別の JSON を解析できません」になる。
+- 証拠: `.harness/runs/20270101-083231/verify-W1-WR04-HABITAT-MODEL-2.txt`（Debug の `Game`）と、同じ場所の `W1-WR04-HABITAT-MODEL-assetcook-build-2.txt`（同じ読み込みを使う `AssetCook`）。どちらも終了コード 0。変えたファイルの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。誤りの文は、動かして見てはいない。
+- 人が見る場所: 反復 1 の記録と同じ。この変更だけでは画面に何も出ない。
+- Next: W1-WR04-HABITAT-COOK（草の場と散布の cook がこの規則を使う）。
+- Notes: 0 に近すぎる数の誤りの文も「有限の 4 個の数を昇順に…」になる。種の名前と欄で場所は分かるので、文は分けていない。
