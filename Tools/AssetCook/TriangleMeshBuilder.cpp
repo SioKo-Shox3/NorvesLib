@@ -245,6 +245,18 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        double CoordinateStep(const TBounds<double>& bounds)
+        {
+            double magnitude = 0.0;
+            for (uint32_t axis = 0; axis < 3; ++axis)
+            {
+                magnitude = std::max({magnitude, std::abs(bounds.Min.Values[axis]), std::abs(bounds.Max.Values[axis])});
+            }
+            // 格子への丸めと単精度への変換で絶対値が増える分を 1 刻み確保する。
+            constexpr double ratio = Math::TriangleMeshMinStepRatio;
+            return magnitude * ratio / (1.0 - ratio);
+        }
+
         Status SplitChunks(Span<const Triangle> triangles, Span<const Position> positions,
                            const TriangleMeshBuildOptions& options, ChunkPlan& plan, float& requiredStep)
         {
@@ -266,10 +278,16 @@ namespace NorvesLib::Tools::AssetCook
                 plan.Bounds.Include(bounds);
                 largest = std::max(largest, bounds.Extent(bounds.WidestAxis()));
             }
-            const double limit = MaxIntervals * options.MaxQuantizationStep;
+            // 間隔を単精度に切り上げても設定を超えない広がりで分割する。
+            float maxStep = static_cast<float>(options.MaxQuantizationStep);
+            if (maxStep > options.MaxQuantizationStep)
+            {
+                maxStep = std::nextafter(maxStep, 0.0f);
+            }
+            const double limit = MaxIntervals * static_cast<double>(maxStep);
             if (largest > limit)
             {
-                requiredStep = RoundStepUp(largest / MaxIntervals);
+                requiredStep = RoundStepUp(std::max(largest / MaxIntervals, CoordinateStep(plan.Bounds)));
                 return Status::TriangleTooLarge;
             }
 
@@ -308,19 +326,6 @@ namespace NorvesLib::Tools::AssetCook
                 pending.push_back({range.First, half});
             }
             return Status::Success;
-        }
-
-        float ChooseStep(const ChunkPlan& plan)
-        {
-            double magnitude = 0.0;
-            for (uint32_t axis = 0; axis < 3; ++axis)
-            {
-                magnitude = std::max({magnitude, std::abs(plan.Bounds.Min.Values[axis]),
-                                      std::abs(plan.Bounds.Max.Values[axis])});
-            }
-            // 復元後の絶対値は格子への丸めで最大半刻み増える。単精度への丸めも含めて 1 刻み分を確保する。
-            constexpr double ratio = Math::TriangleMeshMinStepRatio;
-            return RoundStepUp(std::max(plan.MaxChunkExtent / MaxIntervals, magnitude * ratio / (1.0 - ratio)));
         }
 
         VariableArray<GridPoint> Quantize(Span<const Position> positions, Span<Triangle> triangles,
@@ -751,7 +756,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return result;
             }
-            const float step = ChooseStep(plan);
+            const float step = RoundStepUp(std::max(plan.MaxChunkExtent / MaxIntervals, CoordinateStep(plan.Bounds)));
             if (step > options.MaxQuantizationStep)
             {
                 result.Status = Status::CoordinatesTooFar;

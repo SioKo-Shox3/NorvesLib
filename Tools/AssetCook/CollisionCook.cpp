@@ -7,6 +7,7 @@
 #include <meshoptimizer.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -31,6 +32,7 @@ namespace NorvesLib::Tools::AssetCook
         case CollisionImportMode::Convex: return "convex";
         case CollisionImportMode::Compound: return "compound";
         case CollisionImportMode::PerBoneCapsules: return "per_bone_capsules";
+        case CollisionImportMode::TriangleMesh: return "triangle_mesh";
         }
         return "unknown";
     }
@@ -43,6 +45,7 @@ namespace NorvesLib::Tools::AssetCook
         case CookedCollisionShapeKind::Box: return "box";
         case CookedCollisionShapeKind::Capsule: return "capsule";
         case CookedCollisionShapeKind::Convex: return "convex";
+        case CookedCollisionShapeKind::TriangleMesh: return "triangle_mesh";
         }
         return "unknown";
     }
@@ -125,6 +128,7 @@ namespace NorvesLib::Tools::AssetCook
                 options.Capsule.RadiusPercentile = static_cast<float>(settings.CapsuleRadiusPercentile);
                 options.PerBone.MinWeight = static_cast<float>(settings.PerBoneMinWeight);
                 return true;
+            case CollisionImportMode::TriangleMesh:
             case CollisionImportMode::None:
                 return false;
             }
@@ -234,6 +238,37 @@ namespace NorvesLib::Tools::AssetCook
             return data;
         }
 
+        AnsiString StepAdvice(float step)
+        {
+            // 表示した値をそのまま設定しても必要な単精度の値を下回らないようにする。
+            char value[64];
+            std::snprintf(value, sizeof(value), "%.9f", std::ceil(static_cast<double>(step) * 1e9) / 1e9);
+            if (step > 1.0f)
+            {
+                return AnsiString("必要な格子の間隔は ") + value + " m で、maxQuantizationStep の上限 1 m を超えます。"
+                       "モデルを原点に近づけるか、モデルを縮小するか、大きな三角形を分割してください。";
+            }
+            return AnsiString("collision.triangleMesh.maxQuantizationStep を ") + value + " 以上にしてください。";
+        }
+
+        // 木の葉の順に並んだ三角形から、除去後も使われている表面だけを採番する。
+        void CompactSurfaces(Math::TriangleMesh& mesh)
+        {
+            VariableArray<uint16_t> remap(mesh.SurfaceNames.size(), UINT16_MAX);
+            VariableArray<Core::Container::String> names;
+            for (auto& triangle : mesh.Triangles)
+            {
+                auto& index = remap[triangle.Surface];
+                if (index == UINT16_MAX)
+                {
+                    index = static_cast<uint16_t>(names.size());
+                    names.push_back(std::move(mesh.SurfaceNames[triangle.Surface]));
+                }
+                triangle.Surface = index;
+            }
+            mesh.SurfaceNames = std::move(names);
+        }
+
         void LogCollisionFit(AnsiStringView modelLogicalPath, const CollisionCookReport& report)
         {
             AnsiString line("COLLISION_FIT asset=");
@@ -268,6 +303,10 @@ namespace NorvesLib::Tools::AssetCook
                 case CookedCollisionShapeKind::Capsule:
                     std::snprintf(buffer, sizeof(buffer), "(%.9g,%.9g)", d.x, d.y);
                     break;
+                case CookedCollisionShapeKind::TriangleMesh:
+                    std::snprintf(buffer, sizeof(buffer), "(%zu,%zu)", report.TriangleMesh.TriangleCount,
+                                  report.TriangleMesh.ChunkCount);
+                    break;
                 case CookedCollisionShapeKind::Convex:
                     std::snprintf(buffer, sizeof(buffer), "(%u,%u)", shape.ConvexVertexCount, shape.ConvexPlaneCount);
                     break;
@@ -275,35 +314,91 @@ namespace NorvesLib::Tools::AssetCook
                 line += buffer;
             }
             line += "\n";
+            if (report.Mode == CollisionImportMode::TriangleMesh)
+            {
+                const auto& mesh = report.TriangleMesh;
+                line += "COLLISION_TRIANGLE_MESH asset=";
+                line += MakeCollisionLogicalPath(modelLogicalPath);
+                char fields[512];
+                std::snprintf(fields, sizeof(fields),
+                              " input_triangles=%zu triangles=%zu vertices=%zu chunks=%zu nodes=%zu max_tree_depth=%u"
+                              " step=%.17g degenerate_triangles=%zu duplicate_triangles=%zu boundary_edges=%zu"
+                              " ambiguous_edges=%zu surfaces=%zu\n",
+                              mesh.InputTriangleCount, mesh.TriangleCount, mesh.VertexCount, mesh.ChunkCount,
+                              mesh.NodeCount, mesh.MaxTreeDepth, mesh.Step, mesh.DegenerateTriangleCount,
+                              mesh.DuplicateTriangleCount, mesh.BoundaryEdgeCount, mesh.AmbiguousEdgeCount, report.SurfaceCount);
+                line += fields;
+            }
             std::fwrite(line.data(), 1, line.size(), stderr);
         }
     }
 
     bool CookCollisionShapes(const CollisionFitInput& input, const CollisionImportSettings& settings,
-                             AnsiStringView modelLogicalPath, CollisionCookResult& out, AnsiString& error)
+                             AnsiStringView modelLogicalPath, CollisionCookResult& out, AnsiString& error,
+                             CollisionTriangleSurfaces surfaces)
     {
-        const auto fail = [&](const char* reason, const char* status)
+        const auto fail = [&](const AnsiString& reason, const char* status)
         {
             error = AnsiString("衝突形状を作れませんでした(") + AnsiString(modelLogicalPath) + "): " + reason + " (" + status + ")";
             return false;
         };
-        const auto fitFailure = [&](CollisionFitStatus status)
-        {
-            return fail(FitFailureReason(status), GetCollisionFitStatusName(status));
-        };
-        CollisionFitOptions options;
-        if (!MakeFitOptions(settings, options))
-        {
-            return fitFailure(CollisionFitStatus::InvalidOptions);
-        }
-
+        Core::Asset::CookedCollisionData data;
+        CollisionCookReport report;
+        report.Mode = settings.Mode;
         const auto start = std::chrono::steady_clock::now();
-        const auto fit = FitWelded(input, options);
-        if (!fit.Succeeded())
+        if (settings.Mode == CollisionImportMode::TriangleMesh)
         {
-            return fitFailure(fit.Status);
+            const auto& options = settings.TriangleMesh;
+            auto built = BuildTriangleMesh({input.Positions, input.Indices, surfaces.Indices, surfaces.Names},
+                                           {options.MaxTrianglesPerChunk, options.MaxQuantizationStep, options.MaxLeafTriangles});
+            switch (built.Status)
+            {
+            case TriangleMeshBuildStatus::InvalidInput:
+                return fail("頂点、索引、表面の対応が不正です。元のメッシュと "
+                            "collision.triangleMesh.surfaces を確認してください。", "InvalidInput");
+            case TriangleMeshBuildStatus::InvalidOptions:
+                return fail("collision.triangleMesh の maxTrianglesPerChunk は 1～65536、maxLeafTriangles は 1～16、"
+                            "maxQuantizationStep は 0 より大きく 1 以下にしてください。", "InvalidOptions");
+            case TriangleMeshBuildStatus::NoTriangles:
+                return fail("修復や格子への丸めの後に三角形が残りません。repair の設定を確認するか、"
+                            "collision.triangleMesh.maxTrianglesPerChunk を小さくして塊を分けてください。", "NoTriangles");
+            case TriangleMeshBuildStatus::TriangleTooLarge:
+                return fail("1 枚の三角形が塊に収まりません。" + StepAdvice(built.RequiredStep), "TriangleTooLarge");
+            case TriangleMeshBuildStatus::CoordinatesTooFar:
+                return fail("頂点が原点から遠すぎます。origin.mode で原点を見直してください。" +
+                            StepAdvice(built.RequiredStep), "CoordinatesTooFar");
+            case TriangleMeshBuildStatus::ValidationFailed:
+                return fail(AnsiString("三角形メッシュの検査に失敗しました（") + built.ValidationStatusName +
+                            "）。元のメッシュを確認するか、collision.mode を box などに変更してください。", "ValidationFailed");
+            case TriangleMeshBuildStatus::Success:
+                break;
+            }
+            CompactSurfaces(built.Mesh);
+            report.TriangleMesh = built.Report;
+            report.SurfaceCount = built.Mesh.SurfaceNames.size();
+            report.HullVolumeRetained = 0.0f;
+            data.Shapes.emplace_back().Kind = CookedCollisionShapeKind::TriangleMesh;
+            data.TriangleMeshes.push_back(std::move(built.Mesh));
         }
-        const auto data = MakeCollisionData(fit);
+        else
+        {
+            CollisionFitOptions options;
+            if (!MakeFitOptions(settings, options))
+            {
+                return fail(FitFailureReason(CollisionFitStatus::InvalidOptions),
+                            GetCollisionFitStatusName(CollisionFitStatus::InvalidOptions));
+            }
+            const auto fit = FitWelded(input, options);
+            if (!fit.Succeeded())
+            {
+                return fail(FitFailureReason(fit.Status), GetCollisionFitStatusName(fit.Status));
+            }
+            data = MakeCollisionData(fit);
+            report.SolidVolume = fit.SolidVolume;
+            report.ShapeVolume = fit.ShapeVolume;
+            report.VolumeRatio = fit.VolumeRatio;
+            report.HullVolumeRetained = fit.HullVolumeRetained;
+        }
         VariableArray<uint8_t> payload;
         const auto writeStatus = SerializeCookedCollision(data, payload);
         if (writeStatus != Core::Asset::CookedCollisionWriteStatus::Success)
@@ -322,14 +417,8 @@ namespace NorvesLib::Tools::AssetCook
             return fail("読み戻した形状の数、種類、寸法が書き出した値と一致しません。", "ShapeMismatch");
         }
 
-        CollisionCookReport report;
         report.Milliseconds = static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
-        report.Mode = settings.Mode;
-        report.SolidVolume = fit.SolidVolume;
-        report.ShapeVolume = fit.ShapeVolume;
-        report.VolumeRatio = fit.VolumeRatio;
-        report.HullVolumeRetained = fit.HullVolumeRetained;
         report.Shapes.reserve(shapes.size());
         for (const auto& shape : shapes)
         {
