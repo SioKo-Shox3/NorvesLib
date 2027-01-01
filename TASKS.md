@@ -792,7 +792,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。今の GPU の粒のシェーダー（`Assets/Shaders/Particles/ParticleDraw.frag`）は模様を位相から計算していて、テクスチャを読まない。着手時に CPU の側（板）も確かめる。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR50-NVVAT-FORMAT: 形の変わるメッシュの列の形式 `nvvat.v0` を足す
-- status: todo
+- status: done
 - gr: WR50
 - done-when: (1) フレームごとの頂点数と三角形数、量子化した位置・法線・速さ、全体と各フレームの範囲、コマの速さ、材質の種類、速さの有無の印を持つ形式と、書き出し・読み込みを足す。フレームは別々に読める位置に置く。(2) 壊れたデータを理由を分けて断る。(3) `AssetKind` は World か新しい番号のどちらにするかを、既存の割り振りを調べて決める。(4) 形式を `Docs/Architecture/NVVATv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
