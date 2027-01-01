@@ -24949,3 +24949,80 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定値は仮の値。植物の生え方に使い始めてから、節の値を調整する。
 - Next: W1-WR04-HABITAT-COOK（`ENV0` を読んで、草と散布の種と密度を決める）。
 - Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
+
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-105112 の反復 2、統合ブランチの取り込み、完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突したのは `Library/Core/Public/Vegetation/Vegetation.h` と `PROGRESS.md`。`Vegetation.h` は、統合ブランチ側の植生の状態と世界の時計（`m_State`・`m_Clock`）と、このタスクの下草の層の控え（`Undergrowth`・`m_PublishedData`・`m_Undergrowth`）の両方を残した。`PROGRESS.md` は統合ブランチ側を採った。
+  - 衝突を解いたほかに、コードは変えていない。完了条件 (1)〜(4) に当たる実装は、反復 1 で評価に合格したものと同じ。
+- 証拠: `.harness/runs/20270101-105112/verify-W1-WR06-CHUNK-REVISION-iter2.txt`（Debug の `Game`）と `W1-WR06-CHUNK-REVISION-iter2-assetcook.txt`（Debug の `AssetCook`）。どちらも取り込みの後の版で終了コード 0、exe のリンクまで通った。統合ブランチとの差の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。
+- 人が見る場所: 草原（`--scene=grassland`、開発ビルドだけ）。草の密度・丈・色と根元の暗さが前と同じで、視点を動かしても草の抜けた四角い区画が残らないこと。
+- Next: W1-WR06-GRASS-APPLY。その前に W1-WR05-VEGETATION-STATE-P1（下草の変わった区画だけを描画側と GPU へ渡す）を済ませたい。
+- Notes: 草の一覧から `data()` を消したので、リポジトリの外に `Chunks.data()` を使うコードがあればビルドが通らなくなる。添字か範囲 for に替える。
+- U1 チャンクごとの版とまとめて差し替える口を足し、GPU の常駐をチャンクの版で判断する: 着地(直し 0 回)
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-085232 の反復 1、途中）
+- Done: U1。`GrassField` に `ApplyChunks`（全件を検査してからまとめて反映し、場の版は 1 回だけ進む）と `GetChunkRevision` を足した。描画の写しに場の番号・種の表の版・チャンクごとの版を載せ、`GrassFieldGpuWindow` はこの 3 つで常駐を判断する。Debug の `Game` のビルドは終了コード 0。
+- In progress: 完了条件の (3)。`BuildRenderData` は今も全チャンクの画素を写す。U2（画素を共有の領域に置き、写しはそこを指すだけにする）と U3（空の遮蔽に渡す下草の層を、変わったチャンクの範囲だけ直す）が残っている。
+- Next: U2、その後に U3。指示書は `.harness/relay/W1-WR06-CHUNK-REVISION-U2.brief.md` と `-U3.brief.md` に書いてあり、そのまま渡せる。
+  - 画素の配列を読む所の多くが `paths` の外にあるので、読み方を変えずに済むよう、`LayerAPixels`・`LayerBPixels` は読み取り専用の範囲（Span）に変える設計にした。
+- U2 描画の写しと画素を共有し、変わったチャンクの分だけ写す: 着地(直し 0 回)
+- U3 空の遮蔽に渡す下草の層を、変わったチャンクの範囲だけ計算し直す: 着地(直し 0 回)
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-085232 の反復 2、完了）
+  - 草の場の画素を、チャンク 1 つ分の区画が並ぶ共有の領域に置いた。描画の写しは画素を写さず、この領域を指す。差し替えた画素は、使用中の写しが見ていない区画へ書く。
+  - 空の遮蔽に渡す下草の層は、前に公開した写しとチャンクの版を比べ、変わったチャンクとその縁だけを計算し直すようにした（`GrassField::UpdateSkyOcclusionUndergrowth`）。
+  - `BuildGrassFieldFromCooked` は、全チャンクを 1 回の `ApplyChunks` で入れる。
+  - (1) `GetChunkRevision` がチャンクごとの版を返し、`ApplyChunks` が複数のチャンクを場の版 1 回の更新で差し替える。1 件でも不正なら何も変えない。
+  - (2) `GrassFieldGpuWindow` は、場の番号・種の表の版・チャンクの版で常駐を判断する。変わっていないチャンクは送り直さない。種の表か場そのものが変わったときは、全部を送り直す。
+  - (3) 1 つのチャンクを変えたときに写す画素は、そのチャンクの分だけ。空きの区画が足りないときだけ領域を作り直し、全チャンクを詰めて写す。チャンクの一覧（1 件 32 バイト以下）は、読み手が連続した配列を使うので毎回全件を複製する。
+  - (4) `SetChunk`・`RemoveChunk` の戻り値と場の版の進み方、`Sample` が読む画素と補間の式は変えていない。画素を読む側のコードは、`GrassFieldGpuWindow` の常駐の判定のほかは変えていない。
+- 証拠: `.harness/runs/20270101-085232/verify-W1-WR06-CHUNK-REVISION.txt`。Debug の `Game` のビルドが終了コード 0 で、`GrassField.cpp`・`Vegetation.cpp` のコンパイルと `Game.exe` のリンクまで通った。同じ読み込みを使う `AssetCook` は、画素を共有する変更まで入れた時点で終了コード 0（同じ場所の `W1-WR06-CHUNK-REVISION-U2-game-assetcook.txt`）。その後の下草の変更を入れてからは、`AssetCook` をビルドしていない。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。下草の層の部分的な計算が全域の計算と同じ値になることと、速くなる幅は、動かして確かめてはいない。
+- 人が見る場所: 草原（`--scene=grassland`、開発ビルドだけ）。草の密度・丈・色と、草の根元の暗さが前と同じに見えること。視点を動かしたときに、草が抜けたままの四角い区画（1 辺 32 m が既定）が残らないこと。草を途中で差し替える呼び手はまだ無いので、変わったチャンクだけが入れ替わる様子は W1-WR06-GRASS-APPLY の後に見る。
+- Next: W1-WR06-GRASS-APPLY（植生の状態が変わったチャンクだけ、草の密度と丈を差し替える。W1-WR05-VEGETATION-STATE も前提）。
+  - 予備の区画の数は `GrassFieldDesc::SpareChunkSlots` で変えられる。既定の 64 は仮の値で、両層の大きさが既定なら約 1.3 MB。
+  - 全チャンクの数に比例する処理が 2 つ残る。どちらも `paths` の外にある。下草が変わったときに `RenderWorld` へ点の配列を丸ごと渡す写しと、写しが新しくなるたびに `GrassTileSelector` が全チャンクの密度の最大値を調べ直す処理。
+  - 描画の写しを長く持ち続けると、その写しが見ている区画は使い回せない。領域を作り直した後は、古い写しが消えるまで新旧の領域が両方メモリに残る。
+- U4 描画の写しのチャンクの一覧を、変わった節だけ複製する木に変える: 着地(直し 0 回)
+- U5 BuildRenderData を const に戻し、草の場をコピーとムーブできるようにする: 着地(直し 0 回)
+- U6 変わったチャンクを場が記録し、下草の公開から全件の照合と走査をなくす: 着地(直し 0 回)
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-085232 の反復 3、差し戻しの直し、完了）
+- Done（評価の指摘の番号順）:
+  - 指摘 1: 描画の写しが持つチャンクの一覧を、`GrassFieldChunkList`（項目を 64 個ずつの葉に分け、写しどうしで共有する木）に変えた。写しを作るときは木の根を共有するだけで、場を更新したときに、変わったチャンクへ至る節だけを複製する。反復 2 の記録にある「一覧は毎回全件を複製する」は、これで無くなった。
+  - 指摘 2 のうち `paths` の中にある分: 草の場が、変わった・足された・除去されたチャンクの座標を版と一緒に記録し、`CollectChangedChunks` で返す。下草の公開は新旧の一覧を全件照合せず、この記録を使う。下草の層が覆う範囲は、木の根が持つ値を読む。
+  - 指摘 3: `BuildRenderData() const` を元の形に戻し、場の中身を書き換えないようにした。地面の高さ場も載せる版は `BuildRenderDataWithGround`。草の場のコピーとムーブもできる。コピー先は新しい場の番号になり、ムーブ先は番号を引き継ぐ。
+  - 指摘 4: 英語のコメントは、その部分ごと無くなった。
+  - 1024 チャンクの場で 1 つを変えて公開すると、写す画素は 1 チャンク分、複製する一覧は根から葉までの節だけ。前の写しの件数・順序・値は変わらない。
+  - 空きの区画が足りないときだけ、画素の領域と一覧を作り直す。
+  - 1 つずつ変えて公開し続けても、記録が足りずに下草の全域を計算し直すことはない。公開の間に「チャンク数と 64 の大きい方の 2 倍」を超える変更があると、全域を計算し直す。
+- 証拠: `.harness/runs/20270101-085232/verify-W1-WR06-CHUNK-REVISION-3.txt`（Debug の `Game`）と、同じ場所の `W1-WR06-CHUNK-REVISION-U6-game-assetcook.txt`（`Game` と `AssetCook`）。どちらも終了コード 0。`const GrassField&` からの `BuildRenderData()` と、コピー・ムーブは、コンパイラの構文の確認も通った（`.harness/relay/W1-WR06-CHUNK-REVISION-U5-verify.txt`）。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。速くなる幅と、動かしたときの見た目は確かめていない。
+- 人が見る場所: 反復 2 の記録と同じ（`--scene=grassland`）。草の密度・丈・色と根元の暗さが前と同じで、草の抜けた四角い区画が残らないこと。
+- Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。
+  - 一覧の葉の 64 個、枝の 32 個、記録の上限の倍率は仮の値。
+- U7 草の一覧の data() を消し、タイルの選別は場の番号で同じ写しかを判断する: 着地(直し 0 回)
+- 直していないもの: 指摘 2 の最後の部分。下草の層が変わると、点の配列（最大 1024×1024 点、8 MiB）を丸ごと `RenderWorld` へ渡す。受け取る側の `RenderExtensionData.cpp`・`SkyOcclusionMapPass.cpp` が連続した全域の配列を前提にしていて、どちらも `paths` の外にある。このタスクの前からある処理で、草の描画の写し（`GrassFieldRenderData`）を作る費用には入らない。別タスクの W1-WR05-VEGETATION-STATE-P1 に回した。
+  - 別タスクに回した（統合ブランチの `TASKS.md` に W1-WR05-VEGETATION-STATE-P1 として登録済み）: 空の遮蔽の下草の層を、変わった区画だけ `RenderWorld` と GPU へ渡す。今は 1 チャンクの変更でも、`RenderExtensionDataStore::SetBytes` が全域を比べて複製し（`RenderExtensionData.cpp`）、`SkyOcclusionMapPass` の準備の処理が全域のテクスチャを作り直して送る（`SkyOcclusionMapPass.cpp` の `SkyOcclusion.UndergrowthInput`）。W1-WR06-GRASS-APPLY で草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-101107 の反復 1、判断の後の再開、完了）
+  - 草の描画の写しのチャンクの一覧（`GrassFieldChunkList`）から、先頭の番地を返す `data()` を消した。一覧は 64 個ずつに分かれていて、65 個目から先をこの番地から読むと範囲の外になるため。代わりの口は足していない。
+  - 描く草のタイルを選ぶ `GrassTileSelector` は、一覧の番地の代わりに場の番号（`FieldId`）を比べる。写しの番地・場の版・画素の番地と大きさ・件数・解像度の比較は前のまま。
+  - 完了条件 (1)〜(3) に当たる実装は、前の run の反復 1〜3 のものをそのまま使い、変えていない。
+- 判断で決まったこと: 条件 (3) の対象は草の描画の写し（`GrassFieldRenderData`）に限る。下草の配列の全域の複製と GPU への送り直しは W1-WR05-VEGETATION-STATE-P1 で直す。
+- 証拠: `.harness/runs/20270101-101107/verify-W1-WR06-CHUNK-REVISION.txt`（Debug の `Game`）と、同じ場所の `W1-WR06-CHUNK-REVISION-U7-game-assetcook.txt`（`Game` と `AssetCook`）。どちらもリンクまで通り、終了コード 0。`git grep "Chunks\.data()"` の一致は、別の型を使う `VirtualShadowMapPass.cpp` の 1 件だけ。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。草を少しずつ差し替え始める前に、W1-WR05-VEGETATION-STATE-P1 を済ませたい。
+  - リポジトリの外に草の一覧の `Chunks.data()` を使うコードがあれば、ビルドが通らなくなる。添字か範囲 for に替える。
+  - `GrassTileSelector` は、場の版が進むたびに全チャンクの密度を読み直す。このタスクの前からある処理で、判断の記録で別タスクに回すと決まっている。
+- U8 下草の計算し直しを、変わったチャンクの範囲の重なりをまとめた分だけにする: 着地(直し 0 回)
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-105112 の反復 1、差し戻しの直し、完了）
+  - 空の遮蔽に渡す下草の層を公開するとき、変わったチャンクの件数が残りのチャンクの件数以上なら全域を計算し直していた条件を外した（`Vegetation::PublishRenderData`）。
+  - 変わったチャンクごとの範囲の点数を重なりごと足し、全域の点数以上なら全域を計算し直していた条件も外した（`GrassField::UpdateSkyOcclusionUndergrowth`）。範囲の重なりをまとめてから計算するので、同じ点は 1 回だけ計算する。全域の大きさの作業用の配列は使わない。
+  - 評価で 2 回指摘された英語の閉じコメント（`GrassField.cpp` の 226 行）を日本語に直した。
+  - 完了条件 (1)・(2)・(4) と、(3) のうち草の描画の写しに当たる実装は変えていない。
+- 確かめたこと（既定の寸法での点数。コードを追った値と、範囲を点の集合として別に数えた値が一致した）:
+  - 横 6 チャンクのうち左の 5 つの密度を変える: 5,248 点。全域は 6,144 点。
+  - 座標 (0,0)・(1,0)・(2,0)・(31,31) の 4 チャンクから (1,0) と (2,0) を消す: 2,592 点。全域は 1,048,576 点。
+  - 下草の全域を計算するのは、初回、前回の層が無いとき、場・種の表・配置が変わったとき、変更の記録が足りないときだけになった。件数や点数で切り替える所は残っていない。
+- 証拠: `.harness/runs/20270101-105112/verify-W1-WR06-CHUNK-REVISION.txt`（Debug の `Game`）と、同じ場所の `W1-WR06-CHUNK-REVISION-U8-game-assetcook.txt`（`Game` と `AssetCook`、2 つの例の追跡）。どちらもリンクまで通り、終了コード 0。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。32×32 の全チャンクを一度に変えたときの処理時間は測っていない。
+- Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。その前に W1-WR05-VEGETATION-STATE-P1 を済ませたい。
+  - 統合ブランチとは `Library/Core/Public/Vegetation/Vegetation.h` と `PROGRESS.md` で衝突する。どちらも両方の追加を残せばよい（統合ブランチ側の `m_State`・`m_Clock` と、このタスクの `Undergrowth`・`m_PublishedData`・`m_Undergrowth`）。
+  - 残る 2 つの改善は登録済み。下草の変わった区画だけを描画側と GPU へ渡す件は W1-WR05-VEGETATION-STATE-P1、タイルの選別が密度を変わったチャンクだけ読み直す件は W1-WR06-GRASS-APPLY-P1。
