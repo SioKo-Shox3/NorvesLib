@@ -4,10 +4,16 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
-#include "Vegetation/TrailField.h"
+#include "Vegetation/TrailDepositQueue.h"
 #include "Vegetation/VegetationState.h"
 
 #include <cstdint>
+
+namespace NorvesLib::Core::Component
+{
+    class TrailDepositComponent;
+    class TrailDepositGatherer;
+}
 
 namespace NorvesLib::Core::Rendering
 {
@@ -25,6 +31,7 @@ namespace NorvesLib::Core::Vegetation
 
     /**
      * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計、植生と踏み跡の状態を持つ。
+     * 踏み跡にまだ足していない移動も保存し、踏み跡の差を捨てるときに一緒に捨てる。
      * 日数は呼び手が時計の Advance で進める。EnvironmentSystem の時刻とは連動しない。
      */
     class Vegetation
@@ -43,15 +50,21 @@ namespace NorvesLib::Core::Vegetation
         const VegetationState& GetVegetationState() const noexcept;
         TrailField& GetTrailField() noexcept;
         const TrailField& GetTrailField() const noexcept;
+        TrailDepositQueue& GetTrailDepositQueue() noexcept;
+        const TrailDepositQueue& GetTrailDepositQueue() const noexcept;
 
-        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を一緒に初期化する。 */
+        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を初期化し、未反映の移動も消す。 */
         bool ResetSimulation() noexcept;
-        /** @brief 時計、植生、踏み跡を進めずに保存する。失敗時は出力を変えない。 */
+        /**
+         * @brief 時計、植生、踏み跡を進めずに保存する。未反映の線分と升目ごとの量も含める。
+         * 寸法の変更で線分が世界の外に出ていたら保存できない。失敗時は出力を変えない。
+         */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
         /**
-         * @brief 時計、植生、踏み跡を復元し、外れたチャンクも含めて復元後の時計に追いつかせる。
+         * @brief 時計、植生、踏み跡、未反映の移動を復元し、外れたチャンクも含めて復元後の時計に追いつかせる。
          * 入力の持ち主を先に復元し、焼いた踏み跡の格子を AttachBase で付けておくこと。
-         * 保存時の格子がないとハッシュが合わず、踏み跡の差と今日の量を捨てる。
+         * 焼いた踏み跡のハッシュ、刻み、チャンクや升目の寸法が違えば、踏み跡の差と今日の量、未反映の移動を捨てる。
+         * 植生の差だけを捨てるときは移動を残す。版 1 の保存には未反映の移動がないため空にする。
          * 遅れた分には保存した保護を使い、続きは次の刻みか AddSegment の始めにある地図に従う。
          * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
          * 両方の差を戻せたら Restored、差を捨てたらその理由を返す。両方なら植生の理由を優先する。
@@ -89,6 +102,9 @@ namespace NorvesLib::Core::Vegetation
         void PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ);
 
     private:
+        friend class Component::TrailDepositComponent;
+        friend class Component::TrailDepositGatherer;
+
         struct Undergrowth
         {
             Rendering::SkyOcclusionFieldLayout Layout;
@@ -101,6 +117,8 @@ namespace NorvesLib::Core::Vegetation
         VegetationState m_State;
         TrailField m_TrailField;
         WorldSimulationClock m_Clock;
+        TrailDepositQueue m_TrailDepositQueue{m_Clock, m_TrailField};
+        Container::TUniquePtr<Component::TrailDepositGatherer> m_TrailDepositGatherer;
         DrynessMap m_DrynessMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;

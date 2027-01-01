@@ -114,7 +114,9 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailBaseGrid.cpp
     Private/Vegetation/TrailFieldSave.h
     Private/Vegetation/TrailField.cpp
+    Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
+    Private/Simulation/ShallowWaterSolver.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
     Private/Particle/VfxSchema.cpp
@@ -661,6 +663,7 @@ set(PRIVATE_SOURCES
     Private/Resource/VertexTangentGeneration.cpp
     # Component
     Private/Component/Component.cpp
+    Private/Component/TrailDepositComponent.cpp
     Private/Component/WorldFieldInteractorComponent.cpp
     Private/Component/BoardComponent.cpp
     Private/Component/SpringArmComponent.cpp
@@ -908,8 +911,10 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionTerrainData.h
     Public/Vegetation/TrailBaseGrid.h
     Public/Vegetation/TrailField.h
+    Public/Vegetation/TrailDepositQueue.h
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
+    Public/Simulation/ShallowWaterSolver.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h
     Public/Particle/DecalPool.h
@@ -1250,6 +1255,7 @@ set(PUBLIC_HEADERS
     Public/Resource/FontFaceCache.h
     # Component
     Public/Component/Component.h
+    Public/Component/TrailDepositComponent.h
     Public/Component/WorldFieldInteractorComponent.h
     Public/Component/TickGroup.h
     Public/Component/BoardComponent.h

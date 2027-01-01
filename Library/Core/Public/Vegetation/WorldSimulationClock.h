@@ -93,6 +93,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         friend class Vegetation;
+        friend class TrailDepositQueue;
 
         bool IsBusy() const noexcept
         {

@@ -3,6 +3,7 @@
 #include "TrailFieldSave.h"
 #include "VegetationStateSave.h"
 
+#include "Component/TrailDepositComponent.h"
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
@@ -15,6 +16,8 @@ namespace NorvesLib::Core::Vegetation
 {
     Vegetation::Vegetation() noexcept
     {
+        // シーンの読み込みで名前から生成できるよう、静的ライブラリ内の型を参照する。
+        (void)Component::TrailDepositComponent::StaticClass();
         m_State.m_pProtectionMap = &m_ProtectionMap;
         m_TrailField.m_pProtectionMap = &m_ProtectionMap;
         m_TrailField.m_pVegetationState = &m_State;
@@ -22,6 +25,7 @@ namespace NorvesLib::Core::Vegetation
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
         m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
+        m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailDepositQueue);
         m_Clock.RegisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -30,6 +34,7 @@ namespace NorvesLib::Core::Vegetation
     {
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
+        m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailDepositQueue);
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -64,14 +69,33 @@ namespace NorvesLib::Core::Vegetation
         return m_TrailField;
     }
 
+    TrailDepositQueue& Vegetation::GetTrailDepositQueue() noexcept
+    {
+        return m_TrailDepositQueue;
+    }
+
+    const TrailDepositQueue& Vegetation::GetTrailDepositQueue() const noexcept
+    {
+        return m_TrailDepositQueue;
+    }
+
     bool Vegetation::ResetSimulation() noexcept
     {
-        return m_Clock.Reset() && m_State.Reset(0) && m_TrailField.Reset(0);
+        if (!m_Clock.Reset() || !m_State.Reset(0) || !m_TrailField.Reset(0))
+        {
+            return false;
+        }
+        m_TrailDepositQueue.Clear();
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->DiscardHistory();
+        }
+        return true;
     }
 
     namespace
     {
-        constexpr uint32_t WorldSaveVersion = 1;
+        constexpr uint32_t WorldSaveVersion = 2;
 
         bool ReadSection(Simulation::SaveReader& reader, Container::Span<const uint8_t>& section) noexcept
         {
@@ -96,7 +120,9 @@ namespace NorvesLib::Core::Vegetation
         const auto clock = m_Clock.CaptureState();
         Simulation::Bytes vegetation;
         Simulation::Bytes trails;
-        if (!m_State.Serialize(clock, vegetation) || !m_TrailField.Serialize(clock, trails))
+        Simulation::Bytes deposits;
+        if (!m_State.Serialize(clock, vegetation) || !m_TrailField.Serialize(clock, trails) ||
+            !m_TrailDepositQueue.Serialize(deposits))
         {
             return false;
         }
@@ -107,6 +133,8 @@ namespace NorvesLib::Core::Vegetation
         bytes.insert(bytes.end(), vegetation.begin(), vegetation.end());
         Simulation::Write(bytes, static_cast<uint64_t>(trails.size()));
         bytes.insert(bytes.end(), trails.begin(), trails.end());
+        Simulation::Write(bytes, static_cast<uint64_t>(deposits.size()));
+        bytes.insert(bytes.end(), deposits.begin(), deposits.end());
         outBytes = std::move(bytes);
         return true;
     }
@@ -132,14 +160,16 @@ namespace NorvesLib::Core::Vegetation
         {
             return Result::InvalidData;
         }
-        if (version != WorldSaveVersion)
+        if (version != 1 && version != WorldSaveVersion)
         {
             return Result::UnsupportedVersion;
         }
 
         Container::Span<const uint8_t> vegetation;
         Container::Span<const uint8_t> trails;
-        if (!ReadSection(reader, vegetation) || !ReadSection(reader, trails) || reader.Remaining() != 0)
+        Container::Span<const uint8_t> deposits;
+        if (!ReadSection(reader, vegetation) || !ReadSection(reader, trails) ||
+            (version >= 2 && !ReadSection(reader, deposits)) || reader.Remaining() != 0)
         {
             return Result::InvalidData;
         }
@@ -157,7 +187,17 @@ namespace NorvesLib::Core::Vegetation
             return result;
         }
 
-        // 両方の検査が済んでから、時計が端数と通算を検査して時刻を戻す。
+        TrailDepositQueue::SavedState savedDeposits;
+        if (version >= 2)
+        {
+            result = TrailDepositQueue::ReadSave(deposits, saved.Clock, savedTrails, savedDeposits);
+            if (result != Result::Restored)
+            {
+                return result;
+            }
+        }
+
+        // すべての節の検査が済んでから時刻を戻す。
         bool bStepChanged;
         if (!m_Clock.RestoreState(saved.Clock, &bStepChanged))
         {
@@ -169,6 +209,11 @@ namespace NorvesLib::Core::Vegetation
         const auto trailResult = m_TrailField.ApplySave(savedTrails, bStepChanged, m_Clock);
         result = m_State.ApplySave(std::move(saved), bStepChanged, m_Clock);
         m_TrailField.FinishRestore(savedTrails);
+        m_TrailDepositQueue.ApplySave(std::move(savedDeposits), trailResult);
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->DiscardHistory();
+        }
         return result == Result::Restored ? trailResult : result;
     }
 
@@ -242,6 +287,11 @@ namespace NorvesLib::Core::Vegetation
 
     void Vegetation::Tick(float worldDeltaSeconds)
     {
+        // 段の実行中には系を登録できないため、最初の部品が付いた後、固定歩の前に登録する。
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->EnsureFixedEnd();
+        }
         m_DrynessMap.Tick(worldDeltaSeconds);
     }
 
