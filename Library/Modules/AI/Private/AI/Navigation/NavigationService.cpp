@@ -119,12 +119,14 @@ namespace NorvesLib::Modules::AI
         }
         slot.Start = start;
         slot.Goal = goal;
+        slot.StartLayer = options.StartLayer;
+        slot.GoalLayer = options.GoalLayer;
         slot.Query.Profile = profile;
         slot.Query.Epsilon = epsilon;
-        if (!NavGridQueries::IsWalkable(m_Grid, start, profile.Radius)
-            && !NavGridQueries::FindNearestWalkable(m_Grid, start, profile.Radius, 2.0f, slot.Start))
+        if (!NavGridQueries::IsWalkable(m_Grid, start, profile.Radius, nullptr, slot.StartLayer)
+            && !NavGridQueries::FindNearestWalkable(m_Grid, start, profile.Radius, 2.0f, slot.Start, nullptr, slot.StartLayer))
         {
-            const NavCellCoord cell = m_Grid.WorldToCell(start.x, start.z);
+            const NavCellCoord cell = m_Grid.WorldToCell(start.x, start.z, slot.StartLayer);
             slot.Reason = m_Grid.FindTile(m_Grid.CellToTile(cell))
                 ? ENavPathReason::StartBlocked : ENavPathReason::StartTileNotLoaded;
             slot.Status = ENavPathStatus::Failed;
@@ -174,8 +176,8 @@ namespace NorvesLib::Modules::AI
             m_AsyncSnapshot = Core::Container::MakeShared<const NavAsyncSnapshot>(m_Grid, m_Overlay, gridVersion, overlaySerial);
         }
         PathSlot& slot = m_Slots[handle.Index];
-        slot.Query.Start = m_Grid.WorldToCell(slot.Start.x, slot.Start.z);
-        slot.Query.Goal = m_Grid.WorldToCell(slot.Goal.x, slot.Goal.z);
+        slot.Query.Start = m_Grid.WorldToCell(slot.Start.x, slot.Start.z, slot.StartLayer);
+        slot.Query.Goal = m_Grid.WorldToCell(slot.Goal.x, slot.Goal.z, slot.GoalLayer);
         // 受付拒否は SubmitFrameAsync の中で通知されるので、照合する番号を先に確定する。
         m_AsyncSerial = NextGeneration(m_AsyncSerial);
         slot.AsyncSerial = m_AsyncSerial;
@@ -298,6 +300,16 @@ namespace NorvesLib::Modules::AI
         return GetSlotPath(handle.Index);
     }
 
+    Core::Container::Span<const uint16_t> NavigationService::GetPathLayers(PathHandle handle) const
+    {
+        if (GetPath(handle).empty())
+        {
+            return {};
+        }
+        const auto& layers = m_Slots[handle.Index].PointLayers;
+        return {layers.data(), layers.size()};
+    }
+
     bool NavigationService::BuildPathPolyline(PathHandle handle, Math::PolylinePath& outPath) const
     {
         const auto points = GetPath(handle);
@@ -376,8 +388,8 @@ namespace NorvesLib::Modules::AI
             PathSlot& slot = m_Slots[m_Pending.front()];
             if (m_Pathfinder.GetState() == ENavSearchState::Idle || m_Pathfinder.GetGridVersionAtBegin() != m_Grid.GetVersion())
             {
-                slot.Query.Start = m_Grid.WorldToCell(slot.Start.x, slot.Start.z);
-                slot.Query.Goal = m_Grid.WorldToCell(slot.Goal.x, slot.Goal.z);
+                slot.Query.Start = m_Grid.WorldToCell(slot.Start.x, slot.Start.z, slot.StartLayer);
+                slot.Query.Goal = m_Grid.WorldToCell(slot.Goal.x, slot.Goal.z, slot.GoalLayer);
                 m_Pathfinder.Begin(m_Grid, slot.Query, &m_Overlay);
             }
 
@@ -416,6 +428,7 @@ namespace NorvesLib::Modules::AI
         slot.bDynamicStaleAtFinish = result.bDynamicStaleAtFinish;
         slot.Cells = std::move(result.Cells);
         slot.Points = std::move(result.Points);
+        slot.PointLayers = std::move(result.PointLayers);
         slot.Tiles = std::move(result.Tiles);
     }
 
@@ -461,6 +474,7 @@ namespace NorvesLib::Modules::AI
             return true;
         }
         out.Cells.assign(cells.begin(), cells.end());
+        const uint16_t layer = query.Start.Layer;
         if (out.Points.size() > 1)
         {
             enum class EndpointAction { KeepCenter, ReplaceCenter, KeepBoth };
@@ -470,8 +484,8 @@ namespace NorvesLib::Modules::AI
             {
                 uint64_t newExtra = 0;
                 const auto ray = bCheckCost
-                    ? NavGridQueries::Raycast(grid, newFrom, newTo, radius, overlay, newExtra)
-                    : NavGridQueries::Raycast(grid, newFrom, newTo, radius, &overlay);
+                    ? NavGridQueries::Raycast(grid, newFrom, newTo, radius, overlay, newExtra, layer)
+                    : NavGridQueries::Raycast(grid, newFrom, newTo, radius, &overlay, layer);
                 if (ray.bHit)
                 {
                     return EndpointAction::KeepCenter;
@@ -480,7 +494,7 @@ namespace NorvesLib::Modules::AI
                 if (bCheckCost)
                 {
                     uint64_t oldExtra = 0;
-                    NavGridQueries::Raycast(grid, oldFrom, oldTo, radius, overlay, oldExtra);
+                    NavGridQueries::Raycast(grid, oldFrom, oldTo, radius, overlay, oldExtra, layer);
                     if (newExtra > oldExtra)
                     {
                         return EndpointAction::KeepBoth;
@@ -495,7 +509,7 @@ namespace NorvesLib::Modules::AI
                 out.Points.front() = start;
             }
             else if (startAction == EndpointAction::KeepBoth
-                     && !NavGridQueries::Raycast(grid, start, out.Points.front(), radius, &overlay).bHit)
+                     && !NavGridQueries::Raycast(grid, start, out.Points.front(), radius, &overlay, layer).bHit)
             {
                 out.Points.insert(out.Points.begin(), start);
             }
@@ -510,13 +524,14 @@ namespace NorvesLib::Modules::AI
                     out.Points.back() = goal;
                 }
                 else if (goalAction == EndpointAction::KeepBoth
-                         && !NavGridQueries::Raycast(grid, last, goal, radius, &overlay).bHit)
+                         && !NavGridQueries::Raycast(grid, last, goal, radius, &overlay, layer).bHit)
                 {
                     out.Points.push_back(goal);
                 }
             }
         }
 
+        out.PointLayers.assign(out.Points.size(), layer);
         out.Tiles.clear();
         Core::Container::UnorderedSet<NavCoordKey, NavCoordKeyHash> seen;
         const auto recordTile = [&](NavTileCoord coord)
@@ -540,7 +555,7 @@ namespace NorvesLib::Modules::AI
         const auto recordSegment = [&](const Math::Vector3& from, const Math::Vector3& to)
         {
             testedTiles.clear();
-            NavGridQueries::Raycast(grid, from, to, radius, testedTiles, &overlay);
+            NavGridQueries::Raycast(grid, from, to, radius, testedTiles, &overlay, layer);
             for (NavTileCoord coord : testedTiles)
             {
                 recordTile(coord);

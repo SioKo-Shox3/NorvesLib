@@ -235,6 +235,8 @@ namespace NorvesLib::Modules::AI
         // null はサービス所有で、これらの場合は予算実行へ移る。
         Core::Component::Component* Owner = nullptr;
         int32_t Priority = 0; // Async の優先度。大きいほど先に実行する。
+        uint16_t StartLayer = kNavSurfaceLayer;
+        uint16_t GoalLayer = kNavSurfaceLayer;
     };
 
     /// 経路を添字と世代番号で識別するハンドル。

@@ -25384,3 +25384,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W2-WR10-SCATTER-EDITS 要起票: 原点0、幅32 mの平地、`chunk_size_m=3.2`、`type_a`、`seed=12345`、`min_spacing_m=2.104531031743875`、密度1、除外なしで、記録がなくてもセル (2,1) の量子化に失敗します。既に `W2-WR10-SCATTER-EDITS-P1` に登録済みです。
 - U1 NVNAV のタイル表に層の番号を入れる: 着地(直し 0 回)
 - U2 升目とタイルの座標・キー・順番に層を入れ、格子・探索・照会・動く障害物の層を載せ替える: 着地(直し 0 回)
+- U3 経路の要求・結果・非同期の探索・焼いたタイルの写しが層を運び、AI の文書に決まりを書く: 着地(直し 0 回)
