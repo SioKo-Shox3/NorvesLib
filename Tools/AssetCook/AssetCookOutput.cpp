@@ -986,7 +986,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
         std::string& error,
-        const Core::Asset::AssetCookedReference* removeKey)
+        const Core::Asset::AssetCookedReference* removeKey,
+        bool bIgnoreRemovedPackage)
     {
         if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
@@ -1007,7 +1008,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         Core::Asset::AssetManifest manifest;
         VideoManifestMetadata videos;
         if (!LoadExistingManifest(manifestPath, manifest, error, &videos) ||
-            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, removeKey, error))
+            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming,
+                                           bIgnoreRemovedPackage ? removeKey : nullptr, error))
         {
             return false;
         }

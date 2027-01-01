@@ -3232,7 +3232,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
 
-                // 既存の manifest で地形と一覧が同じパッケージを指す場合だけ、一覧の行を消す。
+                // 前に地形と一緒に焼いた一覧の行だけを manifest から消す。
                 Core::Asset::AssetManifest manifest;
                 if (!LoadExistingManifest(manifestPath, manifest, error))
                 {
@@ -3241,7 +3241,13 @@ namespace NorvesLib::Tools::AssetCook
                 const auto oldWorld = manifest.Resolve(logicalPath, reference.Kind, variant);
                 const auto oldList = manifest.Resolve(list.LogicalPath, list.Kind, variant);
                 if (oldWorld.ShouldUseCooked() && oldList.ShouldUseCooked() &&
-                    oldWorld.Reference.CookedPackage == oldList.Reference.CookedPackage)
+                    oldWorld.Reference.Format == Core::Asset::CookedTerrainFormatV0::ManifestFormat &&
+                    oldWorld.Reference.EntryType == Core::Asset::CookedTerrainFormatV0::PackageEntryType &&
+                    oldList.Reference.Format == "raw.v0" &&
+                    oldList.Reference.EntryType == RawEntryType &&
+                    oldList.Reference.EntryName == oldWorld.Reference.EntryName + ProtectionRegionListSuffix &&
+                    oldWorld.Reference.CookedPackage == oldList.Reference.CookedPackage &&
+                    oldWorld.Reference.SourceHash == oldList.Reference.SourceHash)
                 {
                     removeKey = &list;
                 }
@@ -3290,7 +3296,7 @@ namespace NorvesLib::Tools::AssetCook
                 ApplyCookProvenance(options.Provenance, asset);
             }
             Core::Container::AnsiString manifestJson;
-            if (!BuildMergedManifestJson(manifestPath, incoming, manifestJson, error, removeKey))
+            if (!BuildMergedManifestJson(manifestPath, incoming, manifestJson, error, removeKey, true))
             {
                 return false;
             }

@@ -25104,3 +25104,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - `protection` がある地形を焼くと、同じ論理パスの一覧の行は、別に登録したものでも今回の一覧の行に置き換わる（`Docs/Architecture/NVTRNv0.md` に書いてある動き。今回は変えていない）。
   - Game が使うコードは変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
+- U7 消す一覧の行を「地形と一緒に焼いた行」に限り、競合の検査の例外を地形の焼き込みだけにする: 着地(直し 0 回)
