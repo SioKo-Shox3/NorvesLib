@@ -502,7 +502,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W5-WR25-WATER-DESC: 湖と川の記述・検査・焼いた形式 `nvwtr.v0` を足す
-- status: todo
+- status: blocked
 - gr: WR25
 - done-when: (1) `Library/Core/Public/Water/WaterBodyDesc.h` に、湖（多角形・水面の高さ）、川（点ごとの位置・幅・深さ・水面の高さ・速さ、水源の流入量、出口の種類）、合流、水質（吸収・散乱・濁り・底の材質）の型を置く。(2) `*.water.json`（版つき）を読み、次を誤りにして位置と名前を添える: 出口の無い川、下流で高くなる水面、自分や別の川と交わる曲線、閉じていない・自分と交わる多角形、合流の輪、有限でない値。(3) `AssetKind::World` の形式 `nvwtr.v0` に焼き（`AssetCook` の world の振り分け・パッケージ・一覧・読み込みまで）、壊れたデータを理由を分けて断る読み込みを足す。流れや泡の格子は「無くてもよい節」として場所だけ決める。(4) どの水域も水面と底の高さを持つ。位置から水域の番号・岸までの距離・水面の高さ・曲線上の位置を返す純関数を置く。(5) 形式を `Docs/Architecture/NVWTRv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
