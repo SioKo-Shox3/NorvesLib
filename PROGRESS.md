@@ -24853,3 +24853,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 `recipe` から作る 5 つの層を、登録の形に移す: 着地(直し 0 回)
 - U2 法線の層 `NRM0` を、登録の形に移す: 着地(直し 0 回)
 - U3 層の足し方と、予約している層の表を文書に書く: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR00-TERRAIN-LAYERS（run 20270101-093118 の反復 1、完了）
+- Done:
+  - 地形の cook が出す層を、高さの `HGT0` を除いて全部 `Tools/AssetCook/TerrainLayers/` の登録から動く形にした。`NRM0` は `TerrainNormalLayer.cpp`、`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0` は `TerrainRecipeLayer.cpp` にある。`TerrainSpec.cpp` と `TerrainCooker.cpp` にあった専用の処理は消した。
+  - 計算の段に `Surface`（高さが決まった後に、法線と地表のマスクを求める段）を、穴と環境の間に足した。段は最初から最後まで 1 回で回る。
+  - `Docs/Architecture/NVTRNv0.md` に、層の足し方・段の順番・値の受け渡し・予約している 6 つの層の表を書き、古くなっていた説明を今のコードに直した。
+- 完了条件との対応（番号順）:
+  - (1) 6 つの層を登録の形に移した。
+  - (2) 移す前のコミット `4a5524892` の exe と、移した後の exe で、草原の地形（`GrasslandTerrain.json`）を焼き、.nvpkg がバイト単位で一致した（SHA-256 `234f0cf96a9a8f9c98eaf4294a3255b7ec3f416062520f44f5f3892444a6ca7f`）。草原の記述には無い組み合わせも、手元で作った 3 つの記述（ペイント 7 枚・上下の反転・splat 3 層、空の `recipe`、`recipe` なし）で焼き、同じく一致した。
+  - (3) 上の文書に書いた。
+- 採った判断:
+  - `recipe` の 5 つの層は 1 つのファイルから出す。節・ペイントの画像・湿りの値を共有していて、分けるとペイントを読む順が変わり、`source_hash` が変わるため。
+- 証拠: `.harness/runs/20270101-093118/` の `verify-W0-WR00-TERRAIN-LAYERS-1-AssetCook.txt`（Debug の AssetCook のビルドが終了コード 0、`AssetCook.exe` のリンクまで）、`W0-WR00-TERRAIN-LAYERS-U1-cook-compare.txt` と `W0-WR00-TERRAIN-LAYERS-U2-cook-compare.txt`（焼いて比べたコマンド・ハッシュ・層の並び）。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。`Game` は AssetCook のライブラリを使わないので、ビルドは AssetCook だけで確かめた。
+- 人が見るときの見どころ: 画面に出る変化は無い。
+- 既知の限界:
+  - `recipe` が求めた湿りなどの値を、後ろの段の層が使えるようにいつも残すので、焼くときの最大のメモリが 513 四方の草原で約 7 MB 増えた（標本の数に比例する）。
+  - `recipe` の誤りの文には、先頭に層の名前が付くようになった。直す欄とファイルのパスは今までどおり出る。
+- Next: W1-WR03-ENV-LAYER など、層を足す項目。足すときに触るのは、層の .cpp 1 つ・`TerrainLayerRegistry.cpp` の一覧の 2 行・`CMakeLists.txt` の 1 行。
+- Notes:
+  - 要起票: `Scripts/CookAssets.ps1` の `$NvtrnTerrainStampSourcePaths`（地形の区画を焼き直すかを決めるソースの一覧）に `Tools/AssetCook/TerrainLayers/` のファイルが 1 つも無い。高さの入力を読む `TerrainSpecInput.cpp` や、高さを変える層を直しても、区画が焼き直されない（`grep TerrainLayers Scripts/CookAssets.ps1` が 0 件。一覧には、移す前の置き場所の `TerrainSpec.cpp`・`TerrainCooker.cpp` だけがある）。高さを変える最初の層（水域の彫り込み）より前に直す必要がある。
