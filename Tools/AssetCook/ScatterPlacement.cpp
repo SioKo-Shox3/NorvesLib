@@ -13,30 +13,11 @@ namespace NorvesLib::Tools::AssetCook
     using Core::Container::VariableArray;
     namespace Asset = Core::Asset;
 
-    uint64_t MixScatterSeed(uint64_t value)
-    {
-        // splitmix64 の全単射で、入力の各ビットを決定的に拡散する。
-        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ull;
-        value = (value ^ (value >> 27)) * 0x94d049bb133111ebull;
-        return value ^ (value >> 31);
-    }
-
-    uint64_t ScatterSpeciesKey(const AnsiString& name)
-    {
-        // 種表の番号ではなく名前のバイト列を FNV-1a64 にし、表の並べ替えに依存させない。
-        uint64_t hash = Asset::CookedTextureFormatV0::Fnv1a64OffsetBasis;
-        for (char value : name)
-        {
-            hash ^= static_cast<uint8_t>(value);
-            hash *= Asset::CookedTextureFormatV0::Fnv1a64Prime;
-        }
-        return hash;
-    }
-
     namespace
     {
         constexpr double Pi = 3.1415926535897932384626433832795;
-        constexpr double SqrtTwo = 1.4142135623730950488016887242097;
+        // 隣の +/-2 とループの加算に余裕を残す、int64 に変換可能な double の上限。
+        constexpr double CellLimit = 9223372036854774784.0;
 
         bool Fail(AnsiString& error, const char* message)
         {
@@ -49,28 +30,6 @@ namespace NorvesLib::Tools::AssetCook
         {
             // NaN も範囲外として扱い、密度や属性への混入を防ぐ。
             return std::isfinite(value) && value >= 0.0 && value <= 1.0;
-        }
-
-        uint64_t Next(uint64_t& state)
-        {
-            // 呼び出し元のセル専用状態だけを進め、共有の乱数生成器を持たない。
-            state += 0x9e3779b97f4a7c15ull;
-            return MixScatterSeed(state);
-        }
-
-        double Unit(uint64_t value)
-        {
-            // 上位 53 ビットは double で正確に表せるため、丸めで 1 にならない。
-            return static_cast<double>(value >> 11) * 0x1.0p-53;
-        }
-
-        uint64_t CellState(uint64_t seed, uint64_t species, int64_t x, int64_t z)
-        {
-            // 符号付き座標を合同な uint64 として畳み、負のセルでも未定義の演算を使わない。
-            uint64_t state = MixScatterSeed(seed + 0x9e3779b97f4a7c15ull);
-            state = MixScatterSeed(state ^ species);
-            state = MixScatterSeed(state ^ static_cast<uint64_t>(x));
-            return MixScatterSeed(state ^ static_cast<uint64_t>(z));
         }
 
         uint8_t Byte(double value)
@@ -89,30 +48,24 @@ namespace NorvesLib::Tools::AssetCook
         {
             const ScatterPlacementParams& Params;
             const ScatterSpeciesRule& Rule;
-            const ScatterTerrainSampler& Terrain;
+            ScatterTerrainSampler& Terrain;
             uint64_t Species = 0;
             double CellSize = 0.0;
             double DiskArea = 0.0;
+            double SpacingSquared = 0.0;
         };
 
         bool EvaluateCell(const PlacementContext& context, int64_t x, int64_t z,
                           AcceptedCell& out, bool& bSaturated)
         {
             // 近傍も同じ入力で評価する。チャンク番号も走査順も受理と属性に混ぜない。
-            uint64_t state = CellState(context.Params.Seed, context.Species, x, z);
-            const double jitterX = Unit(Next(state));
-            const double jitterZ = Unit(Next(state));
-            out.Priority = Next(state);
-            const double acceptance = Unit(Next(state));
-            const double yaw = Unit(Next(state));
-            const double scale = Unit(Next(state));
-            const uint64_t rank = Next(state);
-            const double brightness = Unit(Next(state));
+            const auto random = Core::Scatter::EvaluateScatterCellRandom(context.Params.Seed, context.Species, x, z);
+            out.Priority = random.Priority;
             auto& candidate = out.Candidate;
             candidate.CellX = x;
             candidate.CellZ = z;
-            candidate.X = context.Params.OriginX + (static_cast<double>(x) + jitterX) * context.CellSize;
-            candidate.Z = context.Params.OriginZ + (static_cast<double>(z) + jitterZ) * context.CellSize;
+            candidate.X = Core::Scatter::ScatterCellPosition(context.Params.OriginX, x, random.JitterX, context.CellSize);
+            candidate.Z = Core::Scatter::ScatterCellPosition(context.Params.OriginZ, z, random.JitterZ, context.CellSize);
             const auto& rule = context.Rule;
             if (!context.Terrain.SampleHeight(candidate.X, candidate.Z, candidate.Y) ||
                 !context.Terrain.SampleNormal(candidate.X, candidate.Z, candidate.Normal))
@@ -173,17 +126,17 @@ namespace NorvesLib::Tools::AssetCook
                 const double lambda = -std::log1p(-occupancy) / context.DiskArea;
                 probability = std::min(1.0, lambda * context.CellSize * context.CellSize);
             }
-            if (acceptance >= probability)
+            if (random.Acceptance >= probability)
             {
                 return false;
             }
-            candidate.Yaw = yaw * (2.0 * Pi);
+            candidate.Yaw = random.Yaw * (2.0 * Pi);
             // 上端直前の u による演算の丸めでも、半開区間のヨーを保つ。
             candidate.Yaw = std::min(candidate.Yaw, std::nextafter(2.0 * Pi, 0.0));
-            candidate.Scale = std::exp(std::lerp(std::log(rule.ScaleMin), std::log(rule.ScaleMax), scale));
-            candidate.Rank = static_cast<uint8_t>(rank >> 56);
-            candidate.SortKey = (static_cast<uint64_t>(candidate.Rank) << 56) | (rank & 0x00ffffffffffffffull);
-            const uint8_t tint = Byte(128.0 * (1.0 + rule.BrightnessVariation * (2.0 * brightness - 1.0)));
+            candidate.Scale = std::exp(std::lerp(std::log(rule.ScaleMin), std::log(rule.ScaleMax), random.Scale));
+            candidate.Rank = static_cast<uint8_t>(random.Rank >> 56);
+            candidate.SortKey = (static_cast<uint64_t>(candidate.Rank) << 56) | (random.Rank & 0x00ffffffffffffffull);
+            const uint8_t tint = Byte(128.0 * (1.0 + rule.BrightnessVariation * (2.0 * random.Brightness - 1.0)));
             candidate.Tint[0] = candidate.Tint[1] = candidate.Tint[2] = tint;
             candidate.Dry = 0;
             if (rule.bUseDryGrass)
@@ -209,6 +162,35 @@ namespace NorvesLib::Tools::AssetCook
                 return other.Candidate.CellX > current.Candidate.CellX;
             }
             return other.Candidate.CellZ > current.Candidate.CellZ;
+        }
+
+        bool IsDominated(const PlacementContext& context, const AcceptedCell& current, bool& bSaturated)
+        {
+            const auto& candidate = current.Candidate;
+            // 5×5 の外では少なくとも一軸で 2 セル分以上離れるため、最小間隔を下回らない。
+            for (int64_t dz = -2; dz <= 2; ++dz)
+            {
+                for (int64_t dx = -2; dx <= 2; ++dx)
+                {
+                    if (dx == 0 && dz == 0)
+                    {
+                        continue;
+                    }
+                    AcceptedCell other;
+                    if (!EvaluateCell(context, candidate.CellX + dx, candidate.CellZ + dz, other, bSaturated) ||
+                        !IsHigher(other, current))
+                    {
+                        continue;
+                    }
+                    const double deltaX = other.Candidate.X - candidate.X;
+                    const double deltaZ = other.Candidate.Z - candidate.Z;
+                    if (deltaX * deltaX + deltaZ * deltaZ < context.SpacingSquared)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         bool Validate(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
@@ -270,6 +252,77 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "散布の除外または枯れ度の参照に必要な MSK0 のチャンネルがありません");
             }
             return true;
+        }
+
+        bool PreparePlacement(PlacementContext& context, AnsiString& error)
+        {
+            const double spacing = ResolveScatterMinSpacing(context.Rule);
+            if (!Validate(context.Params, context.Rule, context.Terrain, spacing, error))
+            {
+                return false;
+            }
+            context.CellSize = Core::Scatter::ResolveScatterCellSize(spacing);
+            context.DiskArea = Pi * spacing * spacing;
+            if (!std::isfinite(context.DiskArea) || context.DiskArea <= 0.0 || context.CellSize * context.CellSize <= 0.0)
+            {
+                return Fail(error, "散布の最小間隔の面積が数値の範囲外です");
+            }
+            context.Species = ScatterSpeciesKey(context.Rule.Name);
+            context.SpacingSquared = spacing * spacing;
+            return true;
+        }
+
+        double ChunkBoundary(double origin, double chunkSize, double index)
+        {
+            return origin + index * chunkSize;
+        }
+
+        bool ResolveCellRange(double lower, double upper, double origin, double cellSize,
+                              int64_t& first, int64_t& last)
+        {
+            // 上辺に接するセルも調べ、最終的な半開区間の判定で所有を決める。
+            const double begin = std::floor((lower - origin) / cellSize);
+            const double end = std::floor((upper - origin) / cellSize);
+            if (!std::isfinite(begin) || !std::isfinite(end) || begin < -CellLimit || end > CellLimit)
+            {
+                return false;
+            }
+            first = static_cast<int64_t>(begin);
+            last = static_cast<int64_t>(end);
+            return true;
+        }
+
+        bool HasOwningChunk(double position, int64_t cell, double origin, double terrainEnd,
+                            double chunkSize, double cellSize)
+        {
+            if (position < origin || position >= terrainEnd || cell < 0)
+            {
+                return false;
+            }
+            // 逆算の割り算で境界の左右を取り違えないよう、チャンクと同じ式で上端を探す。
+            int64_t first = 0, last = static_cast<int64_t>(INT32_MAX) + 1;
+            while (last - first > 1)
+            {
+                const int64_t middle = first + (last - first) / 2;
+                if (position < ChunkBoundary(origin, chunkSize, static_cast<double>(middle)))
+                {
+                    last = middle;
+                }
+                else
+                {
+                    first = middle;
+                }
+            }
+            const double lower = ChunkBoundary(origin, chunkSize, static_cast<double>(first));
+            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(last));
+            if (!std::isfinite(upper) || position >= upper)
+            {
+                return false;
+            }
+            // 位置が境界へ丸められたときも、所属先で実際に走査するセルだけを残す。
+            int64_t begin = 0, end = 0;
+            return ResolveCellRange(lower, std::min(upper, terrainEnd), origin, cellSize, begin, end) &&
+                   cell >= begin && cell <= end;
         }
     } // namespace
 
@@ -551,6 +604,54 @@ namespace NorvesLib::Tools::AssetCook
         return rule.MinSpacingM == 0.0 ? 2.0 * rule.MeshRadiusM * rule.ScaleMax : rule.MinSpacingM;
     }
 
+    bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b)
+    {
+        if (a.Rank != b.Rank)
+        {
+            return a.Rank < b.Rank;
+        }
+        if (a.SortKey != b.SortKey)
+        {
+            return a.SortKey < b.SortKey;
+        }
+        if (a.CellX != b.CellX)
+        {
+            return a.CellX < b.CellX;
+        }
+        return a.CellZ < b.CellZ;
+    }
+
+    bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                          ScatterTerrainSampler& terrain, int64_t cellX, int64_t cellZ,
+                          ScatterCandidate& out, bool& bPlaced, AnsiString& error)
+    {
+        bPlaced = false;
+        error.clear();
+        PlacementContext context{params, rule, terrain};
+        if (!PreparePlacement(context, error))
+        {
+            return false;
+        }
+        if (rule.BaseDensityPerM2 == 0.0 || cellX < INT64_MIN + 2 || cellX > INT64_MAX - 2 ||
+            cellZ < INT64_MIN + 2 || cellZ > INT64_MAX - 2)
+        {
+            return true;
+        }
+        AcceptedCell current;
+        bool bSaturated = false;
+        const auto& candidate = current.Candidate;
+        if (!EvaluateCell(context, cellX, cellZ, current, bSaturated) ||
+            !HasOwningChunk(candidate.X, cellX, params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, context.CellSize) ||
+            !HasOwningChunk(candidate.Z, cellZ, params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, context.CellSize) ||
+            IsDominated(context, current, bSaturated))
+        {
+            return true;
+        }
+        out = candidate;
+        bPlaced = true;
+        return true;
+    }
+
     bool PlaceScatterChunk(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                            ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
                            VariableArray<ScatterCandidate>& out, ScatterPlacementStats* stats, AnsiString& error)
@@ -562,22 +663,17 @@ namespace NorvesLib::Tools::AssetCook
         {
             *stats = {};
         }
-        const double spacing = ResolveScatterMinSpacing(rule);
-        if (!Validate(params, rule, terrain, spacing, error))
+        PlacementContext context{params, rule, terrain};
+        if (!PreparePlacement(context, error))
         {
             return false;
         }
-        const double cellSize = spacing / SqrtTwo;
-        const double diskArea = Pi * spacing * spacing;
-        if (!std::isfinite(diskArea) || diskArea <= 0.0 || cellSize * cellSize <= 0.0)
-        {
-            return Fail(error, "散布の最小間隔の面積が数値の範囲外です");
-        }
+        const double cellSize = context.CellSize;
         // 隣同士は同じ整数境界式を使い、丸めによる隙間や重複を作らない。
-        const double firstX = params.OriginX + static_cast<double>(chunkX) * params.ChunkSizeM;
-        const double firstZ = params.OriginZ + static_cast<double>(chunkZ) * params.ChunkSizeM;
-        const double lastX = params.OriginX + (static_cast<double>(chunkX) + 1.0) * params.ChunkSizeM;
-        const double lastZ = params.OriginZ + (static_cast<double>(chunkZ) + 1.0) * params.ChunkSizeM;
+        const double firstX = ChunkBoundary(params.OriginX, params.ChunkSizeM, chunkX);
+        const double firstZ = ChunkBoundary(params.OriginZ, params.ChunkSizeM, chunkZ);
+        const double lastX = ChunkBoundary(params.OriginX, params.ChunkSizeM, static_cast<double>(chunkX) + 1.0);
+        const double lastZ = ChunkBoundary(params.OriginZ, params.ChunkSizeM, static_cast<double>(chunkZ) + 1.0);
         if (!std::isfinite(firstX) || !std::isfinite(firstZ) || !std::isfinite(lastX) || !std::isfinite(lastZ) ||
             lastX <= firstX || lastZ <= firstZ)
         {
@@ -589,28 +685,18 @@ namespace NorvesLib::Tools::AssetCook
         {
             return true;
         }
-        const double beginX = std::floor((minX - params.OriginX) / cellSize);
-        const double beginZ = std::floor((minZ - params.OriginZ) / cellSize);
-        // 上辺に接するセルも調べ、最終的な半開区間の判定で所有を決める。
-        const double endX = std::floor((maxX - params.OriginX) / cellSize);
-        const double endZ = std::floor((maxZ - params.OriginZ) / cellSize);
-        // 隣の +/-2 とループの加算に余裕を残す、int64 に安全に変換できる double の上限。
-        constexpr double CellLimit = 9223372036854774784.0;
-        if (!std::isfinite(beginX) || !std::isfinite(beginZ) || !std::isfinite(endX) || !std::isfinite(endZ) ||
-            beginX < -CellLimit || beginZ < -CellLimit || endX > CellLimit || endZ > CellLimit)
+        int64_t bx = 0, bz = 0, ex = 0, ez = 0;
+        if (!ResolveCellRange(minX, maxX, params.OriginX, cellSize, bx, ex) ||
+            !ResolveCellRange(minZ, maxZ, params.OriginZ, cellSize, bz, ez))
         {
             return Fail(error, "散布のセル座標が int64 の範囲外です");
         }
-        const int64_t bx = static_cast<int64_t>(beginX), bz = static_cast<int64_t>(beginZ);
-        const int64_t ex = static_cast<int64_t>(endX), ez = static_cast<int64_t>(endZ);
         const uint64_t countX = static_cast<uint64_t>(ex - bx) + 1, countZ = static_cast<uint64_t>(ez - bz) + 1;
         if (countX > UINT64_MAX / countZ)
         {
             return Fail(error, "散布の調査セル数が uint64 の範囲外です");
         }
-        PlacementContext context{params, rule, terrain, ScatterSpeciesKey(rule.Name), cellSize, diskArea};
         ScatterPlacementStats result;
-        const double spacingSquared = spacing * spacing;
         for (int64_t z = bz; z <= ez; ++z)
         {
             for (int64_t x = bx; x <= ex; ++x)
@@ -627,32 +713,7 @@ namespace NorvesLib::Tools::AssetCook
                     continue;
                 }
                 ++result.AcceptedCount;
-                bool bDominated = false;
-                // 5x5 の外では少なくとも一軸のセル番号差が 3。セル間の最小距離は
-                // 2*cell = sqrt(2)*r >= r なので、半径 r 未満の競合は必ず +/-2 に収まる。
-                for (int64_t dz = -2; dz <= 2 && !bDominated; ++dz)
-                {
-                    for (int64_t dx = -2; dx <= 2; ++dx)
-                    {
-                        if (dx == 0 && dz == 0)
-                        {
-                            continue;
-                        }
-                        AcceptedCell other;
-                        if (!EvaluateCell(context, x + dx, z + dz, other, result.bDensitySaturated) || !IsHigher(other, current))
-                        {
-                            continue;
-                        }
-                        const double deltaX = other.Candidate.X - candidate.X;
-                        const double deltaZ = other.Candidate.Z - candidate.Z;
-                        if (deltaX * deltaX + deltaZ * deltaZ < spacingSquared)
-                        {
-                            bDominated = true;
-                            break;
-                        }
-                    }
-                }
-                if (bDominated)
+                if (IsDominated(context, current, result.bDensitySaturated))
                 {
                     ++result.ThinnedCount;
                 }
@@ -662,23 +723,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
         }
-        std::sort(out.begin(), out.end(), [](const ScatterCandidate& a, const ScatterCandidate& b)
-        {
-            // Rank の接頭辞とセル座標までを比較し、走査順に依存しない出力順を確定する。
-            if (a.Rank != b.Rank)
-            {
-                return a.Rank < b.Rank;
-            }
-            if (a.SortKey != b.SortKey)
-            {
-                return a.SortKey < b.SortKey;
-            }
-            if (a.CellX != b.CellX)
-            {
-                return a.CellX < b.CellX;
-            }
-            return a.CellZ < b.CellZ;
-        });
+        std::sort(out.begin(), out.end(), IsScatterCandidateBefore);
         if (stats)
         {
             *stats = result;

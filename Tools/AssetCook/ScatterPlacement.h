@@ -6,6 +6,7 @@
 #include "Asset/CookedTextureFormat.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Scatter/ScatterCell.h"
 
 #include <cstdint>
 
@@ -132,11 +133,19 @@ namespace NorvesLib::Tools::AssetCook
     };
 
     // 規則配置と配置一覧で同じ混合と種名の鍵を使う。
-    [[nodiscard]] uint64_t MixScatterSeed(uint64_t value);
-    [[nodiscard]] uint64_t ScatterSpeciesKey(const Core::Container::AnsiString& name);
+    using Core::Scatter::MixScatterSeed;
+    using Core::Scatter::ScatterSpeciesKey;
 
     // 明示値が 0 のときだけ、最大の拡大を含めたメッシュの直径を間隔にする。
     [[nodiscard]] double ResolveScatterMinSpacing(const ScatterSpeciesRule& rule);
+
+    // 順位、並べ替えの鍵、セル座標の順に比べる。
+    [[nodiscard]] bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b);
+
+    // 指定したセルだけをチャンクと同じ規則で調べる。個体が残ったときだけ out を書き換える。
+    [[nodiscard]] bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                                        ScatterTerrainSampler& terrain, int64_t cellX, int64_t cellZ,
+                                        ScatterCandidate& out, bool& bPlaced, Core::Container::AnsiString& error);
 
     // 受理と局所最大は seed・種名・セルだけで決まり、チャンクは所有範囲の切り出しだけを担う。
     // 種の条件に必要な層を初めて使うときに展開するため、同じ標本器を複数のスレッドから同時に渡せない。
