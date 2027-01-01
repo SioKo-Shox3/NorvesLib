@@ -25644,3 +25644,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W4-WR17-HOLE-COOK 要起票: 草原の地形で `terrain-tile:nvtrn:3,1` と `terrain-tile:nvtrn:3,3` を焼くと、前者のLOD 2、後者のLOD 5・6で三角形が反転し、地表が一部重なります。変更前からの現象です。
 - W4-WR17-HOLE-COOK 要起票: 升目が1 mの地形で `protection.regions` に中心 `[4,4]`、半寸法 `[2,2]`、回転90度、`falloff_m=0` の `freeze` の箱を指定すると、境界上の標本 `(6,6)` の保護の強さが0になります。
 - U1 移動の線分をためて次の刻みでまとめて踏み跡に足す TrailDepositQueue を足す: 着地(直し 0 回)
+
+## 2027-01-01 W3-WR16-TRAIL-DEPOSIT（run 20270101-172221 の反復 1、途中）
+
+- Done:
+  - U1: 動くものが通った線分をためておき、世界の時計が次に 1 刻み進むときにまとめて踏み跡へ足す `Vegetation::TrailDepositQueue` を足した。エンジンの `Vegetation` が 1 つ持ち、`GetTrailDepositQueue()` で引ける。それまで `TrailField` は変わらない。
+  - ためた線分が上限（既定 4096 本、仮）に達したら、古い方から半分を「通り手・日・升目」ごとの量にまとめる。足すときは残りの線分も同じ計算で量に直してから足すので、いつまとめたかで結果は変わらない。
+  - 日は、移動した時点の世界の時計の日。1 刻みが 1 日より長いときも、日ごとに 1 日の上限を当てる。
+- 証拠: `.harness/runs/20270101-172221/W3-WR16-TRAIL-DEPOSIT-U1-verify.txt`（Core の Debug のビルドが終了コード 0。上限 5 種類・刻み 4 種類で、強さ・印・保存の中身がビットまで同じ。`AddSegment` は線分 12,000 本で変更前とビットまで同じ）。
+- Next: U2（まだ足していない移動の保存と復元）、U3（`TrailDepositComponent` と固定歩ごとの収集、Game のビルド）。指示書は `.harness/relay/W3-WR16-TRAIL-DEPOSIT-U2.brief.md` と `-U3.brief.md`。
+- Notes:
+  - 採った判断: 足す量は、升目の中を進んだ距離に比例させる。固定歩の長さや速さが変わっても、同じ道なら量はほぼ同じになる（1 歩 1 cm と 1 m の差は、合計で 1.3% 以下）。
+  - 時計が進まないまま新しい升目を通り続けると、まとめた量の記録は通った升目の数だけ増える。上限があるのは線分の数だけ。
