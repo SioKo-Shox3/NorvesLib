@@ -86,7 +86,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。足場が動いた・消えたことを取り逃すと、物が宙に浮いたままになる。起こす条件を表にして、コードのどこで満たすかを PROGRESS.md に書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR00-TERRAIN-LAYERS: 既存の地形の層を、登録の仕組みに移す
-- status: todo
+- status: done
 - after: W0-WR00-LAYER-REGISTRY
 - gr: WR00
 - done-when: (1) 既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）を登録の形に移す。(2) 出力がバイト単位で変わらないことを、草原の記述を移す前と後で焼いてハッシュで確かめる（CPU だけ。入力が手元に無ければ、リポジトリにある最小の記述で確かめ、そのことを書く）。(3) `Docs/Architecture/NVTRNv0.md` に、層の足し方と、計画書が予約する層（`ENV0`・`TRL0`・`PRT0`・`HOL0`・`WDP0`・`WSL0`）の表を書く。

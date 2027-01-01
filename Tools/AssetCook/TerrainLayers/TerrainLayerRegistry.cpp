@@ -70,12 +70,15 @@ namespace NorvesLib::Tools::AssetCook
         return false;
     }
 
-    bool AppendTerrainLayerRegistrations([[maybe_unused]] TerrainLayerRegistrations& out, AnsiString& error)
+    bool AppendTerrainLayerRegistrations(TerrainLayerRegistrations& out, AnsiString& error)
     try
     {
-        // 各層の .cpp で外部リンケージの定数を定義し、ここに次の形で 1 行ずつ追加する。
-        // extern const TerrainLayerRegistration RegistrationName; out.push_back(&RegistrationName);
-        // 静的ライブラリからも各層がリンクされるよう、登録の実体をここから直接参照する。
+        // ここでの登録順が NVTRN 内の層の並びになる。新しい層は末尾に追加する。
+        // 静的ライブラリからも各層がリンクされるよう、各 .cpp で定義した定数を直接参照する。
+        extern const TerrainLayerRegistration TerrainNormalLayerRegistration;
+        extern const TerrainLayerRegistration TerrainRecipeLayerRegistration;
+        out.push_back(&TerrainNormalLayerRegistration);
+        out.push_back(&TerrainRecipeLayerRegistration);
         return true;
     }
     catch (const std::bad_alloc&)
@@ -142,16 +145,11 @@ namespace NorvesLib::Tools::AssetCook
         return true;
     }
 
-    bool RunTerrainLayerStages(Span<const TerrainLayerInstance> layers, TerrainLayerStage first, TerrainLayerStage last,
+    bool RunTerrainLayerStages(Span<const TerrainLayerInstance> layers,
                                TerrainLayerComputeContext& context, AnsiString& error)
     {
-        if (first > last || last >= TerrainLayerStage::Count)
-        {
-            error = "地形の計算では、開始の段から終了の段までを昇順で指定してください。";
-            return false;
-        }
         // 層の配列は並べ替えない。同じ段の計算と、後の出力の収集に登録順を使う。
-        for (uint8_t i = static_cast<uint8_t>(first); i <= static_cast<uint8_t>(last); ++i)
+        for (uint8_t i = static_cast<uint8_t>(TerrainLayerStage::Shape); i < static_cast<uint8_t>(TerrainLayerStage::Count); ++i)
         {
             const auto stage = static_cast<TerrainLayerStage>(i);
             if (!context.Grid.BeginStage(stage, error))

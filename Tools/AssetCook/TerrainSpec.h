@@ -2,6 +2,7 @@
 #pragma once
 #include "HeightfieldImport.h"
 #include "TerrainCooker.h"
+#include "TerrainMasks.h"
 #include "TerrainLayers/TerrainLayerRegistry.h"
 #include <filesystem>
 
@@ -29,11 +30,9 @@ namespace NorvesLib::Tools::AssetCook
         double CellSizeM = 1.0;
         uint32_t TileCells = 128;
         uint64_t Seed = 0;
-        bool bHasRecipe = false;
-        TerrainRecipe Recipe;
         bool bHasOuterRing = false;
         TerrainOuterRingSpec OuterRing;
-        Core::Container::VariableArray<TerrainLayerInstance> Layers; // recipe の有無にかかわらず、動く層を登録順に保持する。
+        Core::Container::VariableArray<TerrainLayerInstance> Layers; // この記述で計算する層を登録順に保持する。
     };
 
     // スペック JSON と登録した層の節を解析する。相対パスは specPath の親ディレクトリを基準に解決する。
@@ -42,7 +41,7 @@ namespace NorvesLib::Tools::AssetCook
 
     struct TerrainSpecCookResult
     {
-        TerrainSpec Spec;
+        TerrainSpec Spec; // 焼き込み後は Layers を空にして返す。
         TerrainBuildResult Build;
         uint64_t SourceHash = 0;  // スペックと参照した全入力のバイト列から求める。
         uint32_t SourceWidth = 0;
@@ -52,7 +51,7 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<Core::Container::AnsiString> Warnings; // 高さ・外周の取り込みと層の計算で出た警告。
     };
 
-    // スペックと参照入力を読み、層の計算と recipe のマスク生成を行って NVTRN にまとめる。
+    // スペックと参照入力を読み、登録した層を計算して NVTRN にまとめる。
     [[nodiscard]] bool CookTerrainSpecFile(const std::filesystem::path& specPath, TerrainSpecCookResult& outResult,
                                            Core::Container::AnsiString& outError);
 } // namespace NorvesLib::Tools::AssetCook
