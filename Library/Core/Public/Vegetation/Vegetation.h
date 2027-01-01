@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/PointerTypes.h"
+#include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
 #include "Vegetation/VegetationState.h"
@@ -9,6 +10,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    struct GrassFieldRenderData;
     class RenderWorld;
     namespace Terrain
     {
@@ -71,6 +73,13 @@ namespace NorvesLib::Core::Vegetation
         void PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ);
 
     private:
+        struct Undergrowth
+        {
+            Rendering::SkyOcclusionFieldLayout Layout;
+            Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> Texels;
+            bool bValid = false;
+        };
+
         VegetationState m_State;
         WorldSimulationClock m_Clock;
         DrynessMap m_DrynessMap;
@@ -79,9 +88,8 @@ namespace NorvesLib::Core::Vegetation
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;
         Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> m_GroundHeightField;
-        uint64_t m_PublishedRevision = 0; // 公開した場の Revision。
-        const GrassField* m_pPublishedField = nullptr;
-        const Rendering::Terrain::TerrainHeightField* m_pPublishedGroundHeightField = nullptr;
+        Container::TSharedPtr<const Rendering::GrassFieldRenderData> m_PublishedData;
+        Undergrowth m_Undergrowth;
         bool m_bPublishedOnce = false;
     };
 } // namespace NorvesLib::Core::Vegetation

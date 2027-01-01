@@ -97,13 +97,8 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_CurrentField = &field;
-        m_CurrentDevice = device;
-        m_CurrentRevision = field.ContentRevision;
-        m_CurrentLayerAResolution = field.LayerAResolution;
-        m_CurrentLayerBResolution = field.LayerBResolution;
-        m_MinChunkX = static_cast<int64_t>(centerX) - static_cast<int64_t>(windowSize / 2u);
-        m_MinChunkZ = static_cast<int64_t>(centerZ) - static_cast<int64_t>(windowSize / 2u);
+        const int64_t minChunkX = static_cast<int64_t>(centerX) - static_cast<int64_t>(windowSize / 2u);
+        const int64_t minChunkZ = static_cast<int64_t>(centerZ) - static_cast<int64_t>(windowSize / 2u);
 
         // 提出の成否が分からなければ、未提出のコピーを常駐とみなさない。
         if (!frameResources || !frameResources->IsRecording())
@@ -135,24 +130,38 @@ namespace NorvesLib::Core::Rendering
         const bool bRecreate = !m_LayerATexture || !m_LayerBTexture || m_ResourceDevice != device ||
             m_ResourceWindowSize != windowSize || m_ResourceLayerAResolution != field.LayerAResolution ||
             m_ResourceLayerBResolution != field.LayerBResolution;
-        m_bCurrentWindowValid = true;
+        m_bCurrentWindowValid = !bRecreate;
+
+        // 窓の外の画素も再利用できるが、今回の写しにないチャンクは常駐の問い合わせから外す。
+        for (LayerRecord& record : m_Layers)
+        {
+            record.bCurrent = false;
+            if (field.FieldId == 0 || record.FieldId != field.FieldId || record.SpeciesRevision != field.SpeciesRevision)
+            {
+                record.bResident = false;
+            }
+        }
 
         Container::VariableArray<UploadCandidate> candidates;
         for (const GrassFieldChunkRenderData& chunk : field.Chunks)
         {
-            if (static_cast<int64_t>(chunk.ChunkX) < m_MinChunkX ||
-                static_cast<int64_t>(chunk.ChunkX) >= m_MinChunkX + windowSize ||
-                static_cast<int64_t>(chunk.ChunkZ) < m_MinChunkZ ||
-                static_cast<int64_t>(chunk.ChunkZ) >= m_MinChunkZ + windowSize)
+            if (static_cast<int64_t>(chunk.ChunkX) < minChunkX ||
+                static_cast<int64_t>(chunk.ChunkX) >= minChunkX + windowSize ||
+                static_cast<int64_t>(chunk.ChunkZ) < minChunkZ ||
+                static_cast<int64_t>(chunk.ChunkZ) >= minChunkZ + windowSize)
             {
                 continue;
             }
             const uint32_t index = GrassWindowLayerIndex(chunk.ChunkX, chunk.ChunkZ, windowSize);
-            if (!bRecreate && m_Layers[index].bResident && m_Layers[index].Field == &field &&
-                m_Layers[index].ContentRevision == field.ContentRevision &&
-                m_Layers[index].ChunkX == chunk.ChunkX && m_Layers[index].ChunkZ == chunk.ChunkZ)
+            if (!bRecreate)
             {
-                continue;
+                LayerRecord& record = m_Layers[index];
+                if (record.bResident && record.ContentRevision == chunk.ContentRevision &&
+                    record.ChunkX == chunk.ChunkX && record.ChunkZ == chunk.ChunkZ)
+                {
+                    record.bCurrent = true;
+                    continue;
+                }
             }
             if (!HasPixels(chunk.LayerAByteOffset, layerABytes, field.LayerAPixels.size()) ||
                 !HasPixels(chunk.LayerBByteOffset, layerBBytes, field.LayerBPixels.size()))
@@ -284,33 +293,27 @@ namespace NorvesLib::Core::Rendering
                                                      field.LayerAResolution, offset, 0u, index);
                     commandList->CopyBufferToTexture(upload.Buffer, m_LayerBTexture, field.LayerBResolution,
                                                      field.LayerBResolution, offset + layerABytes, 0u, index);
-                    m_Layers[index] = {&field, field.ContentRevision, chunk.ChunkX, chunk.ChunkZ, true};
+                    m_Layers[index] = {field.FieldId, field.SpeciesRevision, chunk.ContentRevision,
+                                       chunk.ChunkX, chunk.ChunkZ, true, true};
                 }
                 commandList->TextureBarrier(m_LayerATexture, RHI::ResourceState::CopyDest, RHI::ResourceState::ShaderResource);
                 commandList->TextureBarrier(m_LayerBTexture, RHI::ResourceState::CopyDest, RHI::ResourceState::ShaderResource);
                 m_UploadsInFrame += static_cast<uint32_t>(uploadCount);
             }
         }
+        m_bCurrentWindowValid = true;
         SetBacklogged(candidates.size() > uploadCount);
         return true;
     }
 
     bool GrassFieldGpuWindow::IsResident(int32_t cx, int32_t cz) const
     {
-        if (!m_bCurrentWindowValid || !m_LayerATexture || !m_LayerBTexture ||
-            m_CurrentDevice != m_ResourceDevice || m_Settings.WindowSize != m_ResourceWindowSize ||
-            m_CurrentLayerAResolution != m_ResourceLayerAResolution ||
-            m_CurrentLayerBResolution != m_ResourceLayerBResolution ||
-            static_cast<int64_t>(cx) < m_MinChunkX ||
-            static_cast<int64_t>(cx) >= m_MinChunkX + m_Settings.WindowSize ||
-            static_cast<int64_t>(cz) < m_MinChunkZ ||
-            static_cast<int64_t>(cz) >= m_MinChunkZ + m_Settings.WindowSize)
+        if (!m_bCurrentWindowValid || !m_LayerATexture || !m_LayerBTexture)
         {
             return false;
         }
         const LayerRecord& record = m_Layers[GrassWindowLayerIndex(cx, cz, m_Settings.WindowSize)];
-        return record.bResident && record.Field == m_CurrentField && record.ContentRevision == m_CurrentRevision &&
-            record.ChunkX == cx && record.ChunkZ == cz;
+        return record.bCurrent && record.ChunkX == cx && record.ChunkZ == cz;
     }
 
     void GrassFieldGpuWindow::ReleaseTextures()
@@ -347,8 +350,6 @@ namespace NorvesLib::Core::Rendering
     void GrassFieldGpuWindow::Reset()
     {
         ReleaseTextures();
-        m_CurrentField = nullptr;
-        m_CurrentDevice = nullptr;
         m_bCurrentWindowValid = false;
         m_bBacklogged = false;
     }

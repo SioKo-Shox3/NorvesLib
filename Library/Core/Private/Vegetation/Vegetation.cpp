@@ -90,6 +90,8 @@ namespace NorvesLib::Core::Vegetation
         }
         m_pGrassField = nullptr;
         m_GroundHeightField.reset();
+        m_PublishedData.reset();
+        m_Undergrowth = {};
         m_bPublishedOnce = false;
         return true;
     }
@@ -162,44 +164,55 @@ namespace NorvesLib::Core::Vegetation
 
     void Vegetation::PublishRenderData(Rendering::RenderWorld& renderWorld)
     {
-        const uint64_t revision = m_pGrassField != nullptr ? m_pGrassField->GetRevision() : 0;
-        if (m_bPublishedOnce && m_pPublishedField == m_pGrassField && m_PublishedRevision == revision &&
-            m_pPublishedGroundHeightField == m_GroundHeightField.get())
+        if (m_bPublishedOnce && (!m_pGrassField ||
+            (m_PublishedData && m_PublishedData->FieldId == m_pGrassField->GetFieldId() &&
+             m_PublishedData->ContentRevision == m_pGrassField->GetRevision() &&
+             m_PublishedData->GroundHeightField == m_GroundHeightField)))
         {
             return;
         }
 
-        if (m_pGrassField != nullptr)
+        auto data = m_pGrassField ? m_pGrassField->BuildRenderDataWithGround(m_GroundHeightField) : nullptr;
+        bool bPublishUndergrowth = true;
+        if (!data || data->Chunks.empty())
         {
-            auto built = m_pGrassField->BuildRenderData();
-            if (m_GroundHeightField)
+            m_Undergrowth = {};
+        }
+        else
+        {
+            Container::VariableArray<GrassChunkCoord> changedChunks;
+            const bool bCanUpdate = m_bPublishedOnce && m_PublishedData && m_Undergrowth.bValid &&
+                m_PublishedData->FieldId == data->FieldId && m_PublishedData->SpeciesRevision == data->SpeciesRevision &&
+                m_pGrassField->CollectChangedChunks(m_PublishedData->ContentRevision, changedChunks);
+            if (!bCanUpdate)
             {
-                auto withGround = Container::MakeShared<Rendering::GrassFieldRenderData>(*built);
-                withGround->GroundHeightField = m_GroundHeightField;
-                built = std::move(withGround);
+                m_Undergrowth.bValid = m_pGrassField->BuildSkyOcclusionUndergrowth(
+                    m_Undergrowth.Layout, m_Undergrowth.Texels);
             }
-            renderWorld.SetGrassField(std::move(built));
+            else if (!changedChunks.empty())
+            {
+                m_Undergrowth.bValid = m_pGrassField->UpdateSkyOcclusionUndergrowth(
+                    changedChunks, m_Undergrowth.Layout, m_Undergrowth.Texels);
+            }
+            else
+            {
+                bPublishUndergrowth = false;
+            }
         }
-        else
-        {
-            renderWorld.SetGrassField(nullptr);
-        }
-        Rendering::SkyOcclusionFieldLayout layout{};
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels;
-        if (m_pGrassField != nullptr && m_pGrassField->BuildSkyOcclusionUndergrowth(layout, texels))
-        {
-            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, layout);
-            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
-                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{texels.data(), texels.size()});
-        }
-        else
+
+        renderWorld.SetGrassField(data);
+        m_PublishedData = std::move(data);
+        if (!m_Undergrowth.bValid)
         {
             renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey.Name);
             renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthKey.Name);
         }
-        m_PublishedRevision = revision;
-        m_pPublishedField = m_pGrassField;
-        m_pPublishedGroundHeightField = m_GroundHeightField.get();
+        else if (bPublishUndergrowth)
+        {
+            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, m_Undergrowth.Layout);
+            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
+                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{m_Undergrowth.Texels});
+        }
         m_bPublishedOnce = true;
     }
 } // namespace NorvesLib::Core::Vegetation

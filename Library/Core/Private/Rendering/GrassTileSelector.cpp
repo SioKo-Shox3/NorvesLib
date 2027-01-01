@@ -137,7 +137,7 @@ namespace NorvesLib::Core::Rendering
     void GrassTileSelector::UpdateDensityCache(const GrassFieldRenderData& field)
     {
         if (m_CachedField == &field && m_CachedContentRevision == field.ContentRevision &&
-            m_CachedChunks == field.Chunks.data() && m_CachedLayerAPixels == field.LayerAPixels.data() &&
+            m_CachedFieldId == field.FieldId && m_CachedLayerAPixels == field.LayerAPixels.data() &&
             m_ChunkMaxDensities.size() == field.Chunks.size() &&
             m_CachedLayerAByteCount == field.LayerAPixels.size() && m_CachedLayerAResolution == field.LayerAResolution)
         {
@@ -167,7 +167,7 @@ namespace NorvesLib::Core::Rendering
             m_ChunkMaxDensities[chunkIndex] = maximum;
         }
         m_CachedField = &field;
-        m_CachedChunks = field.Chunks.data();
+        m_CachedFieldId = field.FieldId;
         m_CachedLayerAPixels = field.LayerAPixels.data();
         m_CachedContentRevision = field.ContentRevision;
         m_CachedLayerAByteCount = field.LayerAPixels.size();
