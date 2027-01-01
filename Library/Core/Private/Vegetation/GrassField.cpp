@@ -4,7 +4,9 @@
 #include "Vegetation/DrynessMap.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -12,6 +14,8 @@ namespace NorvesLib::Core::Vegetation
 {
     namespace
     {
+        std::atomic<uint64_t> g_NextFieldId{1};
+
         float Saturate(float value)
         {
             return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
@@ -54,6 +58,7 @@ namespace NorvesLib::Core::Vegetation
 
     GrassField::GrassField(const GrassFieldDesc& desc)
         : m_Desc(desc)
+        , m_FieldId(g_NextFieldId.fetch_add(1, std::memory_order_relaxed))
     {
     }
 
@@ -71,7 +76,17 @@ namespace NorvesLib::Core::Vegetation
     bool GrassField::SetChunk(GrassChunkCoord coord, Container::Span<const uint8_t> layerA,
                               Container::Span<const uint8_t> layerB)
     {
-        if (!std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
+        const GrassChunkUpdate update{coord, layerA, layerB};
+        return ApplyChunks({&update, 1});
+    }
+
+    bool GrassField::ApplyChunks(Container::Span<const GrassChunkUpdate> updates)
+    {
+        if (updates.empty())
+        {
+            return true;
+        }
+        if (updates.data() == nullptr || !std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
             !IsValidResolution(m_Desc.LayerAResolution) || !IsValidResolution(m_Desc.LayerBResolution))
         {
             return false;
@@ -83,41 +98,79 @@ namespace NorvesLib::Core::Vegetation
         }
         const uint64_t layerABytes = static_cast<uint64_t>(m_Desc.LayerAResolution) * m_Desc.LayerAResolution * 4;
         const uint64_t layerBBytes = static_cast<uint64_t>(m_Desc.LayerBResolution) * m_Desc.LayerBResolution * 4;
-        if (layerA.size() != layerABytes || layerB.size() != layerBBytes ||
-            layerA.data() == nullptr || layerB.data() == nullptr)
+
+        // 上書きされる指定も検査する。途中で除去した座標は、同じ画素を入れ直しても新しい版にする。
+        struct PendingChunk
+        {
+            const GrassChunkUpdate* Pixels = nullptr;
+            bool bRemoved = false;
+        };
+        Container::UnorderedMap<uint64_t, PendingChunk> pending;
+        for (const GrassChunkUpdate& update : updates)
+        {
+            bool bHasGrass = false;
+            if (!update.bRemove)
+            {
+                if (update.LayerA.size() != layerABytes || update.LayerB.size() != layerBBytes ||
+                    update.LayerA.data() == nullptr || update.LayerB.data() == nullptr)
+                {
+                    return false;
+                }
+                for (uint64_t offset = 0; offset < layerABytes; offset += 4)
+                {
+                    if (update.LayerA[offset + 3] > 63)
+                    {
+                        return false;
+                    }
+                    bHasGrass = bHasGrass || update.LayerA[offset] != 0;
+                }
+            }
+            PendingChunk& entry = pending[MakeChunkKey(update.Coord)];
+            entry.Pixels = bHasGrass ? &update : nullptr;
+            entry.bRemoved = entry.bRemoved || !bHasGrass;
+        }
+
+        // 同じ一覧の中で追加が除去より先に来ても、上限は最終的な件数にだけ適用する。
+        uint64_t chunkCount = m_Chunks.size();
+        for (const auto& [key, entry] : pending)
+        {
+            if (m_Chunks.contains(key))
+            {
+                --chunkCount;
+            }
+            if (entry.Pixels)
+            {
+                ++chunkCount;
+            }
+        }
+        if (chunkCount > UINT32_MAX / layerABytes || chunkCount > UINT32_MAX / layerBBytes)
         {
             return false;
         }
 
-        bool bHasGrass = false;
-        for (uint64_t offset = 0; offset < layerABytes; offset += 4)
+        ++m_Revision;
+        for (const auto& [key, entry] : pending)
         {
-            if (layerA[offset + 3] > 63)
+            if (!entry.Pixels)
             {
-                return false;
+                m_Chunks.erase(key);
+                continue;
             }
-            bHasGrass = bHasGrass || layerA[offset] != 0;
-        }
-        if (!bHasGrass)
-        {
-            m_Chunks.erase(MakeChunkKey(coord));
-        }
-        else
-        {
-            // 連結後の画素配列全体も、描画データの 32bit バイト位置に収める。
-            const uint64_t chunkCount = static_cast<uint64_t>(m_Chunks.size()) + (HasChunk(coord) ? 0 : 1);
-            if (chunkCount > UINT32_MAX / layerABytes || chunkCount > UINT32_MAX / layerBBytes)
+            const GrassChunkUpdate& update = *entry.Pixels;
+            const Chunk* previous = FindChunk(update.Coord);
+            if (!entry.bRemoved && previous &&
+                std::memcmp(previous->LayerA.data(), update.LayerA.data(), update.LayerA.size()) == 0 &&
+                std::memcmp(previous->LayerB.data(), update.LayerB.data(), update.LayerB.size()) == 0)
             {
-                return false;
+                continue;
             }
             Chunk chunk;
-            chunk.Coord = coord;
-            chunk.LayerA.assign(layerA.begin(), layerA.end());
-            // LayerB の A は基礎の枯れ度（cook が地形の枯れ草を写す）なのでそのまま保つ。
-            chunk.LayerB.assign(layerB.begin(), layerB.end());
-            m_Chunks.insert_or_assign(MakeChunkKey(coord), std::move(chunk));
+            chunk.Coord = update.Coord;
+            chunk.ContentRevision = m_Revision;
+            chunk.LayerA.assign(update.LayerA.begin(), update.LayerA.end());
+            chunk.LayerB.assign(update.LayerB.begin(), update.LayerB.end());
+            m_Chunks.insert_or_assign(key, std::move(chunk));
         }
-        ++m_Revision;
         return true;
     }
 
@@ -141,7 +194,7 @@ namespace NorvesLib::Core::Vegetation
     void GrassField::SetSpeciesTable(const GrassSpeciesTable& table)
     {
         m_SpeciesTable = table;
-        ++m_Revision;
+        m_SpeciesRevision = ++m_Revision;
     }
 
     const GrassSpeciesTable& GrassField::GetSpeciesTable() const
@@ -157,6 +210,12 @@ namespace NorvesLib::Core::Vegetation
     uint64_t GrassField::GetRevision() const
     {
         return m_Revision;
+    }
+
+    uint64_t GrassField::GetChunkRevision(GrassChunkCoord coord) const
+    {
+        const Chunk* chunk = FindChunk(coord);
+        return chunk ? chunk->ContentRevision : 0;
     }
 
     const GrassField::Chunk* GrassField::FindChunk(GrassChunkCoord coord) const
@@ -538,6 +597,8 @@ namespace NorvesLib::Core::Vegetation
         data->LayerAResolution = m_Desc.LayerAResolution;
         data->LayerBResolution = m_Desc.LayerBResolution;
         data->ContentRevision = m_Revision;
+        data->FieldId = m_FieldId;
+        data->SpeciesRevision = m_SpeciesRevision;
 
         Container::VariableArray<const Chunk*> chunks;
         chunks.reserve(m_Chunks.size());
@@ -556,6 +617,7 @@ namespace NorvesLib::Core::Vegetation
             Rendering::GrassFieldChunkRenderData chunkData;
             chunkData.ChunkX = pChunk->Coord.X;
             chunkData.ChunkZ = pChunk->Coord.Z;
+            chunkData.ContentRevision = pChunk->ContentRevision;
             chunkData.LayerAByteOffset = static_cast<uint32_t>(data->LayerAPixels.size());
             chunkData.LayerBByteOffset = static_cast<uint32_t>(data->LayerBPixels.size());
             data->Chunks.push_back(chunkData);

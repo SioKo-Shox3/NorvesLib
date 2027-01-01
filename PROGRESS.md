@@ -24725,3 +24725,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見る場所: 反復 1 の記録と同じ。この変更だけでは画面に何も出ない。
 - Next: W1-WR04-HABITAT-COOK（草の場と散布の cook がこの規則を使う）。
 - Notes: 0 に近すぎる数の誤りの文も「有限の 4 個の数を昇順に…」になる。種の名前と欄で場所は分かるので、文は分けていない。
+- U1 チャンクごとの版とまとめて差し替える口を足し、GPU の常駐をチャンクの版で判断する: 着地(直し 0 回)

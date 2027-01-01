@@ -69,6 +69,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t LayerAByteOffset = 0;
         /** @brief LayerBPixels 内の先頭バイト位置 */
         uint32_t LayerBByteOffset = 0;
+        /** @brief このチャンクの画素が最後に変わったときの場の版 */
+        uint64_t ContentRevision = 0;
     };
 
     /** @brief 作成後に書き換えず、TSharedPtr<const> で共有する草の場の描画データ */
@@ -80,8 +82,12 @@ namespace NorvesLib::Core::Rendering
         uint32_t LayerAResolution = 64;
         /** @brief LayerB の解像度 */
         uint32_t LayerBResolution = 32;
-        /** @brief 内容が変わるたびに増える番号（描画側のアップロード判断用） */
+        /** @brief 場全体の版。画素が同じ更新でも進む。 */
         uint64_t ContentRevision = 0;
+        /** @brief 写しを作り直しても変わらない場の番号。0 は場なし。 */
+        uint64_t FieldId = 0;
+        /** @brief 種の表を最後に設定したときの場の版 */
+        uint64_t SpeciesRevision = 0;
         /** @brief チャンクの一覧（ChunkZ、ChunkX の昇順） */
         Container::VariableArray<GrassFieldChunkRenderData> Chunks;
         /** @brief LayerA の RGBA8 画素（R: 密度、G: 高さ係数、B: 湿りの偏り［128 が中立］、A: 種別 ID 0..63） */

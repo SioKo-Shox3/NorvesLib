@@ -25,7 +25,9 @@ namespace NorvesLib::Core::Rendering
             uint32_t MaxUploadsPerFrame = 8;
         };
 
+        /** @brief 既定の窓の大きさと転送件数を使う。 */
         GrassFieldGpuWindow() = default;
+        /** @brief 指定した窓の大きさと転送件数を使う。 */
         explicit GrassFieldGpuWindow(const Settings& settings);
 
         /** @brief 次の Update から設定を使う。窓の大きさを変えるとテクスチャを作り直す。 */
@@ -41,15 +43,28 @@ namespace NorvesLib::Core::Rendering
                     const GrassFieldRenderData& field, float cameraX, float cameraZ);
 
         /**
-         * @brief 直近の Update で指定した窓と field の内容が両層に載っているか。
+         * @brief 直近の Update で指定した窓内のチャンクが、その時点の版で両層に載っているか。
+         * 除去したチャンクや、変更後の画素が転送待ちのチャンクは false。
          * そのフレームのコピーも、その後に記録する描画からは常駐として扱う。
          * フレームが中止された場合は、次の Update で提出結果を確認してから問い合わせる。
          */
         bool IsResident(int32_t cx, int32_t cz) const;
 
-        const RHI::TexturePtr& GetLayerATexture() const { return m_LayerATexture; }
-        const RHI::TexturePtr& GetLayerBTexture() const { return m_LayerBTexture; }
-        uint32_t GetWindowSize() const { return m_Settings.WindowSize; }
+        /** @brief LayerA の配列テクスチャを返す。 */
+        const RHI::TexturePtr& GetLayerATexture() const
+        {
+            return m_LayerATexture;
+        }
+        /** @brief LayerB の配列テクスチャを返す。 */
+        const RHI::TexturePtr& GetLayerBTexture() const
+        {
+            return m_LayerBTexture;
+        }
+        /** @brief 窓の一辺のチャンク数を返す。 */
+        uint32_t GetWindowSize() const
+        {
+            return m_Settings.WindowSize;
+        }
 
         /** @brief 設定を残して資源と常駐の記録を手放す。 */
         void Reset();
@@ -57,11 +72,13 @@ namespace NorvesLib::Core::Rendering
     private:
         struct LayerRecord
         {
-            const GrassFieldRenderData* Field = nullptr;
+            uint64_t FieldId = 0;
+            uint64_t SpeciesRevision = 0;
             uint64_t ContentRevision = 0;
             int32_t ChunkX = 0;
             int32_t ChunkZ = 0;
             bool bResident = false;
+            bool bCurrent = false; // 直近の窓内で両層が写しと一致したときだけ立てる。
         };
 
         void ReleaseTextures();
@@ -76,13 +93,6 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_ResourceLayerAResolution = 0;
         uint32_t m_ResourceLayerBResolution = 0;
 
-        const GrassFieldRenderData* m_CurrentField = nullptr;
-        RHI::IDevice* m_CurrentDevice = nullptr;
-        uint64_t m_CurrentRevision = 0;
-        int64_t m_MinChunkX = 0;
-        int64_t m_MinChunkZ = 0;
-        uint32_t m_CurrentLayerAResolution = 0;
-        uint32_t m_CurrentLayerBResolution = 0;
         bool m_bCurrentWindowValid = false;
         bool m_bBacklogged = false;
 

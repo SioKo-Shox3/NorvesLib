@@ -23,6 +23,15 @@ namespace NorvesLib::Core::Vegetation
         int32_t Z = 0;
     };
 
+    /** @brief 1 チャンクの更新。bRemove が true なら両層の画素を読まずに除去する。 */
+    struct GrassChunkUpdate
+    {
+        GrassChunkCoord Coord;
+        Container::Span<const uint8_t> LayerA;
+        Container::Span<const uint8_t> LayerB;
+        bool bRemove = false;
+    };
+
     struct GrassSample
     {
         bool bValid = false;
@@ -55,29 +64,56 @@ namespace NorvesLib::Core::Vegetation
     class GrassField
     {
     public:
+        /** @brief プロセス内で一意の番号を持つ空の場を作る。 */
         explicit GrassField(const GrassFieldDesc& desc = {});
+        GrassField(const GrassField&) = delete;
+        GrassField& operator=(const GrassField&) = delete;
+        GrassField(GrassField&&) = delete;
+        GrassField& operator=(GrassField&&) = delete;
+
+        /** @brief チャンクの寸法と両層の解像度を返す。 */
         const GrassFieldDesc& GetDesc() const;
 
         /**
          * @brief LayerAResolution^2 * 4、LayerBResolution^2 * 4 バイトの画素をコピーする。
          * 大きさや設定が不正、または連結画素配列が 32bit のバイト位置を超えるなら false。
-         * 密度 R がすべて 0 なら既存チャンクを除去する。
+         * 種別 ID は 0..63。密度 R がすべて 0 なら既存チャンクを除去する。
          * 行は +Z、行内は +X。画素 (i,j) の中心は原点 + (i+0.5,j+0.5) * 画素幅。
          */
         bool SetChunk(GrassChunkCoord coord, Container::Span<const uint8_t> layerA,
                       Container::Span<const uint8_t> layerB);
+
+        /**
+         * @brief 全件を検査してからまとめて反映する。同じ座標では最後の指定を採用する。
+         * 画素の条件は SetChunk と同じ。連結後の大きさは反映後のチャンク数で判定する。
+         * 存在しない座標の除去も成功する。除去後に入れ直すと同じ画素でも新しい版になる。
+         * 不正な指定があれば何も変えずに false を返す。空の一覧は何も変えずに成功する。
+         */
+        bool ApplyChunks(Container::Span<const GrassChunkUpdate> updates);
+        /** @brief 指定したチャンクを除去する。存在しなければ false を返す。 */
         bool RemoveChunk(GrassChunkCoord coord);
+        /** @brief 指定した座標にチャンクがあるかを返す。 */
         bool HasChunk(GrassChunkCoord coord) const;
+        /** @brief 場が保持するチャンク数を返す。 */
         uint32_t GetChunkCount() const;
+        /** @brief 種の表を差し替える。チャンクの画素の版は変えない。 */
         void SetSpeciesTable(const GrassSpeciesTable& table);
+        /** @brief 現在の種の表を返す。 */
         const GrassSpeciesTable& GetSpeciesTable() const;
 
         /** @brief 地面を借用する。nullptr は既定の高さ 0 の定数面に戻す。借用先は場より長く生存すること。 */
         void SetGroundHeightSource(const IGroundHeightSource* pSource);
-        /** @brief 成功した SetChunk、各 RemoveChunk、SetSpeciesTable の呼び出しごとに増える。 */
+        /**
+         * @brief 場全体の版を返す。SetChunk と空でない ApplyChunks は成功ごとに 1 進む。
+         * 画素が同じでも進み、RemoveChunk と SetSpeciesTable は呼び出すたびに 1 進む。
+         */
         uint64_t GetRevision() const;
+        /** @brief いずれかの層の画素が最後に変わったときの場の版を返す。チャンクがなければ 0。 */
+        uint64_t GetChunkRevision(GrassChunkCoord coord) const;
 
+        /** @brief 指定位置の草を調べる。チャンクがなければ bValid は false。 */
         GrassSample Sample(float x, float z) const;
+        /** @brief 地面の高さに草丈を加えた値を返す。 */
         float QueryTopHeight(float x, float z) const;
         /** @brief 区間を 0.5m 以下の刻みで積分した透過率（0..1）を返す。 */
         float QueryOcclusion(const Math::Vector3& a, const Math::Vector3& b) const;
@@ -99,8 +135,11 @@ namespace NorvesLib::Core::Vegetation
          */
         float QueryOcclusion(const Math::Vector3& a, const Math::Vector3& b, float stepMeters,
                              const DrynessMap* pDryness, float opacityScale, float* pOutMaxTopHeight = nullptr) const;
+        /** @brief 指定位置の草の種別と湿りの偏りを返す。 */
         GrassSurface QuerySurface(float x, float z) const;
+        /** @brief カメラの位置で地面から確保する草丈を返す。 */
         float GetCameraClearance(const Math::Vector3& position) const;
+        /** @brief 場の番号と各版を含む描画用の写しを作る。 */
         Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData() const;
         /**
          * @brief 保持する全チャンクを覆う下草の層を、テクセル中心の草丈と密度から作る。
@@ -115,6 +154,7 @@ namespace NorvesLib::Core::Vegetation
         struct Chunk
         {
             GrassChunkCoord Coord;
+            uint64_t ContentRevision = 0;
             Container::VariableArray<uint8_t> LayerA;
             Container::VariableArray<uint8_t> LayerB;
         };
@@ -141,6 +181,8 @@ namespace NorvesLib::Core::Vegetation
         GrassSpeciesTable m_SpeciesTable;
         ConstantGroundHeightSource m_DefaultGround;
         const IGroundHeightSource* m_pGroundHeightSource = nullptr;
+        const uint64_t m_FieldId;
         uint64_t m_Revision = 0;
+        uint64_t m_SpeciesRevision = 0;
     };
 } // namespace NorvesLib::Core::Vegetation
