@@ -20,6 +20,7 @@ set(PRIVATE_SOURCES
     Private/Math/TriangleMeshTopology.cpp
     Private/Math/IsoSurfaceCell.h
     Private/Math/IsoSurface.cpp
+    Private/Math/TriangleMesh.cpp
     Private/Camera/CameraCollisionSolver.cpp
     Private/Camera/LockOnTarget.cpp
     Private/Camera/SceneCameraProbe.cpp
@@ -1278,6 +1279,7 @@ set(PUBLIC_HEADERS
     Public/Math/ConvexGeometry.h
     Public/Math/TriangleMeshTopology.h
     Public/Math/IsoSurface.h
+    Public/Math/TriangleMesh.h
     Public/Math/Curves.h
     Public/Math/PolylinePath.h
     # Thread

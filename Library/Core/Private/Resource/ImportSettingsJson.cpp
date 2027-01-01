@@ -350,13 +350,91 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(lod.FindMember("lockBoundary"), out.bLockBoundary);
             return result == SettingsResult::Success ? ReadBool(lod.FindMember("permissive"), out.bPermissive) : result;
         }
+        SettingsResult ReadTriangleMesh(const JsonValue& mesh, TriangleMeshImportSettings& out)
+        {
+            constexpr const char* fields[] =
+            {
+                "maxTrianglesPerChunk", "maxQuantizationStep", "maxLeafTriangles", "surface", "surfaces"
+            };
+            auto result = CheckFields(mesh, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto chunk = mesh.FindMember("maxTrianglesPerChunk");
+            if (chunk.IsValid())
+            {
+                result = ReadPositiveInteger(chunk, out.MaxTrianglesPerChunk);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+            }
+            result = ReadOptionalNumber(mesh.FindMember("maxQuantizationStep"), out.MaxQuantizationStep);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto leaf = mesh.FindMember("maxLeafTriangles");
+            if (leaf.IsValid())
+            {
+                result = ReadPositiveInteger(leaf, out.MaxLeafTriangles);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+            }
+            const auto surface = mesh.FindMember("surface");
+            if (surface.IsValid())
+            {
+                if (!surface.IsString())
+                {
+                    return SettingsResult::InvalidType;
+                }
+                out.Surface = surface.AsString();
+            }
+            const auto surfaces = mesh.FindMember("surfaces");
+            if (!surfaces.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            if (!surfaces.IsObject())
+            {
+                return SettingsResult::InvalidType;
+            }
+            for (size_t index = 0; index < surfaces.GetObjectSize(); ++index)
+            {
+                const auto& name = surfaces.GetMemberName(index);
+                if (name.empty())
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                auto [entry, bInserted] = out.Surfaces.try_emplace(
+                    Container::VariableArray<uint8_t>(name.begin(), name.end()));
+                if (!bInserted)
+                {
+                    return SettingsResult::DuplicateField;
+                }
+                if (out.Surfaces.size() > TriangleMeshImportSettings::MaxSurfaceMappings)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                const auto value = surfaces.GetMemberValue(index);
+                if (!value.IsString())
+                {
+                    return SettingsResult::InvalidType;
+                }
+                entry->second = value.AsString();
+            }
+            return SettingsResult::Success;
+        }
         SettingsResult ReadCollision(const JsonValue& collision, CollisionImportSettings& out)
         {
             if (!collision.IsValid())
             {
                 return SettingsResult::Success;
             }
-            constexpr const char* fields[] = {"mode", "box", "capsule", "compound", "convex", "perBone"};
+            constexpr const char* fields[] = {"mode", "box", "capsule", "compound", "convex", "perBone", "triangleMesh"};
             auto result = CheckFields(collision, fields);
             if (result != SettingsResult::Success || collision.GetObjectSize() == 0)
             {
@@ -367,7 +445,10 @@ namespace NorvesLib::Core::AssetImport
             {
                 return SettingsResult::InvalidValue;
             }
-            constexpr const char* modes[] = {"none", "box", "capsule", "sphere", "convex", "compound", "per_bone_capsules"};
+            constexpr const char* modes[] =
+            {
+                "none", "box", "capsule", "sphere", "convex", "compound", "per_bone_capsules", "triangle_mesh"
+            };
             result = ReadEnum(mode, modes, out.Mode);
             if (result != SettingsResult::Success)
             {
@@ -380,14 +461,20 @@ namespace NorvesLib::Core::AssetImport
             const auto compound = collision.FindMember("compound");
             const auto convex = collision.FindMember("convex");
             const auto perBone = collision.FindMember("perBone");
+            const auto triangleMesh = collision.FindMember("triangleMesh");
             const bool bPerBone = out.Mode == CollisionImportMode::PerBoneCapsules;
             if ((box.IsValid() && out.Mode != CollisionImportMode::Box) ||
                 (capsule.IsValid() && out.Mode != CollisionImportMode::Capsule && !bPerBone) ||
                 (compound.IsValid() && out.Mode != CollisionImportMode::Compound) ||
                 (convex.IsValid() && out.Mode != CollisionImportMode::Convex) ||
-                (perBone.IsValid() && !bPerBone))
+                (perBone.IsValid() && !bPerBone) ||
+                (triangleMesh.IsValid() && out.Mode != CollisionImportMode::TriangleMesh))
             {
                 return SettingsResult::InvalidValue;
+            }
+            if (triangleMesh.IsValid())
+            {
+                return ReadTriangleMesh(triangleMesh, out.TriangleMesh);
             }
             if (box.IsValid())
             {

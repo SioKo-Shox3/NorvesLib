@@ -524,6 +524,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return fail("split_import_settings");
             }
+            if (candidate.Import.Settings.Geometry.Collision.Mode == I::CollisionImportMode::TriangleMesh)
+            {
+                return fail("collision.mode の triangle_mesh は静的なモデル専用です。骨格つきのモデルには per_bone_capsules などを指定してください。");
+            }
             bool bAnalyzeClips = request.bAnalyzeClips;
             auto analysisOptions = request.ClipAnalysis;
             Text rootJoint(request.ClipRootJoint.size(), '\0');

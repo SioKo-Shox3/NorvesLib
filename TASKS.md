@@ -208,13 +208,13 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR10-SCATTER-EDITS: 散布の手の修正を差分で持ち、作り直しの後に当て直す
-- status: blocked
+- status: todo
 - after: W0-WR00-TERRAIN-LAYERS
 - gr: WR10
 - done-when: (1) `<散布の名前>.edits.json` に、消す・動かす・回す・大きさを変える・足す、の記録を書ける。個体の ID は、種の名前・乱数の種・升目の間隔・セルの座標から作り、採用された後の並び順に依らない。足した個体は、記録に書いた名前を ID にする。乱数の種か間隔が変わったら、その種の記録は全部「対象なし」にし、近い個体へ付け替えない。(2) cook が自動の配置の後に記録を当てる。結果は記録の順番に依らない（同じ個体への記録が2つあれば誤り）。(3) 対象の見つからない記録は、捨てずに一覧で出し、`--strict` なら失敗にする。(4) 開発ビルドの配置の道具から、選んだ個体の修正を記録へ書き出せる。(5) 記録が無ければ出力は今と同じ。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.h, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Level, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.h, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/SingleAssetCook.h, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/AssetCookLegacyOptions.h, Tools/AssetCook/Main.cpp, Scripts/CookAssets.ps1, Library/Core/CMakeLists.txt, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Level, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR10 と「段をまたぐ決まり」。着手時に、今の `ScatterCandidate` の `CellX`・`CellZ`・`SortKey` で ID が安定するかを確かめ、足りなければ NVSCT に欄を足す。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR11-WORLD-VALIDATE: 焼いた世界を点検して、誤りを JSON と文で出す命令を足す
@@ -303,7 +303,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-FORMAT: `NVCOL` に三角形メッシュと境界の木を足し、cook で焼く
-- status: todo
+- status: done
 - gr: WR19
 - done-when: (1) `NVCOL` に三角形メッシュの種類を足す。頂点は塊ごとの範囲で 16bit に量子化し、隣の三角形の番号、三角形の組ごとの表面の名前、焼いた境界の木を持つ。1 つの塊は 64 k 三角形までで、超えたら分ける。(2) 読み込みが、範囲外の番号・つぶれた三角形・木の輪・大きさの食い違いを、理由を分けて断る。(3) 取り込みの設定（sidecar）で、静的なモデルの当たりに三角形メッシュを選べる。(4) 既存の形の読み書きとバイト列は変わらない。(5) `Docs/Architecture/NVCOLv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -13435,3 +13435,24 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Modules/Physics/Public/Physics/IPhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Core/Public/Scatter/ScatterSystem.h, Library/Core/Private/Scatter/ScatterSystem.cpp, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
 - from: W1-WR07-SCATTER-APPLY
 - notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+
+## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
+- status: todo
+- after: W2-WR10-SCATTER-EDITS
+- done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
+  (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。
+  (3) 手の修正で元の個体のチャンクを探す処理（`FindScatterChunk` と、1 つのセルだけを評価する処理）も、(1)・(2) と同じ境目を使う。自動の配置が置いた個体は、境目の隙間や地形の端にあっても、消す・変える記録の対象として見つかる。境目の計算は 1 か所にまとめる。
+  (4) 手で置く配置の一覧（`ScatterPlacementList.cpp`）も、`floor((位置 - 原点) / chunk_size_m)` ではなく同じ境目でチャンクを決める。`chunk_size_m` が 3.2 で位置が 3.2 の個体を焼ける。格子の外の位置を拒む条件は今と同じ。
+  (5) 幅を `float32` でぴったり表せる入力（32 m など）の出力は、バイト単位で今と変わらない。NVSCT の形式と、`EncodeScatterInstance`・`DecodeScatterInstance` の範囲の検査は変えない。
+  (6) `Docs/Architecture/NVSCTv0.md` の、チャンクが所有する範囲の説明と、配置の一覧のチャンクの求め方の説明を、実装に合わせる。
+  (7) notes の再現条件が失敗しなくなることと (1)〜(5) を、差分とコードと式を追って確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: W2-WR10-SCATTER-EDITS
+- notes: 統合ブランチの fd19d9870 のコードを読み、式を計算して確かめた。cook は実行していない。
+  原因: `PlaceScatterChunk` は `double` の `ChunkSizeM` で境目を決めるが、`ScatterBaker.cpp` は `float32` に丸めた `ChunkSizeMeters` を `EncodeScatterInstance` に渡し、そこで範囲の外と判定されて cook 全体が失敗する。
+  再現条件: 原点 0、タイル幅 32 m、`chunk_size_m=3.2`、種の名前 `type_a`、`seed` 12345、`min_spacing_m` 2.104531031743875、除外条件なし、密度は受理確率が 1 になる値。セル (2,1) の X は 3.2000000199999996 で、間引きの後も残る。自動の配置はチャンク 1 に入れるが、書き出し側のチャンク 1 の下端は 3.200000047683716 なので失敗する。
+  配置の一覧でも同じ取り違えがある。幅 3.2 m では、位置が 3.2・6.4・12.8・16.0 などの切りのよい値のときに「個体を NVSCT のレコードへ量子化できません」になる計算になる。
+  今ある `Assets/Scatter` の 2 つの入力は幅 32 m なので、この失敗は起きない。
+  W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。

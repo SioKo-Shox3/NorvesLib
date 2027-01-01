@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-// クック済みの衝突形状を論理パスから読み込み、形状と凸包の表を保持する。
+// クック済みの衝突形状を論理パスから読み込み、形状、凸包の表、三角形メッシュを保持する。
 #include "Asset/AssetResolveResult.h"
 #include "Asset/CookedCollisionFormat.h"
 #include "Container/PointerTypes.h"
@@ -40,6 +40,9 @@ namespace NorvesLib::Core::Asset
         // 凸包以外の形や、頂点または平面の範囲が表から外れる形には空の Span を返す。
         [[nodiscard]] Container::Span<const Math::Vector3> GetConvexVertices(const CookedCollisionShape& shape) const noexcept;
         [[nodiscard]] Container::Span<const Math::Vector4> GetConvexPlanes(const CookedCollisionShape& shape) const noexcept;
+        // 受け取った側が共有ポインタを持つ間は、Unload 後もメッシュを参照できる。
+        // 三角形メッシュ以外の形や、番号が範囲外の形には null を返す。
+        [[nodiscard]] Container::TSharedPtr<const Math::TriangleMesh> GetTriangleMesh(const CookedCollisionShape& shape) const noexcept;
 
     private:
         friend CollisionAssetLoadResult LoadCollisionAsset(
@@ -53,6 +56,7 @@ namespace NorvesLib::Core::Asset
         Container::VariableArray<CookedCollisionShape> m_BoneShapes;
         Container::VariableArray<Math::Vector3> m_ConvexVertices;
         Container::VariableArray<Math::Vector4> m_ConvexPlanes;
+        Container::VariableArray<Container::TSharedPtr<const Math::TriangleMesh>> m_TriangleMeshes;
     };
 
     enum class CollisionAssetLoadStatus : uint8_t
