@@ -6,6 +6,8 @@
 #include "Asset/CookedTextureFormat.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Scatter/ScatterCell.h"
+#include "Scatter/ScatterEdits.h"
 #include "Vegetation/HabitatModel.h"
 
 #include <cstdint>
@@ -101,6 +103,8 @@ namespace NorvesLib::Tools::AssetCook
         uint8_t Dry = 0;
         int64_t CellX = 0;
         int64_t CellZ = 0;
+        // ID 順の修正記録の番号。自動配置のままなら SIZE_MAX。
+        size_t EditIndex = SIZE_MAX;
     };
 
     struct ScatterPlacementStats
@@ -161,11 +165,28 @@ namespace NorvesLib::Tools::AssetCook
     };
 
     // 規則配置と配置一覧で同じ混合と種名の鍵を使う。
-    [[nodiscard]] uint64_t MixScatterSeed(uint64_t value);
-    [[nodiscard]] uint64_t ScatterSpeciesKey(const Core::Container::AnsiString& name);
+    using Core::Scatter::MixScatterSeed;
+    using Core::Scatter::ScatterSpeciesKey;
 
     // 明示値が 0 のときだけ、最大の拡大を含めたメッシュの直径を間隔にする。
     [[nodiscard]] double ResolveScatterMinSpacing(const ScatterSpeciesRule& rule);
+
+    // 順位、並べ替えの鍵、セル座標の順に比べる。
+    [[nodiscard]] bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b);
+
+    // 地形内の移動先・追加先を、書き出す幅で求めたチャンクの範囲に収める。
+    [[nodiscard]] int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount);
+
+    // 変更は元の個体に、追加は初期値の個体に当てる。位置を指定したときだけ地形を読み直す。
+    [[nodiscard]] bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                                        ScatterTerrainSampler& terrain, const Core::Scatter::ScatterEditRecord& edit,
+                                        ScatterCandidate& candidate, Core::Container::AnsiString& error);
+
+    // 自動配置で個体が残ったときだけ、個体と所属チャンクを返す。
+    [[nodiscard]] bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                                        ScatterTerrainSampler& terrain, int64_t cellX, int64_t cellZ,
+                                        uint32_t gridCountX, uint32_t gridCountZ, ScatterCandidate& out,
+                                        int32_t& chunkX, int32_t& chunkZ, bool& bPlaced, Core::Container::AnsiString& error);
 
     // 受理と局所最大は seed・種名・セルだけで決まり、チャンクは所有範囲の切り出しだけを担う。
     // 種の条件に必要な層を初めて使うときに展開するため、同じ標本器を複数のスレッドから同時に渡せない。

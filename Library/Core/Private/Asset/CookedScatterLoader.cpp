@@ -181,6 +181,12 @@ namespace NorvesLib::Core::Asset
                 static_cast<size_t>(range.Count * VariationSeedRecordSize)};
     }
 
+    const CookedScatterEditedInstance* CookedScatterData::FindEditedInstance(uint64_t instanceIndex) const noexcept
+    {
+        const auto it = std::ranges::lower_bound(EditedInstances, instanceIndex, {}, &CookedScatterEditedInstance::InstanceIndex);
+        return it != EditedInstances.end() && it->InstanceIndex == instanceIndex ? &*it : nullptr;
+    }
+
     bool ReadScatterVariationSeed(Container::Span<const uint8_t> bytes, uint32_t& out) noexcept
     {
         if (bytes.size() < VariationSeedRecordSize || bytes.data() == nullptr)
@@ -385,7 +391,7 @@ namespace NorvesLib::Core::Asset
         {
             return Fail(Status::HashMismatch);
         }
-        if (Read32(data, HeaderOffset::Reserved0) != 0 || Read32(data, HeaderOffset::Reserved1) != 0)
+        if (Read32(data, HeaderOffset::Reserved0) != 0)
         {
             return Fail(Status::ReservedNonZero);
         }
@@ -396,6 +402,7 @@ namespace NorvesLib::Core::Asset
         const uint32_t gridZ = Read32(data, HeaderOffset::GridCountZ);
         const uint32_t speciesCount = Read32(data, HeaderOffset::SpeciesCount);
         const uint32_t chunkCount = Read32(data, HeaderOffset::ChunkCount);
+        const uint32_t editedInstanceCount = Read32(data, HeaderOffset::EditedInstanceCount);
         if (!std::isfinite(chunkSize) || chunkSize <= 0.0f || !std::isfinite(originX) || !std::isfinite(originZ) ||
             gridX == 0 || gridZ == 0 || !std::isfinite(originX + static_cast<double>(gridX) * chunkSize) ||
             !std::isfinite(originZ + static_cast<double>(gridZ) * chunkSize))
@@ -445,9 +452,16 @@ namespace NorvesLib::Core::Asset
             instanceOffset != ((stringOffset + stringSize + InstanceAlignment - 1) & ~uint64_t(InstanceAlignment - 1)) ||
             !Within(instanceOffset, instanceSize, fileSize) || instanceSize % InstanceRecordSize != 0 ||
             (variationSeedSize != 0 && variationSeedSize != (instanceSize / InstanceRecordSize) * VariationSeedRecordSize) ||
-            !Within(variationSeedOffset, variationSeedSize, fileSize) || variationSeedOffset + variationSeedSize != fileSize)
+            !Within(variationSeedOffset, variationSeedSize, fileSize))
         {
             return Fail(Status::TableOutOfRange);
+        }
+        const uint64_t editedInstanceOffset = variationSeedOffset + variationSeedSize;
+        const uint64_t editedInstanceSize = static_cast<uint64_t>(editedInstanceCount) * EditedInstanceRecordSize;
+        if (editedInstanceCount > instanceSize / InstanceRecordSize || editedInstanceSize != fileSize - editedInstanceOffset)
+        {
+            // 表がない場合の余分なバイトは従来どおり表の範囲違反とする。
+            return Fail(editedInstanceCount == 0 ? Status::TableOutOfRange : Status::EditedInstanceOutOfRange);
         }
         for (uint64_t i = stringOffset + stringSize; i < instanceOffset; ++i)
         {
@@ -637,6 +651,27 @@ namespace NorvesLib::Core::Asset
                 return Fail(Status::CollisionOutOfRange);
             }
         }
+        scatter.EditedInstances.resize(editedInstanceCount);
+        for (size_t i = 0; i < scatter.EditedInstances.size(); ++i)
+        {
+            const size_t record = static_cast<size_t>(editedInstanceOffset + i * EditedInstanceRecordSize);
+            auto& edited = scatter.EditedInstances[i];
+            edited.InstanceIndex = Read64(data, record + EditedInstanceRecordOffset::InstanceIndex);
+            if (edited.InstanceIndex >= instanceSize / InstanceRecordSize ||
+                (i != 0 && edited.InstanceIndex <= scatter.EditedInstances[i - 1].InstanceIndex))
+            {
+                return Fail(Status::EditedInstanceOutOfRange);
+            }
+            edited.CellX = std::bit_cast<int64_t>(Read64(data, record + EditedInstanceRecordOffset::CellX));
+            edited.CellZ = std::bit_cast<int64_t>(Read64(data, record + EditedInstanceRecordOffset::CellZ));
+            const size_t reference = record + EditedInstanceRecordOffset::Name;
+            // 名前がない場合は位置と長さがともに 0。片方でも非ゼロなら空でない名前を要求する。
+            if (Read64(data, reference) != 0 &&
+                (edited.CellX != 0 || edited.CellZ != 0 || !ReadString(data, reference, stringOffset, stringSize, edited.Name)))
+            {
+                return Fail(Status::EditedInstanceOutOfRange);
+            }
+        }
         scatter.InstanceOffset = instanceOffset;
         scatter.InstanceSize = instanceSize;
         scatter.VariationSeedOffset = variationSeedOffset;
@@ -669,6 +704,7 @@ namespace NorvesLib::Core::Asset
         case CookedScatterParseStatus::InstanceRangeOutOfRange: return "InstanceRangeOutOfRange";
         case CookedScatterParseStatus::InvalidSkyOccluder: return "InvalidSkyOccluder";
         case CookedScatterParseStatus::CollisionOutOfRange: return "CollisionOutOfRange";
+        case CookedScatterParseStatus::EditedInstanceOutOfRange: return "EditedInstanceOutOfRange";
         }
         return "Unknown";
     }

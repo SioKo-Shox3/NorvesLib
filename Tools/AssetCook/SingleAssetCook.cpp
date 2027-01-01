@@ -22,6 +22,7 @@
 #include "FurMaterialCooker.h"
 #include "GrassFieldCooker.h"
 #include "ScatterSpec.h"
+#include "Scatter/ScatterEdits.h"
 #include "Asset/CookedGrassFieldFormat.h"
 #include "Text/JsonWriter.h"
 #include <charconv>
@@ -3096,6 +3097,47 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             guard.Close();
+            const auto& missed = result.Stats.MissedEdits;
+            if (result.Stats.AppliedEditCount || !missed.empty())
+            {
+                std::cout << "SCATTER_EDITS applied=" << result.Stats.AppliedEditCount << " missing=" << missed.size() << "\n";
+            }
+            for (const auto& miss : missed)
+            {
+                auto id = Core::Scatter::FormatScatterEditId(miss.Record);
+                for (char& c : id)
+                {
+                    if (c == '\r' || c == '\n')
+                    {
+                        c = ' ';
+                    }
+                }
+                auto message = id + " は対象なし。 " + Core::Scatter::DescribeScatterEditMissReason(miss.Reason);
+                if (miss.Reason == Core::Scatter::ScatterEditMissReason::SpacingChanged)
+                {
+                    char digits[32];
+                    const auto result = std::to_chars(digits, digits + sizeof(digits), miss.CurrentMinSpacingMeters);
+                    message += "現在の min_spacing_m は ";
+                    message.append(digits, static_cast<size_t>(result.ptr - digits));
+                    message += " です。";
+                }
+                if (options.bStrictScatterEdits)
+                {
+                    if (!error.empty())
+                    {
+                        error += "\nエラー: ";
+                    }
+                    error.append(message.data(), message.size());
+                }
+                else
+                {
+                    std::cerr << "警告: " << message.c_str() << "\n";
+                }
+            }
+            if (options.bStrictScatterEdits && !missed.empty())
+            {
+                return false;
+            }
             uint64_t cookedHash = 0;
             VariableArray<uint8_t> packageBytes;
             constexpr auto EntryType = Core::Asset::CookedScatterFormatV0::PackageEntryType;
@@ -3470,6 +3512,7 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.bUncompressedModelTextures = request.bUncompressedModelTextures;
             options.ImportSettings.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
+            options.bStrictScatterEdits = request.bStrictScatterEdits;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.ClipOptimize = request.ClipOptimize;
             options.Video = request.Video;
@@ -3606,6 +3649,12 @@ namespace NorvesLib::Tools::AssetCook
 
         static bool ValidateCookOptionsImpl(const CookOptions& outOptions, bool bRequireOutputPaths, std::string& error)
         {
+            if (outOptions.bStrictScatterEdits &&
+                (outOptions.Kind != "world" || outOptions.Format != Core::Asset::CookedScatterFormatV0::ManifestFormat))
+            {
+                error = "--strict は散布（--kind world --format nvsct.v0.inst16）にだけ指定できます";
+                return false;
+            }
             if (!ValidateReferenceManifestKind(outOptions, error))
             {
                 return false;
@@ -3933,6 +3982,7 @@ namespace NorvesLib::Tools::AssetCook
             request.bUncompressedModelTextures = options.ImportSettings.bUncompressedModelTextures;
             request.bReferenceExternalModelImages = options.ImportSettings.bReferenceExternalModelImages;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
+            request.bStrictScatterEdits = options.bStrictScatterEdits;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.ClipOptimize = options.ClipOptimize;
             request.Video = options.Video;
