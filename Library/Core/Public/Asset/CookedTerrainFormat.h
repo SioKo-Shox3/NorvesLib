@@ -13,12 +13,17 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint16_t VersionMajor = 0;
         inline constexpr uint16_t VersionMinor = 0;
         inline constexpr uint16_t VersionMinorOuterRing = 1;
+        inline constexpr uint16_t VersionMinorSurfaceHoles = 2;
         inline constexpr uint32_t HeaderFlagOuterRing = 1u;
+        inline constexpr uint32_t HeaderFlagSurfaceHoles = 2u;
         inline constexpr uint32_t EndianMarker = 0x01020304u;
         inline constexpr size_t HeaderSize = 192;
         inline constexpr size_t LayerRecordSize = 32;
         inline constexpr size_t TileRecordHeadSize = 80;
         inline constexpr size_t TileLayerRangeSize = 24;
+        inline constexpr size_t SurfaceHoleTableHeaderSize = 16;
+        inline constexpr size_t SurfaceHoleRecordSize = 48;
+        inline constexpr size_t SurfaceHoleSpanSize = 12;
         inline constexpr size_t OuterRingBlockSize = 80;
         inline constexpr size_t OuterTileRecordSize = TileRecordHeadSize + TileLayerRangeSize;
         inline constexpr uint32_t OuterTileFlagOuter = 1u;
@@ -31,6 +36,10 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint32_t MaxLayerCount = 16;
         inline constexpr uint32_t MaxSemanticBytes = 255;
         inline constexpr AssetPackageFourCC HeightLayerFourCC = MakeAssetPackageFourCC('H', 'G', 'T', '0');
+        // R8UNorm・線形の埋め込み NVTEX。標本 (x, z) はそこを最小の角とする升目を表し、
+        // 地表は 0、穴は 255 のみを使う。近景の右端と下端の標本には升目がないので 0 とする。
+        inline constexpr AssetPackageFourCC HoleLayerFourCC = MakeAssetPackageFourCC('H', 'O', 'L', '0');
+        inline constexpr const char* HoleSemantic = "terrain.hole.cell";
         // R8UNorm・線形の埋め込み NVTEX。R は凹み度（0..255 → 0..1）、層が無い古いデータは 0 として読む。
         inline constexpr AssetPackageFourCC PuddleLayerFourCC = MakeAssetPackageFourCC('P', 'D', 'L', '0');
         inline constexpr const char* PuddleSemantic = "terrain.puddle.potential";
@@ -61,9 +70,9 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t Magic = 0;              // uint8[8]、形式の識別子。
             inline constexpr size_t HeaderSize = 8;         // uint32、ヘッダの大きさ（192）。
             inline constexpr size_t VersionMajor = 12;      // uint16、主版（0）。
-            inline constexpr size_t VersionMinor = 14;      // uint16、副版（0）。
+            inline constexpr size_t VersionMinor = 14;      // uint16、副版（0～2）。
             inline constexpr size_t EndianMarker = 16;      // uint32、バイト順の識別子。
-            inline constexpr size_t Flags = 20;             // uint32、予約（0）。
+            inline constexpr size_t Flags = 20;             // uint32、外周と地表の穴の有無。副版 0 は予約（0）。
             inline constexpr size_t FileSize = 24;          // uint64、ファイル全体のバイト数。
             inline constexpr size_t PayloadHash = 32;       // uint64、この欄の 8 バイトを除く全体の FNV-1a64。
             inline constexpr size_t CellCountX = 40;        // uint32、全体の x 方向のセル数。
@@ -83,15 +92,15 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t LayerRecordSize = 108; // uint32、レイヤ表の一件のバイト数（32）。
             inline constexpr size_t TileRecordSize = 112;  // uint32、タイル表の一件のバイト数（80 + LayerCount*24）。
             inline constexpr size_t Reserved1 = 116;       // uint32、予約（0）。
-            inline constexpr size_t LayerTableOffset = 120; // uint64、レイヤ表の絶対位置（192）。
+            inline constexpr size_t LayerTableOffset = 120; // uint64、レイヤ表の絶対位置（外周ありは 272、なしは 192）。
             inline constexpr size_t LayerTableSize = 128;   // uint64、LayerCount*32 バイト。
             inline constexpr size_t TileTableOffset = 136;  // uint64、レイヤ表の直後の絶対位置。
             inline constexpr size_t TileTableSize = 144;    // uint64、TileCountX*TileCountZ*TileRecordSize バイト。
-            inline constexpr size_t StringTableOffset = 152; // uint64、タイル表の直後の絶対位置。
+            inline constexpr size_t StringTableOffset = 152; // uint64、最後のタイル表の直後の絶対位置。
             inline constexpr size_t StringTableSize = 160;  // uint64、意味の文字列を連結したバイト数。
-            inline constexpr size_t PayloadOffset = 168;    // uint64、文字列表の後を 64 境界へ切り上げた絶対位置。
+            inline constexpr size_t PayloadOffset = 168;    // uint64、最後の表の後を 64 境界へ切り上げた絶対位置。
             inline constexpr size_t PayloadSize = 176;      // uint64、ファイル末尾までのバイト数。
-            inline constexpr size_t Reserved2 = 184;        // uint64、予約（0）。
+            inline constexpr size_t SurfaceHoleTableSize = 184; // uint64、副版 2 は地表の穴の表のバイト数、副版 0・1 は予約（0）。
         }
 
         // 外周の記述の先頭からの相対位置。
@@ -146,7 +155,46 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t DataHash = 16;   // uint64、レイヤのバイト列の FNV-1a64。
         }
 
-        static_assert(HeaderOffset::Reserved2 + 8 == HeaderSize);
+        // 地表の穴の表は文字列表の直後に置き、先頭の 16 バイト、穴の記録、連続する升目、文字の順に詰める。
+        namespace SurfaceHoleTableOffset
+        {
+            inline constexpr size_t HoleCount = 0;
+            inline constexpr size_t SpanCount = 4;
+            inline constexpr size_t StringBytes = 8;
+            inline constexpr size_t Reserved = 12;
+        }
+
+        namespace SurfaceHoleRecordOffset
+        {
+            inline constexpr size_t Id = 0;
+            inline constexpr size_t NameOffset = 4; // 文字の区画の先頭からの相対位置。
+            inline constexpr size_t NameSize = 8;
+            inline constexpr size_t LidPathOffset = 12; // 名前の直後。
+            inline constexpr size_t LidPathSize = 16;
+            inline constexpr size_t FirstSpan = 20;
+            inline constexpr size_t SpanCount = 24;
+            inline constexpr size_t CellMinX = 28;
+            inline constexpr size_t CellMinZ = 32;
+            inline constexpr size_t CellCountX = 36;
+            inline constexpr size_t CellCountZ = 40;
+            inline constexpr size_t Reserved = 44;
+        }
+
+        namespace SurfaceHoleSpanOffset
+        {
+            inline constexpr size_t CellX = 0;
+            inline constexpr size_t CellZ = 4;
+            inline constexpr size_t CellCount = 8;
+        }
+
+        // 各件数は 32 ビットなので、積と合計は 64 ビットに収まる。
+        constexpr uint64_t ComputeSurfaceHoleTableSize(uint32_t holes, uint32_t spans, uint32_t stringBytes) noexcept
+        {
+            return SurfaceHoleTableHeaderSize + static_cast<uint64_t>(holes) * SurfaceHoleRecordSize +
+                   static_cast<uint64_t>(spans) * SurfaceHoleSpanSize + stringBytes;
+        }
+
+        static_assert(HeaderOffset::SurfaceHoleTableSize + 8 == HeaderSize);
         static_assert(TileRecordOffset::Reserved1 + 4 == TileRecordHeadSize);
     }
 
@@ -158,7 +206,7 @@ namespace NorvesLib::Core::Asset
         InvalidBlob,             // 無効または空のバイト列。
         HeaderTooSmall,          // 192 バイト未満。
         BadMagic,
-        UnsupportedVersion,      // 主版または副版が 0 以外。
+        UnsupportedVersion,      // 未対応の版、または副版 1・2 とフラグの組み合わせが不正。
         EndianMismatch,
         HeaderSizeMismatch,
         FileSizeMismatch,        // 宣言したファイル長と実際の長さが不一致。
@@ -180,7 +228,8 @@ namespace NorvesLib::Core::Asset
         LayerHashMismatch,
         EmbeddedTextureInvalid, // NVTEX の解析失敗、または形式・色空間の不一致。
         InvalidOuterRing,       // 外周の記述、表の位置・大きさ、またはタイルの印が不正。
-        OuterEdgeMismatch       // 穴の縁で外周と近景の高さ標本が不一致。
+        OuterEdgeMismatch,      // 外周と近景の境界で高さ標本が不一致。
+        InvalidSurfaceHoles     // 地表の穴の表または HOL0 の印が不正。
     };
 
     struct CookedTerrainLayer
@@ -236,6 +285,27 @@ namespace NorvesLib::Core::Asset
         CookedTerrainLayerRange Height;
     };
 
+    // 同じ z の行で x 方向に連続する升目。
+    struct CookedTerrainSurfaceHoleSpan
+    {
+        uint32_t CellX = 0;
+        uint32_t CellZ = 0;
+        uint32_t CellCount = 0;
+    };
+
+    struct CookedTerrainSurfaceHole
+    {
+        uint32_t Id = 0; // 1 以上。記述の順番を変えても穴を追加しても変わらない番号。
+        Container::AnsiString Name;
+        Container::AnsiString LidLogicalPath; // 穴を塞ぐ蓋のメッシュの論理パス。
+        // 外接矩形は書き手が Spans から求める。
+        uint32_t CellMinX = 0;
+        uint32_t CellMinZ = 0;
+        uint32_t CellCountX = 0;
+        uint32_t CellCountZ = 0;
+        Container::VariableArray<CookedTerrainSurfaceHoleSpan> Spans; // z、次に x の昇順。
+    };
+
     struct CookedTerrainData
     {
         AssetBlob SourceBlob;
@@ -260,7 +330,9 @@ namespace NorvesLib::Core::Asset
         CookedTerrainOuterRing OuterRing;
         Container::VariableArray<CookedTerrainOuterTile> OuterTiles;
         Container::VariableArray<uint32_t> OuterTileIndexByCoord; // 穴の添字は 0xFFFFFFFF。
+        Container::VariableArray<CookedTerrainSurfaceHole> SurfaceHoles; // Id の昇順。
 
+        [[nodiscard]] const CookedTerrainSurfaceHole* FindSurfaceHole(uint32_t id) const noexcept;
         [[nodiscard]] uint32_t GetSamplesPerSide() const noexcept; // TileCells + 1。
         [[nodiscard]] uint32_t GetOuterSamplesPerSide() const noexcept; // 外周がなければ 0。
         [[nodiscard]] const CookedTerrainOuterTile* FindOuterTile(uint32_t tileX, uint32_t tileZ, uint32_t* outIndex = nullptr) const noexcept;
@@ -346,6 +418,7 @@ namespace NorvesLib::Core::Asset
         bool bHasOuterRing = false;
         CookedTerrainOuterRing OuterRing;
         Container::VariableArray<CookedTerrainOuterTileDesc> OuterTiles;
+        Container::VariableArray<CookedTerrainSurfaceHole> SurfaceHoles;
     };
 
     enum class CookedTerrainWriteStatus : uint8_t
@@ -365,7 +438,8 @@ namespace NorvesLib::Core::Asset
         EmbeddedTextureInvalid,
         IntegerOverflow,
         InvalidOuterRing,
-        OuterEdgeMismatch
+        OuterEdgeMismatch,
+        InvalidSurfaceHoles
     };
 
     // HGT0 と同じ並びの 1 タイル分の標本から、LayerBytes 用の R16UNorm・線形の NVTEX を作る。

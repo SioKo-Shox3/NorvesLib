@@ -24,6 +24,10 @@ namespace NorvesLib::Tools::AssetCook
                                            Core::Asset::CookedTexturePixelFormat format, Core::Container::VariableArray<uint8_t>& outBytes,
                                            Core::Container::AnsiString& error);
 
+    // 0 と 255 の印を R8 に切り出し、縮小元に 255 が一つでもあれば印を残す。
+    [[nodiscard]] bool CutTerrainHoleTile(const TerrainLayerTile& tile, Core::Container::Span<const uint8_t> pixels,
+                                          Core::Container::VariableArray<uint8_t>& outBytes, Core::Container::AnsiString& error);
+
     // 量子化済みの R16 を精度を保ったまま切り出す。
     [[nodiscard]] bool CutTerrainLayerTile16(const TerrainLayerTile& tile, Core::Container::Span<const uint16_t> samples,
                                             Core::Container::VariableArray<uint8_t>& outBytes, Core::Container::AnsiString& error);

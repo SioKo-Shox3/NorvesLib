@@ -189,6 +189,7 @@ add_library(AssetCookLib STATIC
     TerrainLayers/TerrainRecipeLayer.cpp
     TerrainLayers/TerrainEnvironmentLayer.cpp
     TerrainLayers/TerrainProtectionLayer.cpp
+    TerrainLayers/TerrainHoleLayer.cpp
     TerrainCliffDetail.cpp
     TerrainCliffDetail.h
     CookedTerrainQuery.cpp

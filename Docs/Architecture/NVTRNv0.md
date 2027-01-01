@@ -4,11 +4,13 @@
 
 NVTRN v0 は、地形の高さとタイルごとのレイヤを格納する cook 済み形式。
 高さは `HGT0` の生の `uint16` 標本として、ほかのレイヤは NVTEX v0 のファイル全体として埋め込む。
+外周の「穴」は近景が入る中央の抜けを指し、「地表の穴」は近景のメッシュから三角形を取り除く升目を指す。
 
 cook の使い方と処理は下の「cook（AssetCook --kind world）」に記す。実行時の描画と範囲読みはこの文書の範囲外。
 
 定数・型・入口は [CookedTerrainFormat.h](../../Library/Core/Public/Asset/CookedTerrainFormat.h)、
 書き出しは [CookedTerrainWriter.cpp](../../Library/Core/Private/Asset/CookedTerrainWriter.cpp) にある。
+読み取りと検査は [CookedTerrainLoader.cpp](../../Library/Core/Private/Asset/CookedTerrainLoader.cpp) で行う。
 名前空間は `NorvesLib::Core::Asset`、形式の定数は `CookedTerrainFormatV0` に置く。
 
 ## 識別と数値の表現
@@ -16,12 +18,13 @@ cook の使い方と処理は下の「cook（AssetCook --kind world）」に記�
 | 項目 | 値 |
 | --- | --- |
 | `Magic` | `{'N','V','T','R','N','v','0','\0'}`（8 バイト、末尾 NUL を含む） |
-| `VersionMajor` / `VersionMinor` | 0 / 0（外周なし）、0 / 1（外周あり） |
+| `VersionMajor` / `VersionMinor` | 地表の穴があれば外周の有無にかかわらず 0 / 2。なければ外周なしで 0 / 0、外周ありで 0 / 1 |
 | `EndianMarker` | `0x01020304` |
 | `HeaderSize` | 192 バイト |
 | `LayerRecordSize` | 32 バイト |
 | `TileRecordHeadSize` / `TileLayerRangeSize` | 80 / 24 バイト |
-| `OuterRingBlockSize` / `OuterTileRecordSize` | 80 / 104 バイト（v0.1） |
+| `OuterRingBlockSize` / `OuterTileRecordSize` | 80 / 104 バイト（外周あり） |
+| `SurfaceHoleTableHeaderSize` / `SurfaceHoleRecordSize` / `SurfaceHoleSpanSize` | 16 / 48 / 12 バイト（v0.2） |
 | `PayloadAlignment` | 64 バイト |
 | `MaxLodCount` / `MaxLayerCount` / `MaxSemanticBytes` | 8 / 16 / 255 |
 | `LayerEncodingRawHeight16` / `LayerEncodingEmbeddedNvtex` | 1 / 2 |
@@ -33,27 +36,23 @@ FourCC のバイト順は `MakeAssetPackageFourCC` と同じ。
 
 ## ファイルの並び
 
-```text
-v0.0: header -> layer table -> tile table -> string table -> padding -> payload
-v0.1: header -> outer ring block -> layer table -> tile table -> outer tile table -> string table -> padding -> payload
-```
-
-表どうしは隙間なく並ぶ。`TileCount = TileCountX * TileCountZ` とすると、v0.0 の配置は次のとおり。
+ヘッダと各表を次の順に隙間なく並べる。外周の有無は `Flags` の `HeaderFlagOuterRing` で判定する。
+外周がなければ外周の記述と外周タイル表を省き、両方の大きさを 0 として計算する。
+`TileCount = TileCountX * TileCountZ` とし、外周の記述にある欄には `OuterRing.` を付けて示す。
 
 | 領域 | 先頭 | 大きさ |
 | --- | --- | --- |
 | ヘッダ | 0 | 192 |
-| レイヤ表 | `LayerTableOffset = HeaderSize` | `LayerTableSize = LayerCount * 32` |
-| タイル表 | `TileTableOffset = LayerTableOffset + LayerTableSize` | `TileTableSize = TileCount * TileRecordSize` |
-| 文字列表 | `StringTableOffset = TileTableOffset + TileTableSize` | `StringTableSize` |
-| ペイロード | `PayloadOffset = AlignUp(StringTableOffset + StringTableSize, 64)` | `PayloadSize = FileSize - PayloadOffset` |
-
-v0.1 ではヘッダ直後の 192..271 に外周の記述があり、レイヤ表は 272 から始まる。
-近景タイル表の直後に外周タイル表を置き、その直後に文字列表を置く。
-外周タイル表の位置と大きさは外周の記述に記録する。外周のない出力は v0.0 のままである。
+| 外周の記述（外周あり） | 192 | 80 |
+| レイヤ表 | `LayerTableOffset`（外周なしは 192、ありは 272） | `LayerTableSize = LayerCount * 32` |
+| 近景タイル表 | `TileTableOffset = LayerTableOffset + LayerTableSize` | `TileTableSize = TileCount * TileRecordSize` |
+| 外周タイル表（外周あり） | `OuterRing.TileTableOffset = TileTableOffset + TileTableSize` | `OuterRing.TileTableSize` |
+| 文字列表 | `StringTableOffset = TileTableOffset + TileTableSize + OuterRing.TileTableSize` | `StringTableSize` |
+| 地表の穴の表（v0.2） | `StringTableOffset + StringTableSize` | `SurfaceHoleTableSize` |
+| ペイロード | `PayloadOffset = AlignUp(StringTableOffset + StringTableSize + SurfaceHoleTableSize, 64)` | `PayloadSize = FileSize - PayloadOffset` |
 
 `AlignUp(value, 64)` は 64 の倍数への切り上げ。
-文字列表の終端からペイロード先頭までと、ペイロード内のレイヤ間の隙間は 0 で埋める。
+最後の表の終端からペイロード先頭までと、ペイロード内のレイヤ間の隙間は 0 で埋める。
 `PayloadOffset + PayloadSize == FileSize` であり、writer は最後のレイヤの終端をファイル末尾とする。
 
 ### ヘッダ（192 バイト）
@@ -65,9 +64,9 @@ v0.1 ではヘッダ直後の 192..271 に外周の記述があり、レイヤ�
 | 0 | `uint8[8]` | `Magic` | `NVTRNv0\0` |
 | 8 | `uint32` | `HeaderSize` | 192 |
 | 12 | `uint16` | `VersionMajor` | 0 |
-| 14 | `uint16` | `VersionMinor` | 0（外周なし）または 1（外周あり） |
+| 14 | `uint16` | `VersionMinor` | 0、1（`VersionMinorOuterRing`）、2（`VersionMinorSurfaceHoles`） |
 | 16 | `uint32` | `EndianMarker` | `0x01020304` |
-| 20 | `uint32` | `Flags` | v0.0 は 0、v0.1 は `HeaderFlagOuterRing = 1` |
+| 20 | `uint32` | `Flags` | 外周は `HeaderFlagOuterRing = 1`、地表の穴は `HeaderFlagSurfaceHoles = 2`。v0.0 は 0、v0.1 は 1、v0.2 は 2（外周なし）か 3（外周あり） |
 | 24 | `uint64` | `FileSize` | ファイル全体のバイト数、入力 blob の大きさと一致 |
 | 32 | `uint64` | `PayloadHash` | この欄の 8 バイトを除くファイル全体の FNV-1a64 |
 | 40 | `uint32` | `CellCountX` | 地形全体の x 方向のセル数、正 |
@@ -87,17 +86,17 @@ v0.1 ではヘッダ直後の 192..271 に外周の記述があり、レイヤ�
 | 108 | `uint32` | `LayerRecordSize` | 32 |
 | 112 | `uint32` | `TileRecordSize` | `80 + LayerCount * 24` |
 | 116 | `uint32` | `Reserved1` | 予約、0 |
-| 120 | `uint64` | `LayerTableOffset` | レイヤ表の絶対位置、v0.0 は 192、v0.1 は 272 |
+| 120 | `uint64` | `LayerTableOffset` | レイヤ表の絶対位置、外周なしは 192、ありは 272 |
 | 128 | `uint64` | `LayerTableSize` | `LayerCount * 32` |
 | 136 | `uint64` | `TileTableOffset` | レイヤ表の直後の絶対位置 |
 | 144 | `uint64` | `TileTableSize` | `TileCountX * TileCountZ * TileRecordSize` |
 | 152 | `uint64` | `StringTableOffset` | 最後のタイル表の直後の絶対位置 |
 | 160 | `uint64` | `StringTableSize` | 意味の文字列を連結したバイト数 |
-| 168 | `uint64` | `PayloadOffset` | 文字列表の終端を 64 バイト境界へ切り上げた絶対位置 |
+| 168 | `uint64` | `PayloadOffset` | 最後の表の終端を 64 バイト境界へ切り上げた絶対位置 |
 | 176 | `uint64` | `PayloadSize` | ペイロード先頭からファイル末尾までのバイト数 |
-| 184 | `uint64` | `Reserved2` | 予約、0 |
+| 184 | `uint64` | `SurfaceHoleTableSize` | v0.2 は地表の穴の表の総バイト数。v0.0・v0.1 は予約、0 |
 
-## 外周の記述（v0.1）
+## 外周の記述（v0.1・外周のある v0.2）
 
 外周の記述はヘッダ直後の 80 バイト。各オフセットはこの記述の先頭からの相対位置。
 
@@ -157,7 +156,6 @@ v0.1 ではヘッダ直後の 192..271 に外周の記述があり、レイヤ�
 `AssetCook --kind model --format nvmesh.v1.mesh3d.pnt.u32.lodgraph
 --generate terrain-tile:nvtrn:outer:<x>,<z>` は、NVTRN または地形 spec から外周の区画を焼く。
 番号は外周タイルの座標で、外周のない入力・穴の中・範囲外は拒否する。
-近景は `terrain-tile:nvtrn:<x>,<z>` で焼く。
 
 粗い頂点は外周全格子の `(TileCells+1)²` 点で、座標は double の原点と番号・間隔から float に丸める。
 高さは外周全格子の高さ場、法線は外周セルの半分の間隔で採取する。穴の縁に乗る頂点は角も含め、
@@ -175,6 +173,24 @@ UV は世界座標の x・z を 4 m で割る。
 SourceHash は NVTRN 全バイト・外周の識別子・タイル番号・TileCells・テクスチャの広さ・版から作る。
 標準出力の `TERRAIN_NVTRN_OUTER_TILE` は、区画番号・外周の区画数・頂点数・三角形数・
 `edge_vertices`（共有辺の細かい頂点数、共有辺なしは 0）を報告する。
+
+## 近景の区画と地表の穴の蓋の NVMESH 生成
+
+地形スペックまたは `.nvtrn` を入力にし、外周区画と同じ `--kind model` と
+`--format nvmesh.v1.mesh3d.pnt.u32.lodgraph` を指定する。
+
+| 焼くもの | 指定 | 三角形を作る升目 |
+| --- | --- | --- |
+| 近景の区画 | `--generate terrain-tile:nvtrn:<x>,<z>` | 指定したタイルのうち、地表の穴に含まれない升目だけ |
+| 蓋 1 枚 | `--generate terrain-tile:nvtrn:hole-lid:<id>` | 指定した番号の地表の穴に含まれる全升目。複数のタイルにまたがっても 1 枚にまとめる |
+
+`<id>` には作者が決めた穴の番号を 10 進数で指定する。
+`--logical` が地表の穴の表にある蓋の論理パスと違えば処理を止める。
+蓋の頂点の位置・法線・UV と升目の対角線は、地表の穴がないときの区画と同じにする。材質も区画と同じものを使う。
+
+地表の穴の縁は区画の外周と同じく開いた辺になる。区画と蓋の両方で縁の頂点を LOD の全段で固定する。
+穴が掛かる区画と蓋では、クラスタのグループごとに簡略化の候補を調べる。真上から見て三角形の向きが
+1 枚でも反転する候補は採らない。どの候補も採れないグループだけは元の三角形を次の段へ引き継ぐ。
 
 ## レイヤ表と文字列表
 
@@ -198,6 +214,61 @@ SourceHash は NVTRN 全バイト・外周の識別子・タイル番号・TileC
 文字列表はレイヤの意味を表す文字列を NUL 終端なしで連結する。
 各文字は印字可能 ASCII（0x20..0x7E）に限り、参照区間は文字列表の内側に収める。
 writer はレイヤ表の順に文字列を連結し、各 SemanticOffset を記録する。
+
+## 地表の穴の表（v0.2）
+
+地表の穴の表は文字列表の直後に置く。同じ z の行で x 方向に連続する升目をまとめた区間を span と呼ぶ。
+表の先頭 16 バイトに続けて、全件の記録、全件の span、全件の文字をこの順に隙間なく詰める。
+`ComputeSurfaceHoleTableSize` で求める表の大きさは
+`16 + 48 * HoleCount + 12 * SpanCount + StringBytes` バイトで、ヘッダの `SurfaceHoleTableSize` と一致する。
+以下のオフセットはそれぞれ表、記録 1 件、span 1 件の先頭からの相対バイト位置。
+
+### 表の先頭（16 バイト）
+
+| オフセット | 型 | 項目 | 意味・規則 |
+| ---: | --- | --- | --- |
+| 0 | `uint32` | `HoleCount` | 穴の記録の件数。1 以上 |
+| 4 | `uint32` | `SpanCount` | 全記録の span の合計件数。`HoleCount` 以上 |
+| 8 | `uint32` | `StringBytes` | 全記録の名前と蓋の論理パスの合計バイト数 |
+| 12 | `uint32` | `Reserved` | 予約、0 |
+
+### 穴の記録（1 件 48 バイト）
+
+| オフセット | 型 | 項目 | 意味・規則 |
+| ---: | --- | --- | --- |
+| 0 | `uint32` | `Id` | 1 以上。記録は番号の昇順で重複不可 |
+| 4 / 8 | `uint32` | `NameOffset` / `NameSize` | 最後の span の直後を 0 とした名前の相対バイト位置と名前のバイト数 |
+| 12 / 16 | `uint32` | `LidPathOffset` / `LidPathSize` | `NameOffset + NameSize` と蓋の論理パスのバイト数 |
+| 20 | `uint32` | `FirstSpan` | span の配列でこの穴が使う最初の添字（0 から数える） |
+| 24 | `uint32` | `SpanCount` | この穴が使う連続した span の件数。1 以上 |
+| 28 / 32 | `uint32` | `CellMinX` / `CellMinZ` | この穴の全升目の x・z の最小値 |
+| 36 / 40 | `uint32` | `CellCountX` / `CellCountZ` | 穴の外接矩形の幅と高さ（升目の数） |
+| 44 | `uint32` | `Reserved` | 予約、0 |
+
+### span（1 件 12 バイト）と文字
+
+| オフセット | 型 | 項目 | 意味・規則 |
+| ---: | --- | --- | --- |
+| 0 | `uint32` | `CellX` | 区間の先頭の升目の x |
+| 4 | `uint32` | `CellZ` | 区間の行の z |
+| 8 | `uint32` | `CellCount` | 連続する升目の数。1 以上 |
+
+座標は近景全体で数える。`CellZ` はヘッダの `CellCountZ` 未満とし、
+`[CellX, CellX + CellCount)` をヘッダの `[0, CellCountX)` に収める。
+穴ごとに z 昇順、同じ行では x 昇順に並べる。同じ穴の同じ行では区間の重複も隣接も認めない。
+別の穴と同じ升目を使うことはできない。記録の外接矩形は全 span を囲む最小の矩形と一致させる。
+
+文字は記録ごとに名前、蓋の論理パスの順に NUL 終端なしで連結する。
+どちらも 1..255 バイトの印字可能 ASCII（0x20..0x7E）とし、名前どうし、論理パスどうしの重複を認めない。
+span と文字はそれぞれ記録順に先頭から末尾まで使い切り、隙間や重複を認めない。
+
+### 升目の印 `HOL0`
+
+地表の穴の表と `HOL0` は必ず対で格納する。各タイルの `HOL0` は一辺 `TileCells + 1` の単層 NVTEX。
+mip0 では升目の四隅のうち x・z がともに最小の角の標本 (x, z) に、その升目の印を書く。
+表の span に含まれる升目は 255、ほかは 0。
+タイルの共有辺では隣のタイルの升目を参照する。近景全体の右端と下端には対応する升目がないので 0 とする。
+粗いミップの各画素は、縮小元の範囲に 255 が 1 つでもあれば 255、なければ 0 とする。
 
 ## タイル表とレイヤ区間
 
@@ -239,7 +310,7 @@ writer は入力順によらず TileZ 昇順、各行で TileX 昇順に書く�
 writer はタイル表の順 × レイヤ表の順に、各データの開始を 64 バイト境界へ切り上げて配置する。
 読み手もペイロードをタイル表の順 × レイヤ表の順に 64 バイト境界へ詰めた並びとして求め、違えば TableLayoutMismatch とする。
 HGT0 は生の高さ標本、それ以外は NVTEX v0 のヘッダとペイロードを含むファイル全体を格納する。
-v0.1 は近景の全データの後に、外周タイル表の順で各 HGT0 を同様に 64 バイト境界へ詰める。
+外周があれば近景の全データの後に、外周タイル表の順で各 HGT0 を同様に 64 バイト境界へ詰める。
 DataSize は前後のアラインメント用の隙間を含まない。
 LodCount は誤差欄の有効数であり、HGT0 の標本列を LOD ごとに複数格納する指定ではない。
 
@@ -314,7 +385,7 @@ FNV-1a64 は暗号学的な真正性を保証するものではない。
 | `InvalidBlob` | 無効または空の blob |
 | `HeaderTooSmall` | 192 バイト未満 |
 | `BadMagic` | Magic が不一致 |
-| `UnsupportedVersion` | 主版が 0 以外、副版が 2 以上、または副版 1 で Flags が 1 以外 |
+| `UnsupportedVersion` | 主版が 0 以外、副版が 3 以上、副版 1 で `Flags` が 1 以外、または副版 2 で `Flags` が 2、3 のいずれでもない |
 | `EndianMismatch` | EndianMarker が不一致 |
 | `HeaderSizeMismatch` | HeaderSize が 192 以外 |
 | `FileSizeMismatch` | 宣言したファイル長と実際の長さが不一致（切り詰めを含む） |
@@ -324,7 +395,7 @@ FNV-1a64 は暗号学的な真正性を保証するものではない。
 | `InvalidLodCount` | LodCount が 1..8 の外 |
 | `InvalidLayerCount` | LayerCount が 1..16 の外 |
 | `RecordSizeMismatch` | LayerRecordSize または TileRecordSize が不一致 |
-| `TableLayoutMismatch` | 表の順序・大きさ、64 バイト境界、ファイル長との整合が不正 |
+| `TableLayoutMismatch` | 表の配置・大きさ、64 バイト境界、隙間の 0 埋め、ファイル長との整合が不正。副版 2 で `SurfaceHoleTableSize` が 16 未満の場合も含む |
 | `IntegerOverflow` | 大きさ・位置などの整数演算や格納可能な件数を超過 |
 | `InvalidLayerRecord` | レイヤの規則または意味の文字列が不正 |
 | `DuplicateLayerFourCC` | レイヤの FourCC が重複 |
@@ -336,20 +407,22 @@ FNV-1a64 は暗号学的な真正性を保証するものではない。
 | `LayerHashMismatch` | DataHash が不一致 |
 | `EmbeddedTextureInvalid` | `ParseCookedTexture(sub, false)` の失敗、または形式・色空間がレイヤ表と不一致 |
 | `InvalidOuterRing` | 外周の寸法・穴・倍率・原点・予約欄・表の位置や大きさ、タイルの印・共有辺が不正 |
-| `OuterEdgeMismatch` | 穴の縁にある外周と近景の HGT0 標本が不一致 |
+| `OuterEdgeMismatch` | 外周の穴の縁で外周と近景の HGT0 標本が不一致 |
+| `InvalidSurfaceHoles` | 副版と `HOL0` の有無が不一致、地表の穴の表の内容（予約欄を含む）が不正、または `HOL0` の形式・意味・寸法・升目の印が不正 |
 
 検査は次の順に行う。整数演算の桁あふれは、その値を使う前に検査する。
-表の予約欄と未使用 LOD 欄は、全体ハッシュより前にまとめて調べるのではなく、その表を読む段階で検査する。
+表の予約欄と未使用 LOD 欄はその表を読む段階で検査する。パッケージで検証済みの blob は
+`PayloadHash` と `DataHash` の再計算を省く。
 
 1. blob が無効・空でないこと、ヘッダ長、Magic、版、EndianMarker、HeaderSize、FileSize、
-   ヘッダの予約欄の順に検査する。v0.1 の Flags 不一致は版の段階で UnsupportedVersion、
-   v0.0 の Flags 非 0 は予約欄の段階で ReservedFieldNonZero。
+   ヘッダの予約欄の順に検査する。副版 1・2 の `Flags` 不一致は版の段階で `UnsupportedVersion`。
+   副版 0 の `Flags`、副版 0・1 の `SurfaceHoleTableSize` が 0 以外なら予約欄の段階で `ReservedFieldNonZero`。
 2. PayloadHash を検査する。
 3. 近景の寸法・原点・高さの写像、LodCount、LayerCount、レコード長の順に検査する。
-   v0.1 は続いて外周の記述の大きさ・寸法・穴・倍率・原点・予約欄を検査する。
-4. 大きさ・位置の整数演算の桁あふれを検査し、v0.1 は外周表の位置・大きさを検査する。
-   続いて、表の配置・大きさ・64 バイト境界・ファイル末尾との整合、
-   文字列表の終端からペイロードまでの 0 埋めを検査する（TableLayoutMismatch）。
+   外周があれば続いて外周の記述の大きさ・寸法・穴・倍率・原点・予約欄を検査する。
+4. 大きさ・位置の整数演算の桁あふれを検査し、外周があれば外周表の位置・大きさを検査する。
+   続いて表の配置・大きさ・64 バイト境界・ファイル末尾との整合、副版 2 で地表の穴の表が 16 バイト以上あること、
+   最後の表の終端からペイロードまでの 0 埋めを検査する（TableLayoutMismatch）。
    続いて、タイル番号と各配列に格納できる件数の上限を検査する（IntegerOverflow）。
 5. レイヤ表は全件の予約欄を先に検査する。次に各件の規則と意味の文字列を検査し、
    文字列が先頭から連続して詰まり、印字可能 ASCII であることを求める。
@@ -358,11 +431,16 @@ FNV-1a64 は暗号学的な真正性を保証するものではない。
    続いて、近景と外周の座標の範囲、近景と外周の重複、外周の印、
    高さ・AABB・使用する LOD の誤差、各区間の範囲、HGT0 の大きさ、DataHash、
    埋め込み NVTEX の順に、それぞれ近景と外周の全件を検査してから次へ進む。
-7. 最後に、正常な区間がタイル表の順 × レイヤ表の順に、各開始を 64 バイト境界へ切り上げて
+7. 正常な区間がタイル表の順 × レイヤ表の順に、各開始を 64 バイト境界へ切り上げて
    隙間なく詰まり、整列の隙間が 0 で、最後の区間の終端がファイル末尾であることを検査する
    （TableLayoutMismatch。切り上げの桁あふれは IntegerOverflow）。
    近景に続く外周 HGT0 の順と隙間も検査する。
-8. v0.1 は最後に穴の縁の外周と近景の標本を照合する（OuterEdgeMismatch）。
+8. 外周があれば外周の穴の縁で外周と近景の標本を照合する（`OuterEdgeMismatch`）。
+9. 最後に `HOL0` が副版 2 のときだけ存在することを確かめる。副版 2 では地表の穴の表の大きさと件数、
+   各記録の参照範囲、span と文字の総量、各穴の番号・文字・区間・外接矩形を検査する。表の先頭と各記録の予約欄もここで調べる。
+   次に `HOL0` の画素形式・色空間・意味の文字列を確かめ、全 span から升目の重複を調べる。
+   各タイルの `HOL0` を `ParseCookedTexture(blob, true)` で展開し、層数・寸法と mip0 のバイト数を確かめ、
+   共有辺を含む全標本を表の印と照合する。この段階の不一致は `InvalidSurfaceHoles`。
 
 ## manifest との結び付き
 
@@ -401,8 +479,14 @@ build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --kind world --format nvtrn.v
 | `variant` | 省略時は一覧の `default_variant` |
 
 実例は [GrasslandTerrain.json（一覧）](../../Assets/AssetSets/GrasslandTerrain.json)。
-地形の変更検出にはスペック自身と `height_source.path` の入力を使う。
-`outer_ring.height_source.path` や `recipe.paint[].path` の指定があれば、外周の高さ入力と各ペイント画像も含める。
+`worlds` の地形の変更検出にはスペック自身と `height_source.path` の入力を使う。
+外周の高さ入力（`outer_ring.height_source.path`）、ペイント画像（`recipe.paint[].path`）、
+地表の穴の PNG（`holes.items[].path`）も指定があれば含める。
+
+蓋を一緒に焼くには `models` に穴ごとに 1 件ずつ `"generate": "terrain-tile:nvtrn:hole-lid:<id>"` を指定し、
+`logical_path` をその穴の `lid` に合わせる。`source_path` と `extra_sources` は近景の区画と同じにする。
+スペックから焼く場合は、地表の穴に使う PNG も区画と蓋の両方の `extra_sources` に加える。
+
 対象を絞る場合は次のように実行する。
 
 ```powershell
@@ -440,6 +524,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -Asse
 | `recipe` | 指定すると MSK0・GRS0・PDL0 を生成する。splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する |
 | `environment` | 指定すると流れ・日当たり・風当たり・土の深さを ENV0 に書く。空のオブジェクトでも生成する。省略すると ENV0 を生成しない |
 | `protection` | 指定すると `PRT0` と領域の一覧を書く。`regions` が空の配列でも両方を書く。節を省略するとどちらも書かない |
+| `holes` | 指定すると地表の穴の表と `HOL0` を書く。省略するとどちらも書かず、外周の有無に応じて v0.0 または v0.1 のまま焼く |
 
 整数入力の `min_m/max_m` は `max_m >= min_m` を求め、
 `heightM = min_m + v * (max_m - min_m) / D`（PNG8 は `D=255`、ほかは `65535`）で写像する。
@@ -471,8 +556,7 @@ PNG8 は `terrain_height_bit_depth=8` を含む警告を出し、1 段の高さ�
 傾斜による岩、湿りと傾斜による草密度を生成する。凹み度は既定の規則で焼き、雑音の振幅を 0.2 にして
 水たまりの縁を少し不揃いにする。道の画像はまだないため `paint` は指定しない。
 
-`outer_ring` は任意のオブジェクトで、指定すると NVTRN v0.1 の外周 HGT0 を生成する。
-省略時は v0.0 を生成し、高さ・警告・入力ハッシュの処理も同じである。
+`outer_ring` は任意のオブジェクトで、指定すると外周の HGT0 を生成する。
 
 | キー（`outer_ring` 内） | 意味・規則 |
 | --- | --- |
@@ -639,6 +723,56 @@ A = (1 - ramp(slope,soil.slope_start_deg,soil.slope_zero_deg)) * sat(0.5 + 0.5*c
 実行時も両方の段階の優先度を同じ決まりで比べるため、一覧には凍結の領域も含める。
 一覧は `"format": "protection_regions.v0"` とスペックの `regions` を持つ UTF-8 の JSON である。
 
+### 地表の穴 `holes` のキー・既定値・誤り
+
+ルートに `holes` を指定するときは、必須の配列 `items` に穴を 1 つ以上書く。
+地表の穴が要らなければ `holes` ごと省く。未知のキー、重複したキー、その形で使わないキーは拒否する。
+
+```json
+{
+  "holes": {
+    "items": [
+      { "name": "north_entrance", "id": 1, "lid": "Terrain/Example/HoleLid_1.generated",
+        "shape": "circle", "center": [12, 8], "radius_m": 4 },
+      { "name": "shaft", "id": 2, "lid": "Terrain/Example/HoleLid_2.generated",
+        "shape": "box", "center": [40, 20], "half_extents_m": [3, 2], "yaw_degrees": 30 },
+      { "name": "crack", "id": 5, "lid": "Terrain/Example/HoleLid_5.generated",
+        "shape": "polygon", "center": [60, 60], "points": [[-3, -2], [3, -2], [0, 5]] },
+      { "name": "painted", "id": 9, "lid": "Terrain/Example/HoleLid_9.generated",
+        "shape": "png", "path": "holes.png", "threshold": 128 }
+    ]
+  }
+}
+```
+
+| キー | 対象の形と指定の要否 | 範囲・意味 |
+| --- | --- | --- |
+| `name` | すべて必須 | 穴の名前。1..255 バイトの印字可能 ASCII |
+| `id` | すべて必須 | 作者が決める 1..4294967295 の整数。ほかの穴を追加しても並べ替えても変えない |
+| `lid` | すべて必須 | 穴を塞ぐ蓋のメッシュの相対論理パス。先頭の `Assets/` を含め、記述した文字列全体を 1..255 バイトの印字可能 ASCII に限る。保存時に先頭の `Assets/` を除く。蓋のメッシュを焼くときと同じく、正規化後のパスに `:` は使えない |
+| `shape` | すべて必須 | `circle`（円）・`box`（箱）・`polygon`（多角形）・`png`（画像） |
+| `path` | `png` のみ（必須） | 8bit PNG のパス。相対パスはスペックの親ディレクトリを基準にする |
+| `threshold` | `png` のみ（任意） | 1..255 の整数。既定 128 |
+
+名前・番号・蓋の論理パスはそれぞれ穴どうしで重複できない。
+円・箱・多角形に使う `center`・`radius_m`・`half_extents_m`・`yaw_degrees`・`points` の
+指定の要否、既定値、単位、範囲、形の決まりは上の `protection.regions` と同じ。
+位置はワールドの x・z で表し、`height_source.flip_z` の影響を受けない。
+`cell = cell_size_m` として、升目 (x, z) の中心 `((x+0.5)*cell, (z+0.5)*cell)` が形の内側か境界にあれば穴になる。
+升目の中心が境界から外側にずれていても、ずれが升目の一辺の 1/1000 未満なら境界上とみなす。
+この判定と外接矩形の計算には、地形の記述にある数値と升目の中心座標を倍精度のまま使う。
+
+PNG は 1 画素が 1 升目に対応する。幅と高さはそれぞれ `fit` 適用後の近景の標本数から 1 を引いた値に合わせる。
+グレーの値または赤の値が `threshold` 以上なら穴になる。アルファは使わない。
+`height_source.flip_z` が `true` なら行を反転する。
+
+次の場合は処理を止め、`holes.items[<番号>]` で配列内の位置を示す。番号は 0 から数えた添字で、`id` とは別である。
+
+- 形が近景の範囲から升目の一辺の 1/1000 を超えてはみ出す。外周の有無にかかわらず近景の範囲を使い、外周の帯には穴を開けられない。
+- 穴に含まれる升目が 1 つもない。
+- 同じ升目が複数の穴に入る。
+- 1 タイルの升目がすべて穴になり、区画のメッシュに三角形が残らない。
+
 ### マスクの計算式
 
 以下では `clamp(v,0,1)` を 0..1 への制限、`ramp(v,a,b)=clamp((v-a)/(b-a),0,1)` とする。
@@ -732,6 +866,7 @@ splat 以外は、ペイント適用後に `round(clamp(v,0,1)*255)` で 8bit �
 2. 近景の高さを取り込み、メートルへ写像する。`flip_z`、`fit`、`smooth` の順に適用する。
    `outer_ring` があれば外周の高さも取り込み、写像と `flip_z` までを適用する。
 3. 近景の全体格子で `Shape` から `SpeciesDensity` まで順に各段を実行する（下の「層の足し方」参照）。
+   `holes` があれば `Hole` の段で地表の穴に含まれる升目を決める。
    `Surface` ではまず量子化前の高さから法線を求める。中心差分（格子の外端だけ片側差分）で
    `dx=dh/dx, dz=dh/dz` を求め、`normalize(-dx,1,-dz)` を使う。
    次に `recipe` があればペイントを配列順に読み、同じ高さ格子で湿り・枯れ草・道・岩、splat の重み、
@@ -769,7 +904,7 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 読み手は R/G を `n=byte*2/255-1` で戻し、上向きの y を
 `sqrt(max(0,1-x²-z²))` で復元する。ミップは領域平均で生成し、法線の再正規化はしない。
 
-層の登録順は法線、`recipe`、`environment`、`protection`。近景では HGT0・NRM0 に続けて、
+層の登録順は法線、`recipe`、`environment`、`protection`、`holes`。近景では HGT0・NRM0 に続けて、
 指定した節から生成したレイヤを次の表の順に書く。どの節もなければ HGT0・NRM0 だけを書く。
 表の各レイヤには線形の NVTEX 全体を埋め込む。
 
@@ -782,13 +917,14 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 | `PDL0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.puddle.potential` | R=凹み度（水たまりのできやすさ、0..1） |
 | `ENV0` | `nvtex.v0.rgba8.linear` / RGBA8UNorm | `terrain.environment.r=flow.g=sun.b=wind.a=soil_depth` | R=流れ、G=日当たり、B=風当たり、A=土の深さ |
 | `PRT0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.protection.freeze` | R=凍結の強さ（0..1） |
+| `HOL0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.hole.cell` | R=地表の穴の印（地表 0、穴 255） |
 
 地形の GBuffer シェーダーは `PDL0` から凹み度を読む。
 実行時は `TerrainHeightField::HasPuddlePotential` で層の有無を確認でき、
 `TerrainHeightField::SamplePuddlePotential` は最も近い頂点の値を返す。層のない古い NVTRN と範囲外では 0 として読む。
 
-指定のない splat 層のチャンネルは 0。各タイルの NVTEX は全ミップを持ち、各チャンネルを領域平均して
-丸めるため、splat の総和 255 を保証するのは mip0 だけである。
+各タイルの NVTEX は全ミップを持つ。`HOL0` 以外は各チャンネルの領域平均を丸めて縮小する。
+指定のない splat 層のチャンネルは 0。splat の総和 255 を保証するのは mip0 だけである。
 レイヤは `FindLayer` で FourCC から検索できる。
 
 LOD 数は 4、stride は順に 1/2/4/8。LOD0 の誤差は 0。
@@ -874,7 +1010,7 @@ out.push_back(&TerrainRecipeLayerRegistration);
 | ---: | --- | --- | --- | --- |
 | 1 | `Shape` | 地形の高さを調整する | なし | なし |
 | 2 | `WaterCarve` | 水域を掘り、水深と水面の高さを求める | なし | `WDP0`・`WSL0` |
-| 3 | `Hole` | 穴にする升目を決める | なし | `HOL0` |
+| 3 | `Hole` | 地表の穴にする升目を決める | `HOL0` | なし |
 | 4 | `Surface` | 確定した高さから法線と地表のマスクを求める | `NRM0`、`recipe` の `MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0` | なし |
 | 5 | `Environment` | 流れの集積・日当たり・風当たり・土の深さを求める | `ENV0` | なし |
 | 6 | `Protection` | 保護の強さを段階ごとに求める | `PRT0` | なし |
@@ -890,6 +1026,9 @@ out.push_back(&TerrainRecipeLayerRegistration);
 - `GetField` は公開済みの配列を読み取り専用で返す。未公開なら空なので、使う層で既定値を決める。
 - 流れが必要なら高さの変更を終えてから `EnsureFlow` を呼ぶ。`FilledHeightM` と `FlowAccumulation` が
   両方そろっていればそのまま使い、足りなければ流れを計算して未公開の値だけを追加する。
+
+`holes` は高さを変えず、地表の穴の印を `TerrainGridField::Hole` として後の段に公開する。
+格子の値は穴が 1、地表が 0 である。
 
 `recipe` はペイントを適用した後の `Wetness`・`DryGrass`・`Road`・`Rock` を量子化前の値で公開する。
 別の層が 1 つでも先に公開すると、`recipe` があるスペックでは二重の公開になり cook が止まる。
@@ -912,7 +1051,8 @@ out.push_back(&TerrainRecipeLayerRegistration);
 
 | 値の持ち方 | 切り出し方 |
 | --- | --- |
-| 8bit（R8・RG8・RGBA8） | `CutTerrainLayerTile8` に全体の画素配列と画素形式を渡す |
+| 8bit（R8・RG8・RGBA8、`HOL0` を除く） | `CutTerrainLayerTile8` に全体の画素配列と画素形式を渡す |
+| `HOL0`（R8） | 共有辺を含む升目の印を切り出し、どのミップも 0 と 255 だけで表す |
 | 量子化済みの 16bit（R16） | `CutTerrainLayerTile16` に全体の `uint16_t` 標本配列を渡す |
 | 地形と同じ高さの範囲で量子化する 16bit（`WSL0` など） | `CutTile` でそのタイルの標本だけを `HeightMinM`・`HeightMaxM` で量子化し、標本配列、一辺の標本数 `TileCells + 1`、`outBytes` を `Core::Asset::BuildCookedTerrainLayerR16` に渡す |
 
@@ -921,14 +1061,12 @@ out.push_back(&TerrainRecipeLayerRegistration);
 
 #### 予約している層
 
-次の 4 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
+次の 3 層は地形の cook では生成しない。
 標本はほかの層と同じく、タイルごとに `(TileCells + 1)²` の格子に並べる。
-意味の文字列（`Semantic`）は層を実装するときに決め、この表に書き足す。
 
 | FourCC | 画素の形式 | 意味 | 計算の段 |
 | --- | --- | --- | --- |
 | `TRL0` | RG8・線形 | R=踏み跡の強さ、G=消えにくさ | `Trail` |
-| `HOL0` | R8・線形 | 穴の印。標本 (x, z) は、その標本を最小の角に持つ升目が穴かどうかを表す。値は 0 か 255 のみ | `Hole` |
 | `WDP0` | R16・線形 | ナビ用の水深。正規化値 1.0 が 8 m に相当し、8 m より深い所は 8 m とする。ナビの cook はすでにこの層を読む（`kNavWaterDepthLayerMaxMeters`） | `WaterCarve` |
 | `WSL0` | R16・線形 | 水面の高さ。地形と同じ高さの範囲で量子化する。水のない標本は 0 とし、水の有無は `WDP0` で判定する | `WaterCarve` |
 
@@ -942,7 +1080,8 @@ out.push_back(&TerrainRecipeLayerRegistration);
 NVTRN ヘッダの `PayloadHash`（自身の 8 バイトを除く）とは異なる。
 `source_hash` はスペックと参照した全入力のバイトから求める FNV-1a64。
 スペック、近景の高さファイル、外周があれば外周の高さファイル、各層が読んだ追加の入力の順に処理する。
-追加の入力は読み取った順で、`recipe` では `paint` 配列の順になる。
+追加の入力は読み取った順に加える。先に `Hole` の段で `holes.items` の PNG を読み、
+続いて `Surface` の段で `recipe.paint` の画像を配列順に読む。
 各ファイルのバイト長を uint64 リトルエンディアン 8 バイトで投入し、続けてそのファイルの全バイトを投入する。
 `InputFiles` にも同じ順で入力パスを追加する。パスの文字列ではなくファイル内容が対象で、
 JSON の空白や seed だけの変更もハッシュを変える。
@@ -979,6 +1118,7 @@ JSON の空白や seed だけの変更もハッシュを変える。
 | 高さの取り込み | [HeightfieldImport.cpp](../../Tools/AssetCook/HeightfieldImport.cpp) |
 | 層の登録・生成、各段の実行、出力の収集 | [TerrainLayerRegistry.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerRegistry.cpp) |
 | 全体格子と値の受け渡し | [TerrainLayerGrid.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerGrid.cpp) |
+| `holes` の読み取り、地表の穴の表と `HOL0` の生成 | [TerrainHoleLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainHoleLayer.cpp) |
 | 法線の計算 | [TerrainNormalLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainNormalLayer.cpp) |
 | `recipe` の読み取り、ペイント画像の読み込み、マスクの出力順 | [TerrainRecipeLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp) |
 | `environment` の読み取り、格子への値の公開と `ENV0` の出力 | [TerrainEnvironmentLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainEnvironmentLayer.cpp) |
@@ -1088,16 +1228,27 @@ python (Join-Path $benchDir 'generate.py') $benchDir
 レイヤの記述 `CookedTerrainLayerDesc`、タイルの記述 `CookedTerrainTileDesc` を持つ。
 各タイルの LayerBytes はレイヤ表と同じ数・順の `Container::Span<const uint8_t>` で、データを所有しない。
 
-writer は全入力を検査し、タイルを座標順に並べて表とデータを書き、最後に PayloadHash を埋める。
-埋め込みレイヤは `ParseCookedTexture(AssetBlob::CopyBytes(span), false)` で解析し、
-形式と色空間の一致も検査する。失敗時は outBytes を空にする。
+地表の穴は `CookedTerrainWriteDesc::SurfaceHoles` に `CookedTerrainSurfaceHole` として渡す。
+各穴に `Id`、`Name`、`LidLogicalPath` と、z・x の順に並べた `CookedTerrainSurfaceHoleSpan` の配列 `Spans` を指定する。
+外接矩形は writer が `Spans` から求める。
+
+writer は寸法・レイヤ・外周の記述を検査した後、`SurfaceHoles` が空でないときだけ `HOL0` があることを確かめる。
+穴の配列のコピーを `Id` の昇順に並べ、各穴を検査して表の大きさを求める。
+穴の件数、span の総数、文字の総バイト数のいずれかが `uint32` に収まらなければ `IntegerOverflow` を返す。
+
+続いてタイルを検査する。埋め込みレイヤは `ParseCookedTexture(AssetBlob::CopyBytes(span), false)` で解析し、
+形式と色空間の一致も検査する。タイルを座標順に並べて表とデータを書き、`PayloadHash` を埋める。
+外周か地表の穴があれば、書いたバイト列を `ParseCookedTerrain` に渡して共有辺や升目の印まで照合する。
+失敗時は `outBytes` を空にする。
 
 戻り値 `CookedTerrainWriteStatus` は `Success`、`InvalidDimensions`、`InvalidLodCount`、
 `InvalidLayerCount`、`InvalidLayer`、`DuplicateLayerFourCC`、`TileCountMismatch`、
 `TileIndexOutOfRange`、`DuplicateTile`、`InvalidTileBounds`、`LayerBytesCountMismatch`、
-`HeightSizeMismatch`、`EmbeddedTextureInvalid`、`IntegerOverflow`。
+`HeightSizeMismatch`、`EmbeddedTextureInvalid`、`IntegerOverflow`、`InvalidOuterRing`、
+`OuterEdgeMismatch`、`InvalidSurfaceHoles`。
 未使用 LOD 欄の非 0 も writer では InvalidTileBounds になる。
-外周ありの入力では `InvalidOuterRing`・`OuterEdgeMismatch` も返す。
+地表の穴の表と `HOL0` の片方しかないとき、記録や区間が不正なとき、表と `HOL0` が示す升目が違うときは
+`InvalidSurfaceHoles` を返す。
 外周表の位置と大きさ、共有辺の印は writer が決定する。
 
 ### 解析とレイヤの参照
@@ -1107,12 +1258,14 @@ writer は全入力を検査し、タイルを座標順に並べて表とデー�
 SourceBlob が元のデータを保持し、Tiles はファイル内の順、
 LayerRanges は `tileIndex * Layers.size() + layerIndex` の順で保持する。
 TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引く表。
+`SurfaceHoles` は `Id` 昇順の `CookedTerrainSurfaceHole` の配列で、地表の穴がなければ空になる。
 
 | 補助関数 | 用途 |
 | --- | --- |
 | `GetSamplesPerSide()` | `TileCells + 1` |
 | `GetOuterSamplesPerSide()` | 外周の `TileCells + 1`。外周なしは 0 |
 | `FindOuterTile(tileX, tileZ, outIndex)` | 外周座標からタイルを探す。穴や範囲外は null |
+| `FindSurfaceHole(id)` | 地表の穴を番号で二分探索し、`const CookedTerrainSurfaceHole*` を返す。見つからなければ `nullptr` |
 | `GetOuterHeightSample(tileIndex, sampleX, sampleZ)` | 外周の uint16 標本。範囲外は 0 |
 | `FindTile(tileX, tileZ, outTileIndex)` | 座標からタイルを探し、任意でタイル番号も得る |
 | `FindLayer(fourCC)` | レイヤ番号を探す。見つからなければ -1 |
@@ -1124,11 +1277,7 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 
 ### 読み手ごとに使うレイヤ
 
-`ParseCookedTerrain` はファイルの整合性を確かめるため、すべてのレイヤの区間とハッシュを検査する。
-パッケージで検証済みの blob では、ファイル全体と各レイヤのハッシュの再計算を省く。
-埋め込み NVTEX は `ParseCookedTexture(sub, false)` で解析し、ヘッダの画素形式と色空間が
-レイヤ表の宣言に一致することも確かめる。この段階ではタイルを行優先に展開しない。
-
+`ParseCookedTerrain` が検査のために行優先に展開するのは `HOL0` だけである。
 解析後、各読み手は `FindLayer(fourCC)` でレイヤ番号を引き、使うレイヤだけを展開する。
 未知の FourCC のレイヤは展開せずに飛ばし、そのまま処理を続ける。
 使うレイヤの画素形式・色空間・寸法が規定と違えば、理由を返して処理を断る。
@@ -1137,11 +1286,14 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 
 | 読み手 | 使うレイヤと形式 |
 | --- | --- |
+| [近景の区画と蓋のメッシュの cook](../../Tools/AssetCook/MeshCooker.cpp) | 高さは `HGT0` から取得する。区画は地表の穴の表の span に含まれる升目を除き、蓋は指定した `id` の span に含まれる升目だけを使う |
 | [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
 | [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
 | [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`・`ENV0`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
 | [実行時の保護](../../Library/Core/Private/Vegetation/ProtectionTerrainData.cpp) | `PRT0`（R8）は任意。[TerrainComponent](../../Library/Core/Private/Component/TerrainComponent.cpp) が地形の論理パスに `.protection.json` を付けて一覧も探す |
 | [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
+
+実行時の高さ場・当たり判定・草・散布・ナビは `HOL0` を読まない。
 
 `HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
 埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を

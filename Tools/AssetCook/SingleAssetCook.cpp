@@ -1444,7 +1444,8 @@ namespace NorvesLib::Tools::AssetCook
             namespace TerrainFormat = Core::Asset::CookedTerrainFormatV0;
             CookProvenanceSourceGuard guard;
             if (!options.Provenance.SourceHashHex.empty() && bTerrainTile &&
-                (terrainSource == TerrainTileSource::Nvtrn || terrainSource == TerrainTileSource::NvtrnOuter) &&
+                (terrainSource == TerrainTileSource::Nvtrn || terrainSource == TerrainTileSource::NvtrnOuter ||
+                 terrainSource == TerrainTileSource::NvtrnHoleLid) &&
                 (inputBytes.size() < TerrainFormat::MagicSize ||
                  std::memcmp(inputBytes.data(), TerrainFormat::Magic, TerrainFormat::MagicSize) != 0) &&
                 !guard.Open(options.Provenance, inputPath, meshError))
@@ -1457,6 +1458,10 @@ namespace NorvesLib::Tools::AssetCook
                     ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
                                                   meshResult, meshError, options.FallbackMinTriangles,
                                                   options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::NvtrnHoleLid
+                    ? CookTerrainNvtrnHoleLidToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                        options.Format, logicalPath, meshResult, meshError, options.FallbackMinTriangles,
+                        options.DagRootMaxClusters)
                 : bTerrainTile && terrainSource == TerrainTileSource::NvtrnOuter
                     ? CookTerrainNvtrnOuterTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
                         terrainTileZ, options.Format, logicalPath, meshResult, meshError,

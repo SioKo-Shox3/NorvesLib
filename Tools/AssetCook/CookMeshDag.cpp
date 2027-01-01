@@ -795,12 +795,33 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // 高さ場の升目と同じく XZ 平面で向きを調べる。真上から線に見える面は反転に数えない。
+        bool HasTopViewFold(const VariableArray<float>& positions, const VariableArray<uint32_t>& indices)
+        {
+            for (size_t i = 0; i < indices.size(); i += 3)
+            {
+                const float* a = positions.data() + static_cast<size_t>(indices[i]) * 3;
+                const float* b = positions.data() + static_cast<size_t>(indices[i + 1]) * 3;
+                const float* c = positions.data() + static_cast<size_t>(indices[i + 2]) * 3;
+                const double abX = static_cast<double>(b[0]) - a[0];
+                const double abZ = static_cast<double>(b[2]) - a[2];
+                const double acX = static_cast<double>(c[0]) - a[0];
+                const double acZ = static_cast<double>(c[2]) - a[2];
+                if (abX * acZ < abZ * acX)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // 1 グループ(メンバのクラスタ)を、境界の頂点を固定して半分に簡略化し、クラスタに分け直す。
         bool SimplifyGroup(const WeldedMesh& mesh,
                            const VariableArray<BuildCluster>& current,
                            const VariableArray<uint8_t>& lockByPosition,
                            SimplifyScratch& scratch,
                            bool bAllowNonManifold,
+                           bool bRejectTopViewFolds,
                            LevelGroup& group,
                            LevelOutput& output,
                            AnsiString& error)
@@ -859,7 +880,7 @@ namespace NorvesLib::Tools::AssetCook
             params.AttributeWeights = {AttributeWeightNormal, AttributeWeightNormal, AttributeWeightNormal,
                                        AttributeWeightUv, AttributeWeightUv};
 
-            // 簡略化の出力のうち、辺を非多様体にしないものだけを候補にする
+            // 辺の共有数を比較できるように、簡略化の前後で位置ごとに辺を集める。
             VariableArray<uint64_t> inputEdges;
             VariableArray<uint64_t> outputEdges;
             CollectPositionEdges(mesh, scratch.LocalToGlobal.data(), scratch.LocalIndices.data(),
@@ -869,7 +890,8 @@ namespace NorvesLib::Tools::AssetCook
             bool bHaveCandidate = false;
             bool bHaveUnsafeCandidate = false;
             bool bCandidatePermissive = false;
-            const auto attempt = [&](size_t targetIndexCount, bool bPermissive) -> bool {
+            const auto attempt = [&](size_t targetIndexCount, bool bPermissive) -> bool
+            {
                 params.TargetIndexCount = targetIndexCount;
                 params.bPermissive = bPermissive;
                 CookSimplifyResult candidate;
@@ -878,6 +900,11 @@ namespace NorvesLib::Tools::AssetCook
                                            error))
                 {
                     return false;
+                }
+                // 非多様体の辺を許す場合も、折り返した面は穴を覆うので候補から外す。
+                if (bRejectTopViewFolds && HasTopViewFold(scratch.LocalPositions, candidate.Indices))
+                {
+                    return true;
                 }
                 CollectPositionEdges(mesh, scratch.LocalToGlobal.data(), candidate.Indices.data(),
                                      candidate.Indices.size(), outputEdges);
@@ -912,7 +939,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
-            // どちらも非多様体の辺を作るなら、控えめな目標でやり直す
+            // どちらの候補も採れなければ、三角形を 3/4 残す目標でやり直す。
             if (!bHaveCandidate && !attempt(std::max<size_t>(3, (triangleCount * 3 / 4) * 3), false))
             {
                 return false;
@@ -1116,6 +1143,7 @@ namespace NorvesLib::Tools::AssetCook
                           const LevelPartition& partition,
                           bool bAllowNonManifold,
                           bool bLockOpenBoundary,
+                          bool bRejectTopViewFolds,
                           LevelOutput& output,
                           AnsiString& error)
         {
@@ -1142,7 +1170,8 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     continue;
                 }
-                if (!SimplifyGroup(mesh, current, lockByPosition, scratch, bAllowNonManifold, group, output, error))
+                if (!SimplifyGroup(mesh, current, lockByPosition, scratch, bAllowNonManifold,
+                                   bRejectTopViewFolds, group, output, error))
                 {
                     return false;
                 }
@@ -1168,7 +1197,8 @@ namespace NorvesLib::Tools::AssetCook
                         uint32_t rootMaxClusters,
                         uint32_t rootMinTriangles,
                         bool bLockOpenBoundary,
-                        const MeshVertexExtra* vertexExtras)
+                        const MeshVertexExtra* vertexExtras,
+                        bool bRejectTopViewFolds)
     {
         outResult = CookMeshDagResult{};
         const bool bRootLimited = rootMaxClusters > 0;
@@ -1242,7 +1272,8 @@ namespace NorvesLib::Tools::AssetCook
                     error = "既定の LOD クラスタグループがメッシュのページに収まりません";
                     return false;
                 }
-                if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary, output, error))
+                if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary,
+                                  bRejectTopViewFolds, output, error))
                 {
                     return false;
                 }
@@ -1259,7 +1290,8 @@ namespace NorvesLib::Tools::AssetCook
                         continue;
                     }
                     LevelOutput retry;
-                    if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary, retry, error))
+                    if (!ProcessLevel(mesh, current, scratch, partition, false, bLockOpenBoundary,
+                                      bRejectTopViewFolds, retry, error))
                     {
                         return false;
                     }
@@ -1273,7 +1305,8 @@ namespace NorvesLib::Tools::AssetCook
                 if (bRootLimited && output.NextTriangles * 100 > currentTriangles * (100 - MinProgressPercent))
                 {
                     LevelOutput relaxed;
-                    if (!ProcessLevel(mesh, current, scratch, partition, true, bLockOpenBoundary, relaxed, error))
+                    if (!ProcessLevel(mesh, current, scratch, partition, true, bLockOpenBoundary,
+                                      bRejectTopViewFolds, relaxed, error))
                     {
                         return false;
                     }

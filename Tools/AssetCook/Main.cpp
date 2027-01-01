@@ -452,7 +452,8 @@ namespace
                 if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
                 {
                     error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
-                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z> を指定できます";
+                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z>・"
+                            "terrain-tile:nvtrn:hole-lid:<id>（id は 1～4294967295 の整数）を指定できます";
                     return false;
                 }
                 outOptions.Generate = NorvesLib::Core::Container::AnsiString(value.c_str());
@@ -799,6 +800,8 @@ namespace
             << "--logical <path> --kind model --entry <entry.nvmesh> --entry-type Msh0 "
             << "--format nvmesh.v1.mesh3d.pnt.u32.lodgraph --variant default --generate terrain-tile:nvtrn:<x>,<z>\n"
             << "       外周区画: 同じ指定で --generate terrain-tile:nvtrn:outer:<x>,<z>\n"
+            << "       地表の穴の蓋: --generate terrain-tile:nvtrn:hole-lid:<id>（1～4294967295）。"
+            << "--logical に穴の表の蓋の論理パスを指定します。\n"
             << "テクスチャ用途: --usage albedo|normal|orm|single|height16|hdr|rg16\n"
             << "用途の形式: [--format rgba16f（hdr）|bc3（albedo・orm）]（hdr の既定は BC6H）\n"
             << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
