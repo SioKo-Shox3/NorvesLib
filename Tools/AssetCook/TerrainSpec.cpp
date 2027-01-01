@@ -77,8 +77,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             char location[80];
             std::snprintf(location, sizeof(location), "%zu 行 %zu 文字目", line, column);
-            return AnsiString(location) + "の付近を JSON として読めません。構文を修正し、数は有限の値にしてください（" +
-                   detail.substr(0, marker) + "）。";
+            return AnsiString(location) + "の付近を JSON として読めません。構文を修正し、数は有限の値にしてください。";
         }
 
         bool RejectPresent(const JsonValue& object, const char* key, const std::filesystem::path& path,
