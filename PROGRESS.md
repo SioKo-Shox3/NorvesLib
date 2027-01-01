@@ -25834,3 +25834,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 形式の定数・型・量子化の式・読み込みの宣言を置く: 着地(直し 0 回)
 - U2 読み込みを作る: 着地(直し 0 回)
 - U3 書き出しを作る: 着地(直し 0 回)
+- U4 資産の一覧から開き、1 フレームずつ読むクラスを作る: 着地(直し 0 回)
