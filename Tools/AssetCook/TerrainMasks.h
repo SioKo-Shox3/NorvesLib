@@ -130,16 +130,34 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t Width = 0;
         uint32_t Height = 0;
         Core::Container::VariableArray<uint8_t> MaskRgba;   // 4 バイト/標本。
-        Core::Container::VariableArray<uint8_t> Splat0Rgba; // 空なら SPL0 を書かない。
-        Core::Container::VariableArray<uint8_t> Splat1Rgba; // 空なら SPL1 を書かない。
+        Core::Container::VariableArray<uint8_t> Splat0Rgba; // splat が 1 層以上なら先頭の 4 層までを格納する。
+        Core::Container::VariableArray<uint8_t> Splat1Rgba; // splat が 5 層以上なら 5 層目以降を格納する。
         Core::Container::VariableArray<uint8_t> GrassR8;    // 1 バイト/標本。
         Core::Container::VariableArray<Core::Container::AnsiString> SplatLayerNames;
-        Core::Container::VariableArray<uint8_t> PuddleR8; // 1 バイト/標本。空なら PDL0 を書かない（層の無い古い形）。
+        Core::Container::VariableArray<uint8_t> PuddleR8; // 凹み度を 1 バイト/標本で格納する。
     };
+
+    // 各配列は index = z * Width + x。MSK0 の各値はペイント適用後、8bit 量子化前の値。
+    struct TerrainMaskIntermediates
+    {
+        Core::Container::VariableArray<double> FlowAccumulation; // 自分を含めて流れ込む標本数 [1..Width*Height]。
+        Core::Container::VariableArray<double> FilledHeightsM;   // 窪地を埋めた高さ [m]。元の高さ以上、格子の最高点以下。
+        Core::Container::VariableArray<double> Wetness;          // MSK0 の R、湿り [0..1、無次元]。
+        Core::Container::VariableArray<double> DryGrass;         // MSK0 の G、枯れ草 [0..1、無次元]。
+        Core::Container::VariableArray<double> Road;             // MSK0 の B、道 [0..1、無次元]。
+        Core::Container::VariableArray<double> Rock;             // MSK0 の A、岩 [0..1、無次元]。
+    };
+
+    // 自分を含む流入標本数と窪地を埋めた高さ [m] を index = z * Width + x の順で返す。
+    // 入力と出力にはそれぞれ別の配列を使う。失敗時は両出力を空にする。
+    [[nodiscard]] bool ComputeTerrainFlow(const TerrainHeightGrid& grid, Core::Container::VariableArray<double>& outAccumulation,
+                                          Core::Container::VariableArray<double>& outFilledHeightsM, Core::Container::AnsiString& outError);
 
     // paints は recipe.Paints と同じ数・順。結果はスレッド数に依らない。
     // threadCount が 0 ならハードウェアの並列数を使う。
+    // outIntermediates を指定したときだけ途中の値を保存する。失敗時は両出力を変更しない。
     [[nodiscard]] bool ComputeTerrainMasks(const TerrainHeightGrid& grid, double cellSizeM, uint32_t seed,
                                            const TerrainRecipe& recipe, Core::Container::Span<const TerrainPaintImage> paints,
-                                           TerrainMaskFields& outFields, Core::Container::AnsiString& outError, uint32_t threadCount = 0);
+                                           TerrainMaskFields& outFields, Core::Container::AnsiString& outError, uint32_t threadCount = 0,
+                                           TerrainMaskIntermediates* outIntermediates = nullptr);
 } // namespace NorvesLib::Tools::AssetCook

@@ -52,7 +52,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR01-FRICTION: 剛体の接触に摩擦と反発を入れ、接触をまとめて繰り返し解く
-- status: todo
+- status: done
 - gr: WR01
 - done-when: (1) `PhysicsModule::ResolveContacts` が、接触ごとに法線の力積とクーロンの摩擦の接線の力積を解く。摩擦の上限は「係数 × 積算した法線の力積」。(2) 係数と反発は両方のコライダーの表面の `SurfacePhysicalDesc::Friction`・`Restitution` から引き、摩擦は相乗平均、反発は大きい方。表面の名前が無い面は `SurfacePhysicalDesc` の既定値。(3) 1 歩の接触を集めてから、安定した ID の順に決めた回数（既定 8 回。設定で変えられる）繰り返し解く。法線の速さが閾値（既定 0.5 m/s）未満なら反発は 0。(4) Hit の通知は、繰り返しの間の力積を接触ごとに集め、解き終わってから1回だけ出す。トリガーの判定と通知の順番は変えない。(4b) 新しい解き方を既定にし、古い解き方は残さない（滑り続けるのは欠陥。計画書の「守ること」の例外）。(5) `CharacterBodyComponent` の動きは変えない。(6) `SurfaceTypes.h` の「将来の物理用」のコメントを実際の使われ方に直し、`Docs/Architecture/SurfaceContract.md` に合わせ方を書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -68,7 +68,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR02 と「段をまたぐ決まり」。着手時に、遮蔽物の一覧の持ち主と、GameThread から読める形を確かめる。描画スレッドの写しを読まない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR00-LAYER-REGISTRY: 地形の cook に、層を1ファイルずつ登録する仕組みを作る
-- status: todo
+- status: done
 - after: W0-WR00-LAYER-IO
 - gr: WR00
 - done-when: (1) 層ごとに「記述の節を読む・計算する・FourCC と画素の形式と意味を宣言する・タイルへ切り出す」を1つにまとめて登録する形を `Tools/AssetCook/TerrainLayers/` に作る。(2) 前の段の結果（高さ・湿り・流れの集積・水域など）を渡す共通の格子の構造体と、計画書の「焼く順番」の順に回す処理を持つ。(3) `recipe` の節の無い記述でも、層だけを足せる。(4) 登録が無ければ出力は今と同じ。(5) 既存の層の移し替えは次の項目で行い、ここでは並べて動く形にする。
@@ -80,13 +80,13 @@
 - status: todo
 - after: W0-WR01-FRICTION
 - gr: WR01
-- done-when: (1) 線速度が閾値（既定 0.05 m/s）未満のまま一定時間（既定 0.5 秒）たった動く剛体を休ませ、積分と、休んだ物どうしの接触の計算を飛ばす。(2) `AddImpulse`・`SetLinearVelocity`・種別や重力の倍率の変更・触れた動く物・足場の移動や破棄・コライダーの有効の切り替えで起きる。(3) 休みの間もトリガーの入り・出と、問い合わせ（レイ・重なり・掃引）は今と同じに働く。(4) 設定で休みを切れる。(5) 休みと起きる順番は登録の順番に依らず決定的。
+- done-when: (1) 線速度が閾値（既定 0.05 m/s）未満のまま一定時間（既定 0.5 秒）たった動く剛体を休ませ、積分と、休んだ物どうしの接触の計算を飛ばす。(2) `AddImpulse`・`SetLinearVelocity`・種別や重力の倍率の変更・触れた動く物・足場の移動や破棄・コライダーの有効の切り替えで起きる。(3) 休みの間もトリガーの入り・出と、問い合わせ（レイ・重なり・掃引）は今と同じに働く。(4) 設定で休みを切れる。(5) 同じ部品・同じ初期状態・同じ操作なら、コライダーと剛体を物理へ登録する順番を変えても、休む歩と起きる歩が同じになる。World に属さない物どうしや、囲む箱が完全に一致する物どうしでも、接触計算の引数の順と接触を解く順に登録の番号を使わず、その歩で動いた速度と部品の番号（`ComponentId`）で前後を決める。対象外は、部品を作る順番まで入れ替えたときの箱も速度も同じ物どうしの前後、複数のキャラクターを動かす順番、通知の受け手が届いた順に応じて行う操作。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Physics, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。足場が動いた・消えたことを取り逃すと、物が宙に浮いたままになる。起こす条件を表にして、コードのどこで満たすかを PROGRESS.md に書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR00-TERRAIN-LAYERS: 既存の地形の層を、登録の仕組みに移す
-- status: todo
+- status: done
 - after: W0-WR00-LAYER-REGISTRY
 - gr: WR00
 - done-when: (1) 既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）を登録の形に移す。(2) 出力がバイト単位で変わらないことを、草原の記述を移す前と後で焼いてハッシュで確かめる（CPU だけ。入力が手元に無ければ、リポジトリにある最小の記述で確かめ、そのことを書く）。(3) `Docs/Architecture/NVTRNv0.md` に、層の足し方と、計画書が予約する層（`ENV0`・`TRL0`・`PRT0`・`HOL0`・`WDP0`・`WSL0`）の表を書く。
@@ -103,7 +103,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR06-CHUNK-REVISION: 草の場に、チャンクごとの版と、まとめて差し替える口を足す
-- status: todo
+- status: blocked
 - gr: WR06
 - done-when: (1) `GrassField` が、チャンクごとの版と、複数のチャンクを1回の版の更新で差し替える口を持つ。(2) 描画の写しと `GrassFieldGpuWindow` が、チャンクの版で常駐を判断し、変わっていないチャンクを送り直さない。種の表が変わったときは今と同じに全部を作り直す。(3) 写しを作る費用が、変わったチャンクの数に比例する。(4) 既存の呼び手の結果は変わらない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -13314,3 +13314,31 @@ TASK にした理由（判断の根拠）:
   - G14-GR127-VIDEO-OVERLAY-P2 は `Library/Modules/Cinematic` だけを変えるので、`TASKS.md` と `PROGRESS.md` のほかに重なるファイルは無い。
   - 5 つのソースは UTF-8 の BOM と CRLF。動画の復号と表示の受け渡しに触るので、評価者を通す。
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
+
+## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
+- status: todo
+- done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR02-CANOPY-DENSITY
+
+## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
+  (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
+  (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
+  (4) NVTRN を使わない地形の区画（荒野の `terrain-tile:<x>,<z>` と `terrain-tile:dem:`）と、textures・worlds・ほかのモデルの印は変えない。荒野の区画を焼き直させない。
+  (5) 場所が変わって古くなった説明を直す。`Get-TerrainPaintStampTexts` の上のコメントにある `ReadSpecPath` の置き場所は `Tools/AssetCook/TerrainLayers/TerrainSpecInput.cpp`。`$NvtrnTerrainStampSourcePaths` の上のコメントと冒頭の「差分クック」の説明には、地形の層のソースも含むことを書く。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。確かめの台本と試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR00-TERRAIN-LAYERS
+- notes: 統合ブランチの c19cd79fa のコードを読んで確かめた不具合。実行はしていない。
+  - 原因: 高さの入力の読み取り（`ReadSpecPath`・`ReadBinary`・`ReadNumber` など）は 9f5c33f38 で `TerrainSpec.cpp` から `TerrainLayers/TerrainSpecInput.cpp` へ移ったが、`$NvtrnTerrainStampSourcePaths`（178〜197 行）は移す前のファイルだけを挙げている。地形の印は exe の内容を含まないので、AssetCook をビルドし直しても印は変わらない。
+  - 影響: 区画のメッシュは `MeshCooker.cpp` の 4912 行付近で `CookTerrainSpecFile` を呼んで作る。高さは `TerrainSpec.cpp` の 577 行で層の格子（`grid.GetHeights()`）から取る。層は `ReplaceHeights` で高さを変えられる。今のままだと、層を直しても古い区画が黙って使われ、エラーも出ない。対象は `Assets/AssetSets/GrasslandTerrain.json` の区画。
+  - `TerrainMasks` を入れる理由: `TerrainLayerGrid.cpp` が `ComputeTerrainFlow` を呼び、その結果を層が使える。区画の `SourceHash` も NVTRN の全バイトから求めている。
+  - この直しの後の最初の実行では、草原の区画が 1 回焼き直しになる。`TerrainSpec.cpp` と `TerrainCooker.cpp` が W0-WR00-TERRAIN-LAYERS で変わっていて印は既に古いので、余分な焼き直しは増えない。
+  - 高さを変える最初の層（W4-WR17-HOLE-COOK・W5-WR26-CARVE）より前に済ませたい。前提のタスクは無いので、すぐ始められる。
+  - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。

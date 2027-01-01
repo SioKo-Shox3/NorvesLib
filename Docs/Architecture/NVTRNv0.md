@@ -372,8 +372,7 @@ FNV-1a64 は暗号学的な真正性を保証するものではない。
 | `entry_type` | `"Trn0"`（`CookedTerrainFormatV0::PackageEntryType`） |
 | `format` | `"nvtrn.v0.height16"`（`CookedTerrainFormatV0::ManifestFormat`） |
 
-World は地形・草の場・散布で共用する種別。
-草の場・散布は将来それぞれ `Gfd0`・`Sct0` を同じ World に載せる予定。
+World は地形・草の場・散布で共用する種別。草の場は `Gfd0`、散布は `Sct0` を使う。
 
 ## cook（AssetCook --kind world）
 
@@ -384,7 +383,7 @@ manifest を作成・更新する。コマンドの形は次のとおり（パ�
 build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --kind world --format nvtrn.v0.height16 --entry-type Trn0 --input <spec> --out <package.nvpkg> --manifest <manifest.json> --logical Terrain/Example/Example.nvtrn --entry Terrain/Example/Example.nvtrn
 ```
 
-`--kind world` には `--format nvtrn.v0.height16` と `--entry-type Trn0` を使う。
+地形を `--kind world` で焼くときは `--format nvtrn.v0.height16` と `--entry-type Trn0` を使う。
 `Raw` など別の entry type は拒否される。既存の manifest があるときは対象の参照を統合する。
 
 ### CookAssets の一覧
@@ -402,9 +401,8 @@ build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --kind world --format nvtrn.v
 | `variant` | 省略時は一覧の `default_variant` |
 
 実例は [GrasslandTerrain.json（一覧）](../../Assets/AssetSets/GrasslandTerrain.json)。
-スペック自身と `height_source.path` の入力を変更検出に含める。
-現在のスクリプトはペイントファイルを変更検出に含めないため、ペイントだけを変更した場合は
-`-Force` を付けて対象を焼き直す。AssetCook 自体の `source_hash` にはペイントも含まれる。
+地形の変更検出にはスペック自身と `height_source.path` の入力を使う。
+`outer_ring.height_source.path` や `recipe.paint[].path` の指定があれば、外周の高さ入力と各ペイント画像も含める。
 対象を絞る場合は次のように実行する。
 
 ```powershell
@@ -418,6 +416,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -Asse
 
 ルートはオブジェクトで、`version` は整数 `1`。
 ルート・`height_source`・`height_mapping`・`outer_ring`（その高さ入力・写像を含む）の未知のキーは拒否する。
+登録した層の節名（`SpecKey`）もルート直下のキーとして受け付け、節の中のキーは各層の `ParseSpec` で検査する。
 数値は有限であることを求め、整数欄は小数を受け付けない。
 
 | 欄 | 意味・条件・省略時の値 |
@@ -437,7 +436,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -Asse
 | `require_bit_depth` | 整数 8 または 16。16 は 8bit 入力を拒否する。8 または省略は制限なしで、16/32bit も受け付ける |
 | `smooth` | ガウス平滑化の σ [m]。有限で 0 以上。既定 0（平滑化なし） |
 | `seed` | 0..4294967295 の整数。既定 0。マスクの値雑音に使い、スペックのバイトとしても `source_hash` に影響する。高さ処理には使わない |
-| `recipe` | 省略可能なマスク生成オブジェクト。指定すると MSK0・GRS0・PDL0、splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する。省略時は HGT0・NRM0 だけ |
+| 登録した層の節（`SpecKey`） | 省略可能。指定した節を使う層だけを生成する。節を持たない法線の層は常に生成する |
+| `recipe` | マスクを生成する層の節。指定すると MSK0・GRS0・PDL0、splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する。現在の登録では省略時は HGT0・NRM0 だけ |
 
 整数入力の `min_m/max_m` は `max_m >= min_m` を求め、
 `heightM = min_m + v * (max_m - min_m) / D`（PNG8 は `D=255`、ほかは `65535`）で写像する。
@@ -514,6 +514,9 @@ PNG8 は `terrain_height_bit_depth=8` を含む警告を出し、1 段の高さ�
 `wet_zero > wet_start`。草密度の `road_suppress`・`rock_suppress` はそれぞれ 0..1。
 各 splat 層の `weight`、帯の `soft`、雑音の `amplitude` は 0 以上で、`scale_m` は正。
 雑音の振幅が 0 以外なら、標本間隔から求める格子間隔と座標も計算可能でなければならない。
+凹み度の `blur_sigma_m` は 0 以上で、`ceil(3*blur_sigma_m/cell_size_m)` は 4096 以下。
+`blur_full_m`・`fill_full_m`・`flow_ref_cells` は正、`blur_weight`・`fill_weight`・`flow_weight` は 0 以上、
+`slope_start_deg <= slope_zero_deg` とする。
 これら以外の係数には 0..1 などの追加の範囲制限を設けず、最終値を式に従って制限する。
 計算中の値が非有限になった場合も cook を拒否する。
 
@@ -534,7 +537,7 @@ PNG8 は `terrain_height_bit_depth=8` を含む警告を出し、1 段の高さ�
 雑音は標本間隔で `L=scale_m/cell_size_m` とした値雑音。
 `gx=x/L`・`gz=z/L` の各整数部と小数部を取り、小数部を `f*f*(3-2*f)` で補間し、
 4 隅のハッシュ値を双線形補間する。ハッシュは seed・salt・格子座標を splitmix64 で混ぜた上位 53 bit を
-0..1 未満に写し、格子座標は uint32 で折り返す。salt は枯れ草が 1、splat の層番号 k が `16+k`。
+0..1 未満に写し、格子座標は uint32 で折り返す。salt は枯れ草が 1、凹み度が 2、splat の層番号 k が `16+k`。
 
 湿りは、まず priority-flood で窪地を埋めて流れ集積 `A` を求める。
 全外周標本を高さと投入順をキーとする最小優先度付きキューに入れ、取り出した標本の未訪問の 8 近傍を
@@ -587,8 +590,9 @@ gate   = 1 - ramp(slope_deg, slope_start_deg, slope_zero_deg)
 puddle = clamp((blur_weight*B + fill_weight*D + flow_weight*Q) * gate * noise_factor, 0, 1)
 ```
 
-`noise_factor` は seed とセル座標の整数ハッシュによる値雑音の倍率で、`noise.amplitude=0` なら雑音を掛けない。
-ペイント前は傾斜が `slope_zero_deg` 以上の斜面で 0 となり、窪地の底で最大になる。
+`noise_factor` は `max(0, 1 + amplitude*(2*noise(2)-1))` で、`noise.amplitude=0` なら雑音を掛けない。
+ペイント前の凹み度は傾斜が `slope_zero_deg` 以上の斜面で 0 になる。
+ただし `slope_start_deg` と `slope_zero_deg` が等しい場合、`gate` はその傾斜以下で 1、超えると 0 になる。
 計算は行の帯ごとにスレッドへ分けるが、結果はスレッド数に依らない。最後に target が `puddle` のペイントを適用する。
 
 splat 以外は、ペイント適用後に `round(clamp(v,0,1)*255)` で 8bit へ量子化する。
@@ -611,22 +615,24 @@ splat 以外は、ペイント適用後に `round(clamp(v,0,1)*255)` で 8bit �
 
 ### 処理の順序と生成値
 
-1. スペックと高さ入力を読み、指定した形式で標本を取り込む。
-2. 高さをメートルへ写像する。
-3. `flip_z` を適用する。
-4. `fit` で格子の寸法を合わせる。
-5. `smooth` を適用する。
-6. `recipe` があればペイントを読み、量子化前の全体高さ格子で湿り・地表・草密度・凹み度を計算する。
-7. 全体の min/max（ヘッダには float で格納）を使い、
-   `round((heightM-min)/(max-min)*65535)` を 0..65535 へ制限して `uint16` 量子化する。
-   全標本が同じ高さなら 0 とする。同じ全体走査で中心差分（外周のみ片側差分）から法線を計算する。
-   量子化前の高さの微分を `dx=dh/dx, dz=dh/dz` とし、`normalize(-dx,1,-dz)` を使う。
-8. 高さ・法線・マスクをタイルへ切り出す。各タイルは `(tile_cells+1)²` 標本を持ち、
-   隣接タイルは境界の 1 標本を共有する。全体格子で一度だけ評価するため、mip0 の共有辺はビット一致する。
-9. 量子化した高さを復元し、各タイルの LOD 誤差・高さの min/max・AABB を求める。
-10. HGT0・NRM0 と生成したマスクのレイヤを NVTRN へ書き、`Trn0` エントリのパッケージと manifest を書く。
+1. スペックを読み、登録順に使う層を作って各層の節を読み取る。
+2. 近景の高さを取り込み、メートルへ写像する。`flip_z`、`fit`、`smooth` の順に適用する。
+   `outer_ring` があれば外周の高さも取り込み、写像と `flip_z` までを適用する。
+3. 近景の全体格子で `Shape` から `SpeciesDensity` まで順に各段を実行する（下の「層の足し方」参照）。
+   `Surface` ではまず量子化前の高さから法線を求める。中心差分（格子の外端だけ片側差分）で
+   `dx=dh/dx, dz=dh/dz` を求め、`normalize(-dx,1,-dz)` を使う。
+   次に `recipe` があればペイントを配列順に読み、同じ高さ格子で湿り・枯れ草・道・岩、splat の重み、
+   草密度を求め、最後に凹み度を計算する。
+4. 外周があれば、各段を終えた近景の高さと外周の入力から外周格子を作る。
+   ファイル全体の min/max を float に丸め、`round((heightM-min)/(max-min)*65535)` を
+   0..65535 へ制限して近景の高さを `uint16` に量子化する。min と max が等しければ 0 とする。
+5. `HGT0` の後に登録順で各層の出力を集める。近景のタイルごとに高さを切り出し、
+   復元した高さから LOD 誤差・高さの min/max・AABB を求めてから、各層の出力を切り出す。
+   各タイルは `(tile_cells+1)²` 標本を持つ。隣接タイルは全体格子の同じ標本を使うので、mip0 の共有辺はビット一致する。
+6. 外周があれば外周の高さも同じ範囲で量子化してタイルを作る。
+   各タイルを NVTRN へ書き、`Trn0` エントリのパッケージと manifest を書く。
 
-外周がある場合は、近景の平滑化の後、量子化の前に外周格子を生成する。
+外周格子の高さは次のように求める。
 穴の外の頂点について、近景矩形までのユークリッド距離を `d`、矩形上の最近点を `p` とする。
 `hEdge` は量子化前の近景高さを `p` で辺に沿って線形補間した値、`hInput` は外周画像の双線形補間値。
 `t=clamp(d/blend_m,0,1)`、`w=t*t*(3-2*t)` として `h=hEdge+(hInput-hEdge)*w` を double の m で求める。
@@ -648,7 +654,8 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 読み手は R/G を `n=byte*2/255-1` で戻し、上向きの y を
 `sqrt(max(0,1-x²-z²))` で復元する。ミップは領域平均で生成し、法線の再正規化はしない。
 
-マスクのレイヤは HGT0・NRM0 に続き、次の表の順に追加される。すべて線形の NVTEX 全体を埋め込む。
+現在の登録順は法線、`recipe` の順。`recipe` があるときは HGT0・NRM0 に続けて、
+次の表のうち生成したレイヤだけを表の順に書く。すべて線形の NVTEX 全体を埋め込む。
 
 | FourCC | NVTEX format / PixelFormat | 意味の文字列 | チャンネル |
 | --- | --- | --- | --- |
@@ -658,14 +665,13 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 | `GRS0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.grass.density` | R=草密度 |
 | `PDL0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.puddle.potential` | R=凹み度（水たまりのできやすさ、0..1） |
 
-`PDL0` は GR37 の地形 GBuffer シェーダーが凹み度を引くための層である。
+地形の GBuffer シェーダーは `PDL0` から凹み度を読む。
 実行時は `TerrainHeightField::HasPuddlePotential` で層の有無を確認でき、
 `TerrainHeightField::SamplePuddlePotential` は最も近い頂点の値を返す。層のない古い NVTRN と範囲外では 0 として読む。
 
 指定のない splat 層のチャンネルは 0。各タイルの NVTEX は全ミップを持ち、各チャンネルを領域平均して
 丸めるため、splat の総和 255 を保証するのは mip0 だけである。
-レイヤは `FindLayer` で FourCC から検索でき、後続の GR42・GR45 でも必要なレイヤを追加できる
-（形式上の上限は計 16 レイヤ）。
+レイヤは `FindLayer` で FourCC から検索できる。
 
 LOD 数は 4、stride は順に 1/2/4/8。LOD0 の誤差は 0。
 各粗いセルの境界を含む全 LOD0 標本について、粗いセルの四隅から両方の対角線による
@@ -678,13 +684,143 @@ max は `((tx+1)*T*c, tileHeightMax, (tz+1)*T*c)`。
 y の範囲は量子化後に復元した全タイル標本の min/max で、x/z はタイルのセル範囲。
 この cook が生成する原点は (0,0,0)。
 
+### 層の足し方
+
+高さの `HGT0` は地形の cook が先頭に書く。それ以外の層を追加するときに変更するのは次の 3 か所だけである。
+
+1. `Tools/AssetCook/TerrainLayers/` に `.cpp` を 1 つ作り、
+   [TerrainLayer.h](../../Tools/AssetCook/TerrainLayers/TerrainLayer.h) の `ITerrainLayer` を実装する。
+   同じファイルに生成関数と登録用の定数を定義する。
+2. [TerrainLayerRegistry.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerRegistry.cpp) の
+   `AppendTerrainLayerRegistrations` で定数を宣言し、一覧の末尾にそのアドレスを追加する。
+3. [Tools/AssetCook/CMakeLists.txt](../../Tools/AssetCook/CMakeLists.txt) の `AssetCookLib` のソース一覧に、
+   新しい `.cpp` を `TerrainLayers/` から始まるパスで追加する。
+
+#### 層の実装と登録
+
+節を持たず常に動く層の例は [TerrainNormalLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainNormalLayer.cpp)、
+1 つの節から複数のレイヤを出す例は [TerrainRecipeLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp) にある。
+`recipe` の最大 5 出力は同じ設定とペイント配列を使い、湿りなどの計算結果を共有する。
+ペイントを配列順に一度だけ読み、`source_hash` に加える順序を保つため、出力ごとに実装を分けない。
+
+| `ITerrainLayer` の関数 | すること |
+| --- | --- |
+| `ParseSpec` | ルート直下の節を検査し、計算に必要な値を保存する。JSON への参照は残さない。節を持たない層には無効な `section` が渡るので、節を読まずに初期化する |
+| `Compute` | 登録した段で近景の全体格子を使って計算する。タイルに切り出す値は層に保存し、後の層で使う値は格子に公開する |
+| `GetOutputs` | 計算後に空の配列を受け取り、出力ごとに `TerrainLayerOutput`（`FourCC`、`PixelFormat`、`Semantic` の順）を追加する。高さだけを変える層は何も追加しない |
+| `CutTile` | 指定された出力の 1 タイル分を NVTEX にして `outBytes` に書く。`outputIndex` はこの層の `GetOutputs` で追加した順に 0 から数える |
+
+[TerrainLayerRegistry.h](../../Tools/AssetCook/TerrainLayers/TerrainLayerRegistry.h) の `TerrainLayerRegistration` には
+エラーに表示する登録名（`Name`）、節名（`SpecKey`）、計算の段（`Stage`）、生成関数（`Create`）を指定する。
+複数の層で同じ節名を使える。`SpecKey` が `nullptr` なら常に動く。
+新しい任意の層には節名を指定し、節のないスペックでは従来と同じ出力にする。
+
+次は既存の `recipe` の登録例。層の `.cpp` で `TerrainLayerRegistry.h` を読み込み、
+`NorvesLib::Tools::AssetCook` 名前空間で層のクラスを定義した後に次のように書く。
+登録用の定数は無名名前空間の外で定義する。
+
+```cpp
+namespace
+{
+    Core::Container::TUniquePtr<ITerrainLayer> CreateTerrainRecipeLayer()
+    {
+        return Core::Container::MakeUnique<TerrainRecipeLayer>();
+    }
+}
+
+extern const TerrainLayerRegistration TerrainRecipeLayerRegistration =
+{
+    "recipe", "recipe", TerrainLayerStage::Surface, CreateTerrainRecipeLayer
+};
+```
+
+`AppendTerrainLayerRegistrations` では次のように定数を直接参照する。
+ファイル内では `HGT0` に続いて登録順に層が並び、各層の中では `GetOutputs` の順に並ぶ。
+計算の段にかかわらず、新しい層の `push_back` は既存の一覧の最後に置く。
+
+```cpp
+extern const TerrainLayerRegistration TerrainRecipeLayerRegistration;
+out.push_back(&TerrainRecipeLayerRegistration);
+```
+
+出力は線形の R8・RG8・RGBA8・R16 の UNorm に限る。意味の文字列（`Semantic`）は印字可能な ASCII で 1..255 文字とする。
+レイヤ数は `HGT0` と各層の全出力を合わせて 16 までとし、FourCC は重複させない。
+同じバイナリと同じ入力なら、スレッド数を変えても同じバイト列を出力する。
+
+#### 計算の段と値の受け渡し
+
+`RunTerrainLayerStages` は [TerrainLayerGrid.h](../../Tools/AssetCook/TerrainLayers/TerrainLayerGrid.h) の
+`TerrainLayerStage` を次の順に実行する。同じ段の中では登録順に計算する。
+
+| 順番 | 段 | すること | 今ある層 | 予約している層 |
+| ---: | --- | --- | --- | --- |
+| 1 | `Shape` | 地形の高さを調整する | なし | なし |
+| 2 | `WaterCarve` | 水域を掘り、水深と水面の高さを求める | なし | `WDP0`・`WSL0` |
+| 3 | `Hole` | 穴にする升目を決める | なし | `HOL0` |
+| 4 | `Surface` | 確定した高さから法線と地表のマスクを求める | `NRM0`、`recipe` の `MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0` | なし |
+| 5 | `Environment` | 流れの集積・日当たり・風当たり・土の深さを求める | なし | `ENV0` |
+| 6 | `Protection` | 保護の強さを決める | なし | `PRT0` |
+| 7 | `Trail` | 踏み跡の強さと消えにくさを求める | なし | `TRL0` |
+| 8 | `SpeciesDensity` | 種ごとの密度を求める | なし | なし |
+
+`Compute` では `context.Grid`（`TerrainLayerGrid`）の `GetHeights` で高さを読む。
+`ReplaceHeights` で高さを変えられるのは `Shape` と `WaterCarve` だけである。
+この 2 段でも、窪地を埋めた高さ（`FilledHeightM`）か流れの集積（`FlowAccumulation`）を公開した後は高さを変えられない。
+
+- `PublishField` に値の種類（`TerrainGridField`）と全標本分の有限な `double` の配列を渡す。
+  標本 (x, z) の位置は `z * Width + x`。公開した配列は格子が持ち、同じ種類の値は上書きできない。
+- `GetField` は公開済みの配列を読み取り専用で返す。未公開なら空なので、使う層で既定値を決める。
+- 流れが必要なら高さの変更を終えてから `EnsureFlow` を呼ぶ。`FilledHeightM` と `FlowAccumulation` が
+  両方そろっていればそのまま使い、足りなければ流れを計算して未公開の値だけを追加する。
+
+`recipe` はペイントを適用した後の `Wetness`・`DryGrass`・`Road`・`Rock` を量子化前の値で公開する。
+別の層が 1 つでも先に公開すると、`recipe` があるスペックでは二重の公開になり cook が止まる。
+`FilledHeightM` と `FlowAccumulation` については `recipe` も未公開の値だけを追加する。
+
+追加の入力ファイルは `Compute` に渡る `TerrainLayerComputeContext::Inputs` を使い、
+`context.Inputs.Read(path, bytes, error)` で読む。読み取りに成功するとファイルの内容が `source_hash` に、
+パスが入力一覧（`InputFiles`）に加わる。複数のファイルを読む順序も固定する。
+
+#### タイルの切り出し
+
+`CutTile` には [TerrainLayerTiles.h](../../Tools/AssetCook/TerrainLayers/TerrainLayerTiles.h) の `TerrainLayerTile` が渡る。
+全体格子の配列は z 行ごとに x 昇順で並べ、隣接タイルとの共有辺を含めて切り出す。
+
+| 値の持ち方 | 切り出し方 |
+| --- | --- |
+| 8bit（R8・RG8・RGBA8） | `CutTerrainLayerTile8` に全体の画素配列と画素形式を渡す |
+| 量子化済みの 16bit（R16） | `CutTerrainLayerTile16` に全体の `uint16_t` 標本配列を渡す |
+| 地形と同じ高さの範囲で量子化する 16bit（`WSL0` など） | `CutTile` でそのタイルの標本だけを `HeightMinM`・`HeightMaxM` で量子化し、標本配列、一辺の標本数 `TileCells + 1`、`outBytes` を `Core::Asset::BuildCookedTerrainLayerR16` に渡す |
+
+`TerrainLayerTile` の `HeightMinM`・`HeightMaxM` は外周も含めたファイル全体の下限と上限である。
+タイル表にある同名の欄はそのタイルの高さの範囲を示すので、量子化には使わない。
+
+#### 予約している層
+
+次の 6 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
+標本はほかの層と同じく、タイルごとに `(TileCells + 1)²` の格子に並べる。
+意味の文字列（`Semantic`）は層を実装するときに決め、この表に書き足す。
+
+| FourCC | 画素の形式 | 意味 | 計算の段 |
+| --- | --- | --- | --- |
+| `ENV0` | RGBA8・線形 | R=流れの集積（対数で正規化）、G=日当たり、B=風当たり、A=土の深さ | `Environment` |
+| `TRL0` | RG8・線形 | R=踏み跡の強さ、G=消えにくさ | `Trail` |
+| `PRT0` | R8・線形 | 保護の強さ（0=なし、1=凍結） | `Protection` |
+| `HOL0` | R8・線形 | 穴の印。標本 (x, z) は、その標本を最小の角に持つ升目が穴かどうかを表す。値は 0 か 255 のみ | `Hole` |
+| `WDP0` | R16・線形 | ナビ用の水深。正規化値 1.0 が 8 m に相当し、8 m より深い所は 8 m とする。ナビの cook はすでにこの層を読む（`kNavWaterDepthLayerMaxMeters`） | `WaterCarve` |
+| `WSL0` | R16・線形 | 水面の高さ。地形と同じ高さの範囲で量子化する。水のない標本は 0 とし、水の有無は `WDP0` で判定する | `WaterCarve` |
+
+`WDP0` の意味の文字列は、ナビの cook が検査する
+[`kNavWaterDepthLayerSemantic`](../../Library/Modules/AI/Public/AI/Navigation/NavTerrainSources.h)（`terrain.water.depth`）に合わせる。
+
 ### manifest と決定性
 
 `kind=world`、`entry_type=Trn0`、`format=nvtrn.v0.height16`、`cooked_version=0`。
 `cooked_hash` はパッケージに入る NVTRN の全バイトを対象にした payload の FNV-1a64 で、
 NVTRN ヘッダの `PayloadHash`（自身の 8 バイトを除く）とは異なる。
 `source_hash` はスペックと参照した全入力のバイトから求める FNV-1a64。
-スペック、近景の高さファイル、外周があれば外周の高さファイル、`paint` 配列順の各ペイントファイルの順に、
+スペック、近景の高さファイル、外周があれば外周の高さファイル、各層が読んだ追加の入力の順に処理する。
+追加の入力は読み取った順で、`recipe` では `paint` 配列の順になる。
 各ファイルのバイト長を uint64 リトルエンディアン 8 バイトで投入し、続けてそのファイルの全バイトを投入する。
 `InputFiles` にも同じ順で入力パスを追加する。パスの文字列ではなくファイル内容が対象で、
 JSON の空白や seed だけの変更もハッシュを変える。
@@ -695,11 +831,19 @@ JSON の空白や seed だけの変更もハッシュを変える。
 
 ### 実装の所在
 
-入口は [SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) の `CookWorldAsset`、
-スペックと入力ハッシュは [TerrainSpec.cpp](../../Tools/AssetCook/TerrainSpec.cpp)、
-取り込みは [HeightfieldImport.cpp](../../Tools/AssetCook/HeightfieldImport.cpp)、
-マスク計算とペイントは [TerrainMasks.cpp](../../Tools/AssetCook/TerrainMasks.cpp)、
-量子化・法線・タイル生成は [TerrainCooker.cpp](../../Tools/AssetCook/TerrainCooker.cpp) にある。
+| 処理 | ファイル |
+| --- | --- |
+| 地形の cook の入口 | [SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) の `CookWorldAsset` |
+| スペックの読み取りと各段の呼び出し | [TerrainSpec.cpp](../../Tools/AssetCook/TerrainSpec.cpp) |
+| 入力の読み取りとハッシュ計算の共通処理 | [TerrainSpecInput.cpp](../../Tools/AssetCook/TerrainLayers/TerrainSpecInput.cpp) |
+| 高さの取り込み | [HeightfieldImport.cpp](../../Tools/AssetCook/HeightfieldImport.cpp) |
+| 層の登録・生成、各段の実行、出力の収集 | [TerrainLayerRegistry.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerRegistry.cpp) |
+| 全体格子と値の受け渡し | [TerrainLayerGrid.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerGrid.cpp) |
+| 法線の計算 | [TerrainNormalLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainNormalLayer.cpp) |
+| `recipe` の読み取り、ペイント画像の読み込み、マスクの出力順 | [TerrainRecipeLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp) |
+| マスクの計算とペイントの適用 | [TerrainMasks.cpp](../../Tools/AssetCook/TerrainMasks.cpp) |
+| 登録した層のタイルの切り出し | [TerrainLayerTiles.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerTiles.cpp) |
+| 高さの量子化とタイルの組み立て | [TerrainCooker.cpp](../../Tools/AssetCook/TerrainCooker.cpp) |
 
 ### 2049×2049 合成入力の計測
 

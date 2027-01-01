@@ -45,6 +45,8 @@ namespace NorvesLib::Modules::Physics
         void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override;
         bool Initialize() override;
         void Tick(float deltaTime) override;
+        EPhysicsResult SetContactSolverSettings(const PhysicsContactSolverSettings& settings) override;
+        PhysicsContactSolverSettings GetContactSolverSettings() const override;
         void StepPreFixed(float fixedDeltaTime) override;
         void StepFixed(float fixedDeltaTime) override;
         EPhysicsResult RegisterStaticColliderChunk(StaticColliderChunkKey key,
@@ -94,7 +96,43 @@ namespace NorvesLib::Modules::Physics
             bool bRetired = false;
             Math::Vector3 PendingImpulse;
             Math::Vector3 PreStepPosition;
+            Math::Vector3 IntegratedVelocity;
+            Math::Vector3 PositionCorrection;
             bool bHadPreStepSnapshot = false;
+        };
+
+        struct SolverContact
+        {
+            Core::Scene::ColliderHandle First;
+            Core::Scene::ColliderHandle Second;
+            Math::GeometryContact Contact;
+            // ResolveContacts の間だけ参照する。動かない側は nullptr。
+            BodySlot* FirstBody = nullptr;
+            BodySlot* SecondBody = nullptr;
+            float FirstInverseMass = 0.0f;
+            float SecondInverseMass = 0.0f;
+            float Friction = 0.0f;
+            float TargetNormalSpeed = 0.0f;
+            Math::Vector3 StepSlide;
+            float CarriedNormalImpulse = 0.0f;
+            float NormalImpulse = 0.0f;
+            Math::Vector3 TangentImpulse;
+            float PositionImpulse = 0.0f;
+            Math::Vector3 PositionTangentImpulse; // 接線方向の位置補正に使う積算値（力積 × 時間）。
+            Core::Scene::SurfaceId FirstSurface{};
+            Core::Scene::SurfaceId SecondSurface{};
+
+            Math::Vector3 RelativeVelocity() const;
+            void ApplyImpulse(const Math::Vector3& impulse) const;
+            Math::Vector3 RelativePositionCorrection() const;
+            void ApplyPositionImpulse(const Math::Vector3& impulse) const;
+        };
+
+        struct ContactImpulse
+        {
+            Core::Scene::ColliderHandle First;
+            Core::Scene::ColliderHandle Second;
+            Math::Vector3 Impulse; // Second が受ける力積をワールド座標で表す。
         };
 
         struct TriggerPairState
@@ -187,6 +225,9 @@ namespace NorvesLib::Modules::Physics
         void UpdateKinematicVelocities(float fixedDeltaTime);
         void IntegrateDynamics(float fixedDeltaTime);
         void ResolveContacts(float fixedDeltaTime);
+        void CollectContacts(float fixedDeltaTime, const PhysicsContactSolverSettings& settings);
+        void SolveContactVelocities(const PhysicsContactSolverSettings& settings);
+        void SolveContactPositions(float fixedDeltaTime, const PhysicsContactSolverSettings& settings);
         void BuildEventQueue();
         void DispatchEvents();
         void PublishSnapshot();
@@ -277,6 +318,9 @@ namespace NorvesLib::Modules::Physics
         Core::Container::VariableArray<TriggerPairState> m_PreviousTriggerPairs;
         Core::Container::VariableArray<TriggerPairState> m_CurrentTriggerPairs;
         Core::Container::VariableArray<PendingPhysicsEvent> m_PendingEvents;
+        PhysicsContactSolverSettings m_ContactSolverSettings;
+        Core::Container::VariableArray<SolverContact> m_SolverContacts;
+        Core::Container::VariableArray<ContactImpulse> m_PreviousContactImpulses;
         PhysicsBroadphase m_WorkingBroadphase;
         PhysicsBroadphase m_PublishedBroadphase;
     };
