@@ -502,9 +502,12 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W5-WR25-WATER-DESC: 湖と川の記述・検査・焼いた形式 `nvwtr.v0` を足す
-- status: blocked
+- status: todo
 - gr: WR25
-- done-when: (1) `Library/Core/Public/Water/WaterBodyDesc.h` に、湖（多角形・水面の高さ）、川（点ごとの位置・幅・深さ・水面の高さ・速さ、水源の流入量、出口の種類）、合流、水質（吸収・散乱・濁り・底の材質）の型を置く。(2) `*.water.json`（版つき）を読み、次を誤りにして位置と名前を添える: 出口の無い川、下流で高くなる水面、自分や別の川と交わる曲線、閉じていない・自分と交わる多角形、合流の輪、有限でない値、絶対値が 1,000,000 m を超える X・Z・幅・深さ・水面の高さ・底の高さ（上限は定数 1 か所）。上限と水面の上りは、単精度に直した値を単精度で計算して比べればよく、単精度への丸めで消える差（上限の付近で 0.0625 m 未満）は断っても通してもよい。曲線は、焼く折れ線の点が上限を超えたときに同じ誤りにし、折れ線に残らない曲線上の点は問わない。(3) `AssetKind::World` の形式 `nvwtr.v0` に焼き（`AssetCook` の world の振り分け・パッケージ・一覧・読み込みまで）、壊れたデータと上限を超える値を、理由を分けて断る読み込みを足す（上限の比べ方は (2) と同じ。深さは、焼いた水面と底の差を単精度で求めた値で比べる）。流れや泡の格子は「無くてもよい節」として場所だけ決める。(4) どの水域も水面と底の高さを持つ。位置から水域の番号・岸までの距離・水面の高さ・曲線上の位置を返す純関数を置く。X・Z が上限の外の問い合わせは無効な結果を返す。岸までの距離は、湖では多角形の辺までの符号付きの距離、川では `max_s(h(s) − |p − c(s)|)`（c は焼いた折れ線の点、h はその位置の半幅、p は問い合わせの点）と定義する。川の値は、岸で 0、外側で実際の距離に負号を付けた値になり、内側では実際の岸までの距離より小さくてもよい。精度を求めるのは上限の中だけで、この定義の値に対する誤差を 1 mm 以下とする。返す曲線上の位置は、`SampleWaterBody` では上の式の値が最大から 1 mm 以内の点、`SampleRiverCenterline` では中心線までの距離が最小から 1 mm 以内の点ならどれでもよく、水面の高さは返した位置の値と 1 mm 以内で合う。(5) 形式、値の上限とその比べ方、岸までの距離の定義（川の内側で実際の岸までの距離より小さくなることを含む）、上限の中での精度を `Docs/Architecture/NVWTRv0.md` に書く。
+- done-when: (1) 同じ湖か同じ川に流れ込む 2 本の川の中心線は、2 本の終点がちょうど同じ位置にあり、その点で触れるときだけ許す。それ以外の交差・接触・重なりは、終点までの距離や `join_tolerance_m` の値によらず `RiverIntersection` にし、位置と両方の川の名前を添える。支流と流入先の川の中心線の交点は今のままとし、交点から支流の終点までが支流に沿って `join_tolerance_m` 以内なら、何か所でも合流とみなして許す。
+  (2) 流入先の水面が川の終点の水面より高ければ、差の大きさや `join_tolerance_m` の値によらず `RisingSurface` にし、同じか低ければ通す。比べるのは、湖では湖の水面、川では `SampleRiverCenterline` が返す水面を単精度に直した値と、焼いた終点の単精度の水面とする。`join_tolerance_m` は平面の距離だけに使い、終点から流入先の岸までの距離・支流と流入先の中心線の交点・川の全長の下限の 3 つの使い方は変えない。
+  (3) `Docs/Architecture/NVWTRv0.md`・`WaterBodyDesc.h` のコメント・誤りの文が (1)(2) と合う。`NVWTRv0.md` の「2 つの値の和や差では、ずれは 0.0625 m 未満」を「0.1 m 未満」に直す。
+  (4) Debug の `AssetCook` と `Game` のビルドが通る。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
