@@ -174,10 +174,6 @@ namespace NorvesLib::Tools::AssetCook
     // 順位、並べ替えの鍵、セル座標の順に比べる。
     [[nodiscard]] bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b);
 
-    // 自動配置と同じ半開区間で、地形上の位置が属するチャンクを求める。
-    [[nodiscard]] bool FindScatterChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
-                                        double x, double z, int32_t& chunkX, int32_t& chunkZ);
-
     // 地形内の移動先・追加先を、書き出す幅で求めたチャンクの範囲に収める。
     [[nodiscard]] int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount);
 
@@ -186,10 +182,11 @@ namespace NorvesLib::Tools::AssetCook
                                         ScatterTerrainSampler& terrain, const Core::Scatter::ScatterEditRecord& edit,
                                         ScatterCandidate& candidate, Core::Container::AnsiString& error);
 
-    // 指定したセルだけをチャンクと同じ規則で調べる。個体が残ったときだけ out を書き換える。
+    // 自動配置で個体が残ったときだけ、個体と所属チャンクを返す。
     [[nodiscard]] bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                                         ScatterTerrainSampler& terrain, int64_t cellX, int64_t cellZ,
-                                        ScatterCandidate& out, bool& bPlaced, Core::Container::AnsiString& error);
+                                        uint32_t gridCountX, uint32_t gridCountZ, ScatterCandidate& out,
+                                        int32_t& chunkX, int32_t& chunkZ, bool& bPlaced, Core::Container::AnsiString& error);
 
     // 受理と局所最大は seed・種名・セルだけで決まり、チャンクは所有範囲の切り出しだけを担う。
     // 種の条件に必要な層を初めて使うときに展開するため、同じ標本器を複数のスレッドから同時に渡せない。

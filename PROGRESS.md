@@ -25363,3 +25363,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 要起票: 自動の配置の個体が、チャンクの幅を `float32` に丸めた境目と丸める前の境目の隙間に入ると、記録が無くても散布を焼けない（この変更より前から）。原点 0・タイル幅 32 m・`chunk_size_m=3.2`・種の名前 `type_a`・`seed` 12345・`min_spacing_m` 2.104531031743875 で、セル (2,1) の X が 3.2000000199999996 になり、「散布の候補を NVSCT のレコードへ量子化できません」で終了コード 1。
 - Next: W2-WR11-WORLD-VALIDATE。
+- U10 修正の対象になる個体を、自動の配置が実際に焼く範囲と同じ条件で探す: 着地(直し 0 回)

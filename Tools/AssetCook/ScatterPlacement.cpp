@@ -424,36 +424,30 @@ namespace NorvesLib::Tools::AssetCook
             return static_cast<int32_t>(first);
         }
 
-        bool FindChunkAxis(double position, double origin, double terrainEnd, double chunkSize, int32_t& index)
+        bool FindOwningChunkAxis(double position, int64_t cell, double origin, double terrainEnd,
+                                 double chunkSize, double cellSize, uint32_t gridCount, int32_t& index)
         {
-            if (!(position >= origin && position < terrainEnd))
+            if (gridCount == 0)
             {
                 return false;
             }
-            const int32_t first = FindChunkIndex(position, origin, chunkSize, static_cast<int64_t>(INT32_MAX) + 1);
-            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(first) + 1.0);
-            if (!std::isfinite(upper) || position >= upper)
+            const int32_t chunk = FindChunkIndex(position, origin, chunkSize, gridCount);
+            const double lower = ChunkBoundary(origin, chunkSize, chunk);
+            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(chunk) + 1.0);
+            // 地形の端は走査範囲に含め、個体の所属はチャンクの上端で判定する。
+            if (!std::isfinite(lower) || !std::isfinite(upper) || lower >= terrainEnd ||
+                position < lower || position >= upper)
             {
                 return false;
             }
-            index = first;
-            return true;
-        }
-
-        bool HasOwningChunk(double position, int64_t cell, double origin, double terrainEnd,
-                            double chunkSize, double cellSize)
-        {
-            int32_t index = 0;
-            if (cell < 0 || !FindChunkAxis(position, origin, terrainEnd, chunkSize, index))
-            {
-                return false;
-            }
-            const double lower = ChunkBoundary(origin, chunkSize, index);
-            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(index) + 1.0);
-            // 位置が境界へ丸められたときも、所属先で実際に走査するセルだけを残す。
             int64_t begin = 0, end = 0;
-            return ResolveCellRange(lower, std::min(upper, terrainEnd), origin, cellSize, begin, end) &&
-                   cell >= begin && cell <= end;
+            if (!ResolveCellRange(lower, std::min(upper, terrainEnd), origin, cellSize, begin, end) ||
+                cell < begin || cell > end)
+            {
+                return false;
+            }
+            index = chunk;
+            return true;
         }
     } // namespace
 
@@ -807,13 +801,6 @@ namespace NorvesLib::Tools::AssetCook
         return a.CellZ < b.CellZ;
     }
 
-    bool FindScatterChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
-                          double x, double z, int32_t& chunkX, int32_t& chunkZ)
-    {
-        return FindChunkAxis(x, params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, chunkX) &&
-               FindChunkAxis(z, params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, chunkZ);
-    }
-
     int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount)
     {
         const int32_t index = FindChunkIndex(position, origin, chunkSize, gridCount);
@@ -873,7 +860,8 @@ namespace NorvesLib::Tools::AssetCook
 
     bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                           ScatterTerrainSampler& terrain, int64_t cellX, int64_t cellZ,
-                          ScatterCandidate& out, bool& bPlaced, AnsiString& error)
+                          uint32_t gridCountX, uint32_t gridCountZ, ScatterCandidate& out,
+                          int32_t& chunkX, int32_t& chunkZ, bool& bPlaced, AnsiString& error)
     {
         bPlaced = false;
         error.clear();
@@ -890,14 +878,19 @@ namespace NorvesLib::Tools::AssetCook
         AcceptedCell current;
         bool bSaturated = false;
         const auto& candidate = current.Candidate;
+        int32_t ownerX = 0, ownerZ = 0;
         if (!EvaluateCell(context, cellX, cellZ, current, bSaturated) ||
-            !HasOwningChunk(candidate.X, cellX, params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, context.CellSize) ||
-            !HasOwningChunk(candidate.Z, cellZ, params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, context.CellSize) ||
+            !FindOwningChunkAxis(candidate.X, cellX, params.OriginX, terrain.GetMaxX(),
+                                 params.ChunkSizeM, context.CellSize, gridCountX, ownerX) ||
+            !FindOwningChunkAxis(candidate.Z, cellZ, params.OriginZ, terrain.GetMaxZ(),
+                                 params.ChunkSizeM, context.CellSize, gridCountZ, ownerZ) ||
             IsDominated(context, current, bSaturated))
         {
             return true;
         }
         out = candidate;
+        chunkX = ownerX;
+        chunkZ = ownerZ;
         bPlaced = true;
         return true;
     }

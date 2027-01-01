@@ -121,7 +121,8 @@ namespace NorvesLib::Tools::AssetCook
                 if (edit.Operation != ScatterEditOperation::Add)
                 {
                     bool bPlaced = false;
-                    if (!PlaceScatterCell(desc.Params, *it, terrain, edit.CellX, edit.CellZ, candidate, bPlaced, error))
+                    if (!PlaceScatterCell(desc.Params, *it, terrain, edit.CellX, edit.CellZ,
+                                          output.GridCountX, output.GridCountZ, candidate, key.X, key.Z, bPlaced, error))
                     {
                         return false;
                     }
@@ -129,12 +130,6 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         stats.MissedEdits.push_back({edit, ScatterEditMissReason::CellNotPlaced});
                         continue;
-                    }
-                    // 元の個体は、自動配置と同じ丸め前の幅で探す。
-                    if (!FindScatterChunk(desc.Params, terrain, candidate.X, candidate.Z, key.X, key.Z) ||
-                        static_cast<uint32_t>(key.X) >= output.GridCountX || static_cast<uint32_t>(key.Z) >= output.GridCountZ)
-                    {
-                        return OutsideTerrain(edit, candidate.X, candidate.Z, error);
                     }
                     edits.ByChunk[key].Removed.insert({edit.CellX, edit.CellZ});
                 }
