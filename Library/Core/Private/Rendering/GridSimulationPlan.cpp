@@ -1,0 +1,219 @@
+﻿#include "Rendering/GridSimulationPlan.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+namespace NorvesLib::Core::Rendering
+{
+    uint32_t GetGridSimulationDispatchesPerStep(const GridSimulationDomainDesc& desc)
+    {
+        uint32_t count = 0;
+        for (const auto& stage : desc.Stages)
+        {
+            count += stage.Iterations;
+        }
+        return count;
+    }
+
+    uint32_t GetGridSimulationStepLimit(const GridSimulationDomainDesc& desc, uint32_t maxStepsPerFrame,
+        uint32_t dispatchBudget)
+    {
+        const size_t windowBudget = desc.Grids.size() * 2u;
+        if (dispatchBudget < windowBudget)
+        {
+            return 0;
+        }
+        const uint32_t limit = std::min(maxStepsPerFrame, GridSimulationMaxStepsPerFrame);
+        const uint32_t perStep = GetGridSimulationDispatchesPerStep(desc);
+        // 段がない領域では、刻みを進めても実行回数は増えない。
+        const uint32_t remaining = dispatchBudget - static_cast<uint32_t>(windowBudget);
+        return perStep == 0 ? limit : std::min(limit, remaining / perStep);
+    }
+
+    namespace
+    {
+        bool ConvertShift(int64_t shift, int64_t divisor, int32_t& outShift)
+        {
+            const int64_t cells = shift / divisor;
+            if (shift % divisor != 0 || cells < std::numeric_limits<int32_t>::min() ||
+                cells > std::numeric_limits<int32_t>::max())
+            {
+                return false;
+            }
+            outShift = static_cast<int32_t>(cells);
+            return true;
+        }
+
+        uint8_t OtherBuffer(uint8_t current)
+        {
+            return static_cast<uint8_t>(1u - current);
+        }
+
+        void RecordWrite(GridSimulationPlan& plan, GridSimulationBufferRef target)
+        {
+            plan.CurrentBuffer[target.Grid] = target.Buffer;
+            plan.bAtNewOrigin[target.Grid][target.Buffer] = true;
+            plan.bWritten[target.Grid][target.Buffer] = true;
+        }
+
+        bool AppendWindows(const GridSimulationPlanInput& input, bool* bTwoBuffers, GridSimulationPlan& plan)
+        {
+            const auto& desc = *input.Domain;
+            const bool bMove = !input.bReset && (input.ShiftX != 0 || input.ShiftZ != 0);
+            if (bMove && !desc.bWorldWindow)
+            {
+                return false;
+            }
+
+            for (uint8_t grid = 0; grid < desc.Grids.size(); ++grid)
+            {
+                bTwoBuffers[grid] = GridSimulationGridHasTwoBuffers(desc, grid);
+                const uint8_t current = input.CurrentBuffer[grid];
+                if (current > (bTwoBuffers[grid] ? 1u : 0u) || desc.Grids[grid].Format > GridSimulationFormat::RGBA32F)
+                {
+                    return false;
+                }
+                plan.CurrentBuffer[grid] = current;
+                if (!input.bReset && !bMove)
+                {
+                    plan.bAtNewOrigin[grid][0] = true;
+                    plan.bAtNewOrigin[grid][1] = bTwoBuffers[grid];
+                    continue;
+                }
+
+                GridSimulationDispatch window;
+                window.Kind = GridSimulationDispatchKind::Window;
+                window.ReadCount = 1;
+                window.WriteCount = 1;
+                window.Width = GetGridSimulationGridWidth(desc, grid);
+                window.Height = GetGridSimulationGridHeight(desc, grid);
+                window.bWindowReset = input.bReset;
+                const auto append = [&](uint8_t read, uint8_t write)
+                {
+                    window.Reads[0] = {grid, read};
+                    window.Writes[0] = {grid, write};
+                    plan.Dispatches.push_back(window);
+                    RecordWrite(plan, window.Writes[0]);
+                };
+
+                const uint8_t previous = OtherBuffer(current);
+                if (input.bReset)
+                {
+                    // 「今」を最後に初期化し、実行前と同じ画像番号を残す。
+                    if (bTwoBuffers[grid])
+                    {
+                        append(previous, previous);
+                    }
+                    append(current, current);
+                }
+                else
+                {
+                    const int64_t divisor = 1LL << desc.Grids[grid].DownsampleShift;
+                    if (!ConvertShift(input.ShiftX, divisor, window.WindowShift[0]) ||
+                        !ConvertShift(input.ShiftZ, divisor, window.WindowShift[1]))
+                    {
+                        return false;
+                    }
+                    append(current, previous);
+                }
+            }
+            return true;
+        }
+
+        // 格子の名前は段ごとに一度だけ引き、画像番号は実行のたびに決める。
+        struct StageGrids
+        {
+            uint8_t Reads[GridSimulationMaxStageReads];
+            uint8_t Writes[GridSimulationMaxStageWrites];
+        };
+
+        void AppendStage(const GridSimulationDomainDesc& desc, uint32_t step, uint32_t stageIndex,
+            const StageGrids& grids, const bool* bTwoBuffers, GridSimulationPlan& plan)
+        {
+            const auto& stage = desc.Stages[stageIndex];
+            GridSimulationDispatch dispatch;
+            dispatch.StageIndex = stageIndex;
+            dispatch.StepIndex = step;
+            dispatch.ReadCount = static_cast<uint32_t>(stage.Reads.size());
+            dispatch.WriteCount = static_cast<uint32_t>(stage.Writes.size());
+            dispatch.Width = GetGridSimulationGridWidth(desc, grids.Writes[0]);
+            dispatch.Height = GetGridSimulationGridHeight(desc, grids.Writes[0]);
+
+            for (uint32_t iteration = 0; iteration < stage.Iterations; ++iteration)
+            {
+                dispatch.IterationIndex = iteration;
+                for (uint32_t i = 0; i < dispatch.ReadCount; ++i)
+                {
+                    const uint8_t grid = grids.Reads[i];
+                    const uint8_t current = plan.CurrentBuffer[grid];
+                    const bool bPrevious = stage.Reads[i].Buffer == GridSimulationBufferSelect::Previous;
+                    dispatch.Reads[i] = {grid, bPrevious ? OtherBuffer(current) : current};
+                }
+                for (uint32_t i = 0; i < dispatch.WriteCount; ++i)
+                {
+                    const uint8_t grid = grids.Writes[i];
+                    const uint8_t current = plan.CurrentBuffer[grid];
+                    dispatch.Writes[i] = {grid, bTwoBuffers[grid] ? OtherBuffer(current) : current};
+                }
+                plan.Dispatches.push_back(dispatch);
+                for (uint32_t i = 0; i < dispatch.WriteCount; ++i)
+                {
+                    RecordWrite(plan, dispatch.Writes[i]);
+                }
+            }
+        }
+    } // 無名名前空間
+
+    bool BuildGridSimulationPlan(const GridSimulationPlanInput& input, GridSimulationPlan& outPlan)
+    {
+        // 前回の配列の容量を使い回し、途中で失敗した場合は空の出力を残す。
+        GridSimulationPlan plan;
+        plan.Dispatches.swap(outPlan.Dispatches);
+        plan.Dispatches.clear();
+        outPlan = {};
+
+        Container::String error;
+        if (!input.Domain || input.StepCount > GridSimulationMaxStepsPerFrame ||
+            !ValidateGridSimulationDomain(*input.Domain, error))
+        {
+            return false;
+        }
+        const auto& desc = *input.Domain;
+        StageGrids grids[GridSimulationMaxStagesPerDomain];
+        for (uint32_t s = 0; s < desc.Stages.size(); ++s)
+        {
+            const auto& stage = desc.Stages[s];
+            for (uint32_t i = 0; i < stage.Reads.size(); ++i)
+            {
+                const auto& read = stage.Reads[i];
+                if (read.Buffer != GridSimulationBufferSelect::Current &&
+                    read.Buffer != GridSimulationBufferSelect::Previous)
+                {
+                    return false;
+                }
+                grids[s].Reads[i] = static_cast<uint8_t>(FindGridSimulationGrid(desc, read.Grid));
+            }
+            for (uint32_t i = 0; i < stage.Writes.size(); ++i)
+            {
+                grids[s].Writes[i] = static_cast<uint8_t>(FindGridSimulationGrid(desc, stage.Writes[i]));
+            }
+        }
+
+        bool bTwoBuffers[GridSimulationMaxGridsPerDomain] = {};
+        plan.Dispatches.reserve(desc.Grids.size() * 2u + input.StepCount * GetGridSimulationDispatchesPerStep(desc));
+        if (!AppendWindows(input, bTwoBuffers, plan))
+        {
+            return false;
+        }
+        for (uint32_t step = 0; step < input.StepCount; ++step)
+        {
+            for (uint32_t s = 0; s < desc.Stages.size(); ++s)
+            {
+                AppendStage(desc, step, s, grids[s], bTwoBuffers, plan);
+            }
+        }
+        outPlan = std::move(plan);
+        return true;
+    }
+} // 名前空間 NorvesLib::Core::Rendering
