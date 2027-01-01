@@ -3,6 +3,7 @@
 #include "TrailFieldSave.h"
 #include "VegetationStateSave.h"
 
+#include "Component/TrailDepositComponent.h"
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
@@ -15,6 +16,8 @@ namespace NorvesLib::Core::Vegetation
 {
     Vegetation::Vegetation() noexcept
     {
+        // シーンの読み込みで名前から生成できるよう、静的ライブラリ内の型を参照する。
+        (void)Component::TrailDepositComponent::StaticClass();
         m_State.m_pProtectionMap = &m_ProtectionMap;
         m_TrailField.m_pProtectionMap = &m_ProtectionMap;
         m_TrailField.m_pVegetationState = &m_State;
@@ -83,6 +86,10 @@ namespace NorvesLib::Core::Vegetation
             return false;
         }
         m_TrailDepositQueue.Clear();
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->DiscardHistory();
+        }
         return true;
     }
 
@@ -203,6 +210,10 @@ namespace NorvesLib::Core::Vegetation
         result = m_State.ApplySave(std::move(saved), bStepChanged, m_Clock);
         m_TrailField.FinishRestore(savedTrails);
         m_TrailDepositQueue.ApplySave(std::move(savedDeposits), trailResult);
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->DiscardHistory();
+        }
         return result == Result::Restored ? trailResult : result;
     }
 
@@ -276,6 +287,11 @@ namespace NorvesLib::Core::Vegetation
 
     void Vegetation::Tick(float worldDeltaSeconds)
     {
+        // 段の実行中には系を登録できないため、最初の部品が付いた後、固定歩の前に登録する。
+        if (m_TrailDepositGatherer)
+        {
+            m_TrailDepositGatherer->EnsureFixedEnd();
+        }
         m_DrynessMap.Tick(worldDeltaSeconds);
     }
 

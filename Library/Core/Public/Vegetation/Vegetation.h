@@ -9,6 +9,12 @@
 
 #include <cstdint>
 
+namespace NorvesLib::Core::Component
+{
+    class TrailDepositComponent;
+    class TrailDepositGatherer;
+}
+
 namespace NorvesLib::Core::Rendering
 {
     struct GrassFieldRenderData;
@@ -96,6 +102,9 @@ namespace NorvesLib::Core::Vegetation
         void PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ);
 
     private:
+        friend class Component::TrailDepositComponent;
+        friend class Component::TrailDepositGatherer;
+
         struct Undergrowth
         {
             Rendering::SkyOcclusionFieldLayout Layout;
@@ -109,6 +118,7 @@ namespace NorvesLib::Core::Vegetation
         TrailField m_TrailField;
         WorldSimulationClock m_Clock;
         TrailDepositQueue m_TrailDepositQueue{m_Clock, m_TrailField};
+        Container::TUniquePtr<Component::TrailDepositGatherer> m_TrailDepositGatherer;
         DrynessMap m_DrynessMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
