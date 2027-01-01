@@ -2565,7 +2565,12 @@ namespace NorvesLib::Modules::Physics
                     continue;
                 }
                 slot.Component->m_bHeightFieldTransformWarning = false;
-                proxy.TileResidency = m_Engine ? m_Engine->GetTerrainSystem().GetTileResidency() : nullptr;
+                if (m_Engine)
+                {
+                    const auto& terrain = m_Engine->GetTerrainSystem();
+                    proxy.TileResidency = terrain.GetTileResidency();
+                    proxy.HoleStates = terrain.GetHoleStates(*proxy.HeightField);
+                }
                 proxy.Mobility = DetermineProxyMobility(proxy);
                 proxy.bStatic = isProxyStatic(proxy);
                 proxies.push_back(proxy);

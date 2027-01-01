@@ -216,11 +216,16 @@ namespace NorvesLib::Modules::Physics
 
     bool ComputeConvexHeightFieldContact(const Terrain::TerrainHeightField& heightField,
         const Math::Vector3& fieldOrigin, const Terrain::TerrainTileResidency* residency,
-        const Math::ConvexHull& hull, Math::GeometryContact& outContact)
+        const Terrain::TerrainHoleStates* holes, const Math::ConvexHull& hull, Math::GeometryContact& outContact)
     {
         if (!heightField.IsGrid() || !hull.IsValid())
         {
             return false;
+        }
+
+        if (holes && (holes->IsAllClosed() || !heightField.HasSurfaceHoles()))
+        {
+            holes = nullptr;
         }
 
         const Math::Vector3& center = hull.GetCenter();
@@ -272,7 +277,8 @@ namespace NorvesLib::Modules::Physics
             const double z1 = zAt(row + 1u);
             for (uint32_t column = columns.Begin; column < columns.End; ++column)
             {
-                if (residency && !residency->IsResident(heightField.GetCellTileId(column, row)))
+                if ((residency && !residency->IsResident(heightField.GetCellTileId(column, row))) ||
+                    (holes && heightField.IsOpenHoleCell(column, row, holes)))
                 {
                     continue;
                 }
@@ -320,8 +326,8 @@ namespace NorvesLib::Modules::Physics
             std::max(static_cast<float>(n.y), std::numeric_limits<float>::denorm_min()), static_cast<float>(n.z));
         if (best.bOnBoundary)
         {
-            const Terrain::TerrainNormal smooth = heightField.SampleNormal(static_cast<float>(p.x - offset.x),
-                static_cast<float>(p.z - offset.z), Terrain::TerrainNormalKind::Smooth);
+            const Terrain::TerrainNormal smooth = heightField.SampleGroundNormal(static_cast<float>(p.x - offset.x),
+                static_cast<float>(p.z - offset.z), Terrain::TerrainNormalKind::Smooth, holes);
             if (std::isfinite(smooth.X) && std::isfinite(smooth.Y) && std::isfinite(smooth.Z) && smooth.Y > 0.0f)
             {
                 outContact.Normal = Math::Vector3(smooth.X, smooth.Y, smooth.Z);

@@ -1,4 +1,4 @@
-﻿// クック済み地形を登録し、区画の分割配置と所有リソースの返却を行う。
+﻿// クック済み地形を登録し、区画に合わせて地表の穴の蓋を出し入れし、開閉に合わせて表示を切り替える。
 #include "Component/TerrainComponent.h"
 
 #include "Asset/AssetSystem.h"
@@ -32,7 +32,7 @@ namespace NorvesLib::Core::Component
         using TextureBytes = Asset::AssetBlob::ByteArray;
         constexpr uint32_t kTerrainLayerTextureMaxSize = 1024u;
 
-        // 通し番号は区画の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱うため、
+        // 通し番号は区画と地表の穴の蓋の回収だけに使う。保存・Prefab・複製・ECS では通常の Entity として扱うため、
         // リフレクションを登録せず Entity::GetClass() を継承する。
         class TerrainTileEntity final : public Entity
         {
@@ -640,9 +640,6 @@ namespace NorvesLib::Core::Component
         m_TileCountX = parsed.Terrain.TileCountX;
         m_TileCountZ = parsed.Terrain.TileCountZ;
         m_TileCells = parsed.Terrain.TileCells;
-        // 配置の記録は m_Tiles と同じ並び（近景は行優先の番号、外周はその後ろ）に持つ。
-        const size_t outerTileCount = bOuterReady ? parsed.Terrain.OuterTiles.size() : 0u;
-        m_PlacedTiles.resize(static_cast<size_t>(tileCount) + outerTileCount);
         m_Tiles.reserve(static_cast<size_t>(tileCount));
         for (uint32_t z = 0; z < parsed.Terrain.TileCountZ; ++z)
         {
@@ -659,10 +656,84 @@ namespace NorvesLib::Core::Component
             }
         }
 
+        BuildSurfaceHoleLids();
+        m_PlacedTiles.resize(m_Tiles.size() + m_Lids.size());
+
         // 読み込みに失敗した地形の保護や踏み跡が残らないように、地形の準備が終わってから登録する。
         m_ProtectionId = AttachTerrainProtection(*m_ProtectionMap, *assetSystem, terrainPath, parsed.Terrain);
         m_TrailBaseId = AttachTerrainTrailBase(*m_TrailField, terrainPath, parsed.Terrain);
         return true;
+    }
+
+    void TerrainComponent::BuildSurfaceHoleLids()
+    {
+        const auto holes = m_HeightField->GetSurfaceHoles();
+        if (holes.empty())
+        {
+            return;
+        }
+
+        // 同じ区画が何行にも現れるので、最後にその区画を記録した地表の穴の番号を覚えておく。
+        Container::VariableArray<uint32_t> lastHole(m_TileCountX * m_TileCountZ, Rendering::Terrain::kInvalidTerrainHoleId);
+        m_Lids.reserve(holes.size());
+        for (const auto& hole : holes)
+        {
+            auto& lid = m_Lids.emplace_back();
+            lid.HoleId = hole.Id;
+            lid.LogicalPath = hole.LidLogicalPath;
+            for (const auto& span : hole.Spans)
+            {
+                // 同じ行の連続した升目なので、両端の区画番号の間をすべて通る。
+                const uint32_t first = m_HeightField->GetCellTileId(span.CellX, span.CellZ);
+                const uint32_t last = m_HeightField->GetCellTileId(span.CellX + span.CellCount - 1u, span.CellZ);
+                for (uint32_t tileId = first; tileId <= last; ++tileId)
+                {
+                    if (lastHole[tileId] != hole.Id)
+                    {
+                        lid.TileIds.push_back(tileId);
+                        lastHole[tileId] = hole.Id;
+                    }
+                }
+            }
+        }
+    }
+
+    bool TerrainComponent::CanAccessSurfaceHoles() const
+    {
+        const Entity* owner = GetOwner();
+        return !m_Lids.empty() && !m_bEndingPlay && !m_bDetaching && !IsPendingDestroy() &&
+               owner && !owner->IsPendingDestroy();
+    }
+
+    bool TerrainComponent::SetHoleOpen(uint32_t holeId, bool bOpen)
+    {
+        if (!CanAccessSurfaceHoles() || !m_TerrainSystem->SetHoleOpen(m_TerrainHandle, holeId, bOpen))
+        {
+            return false;
+        }
+
+        for (size_t i = 0; i < m_Lids.size(); ++i)
+        {
+            if (m_Lids[i].HoleId != holeId)
+            {
+                continue;
+            }
+            const auto& placed = m_PlacedTiles[m_Tiles.size() + i];
+            if (Entity* child = placed.bPlaced ? FindTileChild(placed.ChildSerial) : nullptr)
+            {
+                if (auto* mesh = child->GetComponent<MegaGeometryComponent>())
+                {
+                    mesh->SetVisible(!bOpen);
+                }
+            }
+            break;
+        }
+        return true;
+    }
+
+    bool TerrainComponent::IsHoleOpen(uint32_t holeId) const
+    {
+        return CanAccessSurfaceHoles() && m_TerrainSystem->IsHoleOpen(m_TerrainHandle, holeId);
     }
 
     void TerrainComponent::LoadSplatMaterial(
@@ -1002,6 +1073,10 @@ namespace NorvesLib::Core::Component
             if (!m_PlacedTiles[record].bPlaced)
             {
                 PlaceTile(m_Tiles[record], record);
+                if (!m_TerrainHandle.IsValid())
+                {
+                    return;
+                }
             }
             ++m_NextTile;
         }
@@ -1033,15 +1108,66 @@ namespace NorvesLib::Core::Component
             logicalPath += "outer_";
         }
         logicalPath += suffix;
+        if (!PlaceMesh(record, logicalPath))
+        {
+            return false;
+        }
+        ++m_PlacedTileCount;
+        if (!tile.bOuter)
+        {
+            for (size_t i = 0; i < m_Lids.size(); ++i)
+            {
+                const size_t lidRecord = m_Tiles.size() + i;
+                const auto& lid = m_Lids[i];
+                if (!m_PlacedTiles[lidRecord].bPlaced &&
+                    std::find(lid.TileIds.begin(), lid.TileIds.end(), record) != lid.TileIds.end())
+                {
+                    // 作成途中の子を外す通知で、区画自体が外れる場合がある。
+                    if (!PlaceMesh(lidRecord, lid.LogicalPath) &&
+                        (record >= m_Tiles.size() || !m_PlacedTiles[record].bPlaced))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool TerrainComponent::PlaceMesh(size_t record, const Container::String& logicalPath)
+    {
+        Entity* owner = GetOwner();
+        World* world = owner ? owner->GetWorld() : nullptr;
+        if (!world || m_bEndingPlay || m_bDetaching)
+        {
+            return false;
+        }
+        const bool bLid = record >= m_Tiles.size();
+        const uint32_t holeId = bLid ? m_Lids[record - m_Tiles.size()].HoleId : Rendering::Terrain::kInvalidTerrainHoleId;
+        const auto skip = [&](const char* reason)
+        {
+            if (bLid)
+            {
+                LOG_WARNING("TERRAIN_COMPONENT_LID_SKIPPED path=%s id=%u reason=%s", logicalPath.c_str(), holeId, reason);
+            }
+            else
+            {
+                LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s %s", logicalPath.c_str(), reason);
+            }
+            return false;
+        };
         const auto resolved = m_AssetSystem->ResolveAsset(logicalPath, Asset::AssetKind::Model);
         if (!resolved.UsedCooked())
         {
-            LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s 区画のメッシュを読めません", logicalPath.c_str());
-            return false;
+            return skip(bLid ? "地表の穴の蓋のメッシュを読めません" : "区画のメッシュを読めません");
         }
         const auto parsed = Asset::ParseCookedMesh(resolved.Blob);
         if (!parsed.Succeeded())
         {
+            if (bLid)
+            {
+                return skip("地表の穴の蓋のメッシュを解析できません");
+            }
             LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s status=%u 区画のメッシュを解析できません",
                         logicalPath.c_str(), static_cast<uint32_t>(parsed.Status));
             return false;
@@ -1049,8 +1175,7 @@ namespace NorvesLib::Core::Component
         Rendering::MegaGeometry::MegaMeshCreateInfo createInfo;
         if (!Rendering::MegaGeometry::BuildMegaMeshCreateInfoFromCookedMesh(parsed.Mesh, createInfo))
         {
-            LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s MegaMesh の入力を作れません", logicalPath.c_str());
-            return false;
+            return skip("MegaMesh の入力を作れません");
         }
         Asset::AssetCookedRange pageRange;
         if (parsed.Mesh.Pages.size() >= 2 && Asset::AssetSystem::TryMakeCookedRange(resolved, pageRange))
@@ -1062,7 +1187,7 @@ namespace NorvesLib::Core::Component
         createInfo.Material.Roughness = GetRoughness();
         createInfo.Material.Metallic = 0.0f;
         createInfo.Material.TerrainBlend.bTerrainSurface = true;
-        if (tile.bOuter)
+        if (!bLid && m_Tiles[record].bOuter)
         {
             if (m_bHasOuterMaterial)
             {
@@ -1082,37 +1207,39 @@ namespace NorvesLib::Core::Component
         const auto megaMesh = megaGeometry.CreateMegaMesh(createInfo);
         if (!megaMesh.IsValid())
         {
-            LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s MegaMesh を作れません", logicalPath.c_str());
-            return false;
+            return skip("MegaMesh を作れません");
         }
         const auto model = megaGeometry.RegisterModel(megaMesh, logicalPath, logicalPath);
         if (!model.IsValid())
         {
             megaGeometry.ReleaseMegaMesh(megaMesh);
-            LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s モデルを登録できません", logicalPath.c_str());
-            return false;
+            return skip("モデルを登録できません");
         }
 
         auto* child = world->SpawnEntity<TerrainTileEntity>(owner);
         auto* component = child ? world->CreateComponent<MegaGeometryComponent>(child) : nullptr;
         if (!component)
         {
+            // 子を外す通知で EndPlay が蓋の論理パスを破棄することがある。
+            skip(bLid ? "地表の穴の蓋の Entity を作れません" : "区画の Entity を作れません");
             if (child)
             {
                 world->RemoveEntity(child);
             }
             megaGeometry.ReleaseModel(model);
-            LOG_WARNING("TERRAIN_COMPONENT_TILE_SKIPPED path=%s 区画の Entity を作れません", logicalPath.c_str());
             return false;
         }
         child->SetPosition(0.0f, 0.0f, 0.0f);
         component->SetMegaMeshHandle(megaMesh);
         component->SetCastShadow(GetCastShadow());
+        if (bLid)
+        {
+            component->SetVisible(!m_TerrainSystem->IsHoleOpen(m_TerrainHandle, holeId));
+        }
         auto& placed = m_PlacedTiles[record];
         placed.ChildSerial = child->GetSerial();
         placed.Model = model;
         placed.bPlaced = true;
-        ++m_PlacedTileCount;
         return true;
     }
 
@@ -1129,9 +1256,24 @@ namespace NorvesLib::Core::Component
     void TerrainComponent::RemoveTileAt(uint32_t x, uint32_t z)
     {
         const uint32_t tileId = GetTileIdAt(x, z);
-        if (tileId != Rendering::Terrain::kInvalidTerrainTileId)
+        if (tileId == Rendering::Terrain::kInvalidTerrainTileId || !m_PlacedTiles[tileId].bPlaced)
         {
-            ReleaseTile(tileId, true);
+            return;
+        }
+        ReleaseTile(tileId, true);
+
+        // 子を外す通知で区画が置き直されたり、EndPlay が配列を空にしたりするので、毎回今の配置を調べる。
+        for (size_t i = 0; i < m_Lids.size(); ++i)
+        {
+            const size_t record = m_Tiles.size() + i;
+            const auto& tiles = m_Lids[i].TileIds;
+            if (m_PlacedTiles[record].bPlaced && std::none_of(tiles.begin(), tiles.end(), [this](uint32_t id)
+                {
+                    return m_PlacedTiles[id].bPlaced;
+                }))
+            {
+                ReleaseTile(record, true);
+            }
         }
     }
 
@@ -1164,7 +1306,10 @@ namespace NorvesLib::Core::Component
         const PlacedTile placed = m_PlacedTiles[record];
         auto* resources = m_RenderResources;
         m_PlacedTiles[record] = {};
-        --m_PlacedTileCount;
+        if (record < m_Tiles.size())
+        {
+            --m_PlacedTileCount;
+        }
 
         if (Entity* child = bRemoveChild ? FindTileChild(placed.ChildSerial) : nullptr)
         {
@@ -1356,6 +1501,7 @@ namespace NorvesLib::Core::Component
         m_OuterRoughness = 0.0f;
         m_bHasOuterMaterial = false;
         m_PlacedTiles.clear();
+        m_Lids.clear();
         m_Tiles.clear();
         m_TileCountX = 0;
         m_TileCountZ = 0;

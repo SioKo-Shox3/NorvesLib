@@ -65,13 +65,15 @@ namespace NorvesLib::Core::Rendering::Terrain
     {
         bool bValid = false;
         float Height = 0.0f;
-        /// 選んだ段の三角形の面法線。既定は最細段（LOD0）。
+        /// 選んだ段の地面に残る三角形の面法線。既定は最細段（LOD0）。
         Math::Vector3 Normal = Math::Vector3(0.0f, 1.0f, 0.0f);
         /// 面法線と上方向のなす角（acos(Normal.y)）。
         float SlopeRadians = 0.0f;
         /// スプラットの重みが最大の層の番号。
         uint8_t SurfaceId = kInvalidTerrainSurfaceId;
         uint32_t TileId = kInvalidTerrainTileId;
+        /// 開いた地表の穴の上では true。bValid は false で、Height は地表の穴が無いときの高さ。
+        bool bHole = false;
     };
 
     /// 地面のレイの当たり。
@@ -108,23 +110,38 @@ namespace NorvesLib::Core::Rendering::Terrain
         uint32_t GetTerrainCount() const;
 
         /// GameThread で地面を引く。範囲が重なる場合は先に登録された高さ場を選ぶ。
+        /// 開いた地表の穴の上では Height と bHole だけを入れて false を返し、下の地形は探さない。
+        /// 開いた地表の穴の辺や角に地面が残るときは、その地面の三角形から法線と傾きを求める。
         /// 地形がない、または高さが NaN なら outSample を既定値に戻して false を返す。
         bool SampleGround(float x, float z, GroundSample& outSample) const;
 
         /// GameThread で指定した段の地面を引く。登録順と失敗時の扱いは最細段と同じ。
+        /// セルが開いた地表の穴を覆うときは、高さと法線を最細段で引く。
         bool SampleGround(float x, float z, GroundSample& outSample, uint32_t lod) const;
 
         /// GameThread で全登録の最近の当たりを引く。同距離なら先に登録された高さ場を選ぶ。
+        /// 登録ごとに開いた地表の穴を通り抜ける。タイルの常駐の印は使わない。
         /// 当たりがなければ outHit を既定値に戻して false を返す。
         bool RaycastGround(const Math::Ray& ray, float maxDistance, GroundHit& outHit) const;
 
         /// GameThread で指定した段の最近の当たりを引く。登録順と失敗時の扱いは最細段と同じ。
+        /// 開いた地表の穴を含むセルに達したら、その高さ場ではレイ全体を最細段で調べ直す。
         bool RaycastGround(const Math::Ray& ray, float maxDistance, GroundHit& outHit, uint32_t lod) const;
 
         /// GameThread で各位置の地面を SampleGround と同じ計算で引く。位置の y 成分を z として使う。
+        /// 開いた地表の穴の上では Height と bHole だけを入れる。
         /// 短い方の長さまで処理し、outSamples の残りは既定値に戻す。
         void SampleGroundBatch(Container::Span<const Math::Vector2> positions,
                                Container::Span<GroundSample> outSamples) const;
+
+        /// GameThread で登録ごとに地表の穴を開閉する。初めはすべて塞いでいる。無効な登録や存在しない番号なら false。
+        /// 地形の部品が持つ地形では、蓋の表示も合わせるため TerrainComponent::SetHoleOpen から切り替える。
+        bool SetHoleOpen(TerrainHandle handle, uint32_t holeId, bool bOpen);
+        /// GameThread で指定した登録の地表の穴が開いているかを調べる。
+        bool IsHoleOpen(TerrainHandle handle, uint32_t holeId) const;
+        /// GameThread でこの高さ場の最初の登録から開閉の写しを得る。登録が無いか、すべて塞いでいれば空。
+        /// 返した写しは、後で開閉を変えたり登録を解除したりしても変わらない。
+        Container::TSharedPtr<const TerrainHoleStates> GetHoleStates(const TerrainHeightField& field) const;
 
         /// GameThread でタイルの常駐の印を設定する。既定は全タイル常駐。
         /// 番号は高さ場の GetTileId と共通で、世界の地形を 1 枚とみなし、登録したすべての高さ場に同じ印が効く。
@@ -159,14 +176,15 @@ namespace NorvesLib::Core::Rendering::Terrain
         struct TerrainSlot
         {
             Container::TSharedPtr<const TerrainHeightField> Field;
+            Container::TSharedPtr<const TerrainHoleStates> HoleStates;
             TerrainPuddleRenderData Puddle;
             uint32_t Generation = 1u;
             uint32_t Previous = TerrainHandle::InvalidIndex;
             uint32_t Next = TerrainHandle::InvalidIndex;
         };
 
-        /// GameThread で登録順に範囲を検索し、共有参照を複製せずに高さ場を借りる。
-        const TerrainHeightField* FindTerrainRaw(float x, float z) const;
+        /// GameThread で登録順に範囲を検索し、共有参照を複製せずに最初の登録を借りる。
+        const TerrainSlot* FindTerrainSlot(float x, float z) const;
         bool IsLiveHandle(TerrainHandle handle) const;
         void ReleaseSlot(uint32_t index);
         void PublishPuddleRenderData() const;
