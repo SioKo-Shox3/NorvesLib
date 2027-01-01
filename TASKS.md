@@ -188,7 +188,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。保護の対象は植生と踏み跡だけで、行動の制限ではないことをコメントに書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR09-PROTECTION-APPLY: 植生の状態が、凍結した升目を動かさない
-- status: todo
+- status: done
 - after: W2-WR08-PROTECTION-MAP, W1-WR05-VEGETATION-STATE
 - gr: WR09
 - done-when: (1) 植生の状態の刻みが、升目の変化の量に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない（飛ばす）。(2) 領域が後から変わったら、次の `Advance` から効く。(3) 踏み倒しの一時的な見た目（`WorldFieldPass`）は変えない。(4) 踏み跡の場が同じ問い合わせを使えるよう、升目の並びでまとめて引く口を足す。

@@ -41,9 +41,14 @@ namespace NorvesLib::Core::Vegetation
             }
         };
 
-        CellRange GetCells(const ProtectionRegion& region)
+        CellRange GetCells(const ProtectionBounds& bounds, double size)
         {
-            const auto bounds = GetProtectionBounds(region);
+            return {size, CellCoordinate(bounds.MinX, size), CellCoordinate(bounds.MinZ, size),
+                    CellCoordinate(bounds.MaxX, size), CellCoordinate(bounds.MaxZ, size)};
+        }
+
+        CellRange GetCells(const ProtectionBounds& bounds)
+        {
             const double length = std::max(bounds.MaxX - bounds.MinX, bounds.MaxZ - bounds.MinZ);
             double size = MinCellSize;
             while (size < length)
@@ -52,8 +57,7 @@ namespace NorvesLib::Core::Vegetation
             }
             for (;;)
             {
-                const CellRange cells{size, CellCoordinate(bounds.MinX, size), CellCoordinate(bounds.MinZ, size),
-                                      CellCoordinate(bounds.MaxX, size), CellCoordinate(bounds.MaxZ, size)};
+                const CellRange cells = GetCells(bounds, size);
                 // 長さの引き算で端数が消えた場合も、両端を含めて各軸 2 升以内に収める。
                 if (static_cast<int64_t>(cells.MaxX) - cells.MinX <= 1 &&
                     static_cast<int64_t>(cells.MaxZ) - cells.MinZ <= 1)
@@ -63,11 +67,28 @@ namespace NorvesLib::Core::Vegetation
                 size *= 2;
             }
         }
+
+        // 優先度の高い組から順に調べ、どちらかの段階が効いた最初の組で止める。
+        struct PriorityGroup
+        {
+            ProtectionSample Sample;
+
+            void Include(const ProtectionRegion& region, float x, float z)
+            {
+                float& strongest = region.Stage == ProtectionStage::Freeze ? Sample.Freeze : Sample.NoTrail;
+                strongest = std::max(strongest, EvaluateProtectionCoverage(region, x, z));
+            }
+
+            bool HasCoverage() const
+            {
+                return Sample.Freeze > 0 || Sample.NoTrail > 0;
+            }
+        };
     } // namespace
 
     void ProtectionRegionSet::IndexRegion(ProtectionRegionId id, const ProtectionRegion& region)
     {
-        const auto cells = GetCells(region);
+        const auto cells = GetCells(GetProtectionBounds(region));
         auto& level = m_Levels[cells.Size];
         ++level.RegionCount;
         cells.ForEach([&](uint64_t key)
@@ -85,7 +106,7 @@ namespace NorvesLib::Core::Vegetation
 
     void ProtectionRegionSet::UnindexRegion(ProtectionRegionId id, const ProtectionRegion& region)
     {
-        const auto cells = GetCells(region);
+        const auto cells = GetCells(GetProtectionBounds(region));
         auto& level = m_Levels.at(cells.Size);
         if (--level.RegionCount == 0)
         {
@@ -122,9 +143,10 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
-        UnindexRegion(id, it->second);
-        it->second = region;
-        IndexRegion(id, it->second);
+        auto& current = it->second;
+        UnindexRegion(id, current);
+        current = region;
+        IndexRegion(id, current);
         return true;
     }
 
@@ -193,7 +215,7 @@ namespace NorvesLib::Core::Vegetation
             }
 
             // 同じ優先度の領域が別の段にもあるので、すべての段を調べてから値を返す。
-            ProtectionSample sample{};
+            PriorityGroup group;
             for (size_t i = 0; i < count;)
             {
                 auto& cursor = cursors[i];
@@ -204,8 +226,7 @@ namespace NorvesLib::Core::Vegetation
                     {
                         break;
                     }
-                    float& strongest = region.Stage == ProtectionStage::Freeze ? sample.Freeze : sample.NoTrail;
-                    strongest = std::max(strongest, EvaluateProtectionCoverage(region, x, z));
+                    group.Include(region, x, z);
                     ++cursor.Current;
                 }
                 if (cursor.Current == cursor.End)
@@ -218,11 +239,126 @@ namespace NorvesLib::Core::Vegetation
                 }
             }
 
-            if (sample.Freeze > 0 || sample.NoTrail > 0)
+            if (group.HasCoverage())
             {
-                return sample;
+                return group.Sample;
             }
         }
         return {};
+    }
+
+    ProtectionBounds ProtectionRegionSet::GetSampleBounds(const ProtectionRegion& region)
+    {
+        const auto box = GetProtectionBounds(region);
+        // 端が原点に近いと、端のすぐ外の float でも中心を引くと境界と同じ値に丸まる。
+        // 中心からの距離を基準に、回転と距離計算の丸めが及ぶ範囲に外側の float がある端だけ広げる。
+        const double scale = std::max({std::abs(box.MinX - region.CenterX), std::abs(box.MaxX - region.CenterX),
+                                       std::abs(box.MinZ - region.CenterZ), std::abs(box.MaxZ - region.CenterZ)});
+        const double margin = scale * 32 * std::numeric_limits<double>::epsilon();
+        const auto expandUpper = [margin](double edge)
+        {
+            constexpr double limit = std::numeric_limits<float>::max();
+            const float rounded = static_cast<float>(std::clamp(edge, -limit, limit));
+            const float outside = rounded > edge ? rounded : std::nextafter(rounded, std::numeric_limits<float>::infinity());
+            return outside <= edge + margin ? edge + margin : edge;
+        };
+        ProtectionBounds result{-expandUpper(-box.MinX), -expandUpper(-box.MinZ), expandUpper(box.MaxX), expandUpper(box.MaxZ)};
+        if (result.MinX != box.MinX || result.MinZ != box.MinZ || result.MaxX != box.MaxX || result.MaxZ != box.MaxZ)
+        {
+            // Sample が領域を見つけるのは登録先の升目だけ。上端は次の升目に属する。
+            const auto cells = GetCells(box);
+            const auto clip = [size = cells.Size](double& low, double& high, int32_t first, int32_t last)
+            {
+                if (first != INT32_MIN)
+                {
+                    low = std::max(low, first * size);
+                }
+                if (last != INT32_MAX)
+                {
+                    const double end = (last + 1) * size;
+                    high = std::min(high, std::nextafter(end, -std::numeric_limits<double>::infinity()));
+                }
+            };
+            clip(result.MinX, result.MaxX, cells.MinX, cells.MaxX);
+            clip(result.MinZ, result.MaxZ, cells.MinZ, cells.MaxZ);
+        }
+        return result;
+    }
+
+    ProtectionRegionSet::Candidates ProtectionRegionSet::CollectCandidates(const ProtectionBounds& bounds) const
+    {
+        Container::VariableArray<ProtectionRegionId> ids;
+        for (const auto& [size, level] : m_Levels)
+        {
+            const auto cells = GetCells(bounds, size);
+            const auto width = static_cast<uint64_t>(static_cast<int64_t>(cells.MaxX) - cells.MinX + 1);
+            const auto height = static_cast<uint64_t>(static_cast<int64_t>(cells.MaxZ) - cells.MinZ + 1);
+            // 両軸が 2 の 32 乗に達しても積があふれないように、割り算で升目の数を比べる。
+            if (width <= level.Cells.size() / height)
+            {
+                cells.ForEach([&](uint64_t key)
+                {
+                    const auto it = level.Cells.find(key);
+                    if (it != level.Cells.end())
+                    {
+                        ids.insert(ids.end(), it->second.begin(), it->second.end());
+                    }
+                });
+            }
+            else
+            {
+                for (const auto& [key, entries] : level.Cells)
+                {
+                    const auto x = static_cast<int32_t>(key >> 32);
+                    const auto z = static_cast<int32_t>(key);
+                    if (cells.MinX <= x && x <= cells.MaxX && cells.MinZ <= z && z <= cells.MaxZ)
+                    {
+                        ids.insert(ids.end(), entries.begin(), entries.end());
+                    }
+                }
+            }
+        }
+
+        // 同じ領域が複数の升目にあるので、外接矩形を計算する前に重複を除く。
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        Candidates candidates;
+        for (const auto id : ids)
+        {
+            const auto& region = m_Regions.at(id);
+            const auto box = GetSampleBounds(region);
+            if (box.MinX <= bounds.MaxX && box.MaxX >= bounds.MinX &&
+                box.MinZ <= bounds.MaxZ && box.MaxZ >= bounds.MinZ)
+            {
+                candidates.push_back({&region, box});
+            }
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+        {
+            return a.Region->Priority > b.Region->Priority;
+        });
+        return candidates;
+    }
+
+    ProtectionSample ProtectionRegionSet::SampleCandidates(const Candidates& candidates, float x, float z)
+    {
+        PriorityGroup group;
+        int32_t priority = 0;
+        for (const auto& candidate : candidates)
+        {
+            const auto& region = *candidate.Region;
+            if (group.HasCoverage() && region.Priority != priority)
+            {
+                break;
+            }
+            const auto& box = candidate.Bounds;
+            if (x < box.MinX || x > box.MaxX || z < box.MinZ || z > box.MaxZ)
+            {
+                continue;
+            }
+            priority = region.Priority;
+            group.Include(region, x, z);
+        }
+        return group.Sample;
     }
 } // namespace NorvesLib::Core::Vegetation
