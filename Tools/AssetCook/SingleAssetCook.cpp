@@ -3232,22 +3232,18 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
 
-                // 地形と一緒に書いた一覧だけを消し、別のパッケージに登録された一覧は残す。
+                // 既存の manifest で地形と一覧が同じパッケージを指す場合だけ、一覧の行を消す。
                 Core::Asset::AssetManifest manifest;
                 if (!LoadExistingManifest(manifestPath, manifest, error))
                 {
                     return false;
                 }
+                const auto oldWorld = manifest.Resolve(logicalPath, reference.Kind, variant);
                 const auto oldList = manifest.Resolve(list.LogicalPath, list.Kind, variant);
-                if (oldList.ShouldUseCooked())
+                if (oldWorld.ShouldUseCooked() && oldList.ShouldUseCooked() &&
+                    oldWorld.Reference.CookedPackage == oldList.Reference.CookedPackage)
                 {
-                    const auto oldWorld = manifest.Resolve(logicalPath, reference.Kind, variant);
-                    const auto& package = oldList.Reference.CookedPackage;
-                    if (package == cookedPackagePath ||
-                        (oldWorld.ShouldUseCooked() && package == oldWorld.Reference.CookedPackage))
-                    {
-                        removeKey = &list;
-                    }
+                    removeKey = &list;
                 }
             }
             else

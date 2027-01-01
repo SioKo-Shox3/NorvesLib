@@ -25093,3 +25093,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 焼いた一覧を Game が読み込む所は動かして確かめていない。AssetCook の中で、manifest から一覧を読み戻して書いたバイトと同じことは確かめている。
   - 人が見るときの見どころ: 今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。植生への効き目は W2-WR09 が入ってから、`protection` を足した地形で見る。
   - Windows PowerShell 5.1 での `CookAssets.ps1` の動作は、この PC では確かめられない（PowerShell 7 で確かめた）。
+- U5 節の無い地形を焼くとき、別に登録した領域の一覧を上書きせずに止める: 着地(直し 0 回)
