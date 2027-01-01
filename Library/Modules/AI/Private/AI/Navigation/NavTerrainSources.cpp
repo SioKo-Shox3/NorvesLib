@@ -34,6 +34,28 @@ namespace NorvesLib::Modules::AI
             return sample.bValid ? ComputeNavGrassQ(sample.Density, sample.HeightMeters, settings) : 0;
         }
 
+        // ナビで使わない層の展開や形式の検査を避けるため、高さ場には HGT0 だけを渡す。
+        Asset::CookedTerrainData MakeHeightOnlyTerrain(const Asset::CookedTerrainData& terrain)
+        {
+            Asset::CookedTerrainData heightOnly = terrain;
+            heightOnly.Layers.clear();
+            heightOnly.LayerRanges.clear();
+            const int32_t layerIndex = terrain.FindLayer(Asset::CookedTerrainFormatV0::HeightLayerFourCC);
+            if (layerIndex < 0)
+            {
+                return heightOnly;
+            }
+
+            const uint32_t heightLayer = static_cast<uint32_t>(layerIndex);
+            heightOnly.Layers.push_back(terrain.Layers[heightLayer]);
+            for (size_t i = 0; i < terrain.Tiles.size(); ++i)
+            {
+                const auto* range = terrain.GetLayerRange(static_cast<uint32_t>(i), heightLayer);
+                heightOnly.LayerRanges.push_back(range ? *range : Asset::CookedTerrainLayerRange{});
+            }
+            return heightOnly;
+        }
+
         // 高さ場の生成で寸法とタイル座標を検証した後、同じ標本配置に水深を展開する。
         bool ReadWaterLayer(const Asset::CookedTerrainData& terrain, Core::Container::VariableArray<float>& depths,
                             Core::Container::AnsiString& outError)
@@ -56,23 +78,35 @@ namespace NorvesLib::Modules::AI
             const size_t columns = static_cast<size_t>(terrain.CellCountX) + 1;
             const size_t rows = static_cast<size_t>(terrain.CellCountZ) + 1;
             const size_t side = terrain.GetSamplesPerSide();
-            const size_t bytesPerSample = isR16 ? 2 : 1;
+            const uint32_t waterIndex = static_cast<uint32_t>(layerIndex);
+            Core::Container::VariableArray<uint16_t> samples16;
             const float maxSample = isR16 ? 65535.0f : 255.0f;
             // 有効な水深は非負なので、未記入の標本だけを負値で表す。タイルの格納順は任意。
             depths.assign(columns * rows, -1.0f);
             for (size_t i = 0; i < terrain.Tiles.size(); ++i)
             {
-                const auto parsed = Asset::ParseCookedTexture(
-                    terrain.GetLayerBlob(static_cast<uint32_t>(i), static_cast<uint32_t>(layerIndex)));
-                const auto& texture = parsed.Texture;
-                if (!parsed.Succeeded() || texture.LayerCount != 1 || texture.Width != side || texture.Height != side ||
-                    texture.PixelFormat != layer.PixelFormat || texture.ColorSpace != layer.ColorSpace)
+                const uint32_t tileIndex = static_cast<uint32_t>(i);
+                Asset::CookedTextureParseResult parsed8;
+                Core::Container::Span<const uint8_t> samples8;
+                bool valid = false;
+                if (isR16)
+                {
+                    valid = terrain.ReadLayerR16(tileIndex, waterIndex, samples16);
+                }
+                else
+                {
+                    parsed8 = Asset::ParseCookedTexture(terrain.GetLayerBlob(tileIndex, waterIndex));
+                    const auto& texture = parsed8.Texture;
+                    valid = parsed8.Succeeded() && texture.LayerCount == 1 && texture.Width == side && texture.Height == side &&
+                            texture.PixelFormat == layer.PixelFormat && texture.ColorSpace == layer.ColorSpace;
+                    samples8 = texture.GetMipBytes(0);
+                }
+                if (!valid)
                 {
                     outError = "NVTRN の WDP0 に有効な単層 NVTEX がないか、寸法・画素形式・色空間が層の規定と異なります";
                     return false;
                 }
-                const auto bytes = texture.GetMipBytes(0);
-                if (bytes.size() != side * side * bytesPerSample)
+                if ((isR16 ? samples16.size() : samples8.size()) != side * side)
                 {
                     outError = "NVTRN の WDP0 の mip0 のバイト数が標本数と一致しません";
                     return false;
@@ -84,12 +118,8 @@ namespace NorvesLib::Modules::AI
                 {
                     for (size_t x = 0; x < side; ++x)
                     {
-                        const size_t offset = (z * side + x) * bytesPerSample;
-                        uint32_t value = bytes[offset];
-                        if (isR16)
-                        {
-                            value |= static_cast<uint32_t>(bytes[offset + 1]) << 8;
-                        }
+                        const size_t index = z * side + x;
+                        const uint32_t value = isR16 ? samples16[index] : samples8[index];
                         const float meters = static_cast<float>(value) / maxSample * kNavWaterDepthLayerMaxMeters;
                         float& depth = depths[(firstRow + z) * columns + firstColumn + x];
                         if (depth >= 0.0f && depth != meters)
@@ -153,7 +183,21 @@ namespace NorvesLib::Modules::AI
     bool CookedTerrainNavSource::Initialize(const Asset::CookedTerrainData& terrain, const Core::Vegetation::GrassField* grass,
                                            const NavGrassCostSettings& settings, Core::Container::AnsiString& outError)
     {
-        auto heightField = Terrain::TerrainHeightField::CreateFromCookedTerrain(terrain, outError);
+        Core::Container::TSharedPtr<const Terrain::TerrainHeightField> heightField;
+        try
+        {
+            heightField = Terrain::TerrainHeightField::CreateFromCookedTerrain(MakeHeightOnlyTerrain(terrain), outError);
+        }
+        catch (const std::bad_alloc&)
+        {
+            outError = "NVTRN の HGT0 を取り出すメモリを確保できません";
+            return false;
+        }
+        catch (const std::length_error&)
+        {
+            outError = "NVTRN の HGT0 を取り出すための配列が格納上限を超えています";
+            return false;
+        }
         if (!heightField)
         {
             return false;

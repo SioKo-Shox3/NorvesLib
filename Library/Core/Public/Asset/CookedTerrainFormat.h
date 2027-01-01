@@ -255,6 +255,8 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] const CookedTerrainLayerRange* GetLayerRange(uint32_t tileIndex, uint32_t layerIndex) const noexcept;
         // SourceBlob.TryCreateSubBlob を使う。範囲外なら AssetBlob::Invalid()。
         [[nodiscard]] AssetBlob GetLayerBlob(uint32_t tileIndex, uint32_t layerIndex) const;
+        // 埋め込みの R16UNorm・線形の mip0 を z 行ごとに x 昇順で返す。失敗時は outSamples を空にする。
+        [[nodiscard]] bool ReadLayerR16(uint32_t tileIndex, uint32_t layerIndex, Container::VariableArray<uint16_t>& outSamples) const;
         [[nodiscard]] uint16_t GetHeightSample(uint32_t tileIndex, uint32_t sampleX, uint32_t sampleZ) const noexcept; // 範囲外なら 0。
         // HeightMinM + (HeightMaxM - HeightMinM) * value / 65535。OriginY は加算しない。
         [[nodiscard]] float DecodeHeightM(uint16_t value) const noexcept;
@@ -350,6 +352,11 @@ namespace NorvesLib::Core::Asset
         InvalidOuterRing,
         OuterEdgeMismatch
     };
+
+    // HGT0 と同じ並びの 1 タイル分の標本から、LayerBytes 用の R16UNorm・線形の NVTEX を作る。
+    // samplesPerSide は TileCells + 1。失敗時は outBytes を空にする。
+    [[nodiscard]] bool BuildCookedTerrainLayerR16(Container::Span<const uint16_t> samples, uint32_t samplesPerSide,
+                                                  Container::VariableArray<uint8_t>& outBytes);
 
     // 全入力を検査して座標順に書く。失敗時は outBytes を空にする。
     [[nodiscard]] CookedTerrainWriteStatus WriteCookedTerrain(const CookedTerrainWriteDesc& desc,
