@@ -281,13 +281,13 @@ C++ は `Library/Core/Public/Rendering/ViewClearance.h::ViewClearanceGpuData`、
 | 36〜37 | 144〜151 | `normalRows[1].xy` | X・Y 反転（1/0） |
 | 38〜39 | 152〜159 | `normalRows[1].zw` | UV 矩形の原点 X・Y |
 | 40〜41 | 160〜167 | `normalRows[2].xy` | UV 矩形の幅・高さ。インポスターは読まない |
-| 42〜43 | 168〜175 | `normalRows[2].zw` | インポスターのセル数 X・Y。2D 板では空き（0）、通常のワールド板は読まない |
+| 42〜43 | 168〜175 | `normalRows[2].zw` | 2D 板は `ShaderParams.xy`（連番の絵は年齢・寿命を秒で格納）。インポスターはセル数 X・Y。通常のワールド板は読まない |
 | 44〜47 | 176〜191 | `objectColor` | Tint RGBA。不透明の板は A = 1 |
 | 48 | 192〜195 | `customData.x` | 2D 板はビューポート幅。ワールド側はインポスターのセル解像度 |
 | 49 | 196〜199 | `customData.y` | 2D 板はビューポート高さ。ワールド側はアトラス幅 |
-| 50 | 200〜203 | `customData.z` | 2D 板では空き（0）。ワールド側はアトラス高さ |
-| 51 | 204〜207 | `customData.w` | 2D 板では空き（0）。ワールド側は `LODSwitchDistance`。インポスターの頂点側が転送するが、現断片側では読まない |
-| 52〜55 | 208〜223 | `shadingParams` | 板・インポスターのシェーダーは読まない。詰める側は全成分を -1 にする |
+| 50 | 200〜203 | `customData.z` | 2D 板は `ShaderParams.z`（連番の絵は 0）。ワールド側はアトラス高さ |
+| 51 | 204〜207 | `customData.w` | 2D 板は `ShaderParams.w`（連番の絵は 0）。ワールド板は `LODSwitchDistance`、インポスターは `LODCrossfadeValue` |
+| 52〜55 | 208〜223 | `shadingParams` | 2D 板の円弧と円マスクは `LocalUVRect`（左下原点で xy は起点、zw は幅と高さ）、2D の連番の絵は `(0, 0, 1, 1)`。標準のワールド板で連番の絵を使うときだけ x は年齢、y は寿命（秒）、zw は −1。その他は全成分 −1 |
 
 ### 読むシェーダー
 
@@ -301,8 +301,8 @@ C++ は `Library/Core/Public/Rendering/ViewClearance.h::ViewClearanceGpuData`、
 | `point_shadow.vert` | 0 / 7 | `world`, `shadingParams`（インスタンス表を使う分岐） |
 | `visbuffer_mesh.vert` | 0 / 1 | `world`, `shadingParams` |
 | `Common/VisibilityResolve.glsl` | 0 / 5 | `world`, `previousWorld`, `objectColor.rgb`, `shadingParams` |
-| `board2d.vert` | 0 / 7 | `world`, 板用の `normalRows`, `objectColor`, `customData.xy` |
-| `world_board.vert` | 0 / 7 | `world[3]`, 板用の `normalRows`, `objectColor` |
+| `board2d.vert` | 0 / 7 | `world[0].xy`, `world[1].xy`, `world[3].xy`, `normalRows[0..2]`, `objectColor`, `customData`, `shadingParams` |
+| `world_board.vert` | 0 / 7 | `world[3].xyz`, `normalRows[0]`, `normalRows[1]`, `normalRows[2].xy`, `objectColor`, `shadingParams` |
 | `impostor_gbuffer.vert` | 0 / 7 | `world[3]`, 板・アトラス用の `normalRows`, `objectColor`, `customData` |
 
 MegaGeometry の `Common/MegaInstanceTable.glsl` は別の構造体を読む。この 56 float の表と混同しない。
@@ -972,3 +972,125 @@ C++ は `Library/Core/Private/Rendering/ToneMappingPassGpuTypes.h::GPUToneMappin
 | 240 | `colorVisionRow2` | `float[4]` | `vec4` | 出力 B の係数（既定は 0, 0, 1, 0） |
 
 各行の xyz は入力 RGB に掛ける係数で、w は 0。グレーディングと見た目の 3D LUT の処理後、ビネット、フィルムグレイン、ディザの順に適用する。出力の直前に表示用の線形 Rec.709 の RGB 値に色覚の補正行列を掛け、負の成分だけを 0 にする。モードが `None`、強さが 0、または `bBypass` が有効なら補正しない。トーンマップの後に描く UI とオーバーレイは補正の対象外となる。
+
+## 18. 粒と板の連番の絵
+
+### 描画定数
+
+正本は `Library/Core/Public/Rendering/ParticleFlipbook.h` の `GpuParticleFlipbookParams` と `Assets/Shaders/Common/ParticleFlipbook.glsl` の `ParticleFlipbookParams`。`std140`、16 バイト境界、合計 **256 バイト**。全欄 0 は「絵なし」。シェーダーは `grid.z != 0` で絵の有無を判定する。
+
+| オフセット（バイト） | C++ / GLSL | C++ の型 | GLSL の型 | 意味と単位 |
+|---|---|---|---|---|
+| 0 | `Grid` / `grid` | `uint32_t[4]` | `uvec4` | x は列数、y は行数（各 1〜64）、z はコマ数（1〜列数 × 行数）、w は開始コマ（0〜コマ数 − 1） |
+| 16 | `Mode` / `mode` | `uint32_t[4]` | `uvec4` | x は種類（0 色と不透明度、1 密度と温度）、y は補間（0 Hold、1 Blend、2 Motion）、z は繰り返し（0 なし、1 あり）、w は色の表の点数（0〜8） |
+| 32 | `Playback` / `playback` | `float[4]` | `vec4` | x は再生速度（0〜240 コマ/秒）、y は密度 1 の光学的厚さ `DensityScale`（無次元）、z は `EmissionIntensity`（cd/m²）、w は散乱の偏り `g`（−0.95〜0.95、無次元） |
+| 48 | `MotionScale` / `motionScale` | `float[4]` | `vec4` | xy は動きの値 1 に対応する移動量（コマの幅・高さに対する割合、各 −4〜4）。zw は予約 |
+| 64 | `ScatterColorLight` / `scatterColorLight` | `float[4]` | `vec4` | rgb は散乱色 `ScatterColor`（線形、0〜1）、w は太陽光と環境光の倍率 `LightScale`（無次元） |
+| 80 | `SunDirection` / `sunDirection` | `float[4]` | `vec4` | xyz は世界座標で光が進む単位方向。w は予約 |
+| 96 | `SunIlluminance` / `sunIlluminance` | `float[4]` | `vec4` | rgb は太陽の照度（lux）。w は予約 |
+| 112 | `AmbientRadianceIbl` / `ambientRadianceIbl` | `float[4]` | `vec4` | rgb は環境光の放射輝度（シーンの輝度単位、cd/m²）、w は画像による環境照明（IBL）の倍率（無次元） |
+| 128 + 16 × i（i = 0〜7） | `ColorKeys` / `colorKeys` | `float[8][4]` | `vec4[8]` | rgb は発光色（線形、無次元）、w は正規化した温度（0〜1）。温度の昇順に並べ、同じ温度を重ねない |
+
+### 結合番号
+
+すべて `set 0`。GPU の粒は `Particles/ParticleDraw.vert` と `Particles/ParticleDraw.frag` が `ParticleDraw.glsl` の宣言を共有する。世界の板は `world_board.vert` と `world_board.frag`、画面用の板は `board2d.vert` と `board2d_flipbook.frag` を使う。表の画像は `sampler2D`、SSBO は読み取り専用。表の「—」は結合なし。
+
+| binding | GPU の粒 | 世界の板 | 画面用の板 |
+|---|---|---|---|
+| 0 | 描画定数 `GpuParticleDrawConstants`（UBO） | 変換・カメラ・霧などの `WorldBoardForwardData`（UBO） | 主の絵 |
+| 1 | 粒のプール（SSBO） | 主の絵 | 動きの絵 |
+| 2 | エミッタの表（SSBO） | 高さフォグ用の空の放射輝度画像 | 連番の描画定数（UBO） |
+| 3 | プールのスロットからエミッタ番号を引く表（SSBO） | 動きの絵 | — |
+| 4 | 曲線のキー（SSBO） | 連番の描画定数（UBO） | — |
+| 5 | シーンの深度画像 | 拡散放射照度画像 | — |
+| 6 | 拡散放射照度画像 | — | — |
+| 7 | 高さフォグ用の空の放射輝度画像 | 頂点で読むインスタンス表（SSBO） | 頂点で読むインスタンス表（SSBO） |
+| 8 | 生きている粒のスロットを詰めた描画列（SSBO） | — | — |
+| 9 | 主の絵 | — | — |
+| 10 | 動きの絵 | — | — |
+| 11 | 連番の描画定数（UBO） | — | — |
+
+### 絵の並びと符号化
+
+主の絵と動きの絵を同じ列数・行数の等間隔の格子に分ける。左上を 0 番として右へ進み、右端の次は下の行の左端に移る。コマ `i` の位置は `(i % 列数, i / 列数)`（整数除算）。先頭から `FrameCount` 個を使う。各コマの 1 行目が画面の上、左端が画面の左になる向きで保存する。板の反転指定は別に適用する。
+
+| 絵 | チャンネル | 保存と読み取り |
+|---|---|---|
+| 色と不透明度（`ColorOpacity`） | RGBA | RGB は不透明度を掛けずに sRGB で保存し、sRGB として読んで線形に戻す。A は線形の不透明度（0 が透明、1 が不透明） |
+| 密度と温度（`DensityTemperature`） | R が密度、G が温度 | どちらも線形の 0〜1。G は色の表を引く位置 |
+| 動き（`MotionTexture`） | R が横、G が縦 | 線形の RG。今のコマの各点が次のコマへ移る量を、今のコマの位置に記録する。右と下が正 |
+
+動きの各成分を 0〜1 で読んだ値を `v` とし、`clamp((v × 255 − 128) ÷ 127, −1, 1)` で戻す。8 ビット値の 128 が静止、1 が −1、255 が +1。戻した RG に `MotionScale.xy` を成分ごとに掛けた値が、コマの幅・高さに対する移動の割合 `d` になる。負の倍率は向きを反転する。`VfxFlipbookLibrary.cpp` は密度と温度の絵や動きの絵が sRGB 形式で読み込まれた場合、その絵を読み込み失敗とする。
+
+ミップ段は主の絵と動きの絵で別々に決める。コマ内 UV の画面方向の微分をコマの画素数で換算し、縦横の長さの大きい方を `p` とする。`log2(max(1, p))` を、画像の最終段と `floor(log2(max(1, コマの短辺の画素数)))` の小さい方までに制限する。
+
+三線形補間で使う粗い方の段（`ceil(lod)`）で、コマの各辺から半画素ずつ内側を読み取りの限界とする。余白はコマ内 UV で各軸最大 0.5。動きでずらした後もこの範囲に収める。ミップを作るときも隣のコマの色を混ぜない。
+
+### 再生と補間
+
+年齢と寿命は秒、コマ数は `N`。進み `s` は `年齢 × FramesPerSecond`。毎秒のコマ数が 0 なら寿命で 1 回進め、`s = 年齢 ÷ 寿命 × N` とする（寿命が 0 以下なら `s = 0`）。
+
+開始コマに `floor(s)` を足し、繰り返すときは `N` で割った余りを取る。繰り返さないときは末尾で止める。次のコマは今の番号に 1 を足し、同じ規則で求める。
+
+寿命で 1 回進める場合は `s ≥ N − 1` で次のコマを今のコマに固定する。開始コマが 0 なら最後のコマから最初のコマへ混ぜない。開始コマが 0 以外で繰り返すときは、再生途中で末尾から先頭へ移る際には補間する。
+
+| 方式 | コマ内 UV `u`、進みの小数部 `t` での読み方 |
+|---|---|
+| Hold | 今のコマだけを読む |
+| Blend | 両コマを `u` で読み、今のコマを `1 − t`、次のコマを `t` の割合で混ぜる |
+| Motion | 今のコマの `u` で動き `d` を読み、今のコマを `u − d × t`、次のコマを `u + d × (1 − t)` で読んで Blend と同じ割合で混ぜる |
+
+`t = 0` または同じコマなら 1 コマだけ読む。色と不透明度は補間中だけ RGB に A を掛け、補間後の A で割って戻す（A が 0 なら黒）。密度と温度は各値を補間してから色にする。
+
+### 密度と温度から求める色
+
+`ParticleFlipbookShade` は被覆率を掛ける前の RGB と被覆率を返す。`R` は密度、`G` は温度、`V` は粒からカメラへの単位方向。各色の積は成分ごとに求める。
+
+| 値 | 式と単位 |
+|---|---|
+| 被覆率 | `1 − exp(−R × DensityScale)`（無次元）。色と不透明度の絵では A を使う |
+| 位相関数 | `c = clamp(dot(SunDirection.xyz, V), −1, 1)`、`D = max(1 + g² − 2gc, 0.0001)`。Henyey–Greenstein の `P = (1 − g²) / (4π × D^1.5)`（sr⁻¹） |
+| 環境光 `L` | `ambientRadianceIbl.w > 0` なら方向 `V` の拡散放射照度画像の第 0 段を読み、`RGB ÷ π × ambientRadianceIbl.w`。それ以外は `ambientRadianceIbl.rgb`（cd/m²） |
+| 散乱 | `ScatterColor × LightScale × (SunIlluminance.rgb × P + L)`（cd/m²） |
+| 発光 | `色の表(G) × EmissionIntensity`（cd/m²）。隣り合う点の間は線形補間し、範囲外は端の色を使う。定義が空なら既定の表を詰める。GPU 上で点数が 0 なら黒 |
+| 出力 | RGB は散乱と発光の和。呼び出し側で粒や板の色を掛け、合成時に被覆率を一度だけ掛ける |
+
+画面用の板は表示の色空間で描く。`MakeDisplayParticleFlipbookLighting` は白い一様な環境光 `(1, 1, 1)` を使い、太陽の照度と IBL の倍率を 0 にする。`BuildParticleFlipbookGpuParams` は発光の倍率を 1 にする。
+
+### 画像の状態とフレームの写し
+
+`FramePacket::Scene.GpuParticles.Flipbooks` は粒と板で共有する。`kInvalidParticleFlipbook`（`0xFFFFFFFF`）は番号なし。`VfxFlipbookLibrary` は主の絵と、指定した動きの絵の読み込み結果がそろってから状態を確定する。
+
+| 状態・品質 | 描き方 |
+|---|---|
+| 読み込み中（`Loading`） | 描かない。GPU のエミッタは番号を保ち、CPU の粒は板を出さない |
+| 主の絵が失敗（`Failed`） | `VfxEffectSystem` は番号を渡さず、絵なしの描き方に戻す |
+| 主の絵が `Ready` | High・Medium は動きの絵が有効なら Motion。動きの絵がない場合や動きの絵だけが失敗した場合は Blend。Low は常に Blend |
+
+`GpuParticleDrawPass.cpp` の `IsDrawEmitter` は宣言と実行で同じ写しを調べる。番号があれば、表の範囲内で `Ready` かつ主の絵のハンドルが有効なものだけを描く。対象の描画段に描けるエミッタが一つもなければ、GPU の粒の描画パスも反応マスクも宣言しない。
+
+| 写し | 番号・年齢・寿命の渡し方 |
+|---|---|
+| `BoardProxy`（世界） | 標準の板で `FlipbookIndex` を `DrawParams::ParticleFlipbookIndex` に渡す。`FlipbookAge` と `FlipbookLifetime`（秒）は `shadingParams.xy` から `fragShadingParams.xy` へ渡す |
+| `BoardProxy`（画面） | `FlipbookIndex` をバッチのキーに含め、番号を `DrawParams::ParticleFlipbookIndex` に渡す。年齢・寿命（秒）は `normalRows[2].zw` から `fragParams.xy` へ渡す |
+| `GpuParticleEmitterFrame` | `FlipbookIndex` で表を引く。`ParticleDraw.vert` は粒の `posAge.w` と `velLife.w`（秒）を `vAgeLifetime.xy` に渡す |
+
+番号を持つエミッタは読み込み中から `RenderFlags` の `DrawInSlotOrder`（ビット 6）を立てる。`ParticleCompact.comp` はこの粒を描画列に詰めずに飛ばす。絵を使う粒はスロット順に直接描く。
+
+### 影とほかの描画経路
+
+GPU の粒は描画拡張、世界の板は半透明の `ForwardPass`、画面用の板は `CanvasView` で描く。連番の絵の粒は影を落とさず、影も受けない。
+
+| 経路 | 粒と板が対象に入らない箇所 |
+|---|---|
+| CSM | `SceneView.cpp` が連番の絵を使う世界の板に `bCastShadow = false` を設定し、`ShadowMapPass.cpp` がカスケードの投影物から外す |
+| VSM | `VirtualShadowMapPass.cpp` は `SnapshotMeshProxies` などから投影物を集める。板と GPU の粒はこの収集に含まれない |
+| 点光源の影 | `ShadowMapPass.cpp` は `PointShadowCaster` を作る前に `bCastShadow` が false の描画を飛ばす |
+| RT の影 | `RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::BuildFrameSnapshot` は不透明描画からメッシュを選ぶ。板と GPU の粒は `RayTracingShadowPass.cpp` が使う加速構造（TLAS）に入らない |
+| RT の反射 | `BuildFrameSnapshot` が形状を集める段階で `DrawPayloadKind::Board` は対象外。GPU の粒も反射光線が交差する形状を登録しない |
+| RTGI | `LightingPass.cpp` は `SnapshotRayTracingScene->TopLevel` を使うため、間接光の光線も粒と板には当たらない |
+| 可視バッファ | `VisibilityRasterPass.cpp` は不透明描画から `DrawPayloadKind::Mesh` と有効なメッシュハンドルを持つものを選ぶ |
+| MegaGeometry | `MegaGeometryPass.cpp` は `SnapshotMegaGeometryProxies` からインスタンス表を作る。板と粒の表は読まない |
+| パストレーサー | `SceneView::SetupPathTracingPipeline` に半透明の `ForwardPass` はなく、`RenderExtensionRegistry.cpp` は描画拡張を実行しない。画面用の板も光線追跡の形状に入らない |
+
+粒と板は速度バッファに書き込まない。GPU の粒は TAA 前に事前乗算で合成するときだけ、粒の不透明度と境界・距離による減衰を含めた被覆率を反応マスクに書く。世界の板は連番の絵を使うときだけ、絵の被覆率に板の不透明度を掛けて書く。画面用の板は反応マスクに書き込まない。

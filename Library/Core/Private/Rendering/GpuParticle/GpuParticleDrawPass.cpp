@@ -79,13 +79,26 @@ namespace NorvesLib::Core::Rendering
             return device.CreateSampler(desc);
         }
 
-        bool IsDrawEmitter(const GpuParticleEmitterFrame& emitter, uint32_t drawPass)
+        bool IsDrawEmitter(const GpuParticleEmitterFrame& emitter, uint32_t drawPass, const GpuParticleScene& scene)
         {
             const GpuEmitterParams& params = emitter.Params;
-            return ((params.RenderFlags >> kGpuEmitterRenderPassShift) & kGpuEmitterRenderPassMask) == drawPass &&
-                params.Capacity > 0 && emitter.PoolSlot < kGpuParticleMaxEmitters &&
-                params.PoolOffset <= kGpuParticlePoolCapacity &&
-                params.Capacity <= kGpuParticlePoolCapacity - params.PoolOffset;
+            if (((params.RenderFlags >> kGpuEmitterRenderPassShift) & kGpuEmitterRenderPassMask) != drawPass ||
+                params.Capacity == 0 || emitter.PoolSlot >= kGpuParticleMaxEmitters ||
+                params.PoolOffset > kGpuParticlePoolCapacity ||
+                params.Capacity > kGpuParticlePoolCapacity - params.PoolOffset)
+            {
+                return false;
+            }
+            if (emitter.FlipbookIndex == kInvalidParticleFlipbook)
+            {
+                return true;
+            }
+            if (emitter.FlipbookIndex >= scene.Flipbooks.size())
+            {
+                return false;
+            }
+            const ParticleFlipbookFrame& frame = scene.Flipbooks[emitter.FlipbookIndex];
+            return frame.State == ParticleFlipbookState::Ready && frame.Texture.IsValid();
         }
 
         void CopyNormalizedDirection(float (&destination)[4], float x, float y, float z,
@@ -223,11 +236,12 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        const GpuParticleScene& scene = context->SnapshotScene->GpuParticles;
         bool bHasEmitters = false;
         bool bHasPremultipliedEmitters = false;
-        for (const GpuParticleEmitterFrame& emitter : context->SnapshotScene->GpuParticles.Emitters)
+        for (const GpuParticleEmitterFrame& emitter : scene.Emitters)
         {
-            if (IsDrawEmitter(emitter, m_DrawPass))
+            if (IsDrawEmitter(emitter, m_DrawPass, scene))
             {
                 bHasEmitters = true;
                 bHasPremultipliedEmitters = bHasPremultipliedEmitters ||
@@ -470,7 +484,7 @@ namespace NorvesLib::Core::Rendering
         }
         for (const GpuParticleEmitterFrame& emitter : scene.Emitters)
         {
-            if (!IsDrawEmitter(emitter, m_DrawPass))
+            if (!IsDrawEmitter(emitter, m_DrawPass, scene))
             {
                 continue;
             }
@@ -478,15 +492,11 @@ namespace NorvesLib::Core::Rendering
             const bool bFlipbook = emitter.FlipbookIndex != kInvalidParticleFlipbook;
             if (bFlipbook)
             {
-                if (emitter.FlipbookIndex >= scene.Flipbooks.size() || !context.Resources.Textures)
+                if (!context.Resources.Textures)
                 {
                     continue;
                 }
                 const ParticleFlipbookFrame& frame = scene.Flipbooks[emitter.FlipbookIndex];
-                if (frame.State != ParticleFlipbookState::Ready || !frame.Texture.IsValid())
-                {
-                    continue;
-                }
                 FlipbookDraw& draw = flipbooks[emitter.FlipbookIndex];
                 if (!draw.Texture)
                 {

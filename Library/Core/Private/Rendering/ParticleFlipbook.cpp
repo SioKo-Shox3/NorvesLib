@@ -147,14 +147,14 @@ namespace NorvesLib::Core::Rendering
         if (lights)
         {
             // 最初の有効な方向光を残し、空の太陽が見つかればそちらを優先する。
-            bool hasSun = false;
+            bool bHasSun = false;
             for (const LightProxy& light : *lights)
             {
-                const bool isSkySun = IsSkySunLight(light);
-                if ((!hasSun || isSkySun) && TrySetSun(light, lighting))
+                const bool bSkySun = IsSkySunLight(light);
+                if ((!bHasSun || bSkySun) && TrySetSun(light, lighting))
                 {
-                    hasSun = true;
-                    if (isSkySun)
+                    bHasSun = true;
+                    if (bSkySun)
                     {
                         break;
                     }
