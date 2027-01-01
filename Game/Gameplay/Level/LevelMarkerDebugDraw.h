@@ -25,6 +25,7 @@ namespace Game::LevelEdit
         bool bDrawPoints = true;
         bool bDrawTrails = true;
         uint64_t SelectedObjectId = 0;
+        bool bDrawProtectionRegions = true;
     };
 
     struct LevelMarkerDebugDrawStats

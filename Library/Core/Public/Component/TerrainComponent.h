@@ -11,6 +11,7 @@
 #include "Rendering/RenderTypes.h"
 #include "Rendering/Terrain/TerrainSystem.h"
 #include "Streaming/ITerrainTileSite.h"
+#include "Vegetation/ProtectionMap.h"
 
 namespace NorvesLib::Core::Component
 {
@@ -131,6 +132,7 @@ namespace NorvesLib::Core::Component
 
         void SetDefaults();
         bool LoadTerrain();
+        void DetachProtection();
         void LoadSplatMaterial(const Rendering::Terrain::TerrainHeightField& heightField, bool bNeedsOuterMaterial);
         void ReleaseSplatTextures();
         void ReleaseOuterTerrains();
@@ -145,6 +147,8 @@ namespace NorvesLib::Core::Component
         Container::TSharedPtr<const Asset::AssetSystem> m_AssetSystem;
         Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> m_HeightField;
         Rendering::Terrain::TerrainHandle m_TerrainHandle;
+        Vegetation::ProtectionMap* m_ProtectionMap = nullptr;
+        Vegetation::ProtectionTerrainId m_ProtectionId = Vegetation::InvalidProtectionTerrainId;
         Container::VariableArray<OuterTerrainRegistration> m_OuterTerrains;
         Rendering::Terrain::TerrainSystem* m_TerrainSystem = nullptr;
         Rendering::RenderResources* m_RenderResources = nullptr;

@@ -106,6 +106,7 @@ namespace Game::LevelEdit
         size_t m_MarkerCount = 0;
         bool m_bHasSelection = false;
         NorvesLib::Core::Container::String m_SelectedKey;
+        NorvesLib::Core::Container::String m_SelectedProtectionText;
         NorvesLib::Modules::Gameplay::Level::ELevelMarkerKind m_SelectedKind =
             NorvesLib::Modules::Gameplay::Level::ELevelMarkerKind::Territory;
         NorvesLib::Math::Vector3 m_SelectedPosition;
