@@ -24974,3 +24974,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 水からの距離は、焼いた地形にまだ値が無い。`waterDistanceMeters` を書いても適性 1 とみなし、警告に名前が出る。
 - Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
 - Notes: 雑音の格子の間隔の既定（8 m）は仮の値で、種ごとに `noiseScaleMeters` で変えられる。
+- U3 草の密度で、適性・抑え・上限の順序が必ず守られるようにする: 着地(直し 0 回)
