@@ -184,11 +184,7 @@ namespace NorvesLib::Core::Vegetation
             }
         }
 
-        double freeze = 0;
-        double noTrail = 0;
-        double remaining = 1;
-        bool bFullyFrozen = true;
-        while (count != 0 && remaining > 0)
+        while (count != 0)
         {
             int32_t priority = INT32_MIN;
             for (size_t i = 0; i < count; ++i)
@@ -196,8 +192,8 @@ namespace NorvesLib::Core::Vegetation
                 priority = std::max(priority, m_Regions.at(*cursors[i].Current).Priority);
             }
 
-            double f = 0;
-            double n = 0;
+            // 同じ優先度の領域が別の段にもあるので、すべての段を調べてから値を返す。
+            ProtectionSample sample{};
             for (size_t i = 0; i < count;)
             {
                 auto& cursor = cursors[i];
@@ -208,8 +204,8 @@ namespace NorvesLib::Core::Vegetation
                     {
                         break;
                     }
-                    double& strongest = region.Stage == ProtectionStage::Freeze ? f : n;
-                    strongest = std::max(strongest, static_cast<double>(EvaluateProtectionCoverage(region, x, z)));
+                    float& strongest = region.Stage == ProtectionStage::Freeze ? sample.Freeze : sample.NoTrail;
+                    strongest = std::max(strongest, EvaluateProtectionCoverage(region, x, z));
                     ++cursor.Current;
                 }
                 if (cursor.Current == cursor.End)
@@ -222,17 +218,11 @@ namespace NorvesLib::Core::Vegetation
                 }
             }
 
-            freeze += remaining * f;
-            noTrail += remaining * n;
-            remaining *= 1 - std::max(f, n);
-            bFullyFrozen = bFullyFrozen && f >= n;
+            if (sample.Freeze > 0 || sample.NoTrail > 0)
+            {
+                return sample;
+            }
         }
-        // どの組でも配分をすべて凍結に使い切った場合は、積み重ねた丸め誤差を残さない。
-        if (bFullyFrozen && remaining == 0)
-        {
-            freeze = 1;
-        }
-        return {static_cast<float>(std::clamp(freeze, 0.0, 1.0)),
-                static_cast<float>(std::clamp(noTrail, 0.0, 1.0))};
+        return {};
     }
 } // namespace NorvesLib::Core::Vegetation
