@@ -660,6 +660,7 @@ set(PRIVATE_SOURCES
     Private/Component/TerrainComponent.cpp
     Private/Component/GrassFieldComponent.cpp
     Private/Component/WitherSourceComponent.cpp
+    Private/Component/ProtectionRegionComponent.cpp
     Private/Component/FootSplashComponent.cpp
     Private/Component/GroundContactComponent.cpp
     Private/Component/FurCoatComponent.cpp
@@ -1231,6 +1232,7 @@ set(PUBLIC_HEADERS
     Public/Component/MegaGeometryComponent.h
     Public/Component/GrassFieldComponent.h
     Public/Component/WitherSourceComponent.h
+    Public/Component/ProtectionRegionComponent.h
     Public/Component/FootSplashComponent.h
     Public/Component/GroundContactComponent.h
     Public/Component/FurCoatComponent.h
