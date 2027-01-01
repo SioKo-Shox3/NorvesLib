@@ -25027,3 +25027,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 統合ブランチとは `Library/Core/Public/Vegetation/Vegetation.h` と `PROGRESS.md` で衝突する。どちらも両方の追加を残せばよい（統合ブランチ側の `m_State`・`m_Clock` と、このタスクの `Undergrowth`・`m_PublishedData`・`m_Undergrowth`）。
   - 残る 2 つの改善は登録済み。下草の変わった区画だけを描画側と GPU へ渡す件は W1-WR05-VEGETATION-STATE-P1、タイルの選別が密度を変わったチャンクだけ読み直す件は W1-WR06-GRASS-APPLY-P1。
 - U1 焼いた草の画素を持ち、植生の割合を掛けて草の場へ入れるクラスを足す: 着地(直し 0 回)
+- U2 草の部品から、読み込み時と毎フレームに割合を反映する: 着地(直し 0 回)

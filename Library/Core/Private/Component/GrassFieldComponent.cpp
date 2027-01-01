@@ -1,5 +1,5 @@
 ﻿// クック済み草原の読み込みと、再生中の登録・公開・解除を行う。
-// 地形の高さ場を見張り、切り替わるたびに草の場の描画データへ載せる。
+// 地形の高さ場に追従し、植生の草の割合を密度と丈に反映する。
 #include "Component/GrassFieldComponent.h"
 
 #include "Asset/AssetFileReader.h"
@@ -7,10 +7,16 @@
 #include "Asset/CookedGrassFieldFormat.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Math/MatrixUtils.h"
 #include "Object/World.h"
+#include "Rendering/CameraViewConstants.h"
+#include "Rendering/PathTracingCamera.h"
+#include "Rendering/RenderWorld.h"
+#include "Rendering/Terrain/TerrainHeightField.h"
 #include "Vegetation/GrassField.h"
 #include "Vegetation/GrassFieldAsset.h"
 #include "Vegetation/GrassSpecies.h"
+#include "Vegetation/GrassVegetationApplier.h"
 #include "Vegetation/TerrainGroundHeightSource.h"
 #include "Vegetation/Vegetation.h"
 
@@ -93,6 +99,9 @@ namespace NorvesLib::Core::Component
         SetCookedFieldPath({});
         SetSpeciesTablePath("Assets/Vegetation/GrassSpecies.json");
         SetUseTerrainGround(true);
+        const Vegetation::GrassVegetationApplySettings defaults;
+        SetMaxVegetationChunksPerFrame(defaults.MaxChunksPerFrame);
+        SetHiddenVegetationChunksFirst(defaults.bHiddenChunksFirst);
         SetTickEnabled(false);
     }
 
@@ -175,6 +184,8 @@ namespace NorvesLib::Core::Component
         m_RegisteredFieldPath = fieldPath;
 
         const auto& chunks = parsed.Field.Chunks;
+        Container::VariableArray<Vegetation::GrassChunkUpdate> updates;
+        updates.reserve(chunks.size());
         m_GroundQueryX = 0.0f;
         m_GroundQueryZ = 0.0f;
         if (!chunks.empty())
@@ -183,8 +194,10 @@ namespace NorvesLib::Core::Component
             int32_t maxX = minX;
             int32_t minZ = chunks.front().Z;
             int32_t maxZ = minZ;
-            for (const auto& chunk : chunks)
+            for (uint32_t index = 0; index < chunks.size(); ++index)
             {
+                const auto& chunk = chunks[index];
+                updates.push_back({{chunk.X, chunk.Z}, parsed.Field.GetLayerA(index), parsed.Field.GetLayerB(index)});
                 minX = std::min(minX, chunk.X);
                 maxX = std::max(maxX, chunk.X);
                 minZ = std::min(minZ, chunk.Z);
@@ -195,48 +208,119 @@ namespace NorvesLib::Core::Component
             m_GroundQueryZ = static_cast<float>((static_cast<double>(minZ) + maxZ + 1.0) * halfChunkSize);
         }
 
+        m_VegetationApplier = Container::MakeUnique<Vegetation::GrassVegetationApplier>(
+            *m_Field, vegetation.GetVegetationState());
+        if (!m_VegetationApplier->SetBakedChunks(updates))
+        {
+            LOG_WARNING("GRASS_FIELD_VEGETATION path=%s status=SetBakedChunksFailed 草の割合を反映できないため焼いた草原を使います",
+                        fieldPath.c_str());
+            m_VegetationApplier.reset();
+        }
+
         if (bUseTerrainGround)
         {
             m_GroundHeightField = engine->GetTerrainSystem().FindTerrain(m_GroundQueryX, m_GroundQueryZ);
             vegetation.SetGroundHeightField(m_GroundHeightField);
-            if (!world->FindComponentTick(StaticClass()))
-            {
-                ComponentTickRegistration tick;
-                tick.Name = "GrassField.FollowTerrain";
-                tick.Run = [](Component& component, float)
-                {
-                    static_cast<GrassFieldComponent&>(component).FollowTerrainHeightField();
-                };
-                tick.TimeChannel = Engine::TimeChannel::Unscaled;
-                world->RegisterComponentTick(StaticClass(), tick);
-            }
-            SetTickEnabled(true);
         }
+        if (!world->FindComponentTick(StaticClass()))
+        {
+            ComponentTickRegistration tick;
+            tick.Name = "GrassField.Update";
+            tick.Run = [](Component& component, float)
+            {
+                static_cast<GrassFieldComponent&>(component).UpdateGrassField();
+            };
+            tick.TimeChannel = Engine::TimeChannel::Unscaled;
+            world->RegisterComponentTick(StaticClass(), tick);
+        }
+        SetTickEnabled(true);
         vegetation.PublishRenderData(engine->GetRenderWorld());
         LOG_INFO("GRASS_FIELD_COMPONENT_REGISTERED path=%s chunks=%u species=%u ground=%s 草原を登録しました",
                  fieldPath.c_str(), m_Field->GetChunkCount(), m_Field->GetSpeciesTable().GetCount(),
                  bUseTerrainGround ? "terrain" : "flat");
     }
 
-    void GrassFieldComponent::FollowTerrainHeightField()
+    bool GrassFieldComponent::IsFieldRegistered() const
     {
-        if (!m_RegisteredEngine || !m_Field || !GetUseTerrainGround())
+        return m_RegisteredEngine && m_Field && m_RegisteredEngine->GetVegetation().GetGrassField() == m_Field.get();
+    }
+
+    bool GrassFieldComponent::SetBakedChunks(Container::Span<const Vegetation::GrassChunkUpdate> updates)
+    {
+        if (!IsFieldRegistered() || !m_VegetationApplier || !m_VegetationApplier->SetBakedChunks(updates))
+        {
+            return false;
+        }
+        m_RegisteredEngine->GetVegetation().PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+        return true;
+    }
+
+    void GrassFieldComponent::UpdateGrassField()
+    {
+        if (!IsFieldRegistered())
         {
             return;
         }
 
+        const bool bGroundChanged = GetUseTerrainGround() && FollowTerrainHeightField();
+        bool bGrassChanged = false;
+        if (m_VegetationApplier && m_VegetationApplier->CollectPending())
+        {
+            Vegetation::GrassVegetationApplySettings settings;
+            settings.MaxChunksPerFrame = GetMaxVegetationChunksPerFrame();
+            settings.bHiddenChunksFirst = GetHiddenVegetationChunksFirst();
+
+            Vegetation::GrassVegetationView view;
+            const auto* pView = (settings.bHiddenChunksFirst && BuildVegetationView(view)) ? &view : nullptr;
+            bGrassChanged = m_VegetationApplier->ApplyPending(settings, pView);
+        }
+        if (bGroundChanged || bGrassChanged)
+        {
+            m_RegisteredEngine->GetVegetation().PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+        }
+    }
+
+    bool GrassFieldComponent::FollowTerrainHeightField()
+    {
         auto heightField = m_RegisteredEngine->GetTerrainSystem().FindTerrain(m_GroundQueryX, m_GroundQueryZ);
         if (heightField.get() == m_GroundHeightField.get())
         {
-            return;
+            return false;
         }
 
         m_GroundHeightField = std::move(heightField);
-        auto& vegetation = m_RegisteredEngine->GetVegetation();
-        vegetation.SetGroundHeightField(m_GroundHeightField);
-        vegetation.PublishRenderData(m_RegisteredEngine->GetRenderWorld());
+        m_RegisteredEngine->GetVegetation().SetGroundHeightField(m_GroundHeightField);
         LOG_INFO("GRASS_FIELD_GROUND path=%s ground=%s 草原の描画データに使う地面を更新しました",
                  m_RegisteredFieldPath.c_str(), m_GroundHeightField ? "terrain" : "flat");
+        return true;
+    }
+
+    bool GrassFieldComponent::BuildVegetationView(Vegetation::GrassVegetationView& outView)
+    {
+        Math::AABB ground; // 高さ場がなければ最小・最大ともに 0。
+        if (GetUseTerrainGround() && m_GroundHeightField && !m_GroundHeightField->GetBounds(ground))
+        {
+            return false;
+        }
+
+        float maxHeight = 0.0f;
+        for (const auto& species : m_Field->GetSpeciesTable().GetAll())
+        {
+            maxHeight = std::max(maxHeight, species.HeightMaxMeters);
+        }
+        outView.MinY = ground.Min.y;
+        outView.MaxY = ground.Max.y + maxHeight;
+
+        auto camera = m_RegisteredEngine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
+        const float aspect = camera.Viewport.Width > 0.0f && camera.Viewport.Height > 0.0f
+                                 ? camera.Viewport.Width / camera.Viewport.Height
+                                 : camera.AspectRatio;
+        Rendering::ResolveCameraLens(camera, aspect);
+        const auto viewProjection = Rendering::CameraViewConstants::BuildCullingViewProjectionMatrix(camera, aspect);
+        outView.Frustum = Math::MatrixUtils::ExtractClipSpaceFrustumPlanes(
+            viewProjection, Math::ClipSpaceDepthRange::ZeroToOne);
+        outView.CameraPosition = Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+        return true;
     }
 
     void GrassFieldComponent::EndPlay()
@@ -256,6 +340,7 @@ namespace NorvesLib::Core::Component
         }
         m_RegisteredEngine = nullptr;
         m_RegisteredFieldPath.clear();
+        m_VegetationApplier.reset();
         m_Field.reset();
         m_GroundSource.reset();
         m_GroundHeightField.reset();
