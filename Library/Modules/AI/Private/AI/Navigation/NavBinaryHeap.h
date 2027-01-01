@@ -5,7 +5,7 @@
 
 namespace NorvesLib::Modules::AI
 {
-    /// 開いた節点を (f, h, セルの鍵) の昇順で取り出す二分ヒープ。
+    /// 開いた節点を (f, h, 符号なしの座標キー) の昇順で取り出す二分ヒープ。
     class NavBinaryHeap
     {
     public:

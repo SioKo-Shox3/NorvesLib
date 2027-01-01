@@ -31,6 +31,7 @@ namespace NorvesLib::Modules::AI
         float HalfExtentZ = 0.0f;
         float MinY = 0.0f;
         float MaxY = 0.0f;
+        uint16_t Layer = kNavSurfaceLayer; // 押印する層。
     };
 
     /// 押印中は記録の複製・書き換えを避け、同じオーバーレイで解除してから次の足跡に使う。

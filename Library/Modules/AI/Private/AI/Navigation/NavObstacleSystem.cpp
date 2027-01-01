@@ -19,14 +19,10 @@ namespace NorvesLib::Modules::AI
 
         bool MatchesStampCells(Core::Container::VariableArray<NavCellCoord>& cells, const NavDynamicStamp& stamp)
         {
-            // Apply と同じ Z・X 順で重複を除き、押印中のセル列と照合する。
-            const auto cellLess = [](NavCellCoord a, NavCellCoord b)
+            // Apply と同じ順に並べて重複を除き、押印中のセル列と照合する。
+            if (!std::is_sorted(cells.begin(), cells.end(), NavCoordLess{}))
             {
-                return a.Z < b.Z || (a.Z == b.Z && a.X < b.X);
-            };
-            if (!std::is_sorted(cells.begin(), cells.end(), cellLess))
-            {
-                std::sort(cells.begin(), cells.end(), cellLess);
+                std::sort(cells.begin(), cells.end(), NavCoordLess{});
             }
             cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
             return cells == stamp.Cells;

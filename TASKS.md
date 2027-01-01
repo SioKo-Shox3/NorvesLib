@@ -333,7 +333,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR24-NAV-KEY: ナビの升目とタイルの座標に、層の番号を含む形を入れる
-- status: todo
+- status: done
 - gr: WR24
 - done-when: (1) `NavCellCoord`・`NavTileCoord`・そのキー・経路の結果・要求・非同期の写し・動く障害物の層・保存の形が、層の番号（0=地表）を持てる。今のキーは X と Z で 64bit を使い切っているので、層を含むキーの形を決める。(2) 層 0 だけのとき、経路・費用・同じ費用のときの選ぶ順番・NVNAV のバイト列が今と同じ。(3) この項目では層 1 以上を作らない（型と受け渡しだけ）。(4) AI の文書に、キーの形と順番の決まりを書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`

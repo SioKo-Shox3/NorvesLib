@@ -14,12 +14,6 @@ namespace NorvesLib::Modules::AI
                    left.CellSize == right.CellSize && left.TileCells == right.TileCells;
         }
 
-        /// タイル座標を Z、X の順に比較する。
-        bool TileCoordLess(NavTileCoord left, NavTileCoord right)
-        {
-            return left.Z < right.Z || (left.Z == right.Z && left.X < right.X);
-        }
-
         /// 正の除数で割った商を負の無限大側に切り下げる。
         int32_t FloorDivide(int32_t value, int32_t divisor)
         {
@@ -248,14 +242,14 @@ namespace NorvesLib::Modules::AI
         return index < m_Tiles.size() ? m_Tiles[index].Tile.get() : nullptr;
     }
 
-    NavCellCoord NavGrid::WorldToCell(float x, float z) const
+    NavCellCoord NavGrid::WorldToCell(float x, float z, uint16_t layer) const
     {
         if (!m_Desc.IsValid())
         {
-            return {};
+            return {0, 0, layer};
         }
         return {WorldAxisToCell(x, m_Desc.OriginX, m_Desc.CellSize),
-                WorldAxisToCell(z, m_Desc.OriginZ, m_Desc.CellSize)};
+                WorldAxisToCell(z, m_Desc.OriginZ, m_Desc.CellSize), layer};
     }
 
     Math::Vector3 NavGrid::GetCellCenter(NavCellCoord cell) const
@@ -273,10 +267,10 @@ namespace NorvesLib::Modules::AI
     {
         if (!m_Desc.IsValid())
         {
-            return {};
+            return {0, 0, cell.Layer};
         }
         const int32_t divisor = static_cast<int32_t>(m_Desc.TileCells);
-        return {FloorDivide(cell.X, divisor), FloorDivide(cell.Z, divisor)};
+        return {FloorDivide(cell.X, divisor), FloorDivide(cell.Z, divisor), cell.Layer};
     }
 
     uint32_t NavGrid::CellToLocalIndex(NavCellCoord cell) const
@@ -324,7 +318,7 @@ namespace NorvesLib::Modules::AI
         while (first < last)
         {
             const size_t middle = first + (last - first) / 2;
-            if (TileCoordLess(m_Tiles[middle].Tile->Coord, coord))
+            if (NavCoordLess{}(m_Tiles[middle].Tile->Coord, coord))
             {
                 first = middle + 1;
             }
