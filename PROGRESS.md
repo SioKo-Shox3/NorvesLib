@@ -24764,7 +24764,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 指摘 2 のうち `paths` の中にある分: 草の場が、変わった・足された・除去されたチャンクの座標を版と一緒に記録し、`CollectChangedChunks` で返す。下草の公開は新旧の一覧を全件照合せず、この記録を使う。下草の層が覆う範囲は、木の根が持つ値を読む。
   - 指摘 3: `BuildRenderData() const` を元の形に戻し、場の中身を書き換えないようにした。地面の高さ場も載せる版は `BuildRenderDataWithGround`。草の場のコピーとムーブもできる。コピー先は新しい場の番号になり、ムーブ先は番号を引き継ぐ。
   - 指摘 4: 英語のコメントは、その部分ごと無くなった。
-- 直していないもの: 指摘 2 の最後の部分。下草の層が変わると、点の配列（最大 1024×1024 点、8 MiB）を丸ごと `RenderWorld` へ渡す。受け取る側の `RenderExtensionData.cpp`・`SkyOcclusionMapPass.cpp` が連続した全域の配列を前提にしていて、どちらも `paths` の外にある。このタスクの前からある処理で、草の描画の写し（`GrassFieldRenderData`）を作る費用には入らない。下の `要起票` に分けた。
+- 直していないもの: 指摘 2 の最後の部分。下草の層が変わると、点の配列（最大 1024×1024 点、8 MiB）を丸ごと `RenderWorld` へ渡す。受け取る側の `RenderExtensionData.cpp`・`SkyOcclusionMapPass.cpp` が連続した全域の配列を前提にしていて、どちらも `paths` の外にある。このタスクの前からある処理で、草の描画の写し（`GrassFieldRenderData`）を作る費用には入らない。別タスクの W1-WR05-VEGETATION-STATE-P1 に回した。
 - コードを追って確かめたこと:
   - 1024 チャンクの場で 1 つを変えて公開すると、写す画素は 1 チャンク分、複製する一覧は根から葉までの節だけ。前の写しの件数・順序・値は変わらない。
   - 空きの区画が足りないときだけ、画素の領域と一覧を作り直す。
@@ -24774,6 +24774,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見る場所: 反復 2 の記録と同じ（`--scene=grassland`）。草の密度・丈・色と根元の暗さが前と同じで、草の抜けた四角い区画が残らないこと。
 - Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。
 - Notes:
-  - 要起票: 空の遮蔽の下草の層を、変わった区画だけ `RenderWorld` と GPU へ渡す。今は 1 チャンクの変更でも、`RenderExtensionDataStore::SetBytes` が全域を比べて複製し（`RenderExtensionData.cpp`）、`SkyOcclusionMapPass` の準備の処理が全域のテクスチャを作り直して送る（`SkyOcclusionMapPass.cpp` の `SkyOcclusion.UndergrowthInput`）。W1-WR06-GRASS-APPLY で草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。
+  - 別タスクに回した（統合ブランチの `TASKS.md` に W1-WR05-VEGETATION-STATE-P1 として登録済み）: 空の遮蔽の下草の層を、変わった区画だけ `RenderWorld` と GPU へ渡す。今は 1 チャンクの変更でも、`RenderExtensionDataStore::SetBytes` が全域を比べて複製し（`RenderExtensionData.cpp`）、`SkyOcclusionMapPass` の準備の処理が全域のテクスチャを作り直して送る（`SkyOcclusionMapPass.cpp` の `SkyOcclusion.UndergrowthInput`）。W1-WR06-GRASS-APPLY で草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。
   - 一覧の葉の 64 個、枝の 32 個、記録の上限の倍率は仮の値。
 - U7 草の一覧の data() を消し、タイルの選別は場の番号で同じ写しかを判断する: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-101107 の反復 1、判断の後の再開、完了）
+- Done:
+  - 草の描画の写しのチャンクの一覧（`GrassFieldChunkList`）から、先頭の番地を返す `data()` を消した。一覧は 64 個ずつに分かれていて、65 個目から先をこの番地から読むと範囲の外になるため。代わりの口は足していない。
+  - 描く草のタイルを選ぶ `GrassTileSelector` は、一覧の番地の代わりに場の番号（`FieldId`）を比べる。写しの番地・場の版・画素の番地と大きさ・件数・解像度の比較は前のまま。
+  - 完了条件 (1)〜(3) に当たる実装は、前の run の反復 1〜3 のものをそのまま使い、変えていない。
+- 判断で決まったこと: 条件 (3) の対象は草の描画の写し（`GrassFieldRenderData`）に限る。下草の配列の全域の複製と GPU への送り直しは W1-WR05-VEGETATION-STATE-P1 で直す。
+- 証拠: `.harness/runs/20270101-101107/verify-W1-WR06-CHUNK-REVISION.txt`（Debug の `Game`）と、同じ場所の `W1-WR06-CHUNK-REVISION-U7-game-assetcook.txt`（`Game` と `AssetCook`）。どちらもリンクまで通り、終了コード 0。`git grep "Chunks\.data()"` の一致は、別の型を使う `VirtualShadowMapPass.cpp` の 1 件だけ。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。
+- 人が見る場所: 草原（`--scene=grassland`、開発ビルドだけ）。草の密度・丈・色と根元の暗さが前と同じで、視点を動かしても草の抜けた四角い区画が残らないこと。
+- Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。草を少しずつ差し替え始める前に、W1-WR05-VEGETATION-STATE-P1 を済ませたい。
+- Notes:
+  - リポジトリの外に草の一覧の `Chunks.data()` を使うコードがあれば、ビルドが通らなくなる。添字か範囲 for に替える。
+  - `GrassTileSelector` は、場の版が進むたびに全チャンクの密度を読み直す。このタスクの前からある処理で、判断の記録で別タスクに回すと決まっている。
