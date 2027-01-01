@@ -24861,3 +24861,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 領域の一覧は、地形の論理パスの後ろに `.protection.json` を付けた別の資産として読む。NVTRN の形式は変えない。
   - 線での表示は `Game/Gameplay/Level/` にあり、`paths` の外だが、完了条件 (2) の「マーカーの表示」に要るので U4 で変える。
 - U2 置いた領域をシーンに保存し、再生中だけ地図へ登録する `ProtectionRegionComponent` を足す: 着地(直し 0 回)
+- U3 焼いた層 `PRT0` と地形に添えた領域の一覧を、地形を読むときに地図へつなぐ: 着地(直し 0 回)

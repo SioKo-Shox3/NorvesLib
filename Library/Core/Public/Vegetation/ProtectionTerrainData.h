@@ -10,6 +10,11 @@ namespace NorvesLib::Core
     class JsonValue;
 } // namespace NorvesLib::Core
 
+namespace NorvesLib::Core::Asset
+{
+    struct CookedTerrainData;
+} // namespace NorvesLib::Core::Asset
+
 namespace NorvesLib::Core::Vegetation
 {
     struct ProtectionStrengthGrid
@@ -22,6 +27,10 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 標本の範囲内では双線形補間し、範囲外と空の格子では 0 を返す。 */
         float Sample(double x, double z) const;
     };
+
+    /** @brief 近景の PRT0 を高さ場と同じ格子に集める。層が無ければ空で成功し、失敗時は格子を空にして理由を返す。 */
+    bool BuildProtectionStrengthGrid(const Asset::CookedTerrainData& terrain, ProtectionStrengthGrid& out,
+                                     const char*& outError);
 
     struct ProtectionTerrainData
     {

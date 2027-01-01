@@ -23,6 +23,7 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <utility>
 
 namespace NorvesLib::Core::Component
 {
@@ -63,6 +64,101 @@ namespace NorvesLib::Core::Component
             explicit ScopedFlag(bool& flag) : Flag(flag), Previous(flag) { Flag = true; }
             ~ScopedFlag() { Flag = Previous; }
         };
+
+        Container::TSharedPtr<Vegetation::ProtectionTerrainData> LoadProtectionRegions(
+            const Asset::AssetSystem& assets, const Container::String& terrainPath)
+        {
+            try
+            {
+                const auto path = terrainPath + Asset::CookedTerrainFormatV0::ProtectionRegionListSuffix;
+                const auto resolved = assets.ResolveAsset(path, Asset::AssetKind::Raw);
+                if (!resolved.Succeeded())
+                {
+                    // Raw は登録が無い場合だけ、同じ論理パスのファイルも探す。
+                    if (resolved.Source == Asset::AssetResolveSource::Loose &&
+                        resolved.LooseReadStatus == Asset::AssetReadStatus::FileNotFound)
+                    {
+                        return {};
+                    }
+                    LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 保護領域の一覧を読めません reason=%s",
+                                path.c_str(), resolved.Reason.c_str());
+                    return {};
+                }
+
+                Container::VariableArray<Vegetation::ProtectionRegion> regions;
+                Container::AnsiString error;
+                if (!Vegetation::ParseProtectionRegionList(resolved.Blob.GetSpan(), regions, error))
+                {
+                    LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 保護領域の一覧に誤りがあります reason=%s",
+                                path.c_str(), error.c_str());
+                    return {};
+                }
+                if (regions.empty())
+                {
+                    return {};
+                }
+
+                // 途中で失敗した一覧を地図に残さないように、全件を登録してから返す。
+                auto data = Container::MakeShared<Vegetation::ProtectionTerrainData>();
+                for (const auto& region : regions)
+                {
+                    if (data->Regions.Add(region) == Vegetation::InvalidProtectionRegionId)
+                    {
+                        LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 一覧の保護領域を登録できません", path.c_str());
+                        return {};
+                    }
+                }
+                return data;
+            }
+            catch (const std::exception& exception)
+            {
+                LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 保護領域の一覧を準備できません reason=%s",
+                            terrainPath.c_str(), exception.what());
+                return {};
+            }
+        }
+
+        Vegetation::ProtectionTerrainId AttachTerrainProtection(
+            Vegetation::ProtectionMap& map, const Asset::AssetSystem& assets,
+            const Container::String& terrainPath, const Asset::CookedTerrainData& terrain)
+        {
+            auto data = LoadProtectionRegions(assets, terrainPath);
+            try
+            {
+                Vegetation::ProtectionStrengthGrid grid;
+                const char* error = nullptr;
+                if (!Vegetation::BuildProtectionStrengthGrid(terrain, grid, error))
+                {
+                    LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s reason=%s", terrainPath.c_str(), error);
+                }
+                if (!grid.Samples.empty())
+                {
+                    if (!data)
+                    {
+                        data = Container::MakeShared<Vegetation::ProtectionTerrainData>();
+                    }
+                    data->FreezeGrid = std::move(grid);
+                }
+                if (!data)
+                {
+                    return Vegetation::InvalidProtectionTerrainId;
+                }
+
+                const auto id = map.AttachTerrain(std::move(data));
+                if (id == Vegetation::InvalidProtectionTerrainId)
+                {
+                    LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 地形の保護を地図に登録できません",
+                                terrainPath.c_str());
+                }
+                return id;
+            }
+            catch (const std::exception& exception)
+            {
+                LOG_WARNING("TERRAIN_COMPONENT_PROTECTION_SKIPPED path=%s 地形の保護を準備できません reason=%s",
+                            terrainPath.c_str(), exception.what());
+                return Vegetation::InvalidProtectionTerrainId;
+            }
+        }
 
         struct CookedTerrainLayerTexture
         {
@@ -339,6 +435,7 @@ namespace NorvesLib::Core::Component
             return;
         }
         m_TerrainSystem = &Engine::GEngine->GetTerrainSystem();
+        m_ProtectionMap = &Engine::GEngine->GetVegetation().GetProtectionMap();
         m_RenderResources = &Engine::GEngine->GetRenderResources();
 
         if (!world->FindComponentTick(StaticClass()))
@@ -379,8 +476,18 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
+    void TerrainComponent::DetachProtection()
+    {
+        if (m_ProtectionId != Vegetation::InvalidProtectionTerrainId)
+        {
+            m_ProtectionMap->DetachTerrain(m_ProtectionId);
+            m_ProtectionId = Vegetation::InvalidProtectionTerrainId;
+        }
+    }
+
     bool TerrainComponent::LoadTerrain()
     {
+        DetachProtection();
         auto assetSystem = m_TerrainSystem->GetAssetSystem();
         if (!assetSystem)
         {
@@ -514,6 +621,8 @@ namespace NorvesLib::Core::Component
             }
         }
 
+        // 地形の準備が終わってから、近景の格子と領域の一覧をまとめて地図に付ける。
+        m_ProtectionId = AttachTerrainProtection(*m_ProtectionMap, *assetSystem, terrainPath, parsed.Terrain);
         return true;
     }
 
@@ -1177,6 +1286,8 @@ namespace NorvesLib::Core::Component
             return;
         }
         ScopedFlag ending(m_bEndingPlay);
+        DetachProtection();
+        m_ProtectionMap = nullptr;
         SetTickEnabled(false);
         ReleaseAllTiles();
         ReleaseSplatTextures();
