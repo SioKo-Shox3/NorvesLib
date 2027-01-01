@@ -25087,3 +25087,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 手の修正の記録の型と、JSON の読み書き・検査を Core に足す: 着地(直し 0 回)
 - U2 セルの乱数を Core と共有し、1 セルだけの評価と位置からのセルの逆算を足す: 着地(直し 0 回)
 - U3 NVSCT に、手を入れた個体の ID の表を任意で持たせる: 着地(直し 0 回)
+- U4 自動の配置の後に記録を当て、対象の無い記録を集める: 着地(直し 0 回)

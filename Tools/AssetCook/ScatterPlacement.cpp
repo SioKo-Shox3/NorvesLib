@@ -55,6 +55,27 @@ namespace NorvesLib::Tools::AssetCook
             double SpacingSquared = 0.0;
         };
 
+        void SetTint(const ScatterSpeciesRule& rule, double brightness, ScatterCandidate& candidate)
+        {
+            const uint8_t tint = Byte(128.0 * (1.0 + rule.BrightnessVariation * (2.0 * brightness - 1.0)));
+            candidate.Tint[0] = candidate.Tint[1] = candidate.Tint[2] = tint;
+        }
+
+        bool SampleDry(const ScatterSpeciesRule& rule, const ScatterTerrainSampler& terrain, ScatterCandidate& candidate)
+        {
+            candidate.Dry = 0;
+            if (rule.bUseDryGrass)
+            {
+                float value = 0.0f;
+                if (!terrain.SampleLayerChannel(TerrainMaskLayerFourCC, 1, candidate.X, candidate.Z, value))
+                {
+                    return false;
+                }
+                candidate.Dry = Byte(static_cast<double>(value) * 255.0);
+            }
+            return true;
+        }
+
         bool EvaluateCell(const PlacementContext& context, int64_t x, int64_t z,
                           AcceptedCell& out, bool& bSaturated)
         {
@@ -136,18 +157,8 @@ namespace NorvesLib::Tools::AssetCook
             candidate.Scale = std::exp(std::lerp(std::log(rule.ScaleMin), std::log(rule.ScaleMax), random.Scale));
             candidate.Rank = static_cast<uint8_t>(random.Rank >> 56);
             candidate.SortKey = (static_cast<uint64_t>(candidate.Rank) << 56) | (random.Rank & 0x00ffffffffffffffull);
-            const uint8_t tint = Byte(128.0 * (1.0 + rule.BrightnessVariation * (2.0 * random.Brightness - 1.0)));
-            candidate.Tint[0] = candidate.Tint[1] = candidate.Tint[2] = tint;
-            candidate.Dry = 0;
-            if (rule.bUseDryGrass)
-            {
-                if (!context.Terrain.SampleLayerChannel(TerrainMaskLayerFourCC, 1, candidate.X, candidate.Z, value))
-                {
-                    return false;
-                }
-                candidate.Dry = Byte(static_cast<double>(value) * 255.0);
-            }
-            return true;
+            SetTint(rule, random.Brightness, candidate);
+            return SampleDry(rule, context.Terrain, candidate);
         }
 
         bool IsHigher(const AcceptedCell& other, const AcceptedCell& current)
@@ -292,10 +303,9 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool HasOwningChunk(double position, int64_t cell, double origin, double terrainEnd,
-                            double chunkSize, double cellSize)
+        bool FindChunkAxis(double position, double origin, double terrainEnd, double chunkSize, int32_t& index)
         {
-            if (position < origin || position >= terrainEnd || cell < 0)
+            if (!(position >= origin && position < terrainEnd))
             {
                 return false;
             }
@@ -313,12 +323,25 @@ namespace NorvesLib::Tools::AssetCook
                     first = middle;
                 }
             }
-            const double lower = ChunkBoundary(origin, chunkSize, static_cast<double>(first));
             const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(last));
             if (!std::isfinite(upper) || position >= upper)
             {
                 return false;
             }
+            index = static_cast<int32_t>(first);
+            return true;
+        }
+
+        bool HasOwningChunk(double position, int64_t cell, double origin, double terrainEnd,
+                            double chunkSize, double cellSize)
+        {
+            int32_t index = 0;
+            if (cell < 0 || !FindChunkAxis(position, origin, terrainEnd, chunkSize, index))
+            {
+                return false;
+            }
+            const double lower = ChunkBoundary(origin, chunkSize, index);
+            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(index) + 1.0);
             // 位置が境界へ丸められたときも、所属先で実際に走査するセルだけを残す。
             int64_t begin = 0, end = 0;
             return ResolveCellRange(lower, std::min(upper, terrainEnd), origin, cellSize, begin, end) &&
@@ -619,6 +642,61 @@ namespace NorvesLib::Tools::AssetCook
             return a.CellX < b.CellX;
         }
         return a.CellZ < b.CellZ;
+    }
+
+    bool FindScatterChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
+                          double x, double z, int32_t& chunkX, int32_t& chunkZ)
+    {
+        return FindChunkAxis(x, params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, chunkX) &&
+               FindChunkAxis(z, params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, chunkZ);
+    }
+
+    bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                          ScatterTerrainSampler& terrain, const Core::Scatter::ScatterEditRecord& edit,
+                          ScatterCandidate& candidate, AnsiString& error)
+    {
+        if (edit.bHasPosition)
+        {
+            // 追加だけの種でも、枯れ度を読む前に必要な層を展開する。
+            if (!Validate(params, rule, terrain, ResolveScatterMinSpacing(rule), error))
+            {
+                return false;
+            }
+            candidate.X = edit.PositionX;
+            candidate.Z = edit.PositionZ;
+            if (!terrain.SampleHeight(candidate.X, candidate.Z, candidate.Y) ||
+                !terrain.SampleNormal(candidate.X, candidate.Z, candidate.Normal) ||
+                !SampleDry(rule, terrain, candidate))
+            {
+                return Fail(error, "散布の修正位置で地形を読み取れません");
+            }
+        }
+        if (edit.bHasHeightOffset)
+        {
+            candidate.Y += edit.HeightOffsetMeters;
+        }
+        if (edit.bHasYaw)
+        {
+            double degrees = std::fmod(edit.YawDegrees, 360.0);
+            if (degrees < 0.0)
+            {
+                degrees += 360.0;
+            }
+            candidate.Yaw = std::min(degrees * (Pi / 180.0), std::nextafter(2.0 * Pi, 0.0));
+        }
+        if (edit.bHasScale)
+        {
+            candidate.Scale = edit.Scale;
+        }
+        if (edit.Operation == Core::Scatter::ScatterEditOperation::Add)
+        {
+            const uint64_t key = MixScatterSeed(MixScatterSeed(ScatterSpeciesKey(rule.Name)) ^ ScatterSpeciesKey(edit.Name));
+            candidate.SortKey = key;
+            candidate.Rank = static_cast<uint8_t>(key >> 56);
+            const uint64_t brightness = MixScatterSeed(key + 0x9e3779b97f4a7c15ull);
+            SetTint(rule, static_cast<double>(brightness >> 11) * 0x1.0p-53, candidate);
+        }
+        return true;
     }
 
     bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,

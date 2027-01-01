@@ -7,6 +7,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Scatter/ScatterCell.h"
+#include "Scatter/ScatterEdits.h"
 
 #include <cstdint>
 
@@ -78,6 +79,8 @@ namespace NorvesLib::Tools::AssetCook
         uint8_t Dry = 0;
         int64_t CellX = 0;
         int64_t CellZ = 0;
+        // ID 順の修正記録の番号。自動配置のままなら SIZE_MAX。
+        size_t EditIndex = SIZE_MAX;
     };
 
     struct ScatterPlacementStats
@@ -141,6 +144,15 @@ namespace NorvesLib::Tools::AssetCook
 
     // 順位、並べ替えの鍵、セル座標の順に比べる。
     [[nodiscard]] bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b);
+
+    // 自動配置と同じ半開区間で、地形上の位置が属するチャンクを求める。
+    [[nodiscard]] bool FindScatterChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
+                                        double x, double z, int32_t& chunkX, int32_t& chunkZ);
+
+    // 変更は元の個体に、追加は初期値の個体に当てる。位置を指定したときだけ地形を読み直す。
+    [[nodiscard]] bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
+                                        ScatterTerrainSampler& terrain, const Core::Scatter::ScatterEditRecord& edit,
+                                        ScatterCandidate& candidate, Core::Container::AnsiString& error);
 
     // 指定したセルだけをチャンクと同じ規則で調べる。個体が残ったときだけ out を書き換える。
     [[nodiscard]] bool PlaceScatterCell(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
