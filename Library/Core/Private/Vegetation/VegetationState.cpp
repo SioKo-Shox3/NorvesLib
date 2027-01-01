@@ -214,7 +214,7 @@ namespace NorvesLib::Core::Vegetation
             {
                 if (Simulation::OverlapsChunk(ranges, detached.Coord))
                 {
-                    CatchUp(detached);
+                    CatchUp(detached, m_StepIndex);
                 }
             }
         }
@@ -566,7 +566,7 @@ namespace NorvesLib::Core::Vegetation
             if (entry.LastStep < m_StepIndex)
             {
                 DetachedChunk pending{entry.Coord, entry.LastStep};
-                CatchUp(pending, &entry.Freeze);
+                CatchUp(pending, m_StepIndex, &entry.Freeze);
             }
         }
         return result;
@@ -632,7 +632,7 @@ namespace NorvesLib::Core::Vegetation
         {
             if (channel->pSource || !IsCurrentInput(id, detached.Coord, {}))
             {
-                CatchUp(detached);
+                CatchUp(detached, m_StepIndex);
             }
         }
         m_Channels.erase(m_Channels.begin() + (channel - m_Channels.data()));
@@ -1012,9 +1012,34 @@ namespace NorvesLib::Core::Vegetation
         const auto it = m_Detached.find(MakeChunkKey(coord));
         if (it != m_Detached.end())
         {
-            CatchUp(it->second);
+            CatchUp(it->second, m_StepIndex);
         }
         return true;
+    }
+
+    void VegetationState::CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept
+    {
+        // 入力元がその刻みの踏み跡を求めている間は、植生を再び進めない。
+        if (m_bInSource)
+        {
+            return;
+        }
+        // 同じ刻みでも、踏み跡の回復が植生より先に終わる。
+        stepIndex = (std::min)(stepIndex, m_StepIndex);
+        const auto it = m_Detached.find(MakeChunkKey(coord));
+        if (it == m_Detached.end() || it->second.LastStep >= stepIndex)
+        {
+            return;
+        }
+        // 入力元がなければ、植生がどこまで進んだかは保存時も含めて踏み跡に左右されない。
+        for (const Channel& channel : m_Channels)
+        {
+            if (channel.pSource)
+            {
+                CatchUp(it->second, stepIndex);
+                return;
+            }
+        }
     }
 
     bool VegetationState::CatchUpRange(float minX, float minZ, float maxX, float maxZ) noexcept
@@ -1034,7 +1059,7 @@ namespace NorvesLib::Core::Vegetation
             const VegetationChunkCoord coord = detached.Coord;
             if (firstX <= coord.X && coord.X <= lastX && firstZ <= coord.Z && coord.Z <= lastZ)
             {
-                CatchUp(detached);
+                CatchUp(detached, m_StepIndex);
             }
         }
         return true;
@@ -1044,7 +1069,7 @@ namespace NorvesLib::Core::Vegetation
     {
         for (auto& [key, detached] : m_Detached)
         {
-            CatchUp(detached);
+            CatchUp(detached, m_StepIndex);
         }
     }
 
@@ -1061,9 +1086,10 @@ namespace NorvesLib::Core::Vegetation
         return through;
     }
 
-    void VegetationState::CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze) noexcept
+    void VegetationState::CatchUp(DetachedChunk& detached, uint64_t stepIndex,
+                                  const ProtectionPlane* pSavedFreeze) noexcept
     {
-        if (detached.LastStep >= m_StepIndex || m_CoefficientDays <= 0.0)
+        if (detached.LastStep >= stepIndex || m_CoefficientDays <= 0.0)
         {
             return;
         }
@@ -1072,15 +1098,15 @@ namespace NorvesLib::Core::Vegetation
         auto it = m_Chunks.find(key);
         Chunk* chunk = it == m_Chunks.end() ? nullptr : &it->second;
         m_bInSource = true;
-        while (detached.LastStep < m_StepIndex)
+        while (detached.LastStep < stepIndex)
         {
             if (!chunk || !chunk->NeedsStep())
             {
-                const uint64_t through = ConstantThrough(detached);
+                const uint64_t through = (std::min)(ConstantThrough(detached), stepIndex);
                 if (through > detached.LastStep)
                 {
                     detached.LastStep = through;
-                    if (through == m_StepIndex)
+                    if (through == stepIndex)
                     {
                         break;
                     }

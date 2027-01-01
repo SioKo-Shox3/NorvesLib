@@ -76,11 +76,17 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 加算と回復に使う地図を借りる。地図を破棄する前に nullptr で外すか、別の地図を渡す。 */
         void SetProtectionMap(const ProtectionMap* pMap) noexcept;
 
+        /**
+         * @brief 植生の入力元が踏み跡を読む場合は、両方のチャンクの一辺をそろえる。
+         * 同じ座標のチャンクを両方から続けて外し、付けるときも続けて付ける。付ける順番は問わない。
+         * 片方だけが外れている間は時計を進めないこと。一辺が違う場合は踏み跡から植生を進めない。
+         */
         bool DetachChunk(VegetationChunkCoord coord) noexcept;
         bool AttachChunk(VegetationChunkCoord coord) noexcept;
         bool CatchUpChunk(VegetationChunkCoord coord) noexcept;
         /**
          * @brief 外れたチャンクを指定の刻みの終わりまで進める。進めた分より前や現在より先は指定できない。
+         * 復元中に限り、遅れが保存されていないチャンクでは過去の刻みも同じ値として読み取れる。
          * 植生を同じチャンクで 1 刻みずつ追いつかせるときに、各刻みの踏み跡を読み取るために使う。
          */
         bool CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept;
@@ -154,6 +160,7 @@ namespace NorvesLib::Core::Vegetation
         {
             VegetationChunkCoord Coord;
             uint64_t LastStep;
+            bool bSavedDelay = false;
         };
 
         struct Chunk
@@ -204,11 +211,13 @@ namespace NorvesLib::Core::Vegetation
         bool Recover(Chunk& chunk) noexcept;
         void MarkChanged(VegetationChunkCoord coord) noexcept;
 
+        VegetationState* m_pVegetationState = nullptr;
         const ProtectionMap* m_pProtectionMap = nullptr;
         // 外れたチャンクの未計算の刻みには、どのチャンクでもこの写しを使える。
         ProtectionSnapshot m_Protection;
         uint64_t m_ProtectionRevision = 0;
         bool m_bProtectionMapChanged = false;
+        bool m_bRestoring = false;
         TrailFieldConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;

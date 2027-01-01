@@ -472,8 +472,10 @@ namespace NorvesLib::Core::Vegetation
         for (auto& delay : saved.Delays)
         {
             const auto key = MakeChunkKey(delay.Chunk.Coord);
+            delay.Chunk.bSavedDelay = true;
             delay.bReattach = m_Detached.insert_or_assign(key, delay.Chunk).second;
         }
+        m_bRestoring = true;
         return result;
     }
 
@@ -508,7 +510,9 @@ namespace NorvesLib::Core::Vegetation
         for (const auto& delay : saved.Delays)
         {
             const auto key = MakeChunkKey(delay.Chunk.Coord);
-            CatchUp(m_Detached.at(key), m_StepIndex, false);
+            auto& detached = m_Detached.at(key);
+            CatchUp(detached, m_StepIndex, false);
+            detached.bSavedDelay = false;
             if (delay.bReattach)
             {
                 m_Detached.erase(key);
@@ -539,6 +543,7 @@ namespace NorvesLib::Core::Vegetation
                 MarkChanged(previous.Coord);
             }
         }
+        m_bRestoring = false;
     }
 
     void TrailField::SetProtectionMap(const ProtectionMap* pMap) noexcept
@@ -569,6 +574,9 @@ namespace NorvesLib::Core::Vegetation
             {
                 next = m_pProtectionMap->CaptureSnapshot();
             }
+            // 追いつき中に入力元が地図を借り替えたら、その変更は次の回復か加算で取り込む。
+            m_ProtectionRevision = revision;
+            m_bProtectionMapChanged = false;
             ranges = m_Protection.GetChangedBounds(next);
             for (auto& bounds : ranges)
             {
@@ -590,8 +598,6 @@ namespace NorvesLib::Core::Vegetation
         if (bChanged)
         {
             m_Protection = std::move(next);
-            m_ProtectionRevision = revision;
-            m_bProtectionMapChanged = false;
         }
         if (bStepDaysChanged || !ranges.empty())
         {
@@ -1299,6 +1305,11 @@ namespace NorvesLib::Core::Vegetation
     bool TrailField::CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept
     {
         const auto it = m_Detached.find(MakeChunkKey(coord));
+        // 遅れを保存しなかったチャンクは、植生が追いつく間ずっと同じ値を読める。
+        if (m_bRestoring && (it == m_Detached.end() || !it->second.bSavedDelay))
+        {
+            return stepIndex <= m_StepIndex;
+        }
         if (it == m_Detached.end())
         {
             return stepIndex == m_StepIndex;
@@ -1341,9 +1352,18 @@ namespace NorvesLib::Core::Vegetation
 
     void TrailField::CatchUp(DetachedChunk& detached, uint64_t stepIndex, bool bMarkChanges) noexcept
     {
-        if (detached.LastStep == stepIndex)
+        if (detached.LastStep >= stepIndex)
         {
             return;
+        }
+        if (m_pVegetationState && m_pVegetationState->GetConfig().ChunkSizeMeters == m_Config.ChunkSizeMeters)
+        {
+            // 入力元が各刻みの踏み跡を読むと、ここへ戻るまでに回復が進み、記録が消えることもある。
+            m_pVegetationState->CatchUpChunkTo(detached.Coord, stepIndex);
+            if (detached.LastStep >= stepIndex)
+            {
+                return;
+            }
         }
         const auto it = m_Chunks.find(MakeChunkKey(detached.Coord));
         if (it != m_Chunks.end() && !it->second.bStopped)

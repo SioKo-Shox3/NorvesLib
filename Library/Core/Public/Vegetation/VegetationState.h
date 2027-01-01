@@ -131,7 +131,12 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 同名なら以前の ID を返す。空の名前、途中に終端文字を含む名前、再入の場合は 0。 */
         VegetationInputId RegisterInput(const Container::AnsiString& name) noexcept;
         bool UnregisterInput(VegetationInputId id) noexcept;
-        /** @brief 交換前に古い入力で追いつく。借用先の破棄前に nullptr を渡して解除すること。 */
+        /**
+         * @brief 交換前に古い入力で追いつく。借用先の破棄前に nullptr を渡して解除すること。
+         * 入力元が踏み跡を読む場合は、植生と踏み跡のチャンクの一辺をそろえる。
+         * 同じ座標のチャンクを両方から続けて外し、付けるときも続けて付ける。
+         * どちらを先に付けてもよい。片方だけが外れている間は時計を進めないこと。
+         */
         bool SetInputSource(VegetationInputId id, IVegetationInputSource* pSource) noexcept;
         /** @brief 今の刻みまで進めてから目標を変更する。割合が動くのは次の刻みから。 */
         bool SetInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) noexcept;
@@ -187,6 +192,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         friend class Vegetation;
+        friend class TrailField;
 
         struct Channel
         {
@@ -260,7 +266,8 @@ namespace NorvesLib::Core::Vegetation
         void RebuildTargets(Chunk& chunk, bool bStartSettled = false, bool bPending = false) noexcept;
         void MarkChanged(VegetationChunkCoord coord, uint32_t kind) noexcept;
         void Approach(Chunk& chunk, const ProtectionPlane& freeze) noexcept;
-        void CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
+        void CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept;
+        void CatchUp(DetachedChunk& detached, uint64_t stepIndex, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
         void CatchUpAllDetached() noexcept;
 
         const ProtectionMap* m_pProtectionMap = nullptr;
