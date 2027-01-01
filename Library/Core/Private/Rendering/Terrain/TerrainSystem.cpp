@@ -181,7 +181,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         {
             const TerrainSlot& slot = m_Slots[index];
             TerrainRayHit hit;
-            if (!slot.Field->Raycast(ray, maxDistance, hit, lod) ||
+            if (!slot.Field->Raycast(ray, maxDistance, hit, lod, nullptr, slot.HoleStates.get()) ||
                 (outHit.bValid && hit.Distance >= outHit.Distance))
             {
                 continue;

@@ -119,10 +119,12 @@ namespace NorvesLib::Core::Rendering::Terrain
         bool SampleGround(float x, float z, GroundSample& outSample, uint32_t lod) const;
 
         /// GameThread で全登録の最近の当たりを引く。同距離なら先に登録された高さ場を選ぶ。
+        /// 登録ごとに開いた地表の穴を通り抜ける。タイルの常駐の印は使わない。
         /// 当たりがなければ outHit を既定値に戻して false を返す。
         bool RaycastGround(const Math::Ray& ray, float maxDistance, GroundHit& outHit) const;
 
         /// GameThread で指定した段の最近の当たりを引く。登録順と失敗時の扱いは最細段と同じ。
+        /// 開いた地表の穴を含むセルに達したら、その高さ場ではレイ全体を最細段で調べ直す。
         bool RaycastGround(const Math::Ray& ray, float maxDistance, GroundHit& outHit, uint32_t lod) const;
 
         /// GameThread で各位置の地面を SampleGround と同じ計算で引く。位置の y 成分を z として使う。

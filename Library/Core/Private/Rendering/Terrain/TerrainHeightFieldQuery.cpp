@@ -64,6 +64,13 @@ namespace NorvesLib::Core::Rendering::Terrain
             return residency && grid.TileCells != 0u && !residency->IsAllResident() ? residency : nullptr;
         }
 
+        /// 地表の穴が無いか、すべて塞がっていれば升目ごとの判定を省く。
+        template<typename Grid>
+        const TerrainHoleStates* ActiveHoles(const Grid& grid, const TerrainHoleStates* holes)
+        {
+            return holes && !grid.HoleMarks.empty() && !holes->IsAllClosed() ? holes : nullptr;
+        }
+
         /// 指定された最細の升目が属するタイルの常駐状態を返す
         template<typename Grid>
         bool IsCellResident(const Grid& grid, const TerrainTileResidency* residency, uint32_t column, uint32_t row)
@@ -204,7 +211,7 @@ namespace NorvesLib::Core::Rendering::Terrain
     }
 
     bool TerrainHeightField::Raycast(const Math::Ray& ray, float maxDistance, TerrainRayHit& outHit, uint32_t lod,
-        const TerrainTileResidency* residency) const
+        const TerrainTileResidency* residency, const TerrainHoleStates* holes) const
     {
         if (!m_Grid || !(maxDistance >= 0.0f)
             || !std::isfinite(ray.Origin.x) || !std::isfinite(ray.Origin.y) || !std::isfinite(ray.Origin.z))
@@ -224,6 +231,13 @@ namespace NorvesLib::Core::Rendering::Terrain
         lod = std::min(lod, kHeightLodCount - 1u);
         const uint32_t stride = 1u << lod;
         residency = ActiveResidency(grid, residency);
+        holes = ActiveHoles(grid, holes);
+        // 粗い段と最細段を途中でつなぐと、高さの違いで境に隙間ができ、レイがすり抜ける。
+        // 始点を含め、開いた地表の穴を含むセルに達したらレイ全体を最細段で調べ直す。
+        if (holes && lod != 0u && HasOpenHoleInLodCell(ray.Origin.x, ray.Origin.z, lod, holes))
+        {
+            return Raycast(ray, maxDistance, outHit, 0u, residency, holes);
+        }
         const double originX = (static_cast<double>(ray.Origin.x) - grid.FirstX) / grid.Spacing;
         const double originZ = (static_cast<double>(ray.Origin.z) - grid.FirstZ) / grid.Spacing;
         const double directionX = direction.x / grid.Spacing;
@@ -232,6 +246,7 @@ namespace NorvesLib::Core::Rendering::Terrain
             && (!residency || IsCellResident(grid, residency,
                 std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride) * stride,
                 std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride) * stride))
+            && (!holes || grid.HoleIdAt(originX, originZ, holes) == kInvalidTerrainHoleId)
             && ray.Origin.y < SampleHeight(ray.Origin.x, ray.Origin.z, lod))
         {
             TerrainRayHit hit;
@@ -259,16 +274,37 @@ namespace NorvesLib::Core::Rendering::Terrain
         TerrainRayHit closest;
         closest.Distance = maxDistance;
         bool bHit = false;
-        const auto testCell = [&](uint32_t column, uint32_t row, double, double intervalEnd)
+        bool bRetryFinest = false;
+        const auto testCell = [&](uint32_t column, uint32_t row, double intervalBegin, double intervalEnd)
         {
             const uint32_t firstColumn = column * stride;
             const uint32_t firstRow = row * stride;
-            if (residency && !IsCellResident(grid, residency, firstColumn, firstRow))
+            const uint32_t lastColumn = firstColumn + std::min(stride, grid.Columns - 1u - firstColumn);
+            const uint32_t lastRow = firstRow + std::min(stride, grid.Rows - 1u - firstRow);
+            if (holes && lod != 0u)
+            {
+                // DDA は区間の終端に接するセルも訪れる。手前で当たっていれば、その先の地表の穴は影響しない。
+                if (bRetryFinest || (bHit && closest.Distance < intervalBegin))
+                {
+                    return true;
+                }
+                for (uint32_t z = firstRow; z < lastRow; ++z)
+                {
+                    for (uint32_t x = firstColumn; x < lastColumn; ++x)
+                    {
+                        if (holes->IsOpen(grid.CellHoleId(x, z)))
+                        {
+                            bRetryFinest = true;
+                            return true;
+                        }
+                    }
+                }
+            }
+            if ((residency && !IsCellResident(grid, residency, firstColumn, firstRow))
+                || (holes && lod == 0u && holes->IsOpen(grid.CellHoleId(firstColumn, firstRow))))
             {
                 return bHit && closest.Distance <= intervalEnd;
             }
-            const uint32_t lastColumn = firstColumn + std::min(stride, grid.Columns - 1u - firstColumn);
-            const uint32_t lastRow = firstRow + std::min(stride, grid.Rows - 1u - firstRow);
             // ワールド座標を float に丸めてから引かず、原点との差を double で作ってから渡す。
             const double relativeFirstX = grid.FirstX - ray.Origin.x;
             const double relativeFirstZ = grid.FirstZ - ray.Origin.z;
@@ -325,11 +361,12 @@ namespace NorvesLib::Core::Rendering::Terrain
         // 微小方向でも横移動が無視できない長さなら、通常の DDA で境をたどる。
         if (bSingleCell)
         {
-            testCell(std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride),
-                std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride), begin, end);
-            if (residency && !bHit)
+            const uint32_t column = std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride);
+            const uint32_t row = std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride);
+            testCell(column, row, begin, end);
+            if (!bHit && (residency || (holes && lod == 0u && IsOpenHoleCell(column, row, holes))))
             {
-                // 境界の片側が非常駐でも、共有辺にある隣の常駐セルの三角形を試す。
+                // 片側が非常駐か開いた地表の穴でも、辺や角を共有する隣の地面に当たることがある。
                 // 無限距離の鉛直レイでは始点と同じ XZ だけを調べる。
                 WalkDda(originX, originZ, directionX, directionZ, stride,
                     0u, (grid.Columns - 2u) / stride, 0u, (grid.Rows - 2u) / stride,
@@ -363,6 +400,10 @@ namespace NorvesLib::Core::Rendering::Terrain
             };
             WalkDda(originX, originZ, directionX, directionZ, level.Stride,
                 0u, level.CellColumns - 1u, 0u, level.CellRows - 1u, begin, end, testBlock);
+        }
+        if (bRetryFinest)
+        {
+            return Raycast(ray, maxDistance, outHit, 0u, residency, holes);
         }
         if (bHit)
         {
@@ -525,7 +566,7 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         template<typename Grid, typename Visitor>
         void VisitTriangles(const Grid& grid, const QueryBounds& bounds, const Math::Vector3& origin,
-            const TerrainTileResidency* residency, Visitor&& visitor)
+            const TerrainTileResidency* residency, const TerrainHoleStates* holes, Visitor&& visitor)
         {
             const double minX = (bounds.MinX - grid.FirstX) / grid.Spacing;
             const double maxX = (bounds.MaxX - grid.FirstX) / grid.Spacing;
@@ -560,7 +601,8 @@ namespace NorvesLib::Core::Rendering::Terrain
                     {
                         for (uint32_t column = beginColumn; column <= endColumn; ++column)
                         {
-                            if (residency && !IsCellResident(grid, residency, column, row))
+                            if ((residency && !IsCellResident(grid, residency, column, row))
+                                || (holes && holes->IsOpen(grid.CellHoleId(column, row))))
                             {
                                 continue;
                             }
@@ -590,14 +632,26 @@ namespace NorvesLib::Core::Rendering::Terrain
             }
         }
 
-        void StabilizeNormal(const TerrainHeightField&, const Math::Sphere&, const Math::Vector3&,
-            Math::GeometryContact&)
+        // 地表の穴の内側から縁に触れた形を、面法線で上に押し戻さない。
+        // 最近点が一致して向きが決まらないときは面法線を使う。
+        template<typename Shape>
+        bool IsAxisOverOpenHole(const TerrainHeightField& field, const TerrainHoleStates* holes,
+            const Shape& local, const Math::Triangle& triangle, const Math::Vector3& origin, const Math::Vector3& offset)
         {
-        }
-
-        void StabilizeNormal(const TerrainHeightField&, const Math::Capsule&, const Math::Vector3&,
-            Math::GeometryContact&)
-        {
+            Math::Vector3 axisPoint;
+            Math::Vector3 surfacePoint;
+            if constexpr (std::is_same_v<Shape, Math::Sphere>)
+            {
+                axisPoint = local.Center + offset;
+                surfacePoint = Math::ClosestPointOnTriangle(axisPoint, triangle);
+            }
+            else
+            {
+                Math::ClosestPointsSegmentTriangle(local.PointA + offset, local.PointB + offset, triangle,
+                    axisPoint, surfacePoint);
+            }
+            return axisPoint != surfacePoint
+                && field.IsOpenHoleAt(origin.x + axisPoint.x, origin.z + axisPoint.z, holes);
         }
 
         struct BoxPrismPoint
@@ -784,7 +838,8 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         template<typename Grid, typename Shape>
         uint32_t OverlapGrid(const Grid& grid, const TerrainHeightField& field, const Shape& shape,
-            Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency)
+            Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency,
+            const TerrainHoleStates* holes)
         {
             if (!IsValid(shape))
             {
@@ -792,7 +847,7 @@ namespace NorvesLib::Core::Rendering::Terrain
             }
             const Math::Vector3 origin = QueryOrigin(shape);
             const Shape local = LocalShape(shape, origin);
-            VisitTriangles(grid, GetBounds(shape), origin, residency, [&](const Math::Triangle& triangle)
+            VisitTriangles(grid, GetBounds(shape), origin, residency, holes, [&](const Math::Triangle& triangle)
             {
                 Math::GeometryContact contact;
                 if constexpr (std::is_same_v<Shape, Math::OBB>)
@@ -821,8 +876,8 @@ namespace NorvesLib::Core::Rendering::Terrain
                             return;
                         }
                         contact.Point += origin;
-                        StabilizeNormal(field, local, faceNormal, contact);
-                        if (!(contact.Normal.y > 0.0f))
+                        if (!(contact.Normal.y > 0.0f)
+                            && (!holes || !IsAxisOverOpenHole(field, holes, local, triangle, origin, Math::Vector3())))
                         {
                             contact.Normal = faceNormal;
                         }
@@ -917,7 +972,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         template<typename Grid, typename Shape>
         bool SweepGrid(const Grid& grid, const TerrainHeightField& field, const Shape& shape,
             const Math::Vector3& direction, float maxDistance, Math::GeometrySweepHit& outHit,
-            const TerrainTileResidency* residency)
+            const TerrainTileResidency* residency, const TerrainHoleStates* holes)
         {
             if (!IsValid(shape) || !IsFinite(direction) || !std::isfinite(maxDistance) || maxDistance < 0.0f)
             {
@@ -930,7 +985,7 @@ namespace NorvesLib::Core::Rendering::Terrain
                 return false;
             }
             Container::VariableArray<Math::GeometryContact> contacts;
-            if (OverlapGrid(grid, field, shape, contacts, residency) > 0)
+            if (OverlapGrid(grid, field, shape, contacts, residency, holes) > 0)
             {
                 const Math::GeometryContact* deepest = &contacts[0];
                 for (const Math::GeometryContact& contact : contacts)
@@ -974,7 +1029,7 @@ namespace NorvesLib::Core::Rendering::Terrain
             bool bHit = false;
             bool bUncertain = false;
             bool bInvalid = false;
-            VisitTriangles(grid, bounds, origin, residency, [&](const Math::Triangle& triangle)
+            VisitTriangles(grid, bounds, origin, residency, holes, [&](const Math::Triangle& triangle)
             {
                 const Math::Vector3 faceNormal = FaceNormal(triangle);
                 Math::GeometrySweepHit candidate = SweepTriangle(local, triangle, direction, maxDistance, settings);
@@ -986,7 +1041,8 @@ namespace NorvesLib::Core::Rendering::Terrain
                     || candidate.Result == Math::EGeometrySweepResult::IterationLimit)
                 {
                     candidate.Point += origin;
-                    if (!(candidate.Normal.y > 0.0f))
+                    if (!(candidate.Normal.y > 0.0f)
+                        && (!holes || !IsAxisOverOpenHole(field, holes, local, triangle, origin, unit * candidate.Distance)))
                     {
                         candidate.Normal = faceNormal;
                     }
@@ -1052,24 +1108,30 @@ namespace NorvesLib::Core::Rendering::Terrain
     }
 
     uint32_t TerrainHeightField::OverlapSphere(const Math::Sphere& sphere,
-        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency) const
+        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes) const
     {
         outContacts.clear();
-        return m_Grid ? OverlapGrid(*m_Grid, *this, sphere, outContacts, ActiveResidency(*m_Grid, residency)) : 0u;
+        return m_Grid ? OverlapGrid(*m_Grid, *this, sphere, outContacts,
+            ActiveResidency(*m_Grid, residency), ActiveHoles(*m_Grid, holes)) : 0u;
     }
 
     uint32_t TerrainHeightField::OverlapCapsule(const Math::Capsule& capsule,
-        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency) const
+        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes) const
     {
         outContacts.clear();
-        return m_Grid ? OverlapGrid(*m_Grid, *this, capsule, outContacts, ActiveResidency(*m_Grid, residency)) : 0u;
+        return m_Grid ? OverlapGrid(*m_Grid, *this, capsule, outContacts,
+            ActiveResidency(*m_Grid, residency), ActiveHoles(*m_Grid, holes)) : 0u;
     }
 
     uint32_t TerrainHeightField::OverlapBox(const Math::OBB& box,
-        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency) const
+        Container::VariableArray<Math::GeometryContact>& outContacts, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes) const
     {
         outContacts.clear();
-        return m_Grid ? OverlapGrid(*m_Grid, *this, box, outContacts, ActiveResidency(*m_Grid, residency)) : 0u;
+        return m_Grid ? OverlapGrid(*m_Grid, *this, box, outContacts,
+            ActiveResidency(*m_Grid, residency), ActiveHoles(*m_Grid, holes)) : 0u;
     }
 
     bool TerrainHeightField::SweepSphere(const Math::Sphere& sphere, const Math::Vector3& direction,
@@ -1085,16 +1147,18 @@ namespace NorvesLib::Core::Rendering::Terrain
     }
 
     bool TerrainHeightField::SweepSphere(const Math::Sphere& sphere, const Math::Vector3& direction,
-        float maxDistance, Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency) const
+        float maxDistance, Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes) const
     {
         return m_Grid && SweepGrid(*m_Grid, *this, sphere, direction, maxDistance, outHit,
-            ActiveResidency(*m_Grid, residency));
+            ActiveResidency(*m_Grid, residency), ActiveHoles(*m_Grid, holes));
     }
 
     bool TerrainHeightField::SweepCapsule(const Math::Capsule& capsule, const Math::Vector3& direction,
-        float maxDistance, Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency) const
+        float maxDistance, Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes) const
     {
         return m_Grid && SweepGrid(*m_Grid, *this, capsule, direction, maxDistance, outHit,
-            ActiveResidency(*m_Grid, residency));
+            ActiveResidency(*m_Grid, residency), ActiveHoles(*m_Grid, holes));
     }
 } // namespace NorvesLib::Core::Rendering::Terrain

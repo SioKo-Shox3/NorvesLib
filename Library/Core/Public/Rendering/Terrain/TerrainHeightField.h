@@ -348,27 +348,31 @@ namespace NorvesLib::Core::Rendering::Terrain
         /// 原点がフットプリント内で地表より下なら距離 0・零法線。手続きの作り方・零方向・不正な距離は false
         bool Raycast(const Math::Ray& ray, float maxDistance, TerrainRayHit& outHit) const;
         /// 指定した段の三角形へレイを当てる。範囲外の段は段 3、非常駐のセルは地表がないものとして扱う。
-        /// 粗いセルの常駐はその最初の最細の升目が属するタイルで決める。タイルの無い格子では常駐の印を無視する
+        /// 粗いセルの常駐はその最初の最細の升目が属するタイルで決める。タイルの無い格子では常駐の印を無視する。
+        /// 開いた地表の穴を含むセルに達したら、レイ全体を最細段で調べ直し、開いた升目を飛ばす。
+        /// レイ・重なり・掃引のいずれも holes が nullptr なら地表の穴はすべて塞がっているものとする。
         bool Raycast(const Math::Ray& ray, float maxDistance, TerrainRayHit& outHit, uint32_t lod,
-            const TerrainTileResidency* residency = nullptr) const;
+            const TerrainTileResidency* residency = nullptr, const TerrainHoleStates* holes = nullptr) const;
 
         /// 格子の各三角形との接触を outContacts に入れ、件数を返す。呼ぶたびに配列を空にする。
         /// 地表の下は固体とし、法線は地形から形へ向く上向きの単位ベクトル。球とカプセルは辺・頂点でも最近点の法線を使う。
+        /// ただし球の中心やカプセルの軸上の最近点が開いた地表の穴の内側にあり、三角形との距離が 0 でなければ、
+        /// 横や下を向く最近点の法線もそのまま返す。
         /// 箱の深さは各三角形の下の鉛直の柱と箱の共通部分の最深点から、面法線に沿って測る。
         /// 接触点は最深点の面への射影。最深点の XZ が三角形の辺・頂点なら滑らかな地形法線を使い、取得できなければ面法線を使う。
         /// 手続きの作り方では 0。形の値は有限、半径・半長は非負、箱の軸は正規直交であること
         uint32_t OverlapSphere(const Math::Sphere& sphere, Container::VariableArray<Math::GeometryContact>& outContacts) const;
         uint32_t OverlapCapsule(const Math::Capsule& capsule, Container::VariableArray<Math::GeometryContact>& outContacts) const;
         uint32_t OverlapBox(const Math::OBB& box, Container::VariableArray<Math::GeometryContact>& outContacts) const;
-        /// 非常駐タイルの升目を除いて、最細段の三角形との接触を返す
+        /// 非常駐タイルと開いた地表の穴の升目を除いて、最細段の三角形との接触を返す
         uint32_t OverlapSphere(const Math::Sphere& sphere, Container::VariableArray<Math::GeometryContact>& outContacts,
-            const TerrainTileResidency* residency) const;
+            const TerrainTileResidency* residency, const TerrainHoleStates* holes = nullptr) const;
         uint32_t OverlapCapsule(const Math::Capsule& capsule, Container::VariableArray<Math::GeometryContact>& outContacts,
-            const TerrainTileResidency* residency) const;
+            const TerrainTileResidency* residency, const TerrainHoleStates* holes = nullptr) const;
         uint32_t OverlapBox(const Math::OBB& box, Container::VariableArray<Math::GeometryContact>& outContacts,
-            const TerrainTileResidency* residency) const;
+            const TerrainTileResidency* residency, const TerrainHoleStates* holes = nullptr) const;
 
-        /// 格子の地形に向けて形を並進掃引する。向きは正規化し、距離は m、法線は地形から形へ上向き。
+        /// 格子の地形に向けて形を並進掃引する。向きは正規化し、距離は m、法線の向きは接触時の位置で重なりと同じ規則で決める。
         /// 始点で接触・地中への侵入があれば最も深い接触を距離 0・bStartPenetrating で返す。
         /// 最小距離を確定できない IterationLimit は false を返し、outHit に未確定の安全側の位置を残す。
         /// 手続きの作り方・不正な入力・接触なしは false。距離 0 では零方向も許す
@@ -376,11 +380,13 @@ namespace NorvesLib::Core::Rendering::Terrain
             Math::GeometrySweepHit& outHit) const;
         bool SweepCapsule(const Math::Capsule& capsule, const Math::Vector3& direction, float maxDistance,
             Math::GeometrySweepHit& outHit) const;
-        /// 非常駐タイルの升目を除いて、最細段の三角形へ掃引する
+        /// 非常駐タイルと開いた地表の穴の升目を除いて、最細段の三角形へ掃引する
         bool SweepSphere(const Math::Sphere& sphere, const Math::Vector3& direction, float maxDistance,
-            Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency) const;
+            Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency,
+            const TerrainHoleStates* holes = nullptr) const;
         bool SweepCapsule(const Math::Capsule& capsule, const Math::Vector3& direction, float maxDistance,
-            Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency) const;
+            Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency,
+            const TerrainHoleStates* holes = nullptr) const;
 
         /// 格子から作ったか
         bool IsGrid() const
