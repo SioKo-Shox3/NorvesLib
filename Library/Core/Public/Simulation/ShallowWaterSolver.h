@@ -15,7 +15,7 @@
 namespace NorvesLib::Thread
 {
     class JobSystem;
-} // namespace NorvesLib::Thread
+}
 
 namespace NorvesLib::Core::Simulation
 {
@@ -219,4 +219,4 @@ namespace NorvesLib::Core::Simulation
         Container::VariableArray<ShallowWaterBoundary> m_Boundaries;
         EdgeTable m_EdgeFaces;
     };
-} // namespace NorvesLib::Core::Simulation
+}
