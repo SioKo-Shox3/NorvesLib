@@ -25442,3 +25442,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `W0-WR00-TERRAIN-LAYERS-P1` も `Scripts/CookAssets.ps1` を変える。同じ台本で `Get-TerrainPaintStampTexts` を `Get-TerrainImageStampTexts` に改名したので、後から入る側で合わせる。
   - Windows PowerShell 5.1 での台本の実行は、この PC では確かめられない。5.1 に無い書き方は使っていない。
 - U3 地形の記述の `holes` を読み、`HOL0` と穴の表を焼く: 着地(直し 0 回)
+- U4 穴の書き方・`HOL0`・穴の表・蓋の焼き方を NVTRN の文書に書く: 着地(直し 0 回)
