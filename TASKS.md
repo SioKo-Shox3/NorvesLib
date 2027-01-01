@@ -13389,3 +13389,20 @@ TASK にした理由（判断の根拠）:
   - 今は途中で草を差し替える呼び手が無いので、この費用はまだ表に出ていない。W1-WR06-GRASS-APPLY が入ると、草を差し替えるたびに掛かる。
   - 描画スレッドで動く処理なので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
   - 人が後で見るところ: 草原（`--scene=grassland`）で草の出方が前と同じこと。W1-WR06-GRASS-APPLY の後は、密度を 0 から戻したチャンクに草が戻り、隣のチャンクの草が欠けないこと。
+
+## W0-WR01-SLEEP-P1: `CopyEditableProperties` が、部品やエンティティを見分ける番号と、実行中の状態の印を写さないようにする
+- status: todo
+- done-when: (1) `Core::CopyEditableProperties(dst, src)` が、プレハブとシーンの復元と同じ除外の規則を使う。除外するのは、部品の `ComponentId` と `bBegunPlay`、エンティティの `ObjectId` と `bPendingDestroy`、`MeshComponent` の `CurrentLODLevel`。判定は既存の `ShouldSkipPrefabRestoreProperty`(`Object/PrefabAsset.h`)を呼んで行い、同じ名前の一覧を別に作らない。
+  (2) 同じ型の部品を 2 つ作って呼んでも、`dst` の `ComponentId` と `bBegunPlay` は呼ぶ前の値のまま残る。除外した欄は、戻り値の写した数に入れない。
+  (3) 除外しない欄の写し方、型が合わないときに 0 を返すこと、関数の引数は変えない。`ShouldSkipPrefabRestoreProperty` の中身と、プレハブ・シーン・スクリプトの側の動きも変えない。
+  (4) `ObjectPropertyOps.h` の宣言に、写さない欄と戻り値の意味を日本語のコメントで書く。
+  (5) (1)〜(3) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Object/ObjectPropertyOps.cpp, Library/Core/Public/Object/ObjectPropertyOps.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR01-SLEEP
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `ObjectPropertyOps.cpp` 88〜119 行は、`GetAllProperties()` の全部の欄に `CopyValueFrom` を呼び、除外が無い。`ComponentId` と `bBegunPlay` は `Component.h` 311・315 行で `PROPERTY` として登録されているので、そのまま写る。
+  - 影響: `SceneView` は描画の登録を `ComponentId` で引く(`SceneView.h` の `m_MeshProxyIndex` など)ので、番号が重なると 2 つの部品の登録が同じ鍵になる。`bBegunPlay` が写ると、開始していない部品が開始済みの扱いになり、開始の処理が走らない。
+  - 今、リポジトリの中にこの関数を呼ぶ所は無い。公開ヘッダにある関数なので、消さずに正しく動くように直す。
+  - 手本: `World.cpp` 780 行、`SceneSerializer.cpp` 1534 行、`ScriptBindingContext.cpp` 217 行が、同じ除外の関数を使っている。渡すクラスは写す先(`dstClass`)、欄は `dstProperty` にする。
