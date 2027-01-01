@@ -135,10 +135,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR07-SCATTER-APPLY: 植生の状態に合わせて、散布の個体を順位の順に出し入れする
-- status: blocked
+- status: todo
 - after: W1-WR05-VEGETATION-STATE
 - gr: WR07
-- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。1 フレームの上限で切り替えが数フレームに分かれるときは、そのフレームで見直しが済み、同じ段（常駐中で画面の外・常駐中で待ち時間切れ・常駐の要求なし）で切り替えられる候補を、チャンクをまたいで比べ、隠すときは順位の高い個体から、戻すときは低い個体から選ぶ。描画を始めるのを待つ組は、常駐の候補の順に先に合わせてよく、この比較に含めない。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。分類のある個体を密度で出し入れしても、分類の無い散布の当たりと、セルの記述に直接書いた当たりは登録し直さず、続いている重なりに `OverlapBegin`・`OverlapEnd` を出さない（セルの当たりと散布チャンクの当たりの両方）。同じ鍵で登録した分類のある個体どうしは、まとめて登録し直してよい。
+- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。1 フレームの上限で切り替えが数フレームに分かれるときは、そのフレームで見直しが済み、同じ段（常駐中で画面の外・常駐中で待ち時間切れ・常駐の要求なし）で切り替えられる候補を、チャンクをまたいで比べ、隠すときは順位の高い個体から、戻すときは低い個体から選ぶ。描画を始めるのを待つ組は、常駐の候補の順に先に合わせてよく、この比較に含めない。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。分類のある個体を密度で出し入れしても、分類の無い散布の当たりと、セルの記述に直接書いた当たりは登録し直さず、続いている重なりに `OverlapBegin`・`OverlapEnd` を出さない（セルの当たりと散布チャンクの当たりの両方）。同じ鍵で登録した分類のある個体どうしは、まとめて登録し直してよい。(7) セルの記述が参照する散布の一部が外れていても、残っている分類のある散布の印が変わったら、そのセルの分類のある種の当たりを作り直し、隠れた個体の当たりを外す。外れている散布の分は、その作り直しで除く。散布を外しただけのときは、今と同じくセルの当たりを残してよい。同じ名前で入れ直した散布は、その散布か、同じセルの分類のある別の散布の印が次に変わって作り直すときに拾う。それまで、またはセルを読み込み直すまで、除いた当たりが戻らなくてよい。初めて登録するときに参照する散布か種が見つからなければ、今と同じく失敗にする。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Private/Engine/Engine.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
@@ -188,7 +188,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。保護の対象は植生と踏み跡だけで、行動の制限ではないことをコメントに書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR09-PROTECTION-APPLY: 植生の状態が、凍結した升目を動かさない
-- status: todo
+- status: done
 - after: W2-WR08-PROTECTION-MAP, W1-WR05-VEGETATION-STATE
 - gr: WR09
 - done-when: (1) 植生の状態の刻みが、升目の変化の量に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない（飛ばす）。(2) 領域が後から変わったら、次の `Advance` から効く。(3) 踏み倒しの一時的な見た目（`WorldFieldPass`）は変えない。(4) 踏み跡の場が同じ問い合わせを使えるよう、升目の並びでまとめて引く口を足す。
@@ -200,9 +200,9 @@
 - status: todo
 - after: W0-WR00-TERRAIN-LAYERS, W2-WR08-PROTECTION-MAP
 - gr: WR08
-- done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層を書かず、出力は今と同じ。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
+- done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層も一覧も書かず、地形のパッケージと manifest の地形の行は今と同じ。manifest から消すのは、前に地形と一緒に焼いた一覧の行（既存の地形の行が `nvtrn.v0.height16`・`Trn0` で、一覧の行が `raw.v0`、項目名が「地形の項目名 + `.protection.json`」、パッケージと `source_hash` が地形の行と同じ）だけにする。それ以外の行は残し、残る行のパッケージと出力先が重なるときは今までどおり止める。モデルの衝突形状など、地形以外の焼き込みの競合の検査は変えない。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainLayers, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/CMakeLists.txt, Scripts/CookAssets.ps1, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR10-SCATTER-EDITS: 散布の手の修正を差分で持ち、作り直しの後に当て直す

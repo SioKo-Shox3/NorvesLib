@@ -3,11 +3,13 @@
 /**
  * 焼いた密度を上限とし、草・低木・木の割合をそれぞれ掛けて表示密度を求める。
  * 始まりの割合は入力の積（目標）に等しく、入力がなければ 1。
- * 毎刻み、割合 += (目標 − 割合) × (1 − exp(−刻み日数 / 時定数)) とする。
- * 外した間は最後の刻みで止め、追いつくときは各刻みの入力を先に反映する。
- * 全種別が落ち着き、入力も変わらない区間だけをまとめて進める。
+ * 毎刻み、割合 += (目標 − 割合) × (1 − exp(−刻み日数 / 時定数)) × (1 − 凍結の強さ) とする。
+ * 凍結の強さは升目の中心で決め、強さが 1 の升目は目標に固定するときも書き換えない。
+ * 刻みの始めに保護を写し、保護が変わる範囲の外れたチャンクを前の写しで追いつかせる。
+ * 追いつくときは各刻みの入力を先に反映し、全種別の割合も入力も変わらない区間はまとめて進める。
  */
 
+#include "Vegetation/ProtectionMap.h"
 #include "Vegetation/WorldSimulationClock.h"
 #include "Container/Span.h"
 #include "Container/String.h"
@@ -71,7 +73,11 @@ namespace NorvesLib::Core::Vegetation
         VegetationPlane Planes[VegetationKindCount]; // 草・低木・木の順
     };
 
-    /** @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。呼び出し中は状態の変更を受け付けない。 */
+    /**
+     * @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。
+     * 問い合わせ中は植生の状態の変更を受け付けず、SetInput などは false を返す。
+     * 保護地図の変更や借り替えはできる。
+     */
     class IVegetationInputSource
     {
     public:
@@ -108,6 +114,13 @@ namespace NorvesLib::Core::Vegetation
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
 
+        /**
+         * @brief 次の刻みで使う地図を借りる。nullptr は保護なし。
+         * 地図を破棄する前に、別の地図に借り替えるか nullptr で外すこと。
+         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
+         */
+        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
+
         /** @brief 呼び手が焼いた資産のハッシュを設定してから始まりの値を渡す。変更時は控えも消す。 */
         bool SetBakedAssetHash(uint64_t hash) noexcept;
         uint64_t GetBakedAssetHash() const noexcept
@@ -126,6 +139,7 @@ namespace NorvesLib::Core::Vegetation
         /**
          * @brief 始まりの値は、その座標の SetInput・ClearInput や、AttachChunk・CatchUpChunk などで
          * 追いつく処理より先に渡す。保存に含まれる口だけは復元後に渡してもよい。
+         * 始まりの割合は、保存にないチャンクの復元と同じく凍結中の升目にも反映する。
          * 記録のない口に初めて渡す値は、まだ追いついていない刻みにも始まりからあった入力として使う。
          * 復元・SetInput・入力元のいずれかで既に記録がある口に初めて渡すときは、
          * 控えだけを更新し、現在の入力・割合・版を保つ。
@@ -149,7 +163,7 @@ namespace NorvesLib::Core::Vegetation
         bool CollectChanges(VegetationKind kind, VegetationChangeCursor& cursor,
                             Container::VariableArray<VegetationChunkCoord>& outChunks) const noexcept;
         /**
-         * @brief 目標へ近づいているか、いずれかの入力が始まりの値と異なるときに true。
+         * @brief 割合が目標と異なるときは、凍結などで止まっていても true。入力が始まりの値と異なる場合も含む。
          * 復元した口の始まりの値を待っている間も true を返す。
          */
         bool HasDifference(VegetationChunkCoord coord) const noexcept;
@@ -200,6 +214,7 @@ namespace NorvesLib::Core::Vegetation
             VegetationPlane Ratio;
             VegetationPlane Target; // 落ち着いた後の目標は Ratio と同じなので配列を残さない。
             bool bSettled = true;
+            bool bStopped = false; // 目標と違うまま、今の凍結と係数では割合が変わらない。
         };
 
         struct Chunk
@@ -208,7 +223,7 @@ namespace NorvesLib::Core::Vegetation
             Container::UnorderedMap<VegetationInputId, InputRecord> Inputs;
             Layer Layers[VegetationKindCount];
 
-            bool IsSettled() const noexcept;
+            bool NeedsStep() const noexcept;
             bool HasDifference() const noexcept;
         };
 
@@ -226,9 +241,12 @@ namespace NorvesLib::Core::Vegetation
         };
 
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock,
-                                        Container::VariableArray<DetachedChunk>& pending) noexcept;
+        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept;
         uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
+        void PrepareStep(bool bStepDaysChanged) noexcept;
+        void ResumeChunk(Chunk& chunk) noexcept;
+        ProtectionPlane SampleFreeze(VegetationChunkCoord coord) const noexcept;
+        const ProtectionPlane& GetFreeze(VegetationChunkCoord coord) noexcept;
         void SetStepDays(double days) noexcept;
         Channel* FindChannel(VegetationInputId id) noexcept;
         const Chunk* FindChunk(VegetationChunkCoord coord) const noexcept;
@@ -238,10 +256,15 @@ namespace NorvesLib::Core::Vegetation
         bool IsCurrentInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) const noexcept;
         void RebuildTargets(Chunk& chunk, bool bStartSettled = false, bool bPending = false) noexcept;
         void MarkChanged(VegetationChunkCoord coord, uint32_t kind) noexcept;
-        void Approach(Chunk& chunk) noexcept;
-        void CatchUp(DetachedChunk& detached) noexcept;
+        void Approach(Chunk& chunk, const ProtectionPlane& freeze) noexcept;
+        void CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
         void CatchUpAllDetached() noexcept;
 
+        const ProtectionMap* m_pProtectionMap = nullptr;
+        // どの外れたチャンクでも、まだ計算していない過去の刻みにはこの写しを使える。
+        ProtectionSnapshot m_Protection;
+        uint64_t m_ProtectionRevision = 0;
+        bool m_bProtectionMapChanged = false;
         VegetationStateConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;
@@ -255,6 +278,8 @@ namespace NorvesLib::Core::Vegetation
         mutable bool m_bInSource = false;
         Container::VariableArray<Channel> m_Channels; // 入力名の昇順
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
+        // 保護を引いたチャンクだけに控えを持つ。記録がなければ次に進めるときに引き直す。
+        Container::UnorderedMap<uint64_t, ProtectionPlane> m_FreezeByChunk;
         Container::UnorderedMap<uint64_t, ChunkRevisions> m_Revisions;
         Container::UnorderedMap<uint64_t, DetachedChunk> m_Detached;
         Container::UnorderedSet<Chunk*> m_Active; // 再ハッシュしても要素のアドレスは変わらない。

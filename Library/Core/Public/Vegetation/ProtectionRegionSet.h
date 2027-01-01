@@ -44,6 +44,20 @@ namespace NorvesLib::Core::Vegetation
         ProtectionSample Sample(float x, float z) const;
 
     private:
+        friend class ProtectionSnapshot;
+
+        // 一括取得の間だけ領域を借りる。並びごとに候補を持つので、同時に読み取っても干渉しない。
+        struct Candidate
+        {
+            const ProtectionRegion* Region;
+            ProtectionBounds Bounds;
+        };
+        using Candidates = Container::VariableArray<Candidate>;
+
+        static ProtectionBounds GetSampleBounds(const ProtectionRegion& region);
+        Candidates CollectCandidates(const ProtectionBounds& bounds) const;
+        static ProtectionSample SampleCandidates(const Candidates& candidates, float x, float z);
+
         struct Level
         {
             size_t RegionCount = 0;
