@@ -317,9 +317,9 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
-- status: blocked
+- status: todo
 - gr: WR20
-- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。柱と入口の端が岩や空洞に届くかは、勾配を選ぶために点をずらす前の値で判定し、柱の端が岩の面に触れていれば（1e-6 m 以内の差を含む）岩に届いたとみなす。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。勾配は、値を決める面の勾配にする。ただし、調べる点での値の差が 1 mm（0.001 m。勾配の大きさの上限で割る前の値で比べる）以下の面が複数あるときは、そのどれかの勾配か、それらの間の勾配でよい。曲がった壁では、向きや通路の中の位置が違う接平面を別の面と数える。この幅は、区間の途中でも端でも同じとする。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方と、(1)(2) の判定の幅を `Docs/Architecture/CaveSpec.md` に書く。
+- done-when: (1) 地層の段が急な部屋で、値を決める床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`floor` の `flatness` 1・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.125・`depth_m` 512・`edge_ratio` 0.001953125、部屋は `rounded_box` 1 つ（`center` [0, 0.8748779296875, 0]、`half_extents_m` [600, 600, 600]、`corner_radius_m` 1）。`CaveSdf::Sample({488.7713, 0.8748779296875, 0})` の勾配が (0, -1/L, 0) になる（L は `GetSlopeLimit` の値で、約 6291457）。(2) 別の寸法でも同じく床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`blend_m` 1、`floor` の `flatness` 0.5・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.1・`depth_m` 2000・`edge_ratio` 0.001、部屋は `rounded_box` 1 つ（`center` [0, 2500.70195, 0]、`half_extents_m` [5000, 5000, 5000]、`corner_radius_m` 0）。`CaveSdf::Sample({4565.5168, 0.69995, 0})` の勾配が (0, -1/L, 0) になる（L は約 6.0e7）。(3) 部屋の床と壁の比較、通路・部屋・入口の合成、柱の合成のどれでも、勾配を選ぶために点をずらすことで各形の値が変わる量が、L で割る前の値で 1e-6 m 程度以下になる（ずらす幅を 1e-9 m と 1e-6 m ÷ L の小さい方にする）。(4) L が 1000 未満の記述では、ずらす幅が今と同じ 1e-9 m で、`Sample` の値と勾配が変わらない。(5) `Docs/Architecture/CaveSpec.md` の、点をずらす幅と値の変化の説明が実装と合っている。(6) verify の AssetCook の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
