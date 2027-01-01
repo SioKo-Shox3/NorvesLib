@@ -191,6 +191,8 @@ namespace NorvesLib::Core::Scatter
         /// 散布に重複しない名前を付ける。空なら名前を外す。
         bool SetScatterName(ScatterHandle handle, Container::AnsiStringView name);
         ScatterHandle FindScatter(Container::AnsiStringView name) const;
+        /// 名前のある散布を読み込んだ順に返す。
+        void CollectScatterNames(Container::VariableArray<Container::AnsiString>& outNames) const;
         Container::TSharedPtr<const Asset::CookedScatterData> GetData(ScatterHandle handle) const;
         /// 距離による常駐を切り替える。無効にすると固定されていない単位を解放する。
         bool SetDistanceResidency(ScatterHandle handle, bool bEnabled);
