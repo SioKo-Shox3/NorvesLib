@@ -1235,6 +1235,7 @@ namespace NorvesLib::Tools::AssetCook
                 intermediates->DryGrass.resize(count);
                 intermediates->Road.resize(count);
                 intermediates->Rock.resize(count);
+                intermediates->GrassDensity.resize(count);
             }
             const double flowDenominator = std::log1p(recipe.Wetness.FlowRefCells);
             const double drySpacing = recipe.DryGrass.Noise.ScaleM / cellSizeM;
@@ -1334,10 +1335,15 @@ namespace NorvesLib::Tools::AssetCook
                     }
 
                     const TerrainGrassDensityRule& rule = recipe.GrassDensity;
-                    double grass = std::clamp(rule.Base * (1.0 - Ramp(slope, rule.SlopeStartDeg, rule.SlopeZeroDeg)) *
+                    const double suppressed = rule.Base * (1.0 - Ramp(slope, rule.SlopeStartDeg, rule.SlopeZeroDeg)) *
                         (1.0 - Ramp(wet, rule.WetStart, rule.WetZero)) * (1.0 - rule.RoadSuppress * road) *
-                        (1.0 - rule.RockSuppress * rock), 0.0, 1.0);
-                    grass = ApplyPaints(grass, index, paintGroups[4], recipe, paints);
+                        (1.0 - rule.RockSuppress * rock);
+                    // GRS0 はペイントの前に 1 で切る。草の場では適性を掛けるまで上限を設けない。
+                    const double grass = ApplyPaints(std::clamp(suppressed, 0.0, 1.0), index, paintGroups[4], recipe, paints);
+                    if (intermediates)
+                    {
+                        intermediates->GrassDensity[index] = ApplyPaints(std::max(suppressed, 0.0), index, paintGroups[4], recipe, paints);
+                    }
                     if (!std::isfinite(grass))
                     {
                         return Fail(outError, "標本 (x=%u, z=%u) の草密度を有限値で計算できません。grass_density とペイントの値を見直してください。", x, z);

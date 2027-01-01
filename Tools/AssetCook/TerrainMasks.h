@@ -176,6 +176,7 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<double> DryGrass;         // MSK0 の G、枯れ草 [0..1、無次元]。
         Core::Container::VariableArray<double> Road;             // MSK0 の B、道 [0..1、無次元]。
         Core::Container::VariableArray<double> Rock;             // MSK0 の A、岩 [0..1、無次元]。
+        Core::Container::VariableArray<double> GrassDensity;     // 抑えとペイントを適用した草の密度 [無次元、0 以上、1 を超えることがある]。
     };
 
     // 自分を含む流入標本数と窪地を埋めた高さ [m] を index = z * Width + x の順で返す。

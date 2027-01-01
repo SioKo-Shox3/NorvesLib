@@ -25130,3 +25130,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験、アプリの起動、撮影、GPU の計測（どれも回さない決まり）。
 - 人が見るときの見どころ: 反復 2 と同じ。草原の場面の草・低木・岩の並びが前と変わらないことを見る。
 - Next: W1-SCENE で `habitat` を使う草の場を作るときは、`source.terrain` に地形の記述（JSON）を指定し、`grass_density.base` を 1 以下にする。
+- U4 草の場の cook が、切る前・丸める前の草の密度を地形の計算から受け取り、適性を掛けて 1 回だけ丸める: 着地(直し 0 回)

@@ -9,7 +9,7 @@
 #include "Text/JsonDocument.h"
 #include "Vegetation/GrassSpecies.h"
 
-#include <charconv>
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <exception>
@@ -394,35 +394,18 @@ namespace NorvesLib::Tools::AssetCook
             return static_cast<uint8_t>(std::clamp(std::lround(value), 0l, 255l));
         }
 
-        bool ParseJson(Span<const uint8_t> text, Core::JsonDocument& document)
+        double InterpolateGrassDensity(const Asset::CookedTerrainData& terrain, Span<const double> density, double gx, double gz)
         {
-            if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
-            {
-                text = {text.data() + 3, text.size() - 3};
-            }
-            return Core::JsonDocument::TryParseUtf8(text, document);
-        }
-
-        bool CheckHabitatDensity(Span<const uint8_t> spec, AnsiString& error)
-        {
-            Core::JsonDocument document;
-            if (!ParseJson(spec, document))
-            {
-                return Fail(error, "地形の記述を読み直せません。source.terrain に指定した JSON を確認してください。");
-            }
-            const auto density = document.GetRoot().FindMember("recipe").FindMember("grass_density");
-            const double base = density.FindMember("base").AsNumber(TerrainGrassDensityRule{}.Base);
-            if (base > 1.0)
-            {
-                char value[32];
-                const auto number = std::to_chars(value, value + sizeof(value), base);
-                error = "地形の基準密度 recipe.grass_density.base は ";
-                error.append(value, number.ptr - value);
-                error += " です。適性を掛ける前に密度が上限の 1 で切られることがあります。"
-                         "habitat を使う場合は基準密度を 1 以下にしてください。";
-                return false;
-            }
-            return true;
+            // gx と gz は地形全体の升目の座標。各行には右端の標本も含む。
+            const size_t width = static_cast<size_t>(terrain.CellCountX) + 1;
+            const double x = std::clamp(gx, 0.0, static_cast<double>(terrain.CellCountX));
+            const double z = std::clamp(gz, 0.0, static_cast<double>(terrain.CellCountZ));
+            const size_t x0 = static_cast<size_t>(x), z0 = static_cast<size_t>(z);
+            const size_t x1 = std::min<size_t>(x0 + 1, terrain.CellCountX);
+            const size_t z1 = std::min<size_t>(z0 + 1, terrain.CellCountZ);
+            const double top = std::lerp(density[z0 * width + x0], density[z0 * width + x1], x - x0);
+            const double bottom = std::lerp(density[z1 * width + x0], density[z1 * width + x1], x - x0);
+            return std::lerp(top, bottom, z - z0);
         }
 
         struct HabitatCandidate
@@ -466,22 +449,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             const auto& speciesList = table.GetAll();
             const bool bUseHabitat = speciesList[speciesId].bHasHabitat;
+            const bool bCookedTerrain = path.extension() == ".nvtrn";
+            const bool bUseGridDensity = bUseHabitat && !bCookedTerrain;
+            VariableArray<double> gridDensity;
             VariableArray<uint8_t> bytes;
-            if (path.extension() == ".nvtrn")
+            if (bCookedTerrain)
             {
-                if (bUseHabitat)
-                {
-                    AnsiString name;
-                    if (!Text(source.FindMember("terrain"), name, error))
-                    {
-                        return false;
-                    }
-                    error = "source.terrain に指定した ";
-                    error += name;
-                    error += " には基準密度 recipe.grass_density.base が保存されていません。"
-                             "habitat を使う場合は、地形の記述（JSON）のパスを指定してください。";
-                    return false;
-                }
                 if (!Read(path, bytes, error))
                 {
                     return false;
@@ -491,24 +464,18 @@ namespace NorvesLib::Tools::AssetCook
             else
             {
                 TerrainSpecCookResult result;
-                if (!CookTerrainSpecFile(path, result, error))
+                if (!CookTerrainSpecFile(path, result, error, bUseGridDensity ? &gridDensity : nullptr))
                 {
                     return false;
                 }
-                for (size_t i = 0; i < result.InputFiles.size(); ++i)
+                for (const auto& file : result.InputFiles)
                 {
                     VariableArray<uint8_t> dependency;
-                    if (!Read(result.InputFiles[i], dependency, error))
+                    if (!Read(file, dependency, error))
                     {
                         return false;
                     }
-                    // 先頭は CookTerrainSpecFile が検査した地形の記述。
-                    const Span<const uint8_t> data(dependency.data(), dependency.size());
-                    if (bUseHabitat && i == 0 && !CheckHabitatDensity(data, error))
-                    {
-                        return false;
-                    }
-                    HashFile(input.SourceHash, data);
+                    HashFile(input.SourceHash, {dependency.data(), dependency.size()});
                 }
                 bytes = std::move(result.Build.NvtrnBytes);
             }
@@ -526,8 +493,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (bUseGridDensity && gridDensity.size() != (static_cast<uint64_t>(terrain.CellCountX) + 1) *
+                                                        (static_cast<uint64_t>(terrain.CellCountZ) + 1))
+            {
+                return Fail(error, "草の密度の標本数が地形の格子と一致しません。地形の recipe を確認してください。");
+            }
             VariableArray<Asset::CookedTextureData> density, masks;
-            if (!LoadTerrainLayers(terrain, TerrainGrassLayerFourCC, Asset::CookedTexturePixelFormat::R8UNorm, density, error) ||
+            if ((!bUseGridDensity && !LoadTerrainLayers(terrain, TerrainGrassLayerFourCC, Asset::CookedTexturePixelFormat::R8UNorm, density, error)) ||
                 !LoadTerrainLayers(terrain, TerrainMaskLayerFourCC, Asset::CookedTexturePixelFormat::RGBA8UNorm, masks, error))
             {
                 return false;
@@ -594,10 +566,18 @@ namespace NorvesLib::Tools::AssetCook
                                         chunk.A[dst + 3] = static_cast<uint8_t>(candidate.SpeciesId);
                                     }
                                 }
-                                // base が 1 以下の地形だけを受け付けるので、道・岩・湿り・傾斜で抑えた密度は上限を超えない。
-                                // GRS0 の 8 ビット化による差を除けば、抑える前に適性を掛けた場合と同じになる。
-                                const double value = InterpolateLayer(terrain, density, gx, gz, 1, 0);
-                                chunk.A[dst] = static_cast<uint8_t>(std::lround(value * best));
+                                if (bUseGridDensity)
+                                {
+                                    // JSON では抑えとペイントを適用した密度に適性を掛けてから、範囲を 0〜1 に収める。
+                                    const double value = InterpolateGrassDensity(terrain, gridDensity, gx, gz);
+                                    chunk.A[dst] = static_cast<uint8_t>(std::lround(std::clamp(value * best, 0.0, 1.0) * 255.0));
+                                }
+                                else
+                                {
+                                    // NVTRN では保存済みの GRS0 を小数のまま補間し、適性を掛けた後にだけ丸める。
+                                    const double value = InterpolateLayer(terrain, density, gx, gz, 1, 0);
+                                    chunk.A[dst] = static_cast<uint8_t>(std::lround(value * best));
+                                }
                             }
                             else
                             {
@@ -634,8 +614,13 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             HashFile(input.SourceHash, {bytes.data(), bytes.size()});
+            Span<const uint8_t> text(bytes.data(), bytes.size());
+            if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
+            {
+                text = {text.data() + 3, text.size() - 3};
+            }
             Core::JsonDocument document;
-            if (!ParseJson({bytes.data(), bytes.size()}, document) || !document.GetRoot().IsObject())
+            if (!Core::JsonDocument::TryParseUtf8(text, document) || !document.GetRoot().IsObject())
             {
                 return Fail(error, "草の配置を JSON オブジェクトとして解析できません");
             }
