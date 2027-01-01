@@ -24951,3 +24951,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
 - U1 地形から生育条件の値を引く関数と、散布の種の規則の `habitat` の節を足す: 着地(直し 0 回)
 - U2 草の場の cook が、適性が最大の種を選び、適性を密度に掛ける: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR04-HABITAT-COOK（run 20270101-105545 の反復 2、完了）
+- Done:
+  - 草の場を焼くとき、種別表（`GrassSpecies.json` の形式）の `habitat` の節から、升目ごとに生える種と密度を決めるようにした。使うのは、地形を入力にし、`source.species` の種に節があるとき。計算は `Tools/AssetCook/GrassFieldCooker.cpp` の `BuildTerrain`。
+  - 散布の種の規則に `habitat` の節を書けるようにした。適性（その場所がその種に向く度合い。0〜1）を `BaseDensityPerM2` に掛ける。読み取りは `Tools/AssetCook/ScatterSpec.cpp`、計算は `Tools/AssetCook/ScatterPlacement.cpp`。
+  - `Docs/Architecture/NVGFLDv0.md` と `Docs/Architecture/NVSCTv0.md` に、節の書き方・条件の一覧と単位・計算の式・警告の出方を書いた。
+- 完了条件との対応（番号順）:
+  - (1) 節を持つ種を升目ごとに比べ、適性が最大の種を選び、適性を密度に掛ける。2 つの種に日当たりの範囲と雑音を付けて焼いた 1,048,576 升目で、種も密度も、別に Python で計算した値と全部一致した（616,924 升目と 431,652 升目に分かれた）。
+  - (2) 草原の散布で低木だけに狭い範囲を付けると、低木が 7,965 個から 4,886 個に減り、ほかの 3 種の数は変わらなかった。
+  - (3) `ENV0` の無い地形では、足りない条件を 1 行の警告にまとめて 1 回だけ出す。出力は節の無いときとバイト単位で同じ。
+  - (4) 節の無い元の記述では、草の場と散布のどちらも .nvpkg の SHA-256 が変更前と一致した。
+  - (5) 草の場は、抑えを掛け終えた密度（`GRS0`）に適性を掛ける。掛け算だけなので、適性の後に抑えを掛けるのと同じ結果になる。散布は、適性を掛けた密度に `GRS0` の値を掛け、道の上などの置かない場所の決まりもそのまま効く。
+- 採った判断:
+  - `source.species` の種に節が無ければ、ほかの種の節も使わず、警告を 1 行出す。種別表は複数の草の場で共有するので、誤りにはしない。
+  - 適性が同じときは `source.species` の種、次に表で先の種を選ぶ。全部の適性が 0 の升目は密度 0 にする。
+  - PNG を入力にする草の場では、画像が種と密度を決めるので `habitat` を使わない。
+- 証拠: `.harness/runs/20270101-105545/` の `verify-W1-WR04-HABITAT-COOK-1-AssetCook.txt` と `verify-W1-WR04-HABITAT-COOK-2-Game.txt`（Debug のビルドが終了コード 0、`AssetCook.exe` と `Game.exe` のリンクまで。終了コードは `verify-W1-WR04-HABITAT-COOK-record.json`）、`W1-WR04-HABITAT-COOK-U1-unit-verify.txt`（散布の比べ）、`W1-WR04-HABITAT-COOK-U2-unit-verify.txt`（草の場の比べ）。焼き込みは RelWithDebInfo の `AssetCook.exe` を wine で動かした。
+- 回していないもの: 試験、アプリの起動、撮影、GPU の計測（どれも回さない決まり）。
+- 人が見るときの見どころ: 今は画面に出る変化が無い。リポジトリの草と散布の記述には `habitat` の節を足していないので、草原の場面の草・低木・岩の並びが前と同じことを見る。種が場所で分かれる様子は、W1-SCENE の確認用の地形で見られるようになる。
+- 既知の限界:
+  - 水からの距離は、焼いた地形にまだ値が無い。`waterDistanceMeters` を書いても適性 1 とみなし、警告に名前が出る。
+- Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
+- Notes: 雑音の格子の間隔の既定（8 m）は仮の値で、種ごとに `noiseScaleMeters` で変えられる。
