@@ -1,7 +1,9 @@
 ﻿// Entity 階層全体のマーカーのキー、個別 ID、配置条件を検証する。
 #include "Gameplay/Level/LevelMarkerValidation.h"
 
+#include "Component/ProtectionRegionComponent.h"
 #include "Container/Set.h"
+#include "Container/StringBuilder.h"
 #include "Gameplay/Level/AnimalSpawnPointComponent.h"
 #include "Gameplay/Level/LevelMarkerComponent.h"
 #include "Gameplay/Level/PoiMarkerComponent.h"
@@ -15,6 +17,25 @@
 
 namespace NorvesLib::Modules::Gameplay::Level
 {
+    Core::Container::String DescribeProtectionRegionIssue(const Core::Vegetation::ProtectionRegionValidation& validation)
+    {
+        if (validation.Succeeded())
+        {
+            return {};
+        }
+
+        Core::Container::StringBuilder text(Core::Vegetation::GetProtectionRegionErrorDescription(validation.Error));
+        if (validation.OtherEdgeIndex != SIZE_MAX)
+        {
+            text.AppendFormat("（辺の始点は頂点 %zu と %zu、0 から数えます）", validation.PointIndex, validation.OtherEdgeIndex);
+        }
+        else if (validation.PointIndex != SIZE_MAX)
+        {
+            text.AppendFormat("（頂点 %zu、0 から数えます）", validation.PointIndex);
+        }
+        return text.ToString();
+    }
+
     namespace
     {
         void ValidateEntity(Core::Entity& entity, Core::Container::VariableArray<Core::Container::String>& keys,
@@ -46,7 +67,8 @@ namespace NorvesLib::Modules::Gameplay::Level
             const bool bTypedMarker = bTerritory || entity.GetComponent<RestPointComponent>() != nullptr ||
                 entity.GetComponent<PoiMarkerComponent>() != nullptr ||
                 entity.GetComponent<AnimalSpawnPointComponent>() != nullptr ||
-                entity.GetComponent<ScentTrailComponent>() != nullptr;
+                entity.GetComponent<ScentTrailComponent>() != nullptr ||
+                entity.GetComponent<Core::Component::ProtectionRegionComponent>() != nullptr;
             if (bTypedMarker && marker == nullptr)
             {
                 outIssues.push_back({ELevelMarkerIssue::MissingLevelMarker, &entity, key});
@@ -80,6 +102,20 @@ namespace NorvesLib::Modules::Gameplay::Level
                 else if (const auto* poi = Core::CastTo<PoiMarkerComponent>(inner))
                 {
                     checkMarkerId(*poi->getPoiId(), poiIds);
+                }
+                else if (const auto* protection = Core::CastTo<Core::Component::ProtectionRegionComponent>(inner))
+                {
+                    Core::Vegetation::ProtectionRegion region;
+                    if (!protection->BuildRegion(region))
+                    {
+                        continue;
+                    }
+                    const auto validation = Core::Vegetation::ValidateProtectionRegion(region);
+                    if (!validation.Succeeded())
+                    {
+                        outIssues.push_back({ELevelMarkerIssue::InvalidProtectionRegion, &entity, key,
+                                             DescribeProtectionRegionIssue(validation)});
+                    }
                 }
             }
 

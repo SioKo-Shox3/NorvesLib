@@ -3,6 +3,7 @@
 
 #include "Gameplay/Level/LevelEditView.h"
 
+#include "Component/ProtectionRegionComponent.h"
 #include "Container/PointerTypes.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -10,10 +11,12 @@
 #include "GameMode/IGameModeController.h"
 #include "GameMode/ISubRoutine.h"
 #include "Gameplay/Level/LevelMarkerComponent.h"
+#include "Gameplay/Level/LevelMarkerValidation.h"
 #include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 #include "Math/Vector4.h"
 #include "Object/Entity.h"
+#include "Object/ObjectCast.h"
 #include "Object/World.h"
 #include "Rendering/CameraPicking.h"
 #include "Rendering/DebugDrawQueue.h"
@@ -41,7 +44,7 @@ namespace Game::LevelEdit
     {
         const char* const kKindLabels[] =
         {
-            "持ち場", "寝床", "ファストトラベル点", "見どころ", "動物の出現点", "痕跡", "痕跡の点"
+            "持ち場", "寝床", "ファストトラベル点", "見どころ", "動物の出現点", "痕跡", "痕跡の点", "保護の領域"
         };
         static_assert(sizeof(kKindLabels) / sizeof(kKindLabels[0]) == Level::kLevelMarkerKindCount);
         const char* const kPaintLayerLabels[] = {"草の密度", "枯れ"};
@@ -52,6 +55,53 @@ namespace Game::LevelEdit
         {
             const auto index = static_cast<uint32_t>(kind);
             return index < Level::kLevelMarkerKindCount ? kKindLabels[index] : "不明";
+        }
+
+        const char* GetShapeLabel(Core::Vegetation::ProtectionShape shape)
+        {
+            switch (shape)
+            {
+            case Core::Vegetation::ProtectionShape::Circle: return "円";
+            case Core::Vegetation::ProtectionShape::Box: return "箱";
+            case Core::Vegetation::ProtectionShape::Polygon: return "多角形";
+            default: return "不明";
+            }
+        }
+
+        const char* GetStageLabel(Core::Vegetation::ProtectionStage stage)
+        {
+            switch (stage)
+            {
+            case Core::Vegetation::ProtectionStage::Freeze: return "凍結（十字）";
+            case Core::Vegetation::ProtectionStage::NoTrail: return "道を作らせない（×）";
+            default: return "不明";
+            }
+        }
+
+        void AppendProtectionText(String& text, const Core::Vegetation::ProtectionRegion& region)
+        {
+            if (!text.empty())
+            {
+                text += "\n";
+            }
+            char values[128];
+            std::snprintf(values, sizeof(values), "優先度: %d　ぼかし幅: %g m", region.Priority, region.Falloff);
+            text += "形: ";
+            text += GetShapeLabel(region.Shape);
+            text += "　段階: ";
+            text += GetStageLabel(region.Stage);
+            text += "\n";
+            text += values;
+            const auto validation = Core::Vegetation::ValidateProtectionRegion(region);
+            if (validation.Succeeded())
+            {
+                text += "\n形の検査: 問題なし";
+            }
+            else
+            {
+                text += "\n形の検査: ";
+                text += Level::DescribeProtectionRegionIssue(validation);
+            }
         }
 
         String CountText(size_t count)
@@ -213,6 +263,7 @@ namespace Game::LevelEdit
         m_bHasSelection = false;
         m_SelectedKey.clear();
         m_SelectedPosition = Math::Vector3();
+        m_SelectedProtectionText.clear();
         m_DrawStats = {};
         m_LastResult.clear();
     }
@@ -560,6 +611,7 @@ namespace Game::LevelEdit
         m_MarkerCount = markers.size();
         const auto* selected = m_Operations.GetSelected(ctx.WorldRef);
         m_bHasSelection = selected != nullptr;
+        m_SelectedProtectionText.clear();
         m_SelectedKey.clear();
         if (selected != nullptr)
         {
@@ -567,6 +619,18 @@ namespace Game::LevelEdit
             m_SelectedKind = static_cast<Level::ELevelMarkerKind>(Level::kLevelMarkerKindCount);
             Level::TryGetLevelMarkerKind(*selected, m_SelectedKind);
             m_SelectedPosition = selected->GetWorldTransform().position;
+            // 別の種類と同じマーカーに付いている領域も、選択したものだけ検査する。
+            for (const auto* inner : selected->GetInners())
+            {
+                if (const auto* protection = Core::CastTo<Core::Component::ProtectionRegionComponent>(inner))
+                {
+                    Core::Vegetation::ProtectionRegion region;
+                    if (protection->BuildRegion(region))
+                    {
+                        AppendProtectionText(m_SelectedProtectionText, region);
+                    }
+                }
+            }
         }
 
         m_DrawStats = {};
@@ -648,6 +712,10 @@ namespace Game::LevelEdit
         {
             ImGui::Text("選択中の Key: %s", m_SelectedKey.c_str());
             ImGui::Text("選択中の種類: %s", GetKindLabel(m_SelectedKind));
+            if (!m_SelectedProtectionText.empty())
+            {
+                ImGui::TextWrapped("%s", m_SelectedProtectionText.c_str());
+            }
             ImGui::Text("位置: %.2f, %.2f, %.2f", m_SelectedPosition.x, m_SelectedPosition.y, m_SelectedPosition.z);
         }
         else
@@ -688,6 +756,8 @@ namespace Game::LevelEdit
         ImGui::Checkbox("点", &m_DrawSettings.bDrawPoints);
         ImGui::SameLine();
         ImGui::Checkbox("痕跡", &m_DrawSettings.bDrawTrails);
+        ImGui::SameLine();
+        ImGui::Checkbox("保護の領域", &m_DrawSettings.bDrawProtectionRegions);
         ImGui::SliderFloat("描く距離 (m)", &m_DrawSettings.MaxDistance, 10.0f, 2000.0f);
         ImGui::Text("描いた数: %u・距離で外した数: %u・予算で外した数: %u・頂点数: %u",
                     m_DrawStats.Drawn, m_DrawStats.CulledByDistance, m_DrawStats.CulledByBudget, m_DrawStats.VerticesAdded);

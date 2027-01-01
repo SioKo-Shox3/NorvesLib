@@ -24862,3 +24862,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 線での表示は `Game/Gameplay/Level/` にあり、`paths` の外だが、完了条件 (2) の「マーカーの表示」に要るので U4 で変える。
 - U2 置いた領域をシーンに保存し、再生中だけ地図へ登録する `ProtectionRegionComponent` を足す: 着地(直し 0 回)
 - U3 焼いた層 `PRT0` と地形に添えた領域の一覧を、地形を読むときに地図へつなぐ: 着地(直し 0 回)
+- U4 レベルの配置の道具で保護の領域を置く・描く・検査する: 着地(直し 0 回)
