@@ -240,8 +240,11 @@ namespace NorvesLib::Core::Vegetation
             uint64_t LastStep;
         };
 
+        struct SavedState;
+
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept;
+        VegetationRestoreResult ReadSave(Container::Span<const uint8_t> bytes, SavedState& out) const noexcept;
+        VegetationRestoreResult ApplySave(SavedState&& saved, bool bStepChanged, const WorldSimulationClock& clock) noexcept;
         uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
         void PrepareStep(bool bStepDaysChanged) noexcept;
         void ResumeChunk(Chunk& chunk) noexcept;

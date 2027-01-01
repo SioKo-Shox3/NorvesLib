@@ -25208,3 +25208,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
 - U1 焼いた層 `TRL0` の決まりと、地形から踏み跡の元の値の格子を作る関数を足す: 着地(直し 0 回)
+- U2 植生の状態の共通部品を切り出し、復元を「読む」と「戻す」に分ける（動きは変えない）: 着地(直し 1 回)

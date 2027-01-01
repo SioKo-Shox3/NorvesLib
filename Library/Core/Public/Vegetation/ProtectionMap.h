@@ -36,6 +36,12 @@ namespace NorvesLib::Core::Vegetation
         bool SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
                         ProtectionGrid& out) const;
 
+        /**
+         * @brief 指定した段階の保護が効き得る範囲を、置いた領域と地形の領域ごとに返す。焼いた凍結の格子は含めない。
+         * 領域の優先度は見ないので、範囲の中の強さは Sample か SampleGrid で確かめる。
+         */
+        Container::VariableArray<ProtectionBounds> GetStageBounds(ProtectionStage stage) const;
+
         /** @brief 値が変わり得る範囲を返す。移動は前後の両方、地形の組が違えば全域を含める。 */
         Container::VariableArray<ProtectionBounds> GetChangedBounds(const ProtectionSnapshot& next) const;
 

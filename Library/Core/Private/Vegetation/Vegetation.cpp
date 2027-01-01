@@ -1,4 +1,5 @@
 ﻿#include "Vegetation/Vegetation.h"
+#include "VegetationStateSave.h"
 
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderWorld.h"
@@ -59,7 +60,20 @@ namespace NorvesLib::Core::Vegetation
             return VegetationRestoreResult::Busy;
         }
 
-        return m_State.Restore(bytes, m_Clock);
+        VegetationState::SavedState saved;
+        const auto result = m_State.ReadSave(bytes, saved);
+        if (result != VegetationRestoreResult::Restored)
+        {
+            return result;
+        }
+
+        // 時計が端数と通算を検査し、復元に成功したときだけ植生にも反映する。
+        bool bStepChanged;
+        if (!m_Clock.RestoreState(saved.Clock, &bStepChanged))
+        {
+            return VegetationRestoreResult::InvalidData;
+        }
+        return m_State.ApplySave(std::move(saved), bStepChanged, m_Clock);
     }
 
     bool Vegetation::RegisterGrassField(GrassField* pField)

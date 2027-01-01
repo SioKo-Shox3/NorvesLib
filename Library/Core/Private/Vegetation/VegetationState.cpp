@@ -1,50 +1,28 @@
 ﻿#include "Vegetation/VegetationState.h"
 
-#include "Container/Map.h"
+#include "SimulationChunk.h"
+#include "SimulationSave.h"
+#include "VegetationStateSave.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
-#include <limits>
-#include <type_traits>
 #include <utility>
 
 namespace NorvesLib::Core::Vegetation
 {
+    using Simulation::Bytes;
+    using Simulation::Compact;
+    using Simulation::CoordLess;
+    using Simulation::IsRatio;
+    using Simulation::MakeChunkKey;
+    using Simulation::SameBits;
+    using Simulation::SaveReader;
+    using Simulation::Write;
+    using Simulation::WritePlane;
+
     namespace
     {
-        uint64_t MakeChunkKey(VegetationChunkCoord coord) noexcept
-        {
-            return (static_cast<uint64_t>(static_cast<uint32_t>(coord.X)) << 32) |
-                   static_cast<uint32_t>(coord.Z);
-        }
-
-        ProtectionBounds GetChunkRange(const ProtectionBounds& bounds, const VegetationStateConfig& config) noexcept
-        {
-            // 升目一つ分広げる。遠方では中心を float に丸めたときのずれが一辺より大きくなり得る。
-            // 全域も扱えるよう、チャンク番号の上下限は整数に変換しない。
-            const double size = config.ChunkSizeMeters;
-            const double cell = config.CellSizeMeters;
-            const auto margin = [cell](double edge)
-            {
-                return (std::max)(cell, std::abs(edge) * std::numeric_limits<float>::epsilon());
-            };
-            const double firstX = std::floor((bounds.MinX - margin(bounds.MinX)) / size);
-            const double firstZ = std::floor((bounds.MinZ - margin(bounds.MinZ)) / size);
-            const double lastX = std::floor((bounds.MaxX + margin(bounds.MaxX)) / size);
-            const double lastZ = std::floor((bounds.MaxZ + margin(bounds.MaxZ)) / size);
-            constexpr double limit = (std::numeric_limits<float>::max)();
-            const bool bEntireMap = bounds.MinX <= -limit && bounds.MinZ <= -limit &&
-                                    bounds.MaxX >= limit && bounds.MaxZ >= limit;
-            return bEntireMap ? bounds : ProtectionBounds{firstX, firstZ, lastX, lastZ};
-        }
-
-        bool SameBits(float a, float b) noexcept
-        {
-            return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
-        }
-
         bool SamePlane(const VegetationPlane& a, const VegetationPlane& b) noexcept
         {
             const size_t count = (std::max)(a.Cells.size(), b.Cells.size());
@@ -72,24 +50,6 @@ namespace NorvesLib::Core::Vegetation
                 }
             }
             return true;
-        }
-
-        template<typename Plane>
-        void Compact(Plane& plane) noexcept
-        {
-            if (plane.Cells.empty())
-            {
-                return;
-            }
-            const float first = plane.Cells.front();
-            for (float value : plane.Cells)
-            {
-                if (!SameBits(first, value))
-                {
-                    return;
-                }
-            }
-            plane = Plane{first, {}};
         }
 
         VegetationInput CompactInput(VegetationInput input) noexcept
@@ -124,176 +84,58 @@ namespace NorvesLib::Core::Vegetation
             return current + (target - current) * coefficient;
         }
 
-        bool IsRatio(float value) noexcept
-        {
-            return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
-        }
-
-        bool CoordLess(VegetationChunkCoord a, VegetationChunkCoord b) noexcept
-        {
-            return a.Z == b.Z ? a.X < b.X : a.Z < b.Z;
-        }
-
-        // NVVS 版 2。整数と float のビット列はリトルエンディアン。個数と名前の長さは 32 ビット。
+        // NVVS 版 2。個数と名前の長さは 32 ビット。
         // 各入力の名前の直後に、始まりの値の有無を 1 バイトで記す（なしは 0、受領済み・復元後の待機中は 1）。
         // 最後に進めた刻みが保存時の刻みより前なら、3 種別の割合の後に凍結の強さを記す。
-        // 各面は先頭の 1 バイトが 1 なら一様な値を 1 個、0 なら全升目の値を順に並べる。
         constexpr uint32_t SaveVersion = 2;
-        using Bytes = Container::VariableArray<uint8_t>;
+    }
 
-        template<typename T>
-        void Write(Bytes& bytes, T value) noexcept
+    bool VegetationState::SavedState::ReadChunk(SaveReader& reader, SavedChunk& chunk) const noexcept
+    {
+        const uint32_t cellCount = CellsPerSide * CellsPerSide;
+        uint32_t count;
+        if (!reader.Read(chunk.Coord.X) || !reader.Read(chunk.Coord.Z) || !reader.Read(chunk.LastStep) ||
+            chunk.LastStep > Clock.StepIndex || !reader.Read(count))
         {
-            using Bits = std::conditional_t<sizeof(T) == 8, uint64_t, uint32_t>;
-            const auto bits = std::bit_cast<Bits>(value);
-            for (size_t i = 0; i < sizeof(T); ++i)
+            return false;
+        }
+        // 個数分を先に確保せず、名前と面を読めた分だけ保持する。
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            uint32_t length;
+            if (!reader.Read(length) || length == 0 || length > reader.Remaining())
             {
-                bytes.push_back(static_cast<uint8_t>(bits >> (8 * i)));
+                return false;
+            }
+            Container::AnsiString name;
+            name.append(reinterpret_cast<const char*>(reader.Data.data() + reader.Offset), length);
+            reader.Offset += length;
+            if (name.find('\0') != Container::AnsiString::npos)
+            {
+                return false;
+            }
+            auto [it, bInserted] = chunk.Inputs.try_emplace(std::move(name));
+            if (!bInserted || !reader.ReadFlag(it->second.bHasInitial))
+            {
+                return false;
+            }
+            for (auto& plane : it->second.Current.Planes)
+            {
+                if (!reader.ReadPlane(plane, cellCount))
+                {
+                    return false;
+                }
             }
         }
-
-        template<typename Plane>
-        void WritePlane(Bytes& bytes, const Plane& plane) noexcept
+        for (auto& plane : chunk.Ratios)
         {
-            bytes.push_back(plane.Cells.empty() ? 1 : 0);
-            if (plane.Cells.empty())
+            if (!reader.ReadPlane(plane, cellCount))
             {
-                Write(bytes, plane.Uniform);
-                return;
-            }
-            for (float value : plane.Cells)
-            {
-                Write(bytes, value);
+                return false;
             }
         }
-
-        struct SavedInput
-        {
-            VegetationInput Current;
-            bool bHasInitial = false;
-        };
-
-        struct SavedChunk
-        {
-            VegetationChunkCoord Coord;
-            uint64_t LastStep;
-            Container::Map<Container::AnsiString, SavedInput> Inputs;
-            VegetationPlane Ratios[VegetationKindCount];
-            ProtectionPlane Freeze;
-        };
-
-        struct SaveReader
-        {
-            Container::Span<const uint8_t> Data;
-            size_t Offset = 0;
-
-            size_t Remaining() const noexcept
-            {
-                return Data.size() - Offset;
-            }
-
-            template<typename T>
-            bool Read(T& value) noexcept
-            {
-                if (Remaining() < sizeof(T))
-                {
-                    return false;
-                }
-                using Bits = std::conditional_t<sizeof(T) == 8, uint64_t, uint32_t>;
-                Bits bits = 0;
-                for (size_t i = 0; i < sizeof(T); ++i)
-                {
-                    bits |= static_cast<Bits>(Data[Offset++]) << (8 * i);
-                }
-                value = std::bit_cast<T>(bits);
-                return true;
-            }
-
-            bool ReadFlag(bool& value) noexcept
-            {
-                if (Remaining() == 0 || Data[Offset] > 1)
-                {
-                    return false;
-                }
-                value = Data[Offset++] == 1;
-                return true;
-            }
-
-            template<typename Plane>
-            bool ReadPlane(Plane& plane, uint32_t cellCount) noexcept
-            {
-                bool bUniform;
-                if (!ReadFlag(bUniform))
-                {
-                    return false;
-                }
-                if (bUniform)
-                {
-                    return Read(plane.Uniform) && IsRatio(plane.Uniform);
-                }
-                if (cellCount > Remaining() / sizeof(float))
-                {
-                    return false;
-                }
-                plane.Cells.resize(cellCount);
-                for (float& value : plane.Cells)
-                {
-                    if (!Read(value) || !IsRatio(value))
-                    {
-                        return false;
-                    }
-                }
-                Compact(plane);
-                return true;
-            }
-
-            bool ReadChunk(SavedChunk& chunk, uint32_t cellCount, uint64_t stepIndex) noexcept
-            {
-                uint32_t count;
-                if (!Read(chunk.Coord.X) || !Read(chunk.Coord.Z) || !Read(chunk.LastStep) ||
-                    chunk.LastStep > stepIndex || !Read(count))
-                {
-                    return false;
-                }
-                // 個数分を先に確保せず、名前と面を読めた分だけ保持する。
-                for (uint32_t i = 0; i < count; ++i)
-                {
-                    uint32_t length;
-                    if (!Read(length) || length == 0 || length > Remaining())
-                    {
-                        return false;
-                    }
-                    Container::AnsiString name;
-                    name.append(reinterpret_cast<const char*>(Data.data() + Offset), length);
-                    Offset += length;
-                    if (name.find('\0') != Container::AnsiString::npos)
-                    {
-                        return false;
-                    }
-                    auto [it, bInserted] = chunk.Inputs.try_emplace(std::move(name));
-                    if (!bInserted || !ReadFlag(it->second.bHasInitial))
-                    {
-                        return false;
-                    }
-                    for (auto& plane : it->second.Current.Planes)
-                    {
-                        if (!ReadPlane(plane, cellCount))
-                        {
-                            return false;
-                        }
-                    }
-                }
-                for (auto& plane : chunk.Ratios)
-                {
-                    if (!ReadPlane(plane, cellCount))
-                    {
-                        return false;
-                    }
-                }
-                return chunk.LastStep == stepIndex || ReadPlane(chunk.Freeze, cellCount);
-            }
-        };
-    } // namespace
+        return chunk.LastStep == Clock.StepIndex || reader.ReadPlane(chunk.Freeze, cellCount);
+    }
 
     bool VegetationState::Chunk::NeedsStep() const noexcept
     {
@@ -357,17 +199,9 @@ namespace NorvesLib::Core::Vegetation
             ranges = m_Protection.GetChangedBounds(next);
             for (auto& bounds : ranges)
             {
-                bounds = GetChunkRange(bounds, m_Config);
+                bounds = Simulation::GetChunkRange(bounds, m_Config.ChunkSizeMeters, m_Config.CellSizeMeters);
             }
         }
-
-        const auto overlaps = [&ranges](VegetationChunkCoord coord)
-        {
-            return std::any_of(ranges.begin(), ranges.end(), [coord](const ProtectionBounds& range)
-            {
-                return range.MinX <= coord.X && coord.X <= range.MaxX && range.MinZ <= coord.Z && coord.Z <= range.MaxZ;
-            });
-        };
 
         // 今の刻みまでの遅れは、係数と保護を切り替える前に埋める。
         if (bStepDaysChanged)
@@ -378,7 +212,7 @@ namespace NorvesLib::Core::Vegetation
         {
             for (auto& [key, detached] : m_Detached)
             {
-                if (overlaps(detached.Coord))
+                if (Simulation::OverlapsChunk(ranges, detached.Coord))
                 {
                     CatchUp(detached);
                 }
@@ -392,7 +226,7 @@ namespace NorvesLib::Core::Vegetation
         // 追いつく途中で初めて記録ができたチャンクも含める。
         for (auto& [key, chunk] : m_Chunks)
         {
-            const bool bAffected = overlaps(chunk.Coord);
+            const bool bAffected = Simulation::OverlapsChunk(ranges, chunk.Coord);
             if (bAffected)
             {
                 m_FreezeByChunk.erase(key);
@@ -520,7 +354,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
-        std::sort(coords.begin(), coords.end(), CoordLess);
+        std::sort(coords.begin(), coords.end(), CoordLess<VegetationChunkCoord>);
 
         Bytes bytes{'N', 'V', 'V', 'S'};
         Write(bytes, SaveVersion);
@@ -583,7 +417,7 @@ namespace NorvesLib::Core::Vegetation
         return true;
     }
 
-    VegetationRestoreResult VegetationState::Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept
+    VegetationRestoreResult VegetationState::ReadSave(Container::Span<const uint8_t> bytes, SavedState& out) const noexcept
     {
         using Result = VegetationRestoreResult;
         if (bytes.size() < 8 || !bytes.data() ||
@@ -598,41 +432,42 @@ namespace NorvesLib::Core::Vegetation
             return Result::UnsupportedVersion;
         }
 
-        WorldSimulationClockState time;
-        float size;
-        uint32_t side;
-        uint64_t hash;
+        auto& time = out.Clock;
         uint64_t step;
         uint32_t count;
         if (!reader.Read(time.StepMicroseconds) || !reader.Read(time.StepIndex) || !reader.Read(time.RemainderMicroseconds) ||
-            !reader.Read(size) || !std::isfinite(size) || size <= 0.0f ||
-            !reader.Read(side) || side == 0 || side > 256 || !reader.Read(hash) ||
+            !reader.Read(out.ChunkSizeMeters) || !std::isfinite(out.ChunkSizeMeters) || out.ChunkSizeMeters <= 0.0f ||
+            !reader.Read(out.CellsPerSide) || out.CellsPerSide == 0 || out.CellsPerSide > 256 ||
+            !reader.Read(out.BakedAssetHash) ||
             !reader.Read(step) || step != time.StepIndex || !reader.Read(count))
         {
             return Result::InvalidData;
         }
 
-        Container::UnorderedMap<uint64_t, SavedChunk> saved;
+        out.Chunks.clear();
         VegetationChunkCoord previous;
         for (uint32_t i = 0; i < count; ++i)
         {
-            SavedChunk chunk;
-            if (!reader.ReadChunk(chunk, side * side, step) || (i != 0 && !CoordLess(previous, chunk.Coord)))
+            SavedState::SavedChunk chunk;
+            if (!out.ReadChunk(reader, chunk) || (i != 0 && !CoordLess(previous, chunk.Coord)))
             {
                 return Result::InvalidData;
             }
             previous = chunk.Coord;
-            saved.emplace(MakeChunkKey(previous), std::move(chunk));
+            out.Chunks.emplace(MakeChunkKey(previous), std::move(chunk));
         }
 
-        // 時計自身に端数と通算の検査を任せる。ここを通るまで時計も植生も書き換えない。
-        bool bStepChanged;
-        if (reader.Remaining() != 0 || !clock.RestoreState(time, &bStepChanged))
-        {
-            return Result::InvalidData;
-        }
+        return reader.Remaining() == 0 ? Result::Restored : Result::InvalidData;
+    }
+
+    VegetationRestoreResult VegetationState::ApplySave(SavedState&& saved, bool bStepChanged,
+                                                        const WorldSimulationClock& clock) noexcept
+    {
+        using Result = VegetationRestoreResult;
+        const float size = saved.ChunkSizeMeters;
+        const uint32_t side = saved.CellsPerSide;
         Result result = Result::Restored;
-        if (hash != m_BakedAssetHash)
+        if (saved.BakedAssetHash != m_BakedAssetHash)
         {
             NORVES_LOG_WARNING("VegetationState", "焼いた資産のハッシュが異なるため保存した植生の差を破棄します。");
             result = Result::DiscardedAssetMismatch;
@@ -646,7 +481,7 @@ namespace NorvesLib::Core::Vegetation
         }
         if (result != Result::Restored)
         {
-            saved.clear();
+            saved.Chunks.clear();
         }
 
         m_StepIndex = clock.GetStepIndex();
@@ -657,7 +492,7 @@ namespace NorvesLib::Core::Vegetation
         {
             detached.LastStep = m_StepIndex;
         }
-        for (const auto& [key, entry] : saved)
+        for (const auto& [key, entry] : saved.Chunks)
         {
             m_Chunks[key].Coord = entry.Coord;
         }
@@ -676,8 +511,8 @@ namespace NorvesLib::Core::Vegetation
                 input->second.Current = input->second.Initial;
                 ++input;
             }
-            const auto found = saved.find(key);
-            if (found == saved.end())
+            const auto found = saved.Chunks.find(key);
+            if (found == saved.Chunks.end())
             {
                 RebuildTargets(chunk, true);
                 if (chunk.Inputs.empty())
@@ -689,7 +524,7 @@ namespace NorvesLib::Core::Vegetation
                 continue;
             }
 
-            SavedChunk& entry = found->second;
+            auto& entry = found->second;
             for (auto& [name, input] : entry.Inputs)
             {
                 InputRecord& record = chunk.Inputs[RegisterInput(name)];
@@ -726,7 +561,7 @@ namespace NorvesLib::Core::Vegetation
         }
 
         // 全座標の入力と割合を復元してから、付け外しの状態を変えずに遅れた分を進める。
-        for (const auto& [key, entry] : saved)
+        for (const auto& [key, entry] : saved.Chunks)
         {
             if (entry.LastStep < m_StepIndex)
             {
@@ -1422,7 +1257,7 @@ namespace NorvesLib::Core::Vegetation
                 outChunks.push_back(chunk.Coord);
             }
         }
-        std::sort(outChunks.begin(), outChunks.end(), CoordLess);
+        std::sort(outChunks.begin(), outChunks.end(), CoordLess<VegetationChunkCoord>);
         cursor.Revision = m_Latest[k];
         return false;
     }
