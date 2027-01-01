@@ -213,12 +213,14 @@ namespace NorvesLib::Tools::AssetCook::Detail
         std::string& error,
         const Core::Asset::AssetCookedReference* removeKey = nullptr);
 
+    // bIgnoreRemovedPackage が true なら、残る行と出力先が重なるか調べるときに、消す行のパッケージを除く。
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
         std::string& error,
-        const Core::Asset::AssetCookedReference* removeKey = nullptr);
+        const Core::Asset::AssetCookedReference* removeKey = nullptr,
+        bool bIgnoreRemovedPackage = false);
 
     bool CompareSkeletalBytes(
         const uint8_t* actualData,

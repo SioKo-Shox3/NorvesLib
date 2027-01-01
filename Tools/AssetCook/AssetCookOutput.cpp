@@ -918,6 +918,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             const std::filesystem::path& parent,
             const Core::Asset::AssetManifest& manifest,
             Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+            const Core::Asset::AssetCookedReference* removeKey,
             std::string& error)
         {
             if (manifest.GetReferenceCount() == 0)
@@ -953,7 +954,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
             {
                 const auto& retained = manifest.GetReference(index);
-                if (IsReplacedManifestReference(retained, incoming))
+                if (IsReplacedManifestReference(retained, incoming) ||
+                    (removeKey && HasSameManifestKey(retained, *removeKey)))
                 {
                     continue;
                 }
@@ -984,7 +986,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
         std::string& error,
-        const Core::Asset::AssetCookedReference* removeKey)
+        const Core::Asset::AssetCookedReference* removeKey,
+        bool bIgnoreRemovedPackage)
     {
         if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
@@ -1005,7 +1008,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         Core::Asset::AssetManifest manifest;
         VideoManifestMetadata videos;
         if (!LoadExistingManifest(manifestPath, manifest, error, &videos) ||
-            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, error))
+            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming,
+                                           bIgnoreRemovedPackage ? removeKey : nullptr, error))
         {
             return false;
         }

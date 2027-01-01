@@ -439,6 +439,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -Asse
 | 登録した層の節（`SpecKey`） | 省略可能。指定した節を使う層だけを生成する。節を持たない法線の層は常に生成する |
 | `recipe` | 指定すると MSK0・GRS0・PDL0 を生成する。splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する |
 | `environment` | 指定すると流れ・日当たり・風当たり・土の深さを ENV0 に書く。空のオブジェクトでも生成する。省略すると ENV0 を生成しない |
+| `protection` | 指定すると `PRT0` と領域の一覧を書く。`regions` が空の配列でも両方を書く。節を省略するとどちらも書かない |
 
 整数入力の `min_m/max_m` は `max_m >= min_m` を求め、
 `heightM = min_m + v * (max_m - min_m) / D`（PNG8 は `D=255`、ほかは `65535`）で写像する。
@@ -583,6 +584,61 @@ A = (1 - ramp(slope,soil.slope_start_deg,soil.slope_zero_deg)) * sat(0.5 + 0.5*c
 日当たり・風当たり・土の深さは 0.5（8bit では 128）になる。
 流れは流入標本数を対数で正規化した値で、平地でも標本ごとに変わり得る。
 
+### 保護の領域 `protection` のキー・既定値・重なりの決まり
+
+ルートに `protection` を指定するときは、時間の経過による変化を抑える領域を配列 `regions` に並べる。
+`regions` は必須で、空の配列なら `PRT0` の全標本が 0 になり、一覧も空になる。
+`freeze`（凍結）は植生も踏み跡も変えない。`no_trail` は踏み跡による道だけを作らせない。
+どちらもプレイヤーや敵の移動・行動は制限しない。次の例はスペックのうち `protection` だけを示す。
+
+```json
+{
+  "protection": {
+    "regions": [
+      { "shape": "circle", "stage": "freeze", "center": [12, 8], "radius_m": 4, "falloff_m": 1 },
+      { "shape": "box", "stage": "freeze", "center": [24, 8],
+        "half_extents_m": [5, 2], "yaw_degrees": 30 },
+      { "shape": "polygon", "stage": "no_trail", "center": [12, 8],
+        "points": [[-3, -2], [3, -2], [0, 5]] }
+    ]
+  }
+}
+```
+
+位置はワールドの x・z で表し、近景の原点は (0,0)。`height_source.flip_z` は領域の座標に影響しない。
+長さ・座標・角度は `float` に収まる有限の数とする。未知のキー、重複したキー、その形で使わないキーは拒否する。
+
+| キー | 対象の形と指定の要否 | 既定値・単位 | 範囲・意味 |
+| --- | --- | --- | --- |
+| `shape` | すべて必須 | なし | `circle`（円）・`box`（箱）・`polygon`（多角形） |
+| `stage` | すべて必須 | なし | 保護の段階。`freeze` または `no_trail` |
+| `priority` | すべて任意 | 0 | 符号付き 32 ビット整数。大きいほど優先する |
+| `falloff_m` | すべて任意 | 0 m | 0 以上。境界の外側で強さが 0 になるまでの幅 |
+| `center` | 円・箱で必須、多角形で任意 | 多角形は `[0, 0]` m | 領域の中心のワールド座標 `[x, z]`。多角形では局所座標の原点 |
+| `radius_m` | 円のみ（必須） | なし（m） | 正の半径 |
+| `half_extents_m` | 箱のみ（必須） | なし（m） | 局所の x・z 軸に沿った辺の長さの半分を `[x, z]` で指定。両方とも正 |
+| `points` | 多角形のみ（必須） | なし（m） | 中心と向きを基準にした局所座標 `[x, z]` の配列。頂点は 3 つ以上 |
+| `yaw_degrees` | 箱・多角形のみ（任意） | 0 度 | 正の回転で局所の +Z がワールドの +X に向かう |
+
+多角形の頂点はどちら回りでもよい。始点を末尾に重ねず、面積が 0 にならないようにする。
+辺どうしは隣り合う辺の共通の端点でだけ接してよい。
+
+領域の内側と境界では強さが 1 で、外側では `falloff_m` の幅で 0 まで下がる。幅が 0 なら外側はすべて 0。
+その位置で強さが 0 より大きい領域のうち、優先度が最も高いものだけを選ぶ。
+その中で `freeze` と `no_trail` の強さの最大値をそれぞれ取り、該当する領域がない段階は 0 とする。
+両方の段階を効かせたい所は例の円と多角形のように同じ優先度で重ねる。
+優先度の高い領域のぼかしがかかる所では、優先度の低い領域の方が強くても、高い方の弱い値を使う。
+
+誤りは 0 から数えた領域の番号と欄で示す。例の多角形の頂点を 2 つにすると `protection.regions[2].points`、
+円の半径を `float` に収まらない `1e40` にすると `protection.regions[0].radius_m` を示す。
+多角形の辺が交わるときは両方の辺の始点も示す。`NaN`・`1e999` などを JSON として読み取れないときは
+行と文字の位置を 1 から数えて示す。
+
+近景の標本ごとに凍結の強さを `round(強さ*255)` で 8bit にして `PRT0` に書く。
+`no_trail` の領域は一覧だけに書き、専用の層は作らない。
+実行時も両方の段階の優先度を同じ決まりで比べるため、一覧には凍結の領域も含める。
+一覧は `"format": "protection_regions.v0"` とスペックの `regions` を持つ UTF-8 の JSON である。
+
 ### マスクの計算式
 
 以下では `clamp(v,0,1)` を 0..1 への制限、`ramp(v,a,b)=clamp((v-a)/(b-a),0,1)` とする。
@@ -681,6 +737,7 @@ splat 以外は、ペイント適用後に `round(clamp(v,0,1)*255)` で 8bit �
    次に `recipe` があればペイントを配列順に読み、同じ高さ格子で湿り・枯れ草・道・岩、splat の重み、
    草密度を求め、最後に凹み度を計算する。
    `environment` があれば、続く `Environment` の段で流れ・日当たり・風当たり・土の深さを求める。
+   `protection` があれば、`Protection` の段で標本ごとに凍結の強さと道の形成を抑える強さを求める。
 4. 外周があれば、各段を終えた近景の高さと外周の入力から外周格子を作る。
    ファイル全体の min/max を float に丸め、`round((heightM-min)/(max-min)*65535)` を
    0..65535 へ制限して近景の高さを `uint16` に量子化する。min と max が等しければ 0 とする。
@@ -712,8 +769,8 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 読み手は R/G を `n=byte*2/255-1` で戻し、上向きの y を
 `sqrt(max(0,1-x²-z²))` で復元する。ミップは領域平均で生成し、法線の再正規化はしない。
 
-層の登録順は法線、`recipe`、`environment`。近景では HGT0・NRM0 に続けて、
-指定した節から生成したレイヤを次の表の順に書く。どちらの節もなければ HGT0・NRM0 だけを書く。
+層の登録順は法線、`recipe`、`environment`、`protection`。近景では HGT0・NRM0 に続けて、
+指定した節から生成したレイヤを次の表の順に書く。どの節もなければ HGT0・NRM0 だけを書く。
 表の各レイヤには線形の NVTEX 全体を埋め込む。
 
 | FourCC | NVTEX format / PixelFormat | 意味の文字列 | チャンネル |
@@ -724,6 +781,7 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 | `GRS0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.grass.density` | R=草密度 |
 | `PDL0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.puddle.potential` | R=凹み度（水たまりのできやすさ、0..1） |
 | `ENV0` | `nvtex.v0.rgba8.linear` / RGBA8UNorm | `terrain.environment.r=flow.g=sun.b=wind.a=soil_depth` | R=流れ、G=日当たり、B=風当たり、A=土の深さ |
+| `PRT0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.protection.freeze` | R=凍結の強さ（0..1） |
 
 地形の GBuffer シェーダーは `PDL0` から凹み度を読む。
 実行時は `TerrainHeightField::HasPuddlePotential` で層の有無を確認でき、
@@ -819,7 +877,7 @@ out.push_back(&TerrainRecipeLayerRegistration);
 | 3 | `Hole` | 穴にする升目を決める | なし | `HOL0` |
 | 4 | `Surface` | 確定した高さから法線と地表のマスクを求める | `NRM0`、`recipe` の `MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0` | なし |
 | 5 | `Environment` | 流れの集積・日当たり・風当たり・土の深さを求める | `ENV0` | なし |
-| 6 | `Protection` | 保護の強さを決める | なし | `PRT0` |
+| 6 | `Protection` | 保護の強さを段階ごとに求める | `PRT0` | なし |
 | 7 | `Trail` | 踏み跡の強さと消えにくさを求める | なし | `TRL0` |
 | 8 | `SpeciesDensity` | 種ごとの密度を求める | なし | なし |
 
@@ -837,6 +895,11 @@ out.push_back(&TerrainRecipeLayerRegistration);
 別の層が 1 つでも先に公開すると、`recipe` があるスペックでは二重の公開になり cook が止まる。
 `FilledHeightM` と `FlowAccumulation` については `recipe` も未公開の値だけを追加する。
 `environment` は `EnsureFlow` で流れの集積を用意し、量子化前の `SunExposure`・`WindExposure`・`SoilDepth` を格子に公開する。
+
+`protection` は量子化前の凍結の強さを `Protection`、道の形成を抑える強さを `NoTrail` として格子に公開する。
+次の `Trail` の段で踏み跡を焼くときは、この 2 つの値（0..1）を読む。
+`no_trail` の領域が 1 つもなければ `NoTrail` は公開せず、読む側は 0 とみなす。
+領域の一覧は `TerrainLayerComputeContext::ProtectionRegionList` に渡す。
 
 追加の入力ファイルは `Compute` に渡る `TerrainLayerComputeContext::Inputs` を使い、
 `context.Inputs.Read(path, bytes, error)` で読む。読み取りに成功するとファイルの内容が `source_hash` に、
@@ -858,14 +921,13 @@ out.push_back(&TerrainRecipeLayerRegistration);
 
 #### 予約している層
 
-次の 5 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
+次の 4 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
 標本はほかの層と同じく、タイルごとに `(TileCells + 1)²` の格子に並べる。
 意味の文字列（`Semantic`）は層を実装するときに決め、この表に書き足す。
 
 | FourCC | 画素の形式 | 意味 | 計算の段 |
 | --- | --- | --- | --- |
 | `TRL0` | RG8・線形 | R=踏み跡の強さ、G=消えにくさ | `Trail` |
-| `PRT0` | R8・線形 | 保護の強さ（0=なし、1=凍結） | `Protection` |
 | `HOL0` | R8・線形 | 穴の印。標本 (x, z) は、その標本を最小の角に持つ升目が穴かどうかを表す。値は 0 か 255 のみ | `Hole` |
 | `WDP0` | R16・線形 | ナビ用の水深。正規化値 1.0 が 8 m に相当し、8 m より深い所は 8 m とする。ナビの cook はすでにこの層を読む（`kNavWaterDepthLayerMaxMeters`） | `WaterCarve` |
 | `WSL0` | R16・線形 | 水面の高さ。地形と同じ高さの範囲で量子化する。水のない標本は 0 とし、水の有無は `WDP0` で判定する | `WaterCarve` |
@@ -885,6 +947,24 @@ NVTRN ヘッダの `PayloadHash`（自身の 8 バイトを除く）とは異な
 `InputFiles` にも同じ順で入力パスを追加する。パスの文字列ではなくファイル内容が対象で、
 JSON の空白や seed だけの変更もハッシュを変える。
 
+`protection` があれば、地形と同じ `.nvpkg` の 2 つ目の項目に領域の一覧を入れ、manifest に次の行を加える。
+[CookAssets.ps1](../../Scripts/CookAssets.ps1) もこの行を受け付ける。
+
+| manifest の項目 | 一覧の値 |
+| --- | --- |
+| `kind` / `format` | `raw` / `raw.v0` |
+| `logical_path` | `<地形の論理パス>.protection.json` |
+| `entry_name` | `<地形の項目名>.protection.json` |
+| `entry_type` | raw 共通の `"Raw "`（末尾に空白 1 文字） |
+| `cooked_package` / `variant` / `source_hash` | 地形の行と同じ |
+
+一覧と同じ論理パスの行があれば、焼いた一覧の行で置き換える。
+`protection` を消して焼き直すと、前に地形と一緒に焼いた一覧の行だけを manifest から消す。
+一緒に焼いたかどうかは既存の manifest で判断する。地形の行は形式が `nvtrn.v0.height16`、項目の種類が `Trn0` で、
+一覧の行は形式・項目の種類・項目名が上の表のとおりであることが条件になる。
+さらに、2 つの行で `cooked_package` と `source_hash` がそれぞれ一致する必要がある。
+それ以外の一覧の行は残す。残した行が使うパッケージに地形を書こうとすると、上書きせずに処理を止める。
+
 同じバイナリと同じ入力なら同じ NVTRN バイトを生成する。
 浮動小数点処理の決定性の保証は同じバイナリ内に限り、コンパイラ・構成・実行環境の異なるバイナリ間の
 バイト一致を前提にしない。
@@ -902,6 +982,9 @@ JSON の空白や seed だけの変更もハッシュを変える。
 | 法線の計算 | [TerrainNormalLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainNormalLayer.cpp) |
 | `recipe` の読み取り、ペイント画像の読み込み、マスクの出力順 | [TerrainRecipeLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp) |
 | `environment` の読み取り、格子への値の公開と `ENV0` の出力 | [TerrainEnvironmentLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainEnvironmentLayer.cpp) |
+| `protection` の読み取り、格子への値の公開と `PRT0`・領域の一覧の出力 | [TerrainProtectionLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainProtectionLayer.cpp) |
+| 領域の検査、実行時の一覧の読み取りと凍結の格子の復元 | [ProtectionTerrainData.cpp](../../Library/Core/Private/Vegetation/ProtectionTerrainData.cpp) |
+| 実行時の一覧と格子の登録 | [TerrainComponent.cpp](../../Library/Core/Private/Component/TerrainComponent.cpp) の `LoadProtectionRegions`・`AttachTerrainProtection` |
 | マスクと環境の計算、ペイントの適用 | [TerrainMasks.cpp](../../Tools/AssetCook/TerrainMasks.cpp) |
 | 登録した層のタイルの切り出し | [TerrainLayerTiles.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerTiles.cpp) |
 | 高さの量子化とタイルの組み立て | [TerrainCooker.cpp](../../Tools/AssetCook/TerrainCooker.cpp) |
@@ -1057,11 +1140,17 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 | [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
 | [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
 | [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`・`ENV0`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
+| [実行時の保護](../../Library/Core/Private/Vegetation/ProtectionTerrainData.cpp) | `PRT0`（R8）は任意。[TerrainComponent](../../Library/Core/Private/Component/TerrainComponent.cpp) が地形の論理パスに `.protection.json` を付けて一覧も探す |
 | [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
 
 `HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
 埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を
 `ParseCookedTexture(blob, true)` に渡し、`GetMipBytes(0)` で行優先のバイト列を得る。
+
+実行時の保護の強さは `GEngine->GetVegetation().GetProtectionMap().Sample(x, z)` で引く。
+地形ごとに、一覧から求めた凍結の強さと `PRT0` の格子を双線形補間した値の大きい方を使う。
+格子がないときや範囲外では格子の値を 0 とする。道の形成を抑える強さは一覧から求める。
+各地形の結果と実行時に置いた領域の結果を比べ、`Freeze`・`NoTrail` それぞれの最大値を返す。
 
 ### 実行時の環境の読み取り
 

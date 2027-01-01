@@ -35,6 +35,7 @@ namespace NorvesLib::Tools::AssetCook
         SoilDepth,        // 相対的な土の深さ [無次元、0..1]。
         Protection,       // 保護の強さ [無次元、0 は保護なし、1 は凍結、範囲は 0..1]。
         GrassDensity,     // 抑えとペイントを適用した草の密度 [無次元、0 以上、1 を超えることがある]。
+        NoTrail,          // 踏み跡による道の形成を抑える強さ [無次元、0..1]。未公開なら 0 とみなす。
         Count
     };
 
