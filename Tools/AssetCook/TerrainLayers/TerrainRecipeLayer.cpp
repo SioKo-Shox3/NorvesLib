@@ -421,7 +421,8 @@ namespace NorvesLib::Tools::AssetCook
                    grid.PublishField(Field::Wetness, std::move(values.Wetness), error) &&
                    grid.PublishField(Field::DryGrass, std::move(values.DryGrass), error) &&
                    grid.PublishField(Field::Road, std::move(values.Road), error) &&
-                   grid.PublishField(Field::Rock, std::move(values.Rock), error);
+                   grid.PublishField(Field::Rock, std::move(values.Rock), error) &&
+                   grid.PublishField(Field::GrassDensity, std::move(values.GrassDensity), error);
         }
 
         AnsiString SplatSemantic(const VariableArray<AnsiString>& names, size_t firstLayer)

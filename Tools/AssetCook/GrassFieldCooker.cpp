@@ -2,15 +2,18 @@
 
 #include "AssetCookOutput.h"
 #include "NativeCookPath.h"
+#include "ScatterPlacement.h"
 #include "TerrainSpec.h"
 #include "Asset/CookedGrassFieldFormat.h"
 #include "Asset/CookedSkeletalNameCodec.h"
 #include "Text/JsonDocument.h"
 #include "Vegetation/GrassSpecies.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <exception>
+#include <iostream>
 #include <limits>
 #include "stb_image.h"
 
@@ -363,8 +366,8 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        uint8_t SampleLayer(const Asset::CookedTerrainData& terrain, const VariableArray<Asset::CookedTextureData>& textures,
-                            double gx, double gz, size_t stride, size_t channel)
+        double InterpolateLayer(const Asset::CookedTerrainData& terrain, const VariableArray<Asset::CookedTextureData>& textures,
+                                double gx, double gz, size_t stride, size_t channel)
         {
             // NVTRN の標本はセル角。TileCells+1 の末尾の辺は隣の先頭と共有する。
             // 境界は +X/+Z 側のタイルを選び、外周だけ最後のタイルへ寄せる。
@@ -381,10 +384,38 @@ namespace NorvesLib::Tools::AssetCook
             const auto at = [&](uint32_t sx, uint32_t sz) { return pixels[(sz * side + sx) * stride + channel]; };
             const double top = std::lerp(static_cast<double>(at(x0, z0)), static_cast<double>(at(x1, z0)), x - x0);
             const double bottom = std::lerp(static_cast<double>(at(x0, z1)), static_cast<double>(at(x1, z1)), x - x0);
-            return static_cast<uint8_t>(std::clamp(std::lround(std::lerp(top, bottom, z - z0)), 0l, 255l));
+            return std::lerp(top, bottom, z - z0);
         }
 
-        bool BuildTerrain(JsonValue source, const std::filesystem::path& parent, Input& input, AnsiString& error)
+        uint8_t SampleLayer(const Asset::CookedTerrainData& terrain, const VariableArray<Asset::CookedTextureData>& textures,
+                            double gx, double gz, size_t stride, size_t channel)
+        {
+            const double value = InterpolateLayer(terrain, textures, gx, gz, stride, channel);
+            return static_cast<uint8_t>(std::clamp(std::lround(value), 0l, 255l));
+        }
+
+        double InterpolateGrassDensity(const Asset::CookedTerrainData& terrain, Span<const double> density, double gx, double gz)
+        {
+            // gx と gz は地形全体の升目の座標。各行には右端の標本も含む。
+            const size_t width = static_cast<size_t>(terrain.CellCountX) + 1;
+            const double x = std::clamp(gx, 0.0, static_cast<double>(terrain.CellCountX));
+            const double z = std::clamp(gz, 0.0, static_cast<double>(terrain.CellCountZ));
+            const size_t x0 = static_cast<size_t>(x), z0 = static_cast<size_t>(z);
+            const size_t x1 = std::min<size_t>(x0 + 1, terrain.CellCountX);
+            const size_t z1 = std::min<size_t>(z0 + 1, terrain.CellCountZ);
+            const double top = std::lerp(density[z0 * width + x0], density[z0 * width + x1], x - x0);
+            const double bottom = std::lerp(density[z1 * width + x0], density[z1 * width + x1], x - x0);
+            return std::lerp(top, bottom, z - z0);
+        }
+
+        struct HabitatCandidate
+        {
+            size_t SpeciesId;
+            uint64_t Seed;
+        };
+
+        bool BuildTerrain(JsonValue source, const std::filesystem::path& parent,
+                          const Core::Vegetation::GrassSpeciesTable& table, Input& input, AnsiString& error)
         {
             std::filesystem::path path;
             AnsiString species;
@@ -416,8 +447,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "地形入力の species が種別表にありません");
             }
+            const auto& speciesList = table.GetAll();
+            const bool bUseHabitat = speciesList[speciesId].bHasHabitat;
+            const bool bCookedTerrain = path.extension() == ".nvtrn";
+            const bool bUseGridDensity = bUseHabitat && !bCookedTerrain;
+            VariableArray<double> gridDensity;
             VariableArray<uint8_t> bytes;
-            if (path.extension() == ".nvtrn")
+            if (bCookedTerrain)
             {
                 if (!Read(path, bytes, error))
                 {
@@ -428,7 +464,7 @@ namespace NorvesLib::Tools::AssetCook
             else
             {
                 TerrainSpecCookResult result;
-                if (!CookTerrainSpecFile(path, result, error))
+                if (!CookTerrainSpecFile(path, result, error, bUseGridDensity ? &gridDensity : nullptr))
                 {
                     return false;
                 }
@@ -457,12 +493,44 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (bUseGridDensity && gridDensity.size() != (static_cast<uint64_t>(terrain.CellCountX) + 1) *
+                                                        (static_cast<uint64_t>(terrain.CellCountZ) + 1))
+            {
+                return Fail(error, "草の密度の標本数が地形の格子と一致しません。地形の recipe を確認してください。");
+            }
             VariableArray<Asset::CookedTextureData> density, masks;
-            if (!LoadTerrainLayers(terrain, TerrainGrassLayerFourCC, Asset::CookedTexturePixelFormat::R8UNorm, density, error) ||
+            if ((!bUseGridDensity && !LoadTerrainLayers(terrain, TerrainGrassLayerFourCC, Asset::CookedTexturePixelFormat::R8UNorm, density, error)) ||
                 !LoadTerrainLayers(terrain, TerrainMaskLayerFourCC, Asset::CookedTexturePixelFormat::RGBA8UNorm, masks, error))
             {
                 return false;
             }
+
+            VariableArray<HabitatCandidate> candidates;
+            uint32_t conditionMask = 0;
+            for (size_t id = 0; id < speciesList.size(); ++id)
+            {
+                if (!speciesList[id].bHasHabitat)
+                {
+                    continue;
+                }
+                if (!bUseHabitat)
+                {
+                    std::cerr << "警告: source.species で指定した種に habitat がないため、ほかの種の habitat も使いません。\n";
+                    break;
+                }
+                candidates.push_back({id, ScatterSpeciesKey(input.Names[id])});
+                conditionMask |= speciesList[id].Habitat.RangeMask;
+            }
+            ScatterTerrainSampler sampler;
+            if (!candidates.empty())
+            {
+                if (!sampler.Initialize(terrain, error) || !sampler.LoadHabitatLayers(conditionMask, error))
+                {
+                    return false;
+                }
+                WarnMissingHabitatConditions(conditionMask, AvailableHabitatConditions(terrain));
+            }
+
             for (uint32_t z = 0; z < input.CountZ; ++z)
             {
                 for (uint32_t x = 0; x < input.CountX; ++x)
@@ -478,10 +546,43 @@ namespace NorvesLib::Tools::AssetCook
                             const double gx = (x + (col + 0.5) / a) * input.Size / terrain.CellSizeM;
                             const double gz = (z + (row + 0.5) / a) * input.Size / terrain.CellSizeM;
                             const size_t dst = (row * a + col) * 4;
-                            chunk.A[dst] = SampleLayer(terrain, density, gx, gz, 1, 0);
                             chunk.A[dst + 1] = static_cast<uint8_t>(height);
                             chunk.A[dst + 2] = SampleLayer(terrain, masks, gx, gz, 4, 0);
                             chunk.A[dst + 3] = static_cast<uint8_t>(speciesId);
+                            if (!candidates.empty())
+                            {
+                                const double worldX = terrain.OriginX + gx * terrain.CellSizeM;
+                                const double worldZ = terrain.OriginZ + gz * terrain.CellSizeM;
+                                const auto sample = sampler.SampleHabitat(worldX, worldZ, conditionMask);
+                                float best = 0.0f;
+                                for (const auto& candidate : candidates)
+                                {
+                                    const auto& rule = speciesList[candidate.SpeciesId].Habitat;
+                                    const float score = Core::Vegetation::EvaluateHabitatAt(rule, sample, worldX, worldZ, candidate.Seed);
+                                    // 表の順に調べ、同点なら source.species の種だけを優先する。
+                                    if (score > best || (score == best && candidate.SpeciesId == speciesId))
+                                    {
+                                        best = score;
+                                        chunk.A[dst + 3] = static_cast<uint8_t>(candidate.SpeciesId);
+                                    }
+                                }
+                                if (bUseGridDensity)
+                                {
+                                    // JSON では抑えとペイントを適用した密度に適性を掛けてから、範囲を 0〜1 に収める。
+                                    const double value = InterpolateGrassDensity(terrain, gridDensity, gx, gz);
+                                    chunk.A[dst] = static_cast<uint8_t>(std::lround(std::clamp(value * best, 0.0, 1.0) * 255.0));
+                                }
+                                else
+                                {
+                                    // NVTRN では保存済みの GRS0 を小数のまま補間し、適性を掛けた後にだけ丸める。
+                                    const double value = InterpolateLayer(terrain, density, gx, gz, 1, 0);
+                                    chunk.A[dst] = static_cast<uint8_t>(std::lround(value * best));
+                                }
+                            }
+                            else
+                            {
+                                chunk.A[dst] = SampleLayer(terrain, density, gx, gz, 1, 0);
+                            }
                         }
                     }
                     for (size_t row = 0; row < b; ++row)
@@ -575,7 +676,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (type == "terrain")
             {
-                return BuildTerrain(source, parent, input, error);
+                return BuildTerrain(source, parent, table, input, error);
             }
             return Fail(error, "source.type は png または terrain で指定してください");
         }

@@ -20,6 +20,8 @@ namespace NorvesLib::Tools::AssetCook
     using Core::Container::Span;
     using Core::Container::VariableArray;
     using Core::JsonValue;
+    using Core::Vegetation::HabitatCondition;
+    using Core::Vegetation::HabitatRange;
 
     namespace ScatterSpecInput
     {
@@ -310,17 +312,131 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool ReadHabitatRange(JsonValue value, HabitatRange& range)
+        {
+            if (!value.IsArray() || value.GetArraySize() != 4)
+            {
+                return false;
+            }
+            double points[4];
+            for (size_t i = 0; i < 4; ++i)
+            {
+                const auto point = value.GetArrayElement(i);
+                points[i] = point.AsNumber();
+                // float に丸めると同じ値になる 2 点も、逆順ならここで断る。
+                if (!point.IsNumber() || !std::isfinite(points[i]) ||
+                    std::abs(points[i]) > std::numeric_limits<float>::max() || (i > 0 && points[i] < points[i - 1]))
+                {
+                    return false;
+                }
+            }
+            range = {static_cast<float>(points[0]), static_cast<float>(points[1]),
+                     static_cast<float>(points[2]), static_cast<float>(points[3])};
+            return true;
+        }
+
+        bool ReadHabitat(JsonValue species, ScatterSpeciesRule& rule, AnsiString& error)
+        {
+            const auto fail = [&](const char* field, const char* reason)
+            {
+                error = "種 " + rule.Name + " の habitat";
+                if (field)
+                {
+                    error += ".";
+                    error += field;
+                }
+                error += reason;
+                return false;
+            };
+            JsonValue habitat;
+            for (size_t i = 0; i < species.GetObjectSize(); ++i)
+            {
+                if (!KeyEquals(species.GetMemberName(i), "habitat"))
+                {
+                    continue;
+                }
+                if (habitat.IsValid())
+                {
+                    return fail(nullptr, " が重複しています");
+                }
+                habitat = species.GetMemberValue(i);
+            }
+            if (!habitat.IsValid())
+            {
+                return true;
+            }
+            if (!habitat.IsObject())
+            {
+                return fail(nullptr, " はオブジェクトで指定してください");
+            }
+            rule.bHasHabitat = true;
+            for (size_t i = 0; i < habitat.GetObjectSize(); ++i)
+            {
+                const auto& name = habitat.GetMemberName(i);
+                const auto value = habitat.GetMemberValue(i);
+                for (size_t j = 0; j < i; ++j)
+                {
+                    if (name == habitat.GetMemberName(j))
+                    {
+                        return fail(name.c_str(), " が重複しています");
+                    }
+                }
+                if (KeyEquals(name, "noiseAmplitude"))
+                {
+                    const double amplitude = value.AsNumber();
+                    if (!value.IsNumber() || !std::isfinite(amplitude) || amplitude < 0.0 || amplitude > 1.0)
+                    {
+                        return fail(name.c_str(), " は 0 以上 1 以下の数で指定してください");
+                    }
+                    rule.Habitat.NoiseAmplitude = static_cast<float>(amplitude);
+                    continue;
+                }
+                if (KeyEquals(name, "noiseScaleMeters"))
+                {
+                    const double scale = value.AsNumber();
+                    if (!value.IsNumber() || !std::isfinite(scale) || scale > std::numeric_limits<float>::max() ||
+                        scale <= 0.0 || static_cast<float>(scale) <= 0.0f)
+                    {
+                        return fail(name.c_str(), " は有限の正の数で指定してください");
+                    }
+                    rule.Habitat.NoiseScaleMeters = static_cast<float>(scale);
+                    continue;
+                }
+                HabitatCondition condition = HabitatCondition::Count;
+                for (const auto& field : HabitatFields)
+                {
+                    if (KeyEquals(name, field.Name))
+                    {
+                        condition = field.Condition;
+                        break;
+                    }
+                }
+                if (condition == HabitatCondition::Count)
+                {
+                    return fail(name.c_str(), " は不明な欄です");
+                }
+                HabitatRange range;
+                if (!ReadHabitatRange(value, range))
+                {
+                    return fail(name.c_str(), " は有限の 4 個の数を昇順に並べた配列で指定してください");
+                }
+                rule.Habitat.SetRange(condition, range);
+            }
+            return true;
+        }
+
         bool Species(JsonValue value, ScatterSpeciesRule& rule, AnsiString& error)
         {
-            if (!Keys(value, {"name", "render_path", "lods", "mesh_radius_m", "min_spacing_m", "density", "base_density_per_m2",
+            if (!Text(value.FindMember("name"), rule.Name, error) || !ReadHabitat(value, rule, error) ||
+                !Keys(value, {"name", "render_path", "lods", "mesh_radius_m", "min_spacing_m", "density", "base_density_per_m2",
                               "height_band_m", "slope_band_deg", "exclude", "scale_range", "slope_follow", "brightness_variation",
-                              "dry_from_mask", "collision", "wind", "sky_occluder"}, error))
+                              "dry_from_mask", "collision", "wind", "sky_occluder", "habitat"}, error))
             {
                 return false;
             }
             AnsiString render;
             constexpr double Max = std::numeric_limits<float>::max();
-            if (!Text(value.FindMember("name"), rule.Name, error) || !Text(value.FindMember("render_path"), render, error) ||
+            if (!Text(value.FindMember("render_path"), render, error) ||
                 !Number(value.FindMember("mesh_radius_m"), 0, Max, rule.MeshRadiusM, error) ||
                 !OptionalNumber(value, "min_spacing_m", 0, Max, rule.MinSpacingM, error) ||
                 !Number(value.FindMember("base_density_per_m2"), 0, Max, rule.BaseDensityPerM2, error) ||
@@ -525,6 +641,24 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!ParseDocument({specBytes.data(), specBytes.size()}, document, error))
             {
+                // double の範囲を超えた数は、配置一覧の読み取りで目印に置き換わっている。
+                // 元の入力は拒否したまま、どの種のどの欄にあるかを診断に加える。
+                if (!bParsedPlacement)
+                {
+                    return false;
+                }
+                const auto species = placementDocument.GetRoot().FindMember("species");
+                for (size_t i = 0; i < species.GetArraySize(); ++i)
+                {
+                    const auto item = species.GetArrayElement(i);
+                    ScatterSpeciesRule rule;
+                    AnsiString detail;
+                    if (Text(item.FindMember("name"), rule.Name, detail) && !ReadHabitat(item, rule, detail))
+                    {
+                        error = detail;
+                        break;
+                    }
+                }
                 return false;
             }
             const auto root = document.GetRoot();
@@ -587,6 +721,15 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            uint32_t usedMask = 0;
+            for (const auto& rule : desc.Species)
+            {
+                if (rule.bHasHabitat)
+                {
+                    usedMask |= rule.Habitat.RangeMask;
+                }
+            }
+            WarnMissingHabitatConditions(usedMask, AvailableHabitatConditions(terrain));
             desc.Params.OriginX = terrain.OriginX;
             desc.Params.OriginZ = terrain.OriginZ;
             if (!BakeScatter(desc, terrain, {}, result.Bytes, &result.Stats, error))
