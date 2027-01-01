@@ -1,11 +1,14 @@
 ﻿// 空の遮蔽設定の検証と、遮蔽物の鉛直区間の計算を行う。
 #include "Rendering/SkyOcclusion.h"
 
+#include "Math/Vector3.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -365,6 +368,216 @@ namespace NorvesLib::Core::Rendering
         outMinZ = proxy.CenterZ - extentZ;
         outMaxX = proxy.CenterX + extentX;
         outMaxZ = proxy.CenterZ + extentZ;
+    }
+
+    namespace
+    {
+        std::int32_t CanopyCellCoordinate(double position)
+        {
+            constexpr double cellMeters = 16.0;
+            using Limit = std::numeric_limits<std::int32_t>;
+            return static_cast<std::int32_t>(std::clamp(std::floor(position / cellMeters),
+                static_cast<double>(Limit::min()), static_cast<double>(Limit::max())));
+        }
+
+        // 聞き手を中心の標本に固定し、円内でまだ覆われていない標本だけを調べる。
+        struct CanopySamples
+        {
+            static constexpr int MaxHalfCount = 31;
+            static constexpr int MaxSide = 2 * MaxHalfCount + 1;
+            float X[MaxSide];
+            float Z[MaxSide];
+            bool Uncovered[MaxSide][MaxSide];
+            int Side;
+            int Total = 0;
+            int Covered = 0;
+
+            // float で表せない標本は交差判定の対象から外し、座標の順序は保つ。
+            static float SampleCoordinate(double value)
+            {
+                constexpr double limit = std::numeric_limits<float>::max();
+                if (std::abs(value) > limit)
+                {
+                    return value < 0.0 ? -std::numeric_limits<float>::infinity() : std::numeric_limits<float>::infinity();
+                }
+                return static_cast<float>(value);
+            }
+
+            CanopySamples(const Math::Vector3& position, const CanopyDensitySettings& settings)
+            {
+                const double radius = settings.RadiusMeters;
+                const double requested = std::isfinite(settings.SampleSpacingMeters) && settings.SampleSpacingMeters > 0.0f
+                    ? settings.SampleSpacingMeters : CanopyDensitySettings{}.SampleSpacingMeters;
+                const double spacing = std::max(requested, radius / MaxHalfCount);
+                const int half = std::min(MaxHalfCount, static_cast<int>(radius / spacing));
+                Side = 2 * half + 1;
+                for (int i = 0; i < Side; ++i)
+                {
+                    const double offset = (i - half) * spacing;
+                    X[i] = SampleCoordinate(position.x + offset);
+                    Z[i] = SampleCoordinate(position.z + offset);
+                    for (int j = 0; j < Side; ++j)
+                    {
+                        const double other = (j - half) * spacing;
+                        Uncovered[i][j] = offset * offset + other * other <= radius * radius;
+                        Total += Uncovered[i][j];
+                    }
+                }
+            }
+
+            void Cover(const SkyOccluderProxy& proxy, float listenerY)
+            {
+                if (proxy.CenterY + proxy.HalfExtentY <= listenerY)
+                {
+                    return;
+                }
+                double minX, minZ, maxX, maxZ;
+                GetSkyOccluderHorizontalBounds(proxy, minX, minZ, maxX, maxZ);
+                const auto firstX = std::lower_bound(X, X + Side, minX) - X;
+                const auto firstZ = std::lower_bound(Z, Z + Side, minZ) - Z;
+                for (auto z = firstZ; z < Side && Z[z] <= maxZ; ++z)
+                {
+                    for (auto x = firstX; x < Side && X[x] <= maxX; ++x)
+                    {
+                        float bottom, top;
+                        if (Uncovered[z][x] && EvaluateSkyOccluderColumn(proxy, X[x], Z[z], bottom, top) && top > listenerY)
+                        {
+                            Uncovered[z][x] = false;
+                            ++Covered;
+                        }
+                    }
+                }
+            }
+        };
+    } // 無名名前空間
+
+    std::size_t CanopyDensityIndex::CellHash::operator()(Cell cell) const
+    {
+        const auto x = static_cast<std::uint32_t>(cell.X);
+        const auto z = static_cast<std::uint32_t>(cell.Z);
+        return std::hash<std::uint64_t>{}((static_cast<std::uint64_t>(x) << 32) | z);
+    }
+
+    void CanopyDensityIndex::ReplaceGroup(std::uint64_t key, Container::Span<const SkyOccluderProxy> occluders)
+    {
+        RemoveGroup(key);
+        Group group;
+        for (const auto& proxy : occluders)
+        {
+            if (GetSkyOccluderClass(proxy) != SkyOccluderClass::Canopy || proxy.Opacity <= 0.0f ||
+                !IsValidSkyOccluderProxy(proxy))
+            {
+                continue;
+            }
+            const Cell cell{CanopyCellCoordinate(proxy.CenterX), CanopyCellCoordinate(proxy.CenterZ)};
+            auto& entries = m_Cells[cell][key];
+            if (entries.empty())
+            {
+                group.Cells.push_back(cell);
+            }
+            entries.push_back(proxy);
+
+            double minX, minZ, maxX, maxZ;
+            GetSkyOccluderHorizontalBounds(proxy, minX, minZ, maxX, maxZ);
+            group.MaxExtent = std::max({group.MaxExtent, proxy.CenterX - minX, maxX - proxy.CenterX,
+                proxy.CenterZ - minZ, maxZ - proxy.CenterZ});
+        }
+        if (!group.Cells.empty())
+        {
+            ++m_ExtentCounts[group.MaxExtent];
+            m_Groups.emplace(key, std::move(group));
+        }
+    }
+
+    void CanopyDensityIndex::RemoveGroup(std::uint64_t key)
+    {
+        const auto group = m_Groups.find(key);
+        if (group == m_Groups.end())
+        {
+            return;
+        }
+        for (const Cell cell : group->second.Cells)
+        {
+            const auto found = m_Cells.find(cell);
+            found->second.erase(key);
+            if (found->second.empty())
+            {
+                m_Cells.erase(found);
+            }
+        }
+        const auto count = m_ExtentCounts.find(group->second.MaxExtent);
+        if (--count->second == 0)
+        {
+            m_ExtentCounts.erase(count);
+        }
+        m_Groups.erase(group);
+    }
+
+    void CanopyDensityIndex::Clear()
+    {
+        m_Cells.clear();
+        m_Groups.clear();
+        m_ExtentCounts.clear();
+    }
+
+    float CanopyDensityIndex::Sample(const Math::Vector3& position, const CanopyDensitySettings& settings) const
+    {
+        if (m_Cells.empty() || !std::isfinite(settings.RadiusMeters) || settings.RadiusMeters <= 0.0f ||
+            !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+        {
+            return 0.0f;
+        }
+
+        const double reach = settings.RadiusMeters + m_ExtentCounts.rbegin()->first;
+        const auto minX = CanopyCellCoordinate(position.x - reach);
+        const auto minZ = CanopyCellCoordinate(position.z - reach);
+        const auto maxX = CanopyCellCoordinate(position.x + reach);
+        const auto maxZ = CanopyCellCoordinate(position.z + reach);
+        CanopySamples samples(position, settings);
+        const auto coverCell = [&](const CellGroups& groups)
+        {
+            for (const auto& group : groups)
+            {
+                for (const auto& proxy : group.second)
+                {
+                    samples.Cover(proxy, position.y);
+                    if (samples.Covered == samples.Total)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        // 全域では升目の積が 64 ビットを超えるため、割り算で比較する。
+        const std::uint64_t width = static_cast<std::int64_t>(maxX) - minX + 1;
+        const std::uint64_t depth = static_cast<std::int64_t>(maxZ) - minZ + 1;
+        if (width > m_Cells.size() / depth)
+        {
+            for (const auto& [cell, groups] : m_Cells)
+            {
+                if (cell.X >= minX && cell.X <= maxX && cell.Z >= minZ && cell.Z <= maxZ && coverCell(groups))
+                {
+                    return 1.0f;
+                }
+            }
+        }
+        else
+        {
+            for (std::int64_t z = minZ; z <= maxZ; ++z)
+            {
+                for (std::int64_t x = minX; x <= maxX; ++x)
+                {
+                    const auto found = m_Cells.find({static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)});
+                    if (found != m_Cells.end() && coverCell(found->second))
+                    {
+                        return 1.0f;
+                    }
+                }
+            }
+        }
+        return static_cast<float>(samples.Covered) / samples.Total;
     }
 
     bool IsValidSkyOccluderChunkRanges(

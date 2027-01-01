@@ -110,11 +110,23 @@ namespace NorvesLib::Modules::Physics
         }
     };
 
+    /// 剛体の接触を解くための設定。各項目の初期値は仮の値。
+    struct PhysicsContactSolverSettings
+    {
+        /// 速度と位置をそれぞれ繰り返し解く回数（1～64 回）。
+        uint32_t IterationCount = 8;
+        /// 法線方向に近づく速さがこの値（m/s）未満なら反発させない。
+        float RestitutionMinimumSpeed = 0.5f;
+        /// 押し戻さずに残すめり込みの深さ（m）。
+        float AllowedPenetration = 0.001f;
+    };
+
     struct PhysicsContactEvent
     {
         Core::Scene::ColliderHandle Self;
         Core::Scene::ColliderHandle Other;
         Math::GeometryContact Contact;
+        /// この接触で 1 歩の間に積算した法線方向の力積（N·s）。重なりの通知では 0。
         float NormalImpulse = 0.0f;
         /// 受け手側のコライダーの表面。明示が無ければ Default。
         Core::Scene::SurfaceId SelfSurface{};

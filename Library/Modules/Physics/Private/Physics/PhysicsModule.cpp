@@ -38,6 +38,17 @@ namespace NorvesLib::Modules::Physics
     namespace
     {
         constexpr const char* kPhysicsModuleName = "NorvesPhysicsModule";
+        constexpr float kGravityAcceleration = 9.81f;
+
+        Math::Vector3 ClampTangentImpulse(Math::Vector3 impulse, float limit)
+        {
+            const float length = impulse.Length();
+            if (length > limit)
+            {
+                impulse *= limit / length;
+            }
+            return impulse;
+        }
 
         bool IsFiniteVector(const Math::Vector3& value)
         {
@@ -602,6 +613,28 @@ namespace NorvesLib::Modules::Physics
         }
         (void)SubmitPhysicsDebugShapes(m_PublishedBroadphase.GetProxies(), cullOrigin, PhysicsDebugDrawLimits{}, debugDraw);
 #endif
+    }
+
+    EPhysicsResult PhysicsModule::SetContactSolverSettings(const PhysicsContactSolverSettings& settings)
+    {
+        if (!IsOwnerThread())
+        {
+            return EPhysicsResult::WrongThread;
+        }
+        if (settings.IterationCount < 1 || settings.IterationCount > 64
+            || !std::isfinite(settings.RestitutionMinimumSpeed) || settings.RestitutionMinimumSpeed < 0.0f
+            || !std::isfinite(settings.AllowedPenetration) || settings.AllowedPenetration < 0.0f)
+        {
+            return EPhysicsResult::InvalidArgument;
+        }
+
+        m_ContactSolverSettings = settings;
+        return EPhysicsResult::Success;
+    }
+
+    PhysicsContactSolverSettings PhysicsModule::GetContactSolverSettings() const
+    {
+        return IsOwnerThread() ? m_ContactSolverSettings : PhysicsContactSolverSettings{};
     }
 
     void PhysicsModule::StepPreFixed(float fixedDeltaTime)
@@ -1979,9 +2012,10 @@ namespace NorvesLib::Modules::Physics
 
     void PhysicsModule::IntegrateDynamics(float fixedDeltaTime)
     {
-        const Math::Vector3 gravity(0.0f, -9.81f, 0.0f);
+        const Math::Vector3 gravity(0.0f, -kGravityAcceleration, 0.0f);
         for (BodySlot& body : m_BodySlots)
         {
+            body.IntegratedVelocity = Math::Vector3();
             if (!body.bOccupied)
             {
                 continue;
@@ -2021,13 +2055,117 @@ namespace NorvesLib::Modules::Physics
             body.PendingImpulse = Math::Vector3();
             body.bHadPreStepSnapshot = false;
             body.Component->m_LinearVelocity += gravity * (body.Component->m_GravityScale * fixedDeltaTime);
-            MoveDynamicBody(body, body.Component->m_LinearVelocity * fixedDeltaTime);
+            // 積分後にキャラクターが剛体を押すと速度が変わるため、実際に移動に使った速度を控える。
+            body.IntegratedVelocity = body.Component->m_LinearVelocity;
+            MoveDynamicBody(body, body.IntegratedVelocity * fixedDeltaTime);
         }
     }
 
-    void PhysicsModule::ResolveContacts(float /*fixedDeltaTime*/)
+    Math::Vector3 PhysicsModule::SolverContact::RelativeVelocity() const
     {
+        const Math::Vector3 first = FirstBody ? FirstBody->Component->m_LinearVelocity : Math::Vector3();
+        const Math::Vector3 second = SecondBody ? SecondBody->Component->m_LinearVelocity : Math::Vector3();
+        return second - first;
+    }
+
+    void PhysicsModule::SolverContact::ApplyImpulse(const Math::Vector3& impulse) const
+    {
+        if (FirstInverseMass > 0.0f)
+        {
+            FirstBody->Component->m_LinearVelocity -= impulse * FirstInverseMass;
+        }
+        if (SecondInverseMass > 0.0f)
+        {
+            SecondBody->Component->m_LinearVelocity += impulse * SecondInverseMass;
+        }
+    }
+
+    Math::Vector3 PhysicsModule::SolverContact::RelativePositionCorrection() const
+    {
+        const Math::Vector3 first = FirstBody ? FirstBody->PositionCorrection : Math::Vector3();
+        const Math::Vector3 second = SecondBody ? SecondBody->PositionCorrection : Math::Vector3();
+        return second - first;
+    }
+
+    void PhysicsModule::SolverContact::ApplyPositionImpulse(const Math::Vector3& impulse) const
+    {
+        if (FirstInverseMass > 0.0f)
+        {
+            FirstBody->PositionCorrection -= impulse * FirstInverseMass;
+        }
+        if (SecondInverseMass > 0.0f)
+        {
+            SecondBody->PositionCorrection += impulse * SecondInverseMass;
+        }
+    }
+
+    void PhysicsModule::ResolveContacts(float fixedDeltaTime)
+    {
+        // この歩では同じ設定を使い、処理中の変更は次の歩から反映する。
+        const PhysicsContactSolverSettings settings = m_ContactSolverSettings;
+        CollectContacts(fixedDeltaTime, settings);
+        SolveContactVelocities(settings);
+        SolveContactPositions(fixedDeltaTime, settings);
+
+        m_PreviousContactImpulses.clear();
+        m_PreviousContactImpulses.reserve(m_SolverContacts.size());
+        for (const SolverContact& pair : m_SolverContacts)
+        {
+            if (pair.NormalImpulse > 0.0f)
+            {
+                // 重さを支える力積を少しずつ引き継ぐ。衝突時の大きな力積で次の歩に跳ねないよう、
+                // 法線方向の増加を重力 1 歩分に抑え、接線方向も同じ比率で縮める。
+                const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
+                const float kept = std::min(pair.NormalImpulse,
+                    pair.CarriedNormalImpulse + kGravityAcceleration * fixedDeltaTime / inverseMassSum);
+                const Math::Vector3 impulse = pair.Contact.Normal * pair.NormalImpulse + pair.TangentImpulse;
+                m_PreviousContactImpulses.push_back(ContactImpulse{
+                    pair.First, pair.Second, impulse * (kept / pair.NormalImpulse)});
+
+                m_PendingEvents.push_back(PendingPhysicsEvent{
+                    EPhysicsEventType::Hit,
+                    pair.First,
+                    pair.Second,
+                    pair.Contact,
+                    pair.NormalImpulse,
+                    pair.FirstSurface,
+                    pair.SecondSurface});
+            }
+        }
+        // 剛体へのポインタはこの歩で使い終わる。配列の容量は次の歩も使う。
+        m_SolverContacts.clear();
+    }
+
+    void PhysicsModule::CollectContacts(float fixedDeltaTime, const PhysicsContactSolverSettings& settings)
+    {
+        const auto findMovingBody = [this](Core::Scene::BodyHandle handle) -> BodySlot*
+        {
+            BodySlot* body = FindBodySlot(handle);
+            return body && body->bActive && body->Component->m_BodyType != EPhysicsBodyType::Static
+                ? body : nullptr;
+        };
+        const auto stepDisplacement = [fixedDeltaTime](const BodySlot* body)
+        {
+            if (!body)
+            {
+                return Math::Vector3();
+            }
+            const Math::Vector3 velocity = body->Component->m_BodyType == EPhysicsBodyType::Kinematic
+                ? body->Component->m_LinearVelocity : body->IntegratedVelocity;
+            return velocity * fixedDeltaTime;
+        };
+        const auto physical = [this](const PhysicsShapeProxy& proxy)
+        {
+            return m_Engine && proxy.bHasSurface
+                ? m_Engine->GetSurfaceRegistry().GetDesc(proxy.Surface).Physical
+                : Core::Scene::SurfacePhysicalDesc{};
+        };
+
         m_CurrentTriggerPairs.clear();
+        auto previous = m_PreviousContactImpulses.cbegin();
+        const auto previousEnd = m_PreviousContactImpulses.cend();
+        // BuildCandidatePairs が (First, Second) の ColliderHandle 昇順に各組を 1 件だけ返す。
+        // この順で集めれば、すべての反復と通知で同じ順序を使える。
         for (const PhysicsCandidatePair& candidate : m_WorkingBroadphase.GetCandidatePairs())
         {
             const PhysicsShapeProxy* firstProxy = m_WorkingBroadphase.GetPairProxy(candidate.FirstProxyIndex, candidate.First);
@@ -2063,67 +2201,131 @@ namespace NorvesLib::Modules::Physics
                 continue;
             }
 
-            BodySlot* firstBody = FindBodySlot(firstProxy->Body);
-            BodySlot* secondBody = FindBodySlot(secondProxy->Body);
-            const bool bFirstDynamic = firstBody && firstBody->bActive
-                && firstBody->Component->m_BodyType == EPhysicsBodyType::Dynamic;
-            const bool bSecondDynamic = secondBody && secondBody->bActive
-                && secondBody->Component->m_BodyType == EPhysicsBodyType::Dynamic;
-            const bool bFirstKinematic = firstBody && firstBody->bActive
-                && firstBody->Component->m_BodyType == EPhysicsBodyType::Kinematic;
-            const bool bSecondKinematic = secondBody && secondBody->bActive
-                && secondBody->Component->m_BodyType == EPhysicsBodyType::Kinematic;
-            const float firstInverseMass = bFirstDynamic ? 1.0f / firstBody->Component->m_Mass : 0.0f;
-            const float secondInverseMass = bSecondDynamic ? 1.0f / secondBody->Component->m_Mass : 0.0f;
-            const float inverseMassSum = firstInverseMass + secondInverseMass;
-            if (inverseMassSum <= 0.0f)
+            BodySlot* firstBody = findMovingBody(firstProxy->Body);
+            BodySlot* secondBody = findMovingBody(secondProxy->Body);
+            const float firstInverseMass = firstBody && firstBody->Component->m_BodyType == EPhysicsBodyType::Dynamic
+                ? 1.0f / firstBody->Component->m_Mass : 0.0f;
+            const float secondInverseMass = secondBody && secondBody->Component->m_BodyType == EPhysicsBodyType::Dynamic
+                ? 1.0f / secondBody->Component->m_Mass : 0.0f;
+            if (firstInverseMass + secondInverseMass <= 0.0f)
             {
                 continue;
             }
 
-            const Math::Vector3 firstVelocity = (bFirstDynamic || bFirstKinematic)
-                ? firstBody->Component->m_LinearVelocity
-                : Math::Vector3();
-            const Math::Vector3 secondVelocity = (bSecondDynamic || bSecondKinematic)
-                ? secondBody->Component->m_LinearVelocity
-                : Math::Vector3();
-            const float normalVelocity = Math::VectorUtils::Dot(secondVelocity - firstVelocity, contact.Normal);
-            float normalImpulse = 0.0f;
-            if (normalVelocity < 0.0f)
+            SolverContact& pair = m_SolverContacts.emplace_back();
+            pair.First = candidate.First;
+            pair.Second = candidate.Second;
+            pair.Contact = contact;
+            pair.FirstBody = firstBody;
+            pair.SecondBody = secondBody;
+            pair.FirstInverseMass = firstInverseMass;
+            pair.SecondInverseMass = secondInverseMass;
+            pair.FirstSurface = firstProxy->Surface;
+            pair.SecondSurface = secondProxy->Surface;
+
+            const auto first = physical(*firstProxy);
+            const auto second = physical(*secondProxy);
+            pair.Friction = std::sqrt(first.Friction) * std::sqrt(second.Friction);
+            // ほかの接触の力積が加わる前の速さで、反発後の目標を決める。
+            const float closingSpeed = -Math::VectorUtils::Dot(pair.RelativeVelocity(), contact.Normal);
+            if (closingSpeed >= settings.RestitutionMinimumSpeed)
             {
-                normalImpulse = -normalVelocity / inverseMassSum;
-                if (bFirstDynamic)
-                {
-                    firstBody->Component->m_LinearVelocity -= contact.Normal * (normalImpulse * firstInverseMass);
-                }
-                if (bSecondDynamic)
-                {
-                    secondBody->Component->m_LinearVelocity += contact.Normal * (normalImpulse * secondInverseMass);
-                }
+                pair.TargetNormalSpeed = std::max(first.Restitution, second.Restitution) * closingSpeed;
             }
 
-            if (contact.Depth > 0.0f)
+            const Math::Vector3 travel = stepDisplacement(secondBody) - stepDisplacement(firstBody);
+            pair.StepSlide = travel - contact.Normal * Math::VectorUtils::Dot(travel, contact.Normal);
+
+            // 前の歩の力積も同じ順に並ぶ。接触が途切れた組やトリガーになった組を読み飛ばす。
+            while (previous != previousEnd && (previous->First < pair.First
+                || (previous->First == pair.First && previous->Second < pair.Second)))
             {
-                const Math::Vector3 correction = contact.Normal * (contact.Depth / inverseMassSum);
-                if (bFirstDynamic)
-                {
-                    MoveDynamicBody(*firstBody, correction * -firstInverseMass);
-                }
-                if (bSecondDynamic)
-                {
-                    MoveDynamicBody(*secondBody, correction * secondInverseMass);
-                }
+                ++previous;
             }
-            if (normalImpulse > 0.0f)
+            if (previous != previousEnd && previous->First == pair.First && previous->Second == pair.Second)
             {
-                m_PendingEvents.push_back(PendingPhysicsEvent{
-                    EPhysicsEventType::Hit,
-                    candidate.First,
-                    candidate.Second,
-                    contact,
-                    normalImpulse,
-                    firstProxy->Surface,
-                    secondProxy->Surface});
+                const float projection = Math::VectorUtils::Dot(previous->Impulse, contact.Normal);
+                pair.CarriedNormalImpulse = std::max(0.0f, projection);
+                pair.NormalImpulse = pair.CarriedNormalImpulse;
+                pair.TangentImpulse = ClampTangentImpulse(
+                    previous->Impulse - contact.Normal * projection, pair.Friction * pair.NormalImpulse);
+                ++previous;
+            }
+        }
+    }
+
+    void PhysicsModule::SolveContactVelocities(const PhysicsContactSolverSettings& settings)
+    {
+        // 全接触の反発の目標が決まってから、前の歩から引き継いだ力積を速度に反映する。
+        for (const SolverContact& pair : m_SolverContacts)
+        {
+            pair.ApplyImpulse(pair.Contact.Normal * pair.NormalImpulse + pair.TangentImpulse);
+        }
+
+        for (uint32_t iteration = 0; iteration < settings.IterationCount; ++iteration)
+        {
+            for (SolverContact& pair : m_SolverContacts)
+            {
+                const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
+                const Math::Vector3& normal = pair.Contact.Normal;
+                const float normalSpeed = Math::VectorUtils::Dot(pair.RelativeVelocity(), normal);
+                const float normalImpulse = std::max(0.0f,
+                    pair.NormalImpulse + (pair.TargetNormalSpeed - normalSpeed) / inverseMassSum);
+                pair.ApplyImpulse(normal * (normalImpulse - pair.NormalImpulse));
+                pair.NormalImpulse = normalImpulse;
+
+                // 法線方向の力積を反映した速度から、接線方向の滑りを止める力積を求める。
+                const Math::Vector3 velocity = pair.RelativeVelocity();
+                const Math::Vector3 tangent = velocity - normal * Math::VectorUtils::Dot(velocity, normal);
+                const Math::Vector3 tangentImpulse = ClampTangentImpulse(
+                    pair.TangentImpulse - tangent / inverseMassSum, pair.Friction * pair.NormalImpulse);
+                pair.ApplyImpulse(tangentImpulse - pair.TangentImpulse);
+                pair.TangentImpulse = tangentImpulse;
+            }
+        }
+    }
+
+    void PhysicsModule::SolveContactPositions(float fixedDeltaTime, const PhysicsContactSolverSettings& settings)
+    {
+        // 速度を解いたときの摩擦の力積から、位置の補正を始める。
+        for (SolverContact& pair : m_SolverContacts)
+        {
+            pair.PositionTangentImpulse = pair.TangentImpulse * fixedDeltaTime;
+            pair.ApplyPositionImpulse(pair.PositionTangentImpulse);
+        }
+
+        for (uint32_t iteration = 0; iteration < settings.IterationCount; ++iteration)
+        {
+            for (SolverContact& pair : m_SolverContacts)
+            {
+                const Math::Vector3& normal = pair.Contact.Normal;
+                const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
+
+                // ほかの接触で動いた分も含め、この歩で実際に残った滑りを打ち消す。
+                const Math::Vector3 correction = pair.RelativePositionCorrection();
+                const Math::Vector3 slide = pair.StepSlide
+                    + (correction - normal * Math::VectorUtils::Dot(correction, normal));
+                const Math::Vector3 tangentImpulse = ClampTangentImpulse(
+                    pair.PositionTangentImpulse - slide / inverseMassSum,
+                    pair.Friction * pair.NormalImpulse * fixedDeltaTime);
+                pair.ApplyPositionImpulse(tangentImpulse - pair.PositionTangentImpulse);
+                pair.PositionTangentImpulse = tangentImpulse;
+
+                // めり込みをわずかに残し、丸め誤差で接触と摩擦が途切れるのを防ぐ。
+                const float remaining = pair.Contact.Depth - settings.AllowedPenetration
+                    - Math::VectorUtils::Dot(pair.RelativePositionCorrection(), normal);
+                const float positionImpulse = std::max(0.0f, pair.PositionImpulse + remaining / inverseMassSum);
+                pair.ApplyPositionImpulse(normal * (positionImpulse - pair.PositionImpulse));
+                pair.PositionImpulse = positionImpulse;
+            }
+        }
+
+        for (BodySlot& body : m_BodySlots)
+        {
+            if (body.PositionCorrection != Math::Vector3())
+            {
+                MoveDynamicBody(body, body.PositionCorrection);
+                body.PositionCorrection = Math::Vector3();
             }
         }
     }
@@ -2449,6 +2651,7 @@ namespace NorvesLib::Modules::Physics
             body.bHadPreStepSnapshot = false;
         }
 
+        m_PreviousContactImpulses.clear();
         m_PreviousTriggerPairs.clear();
         m_CurrentTriggerPairs.clear();
         m_PendingEvents.clear();

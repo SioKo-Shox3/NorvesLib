@@ -9,6 +9,7 @@
 // mega に色味・個体差の種・RT の印を渡し、mega と foliage の影に NVSCT の印を反映する。
 // foliage の影は結び付けと NVSCT の印に従い、無効なら束の ShadowDistance を 0 にする。
 // 散布の読み込みと解放に合わせ、MegaMesh のインポスターを登録・解除する。
+// 聞き手の周りを上から覆う樹冠の面積の割合を返す。
 #pragma once
 
 #include "Asset/CookedScatterFormat.h"
@@ -216,6 +217,10 @@ namespace NorvesLib::Core::Scatter
         /// ApplicationProcessor が毎フレーム 1 回、ストリーミングの更新直後に呼ぶ。
         /// 全チャンクの遮蔽物の写しを作り直すため、チャンクを切り替えるたびには呼ばない。
         void PublishSkyOccluders();
+        /// GameThread 専用。常駐中で非表示でも休眠中でもない樹冠が覆う面積の割合を返す。
+        /// RenderingCoordinator が持つ手置きの SkyOccluderComponent は対象外。
+        [[nodiscard]] float SampleCanopyDensity(const Math::Vector3& position,
+                                                const Rendering::CanopyDensitySettings& settings = {}) const;
         /// この散布の距離内と固定の要求、および mega の行の作成がすべて済んだか。
         bool IsSettled(ScatterHandle handle) const;
         const ScatterResidencyStats& GetStats() const;
@@ -342,6 +347,7 @@ namespace NorvesLib::Core::Scatter
             uint32_t ChunkIndex = 0;
             uint64_t Key = 0;
             uint64_t Revision = 0;
+            bool bCanopyDataValid = true;
             Container::VariableArray<Rendering::SkyOccluderProxy> Occluders;
         };
 
@@ -398,6 +404,7 @@ namespace NorvesLib::Core::Scatter
                                     void* context, void (*visitor)(void*, const ScatterQueryHit&)) const;
         void RebuildFoliageScene();
         void RebuildSkyOccluderChunk(ScatterState& scatter, uint32_t chunk);
+        void UpdateCanopyGroup(const ScatterState& scatter, const SkyOccluderChunk& chunk);
 
         Container::VariableArray<ScatterState> m_Scatters;
         Container::VariableArray<MegaImpostorRegistration> m_MegaImpostorRegistrations;
@@ -414,6 +421,7 @@ namespace NorvesLib::Core::Scatter
         Container::VariableArray<size_t> m_ColliderInstanceOffsets;
         Rendering::FoliageScene m_FoliageScene;
         uint64_t m_FoliageVersion = 0;
+        Rendering::CanopyDensityIndex m_CanopyDensity;
         uint64_t m_SkyOccluderRevision = 0;
         bool m_bSkyOccludersDirty = false;
         /// foliage の描画先の借用参照。初期化済みの間だけ一覧を渡す。

@@ -52,7 +52,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR01-FRICTION: 剛体の接触に摩擦と反発を入れ、接触をまとめて繰り返し解く
-- status: todo
+- status: done
 - gr: WR01
 - done-when: (1) `PhysicsModule::ResolveContacts` が、接触ごとに法線の力積とクーロンの摩擦の接線の力積を解く。摩擦の上限は「係数 × 積算した法線の力積」。(2) 係数と反発は両方のコライダーの表面の `SurfacePhysicalDesc::Friction`・`Restitution` から引き、摩擦は相乗平均、反発は大きい方。表面の名前が無い面は `SurfacePhysicalDesc` の既定値。(3) 1 歩の接触を集めてから、安定した ID の順に決めた回数（既定 8 回。設定で変えられる）繰り返し解く。法線の速さが閾値（既定 0.5 m/s）未満なら反発は 0。(4) Hit の通知は、繰り返しの間の力積を接触ごとに集め、解き終わってから1回だけ出す。トリガーの判定と通知の順番は変えない。(4b) 新しい解き方を既定にし、古い解き方は残さない（滑り続けるのは欠陥。計画書の「守ること」の例外）。(5) `CharacterBodyComponent` の動きは変えない。(6) `SurfaceTypes.h` の「将来の物理用」のコメントを実際の使われ方に直し、`Docs/Architecture/SurfaceContract.md` に合わせ方を書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -60,7 +60,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR02-CANOPY-DENSITY: 聞き手の周りの樹冠の密度を求め、環境音と残響に渡す
-- status: todo
+- status: done
 - gr: WR02
 - done-when: (1) 登録済みの空の遮蔽物のうち樹冠（`SkyOccluderClass::Canopy`）が、聞き手の周り（既定の半径 12 m）を上から覆う面積の割合を 0〜1 で返す問い合わせを足す。毎回全部を数えず、格子の索引から引く。(2) `Game/Gameplay/Audio/AmbienceEnvironmentSource` がその値を `CanopyDensity` に返す。残響の側に既にある滑らかにする処理と二重に掛けない。(3) 樹冠の無い場面では今と同じ 0。(4) `AmbienceEnvironmentSource.h` の「樹冠の密度は未実装」の注記を消す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -13314,3 +13314,11 @@ TASK にした理由（判断の根拠）:
   - G14-GR127-VIDEO-OVERLAY-P2 は `Library/Modules/Cinematic` だけを変えるので、`TASKS.md` と `PROGRESS.md` のほかに重なるファイルは無い。
   - 5 つのソースは UTF-8 の BOM と CRLF。動画の復号と表示の受け渡しに触るので、評価者を通す。
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
+
+## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
+- status: todo
+- done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR02-CANOPY-DENSITY

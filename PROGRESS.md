@@ -24764,28 +24764,63 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 反復 1 の Notes の最後の項目（ナビの cook が `SPL0`・`SPL1`・`PDL0` も展開する）は、この変更で当てはまらなくなった。
   - 評価の修正案は、高さ場の生成に「`HGT0` だけを読む」指定を足すものだった。その宣言がある `Library/Core/Public/Rendering/Terrain` はこのタスクの `paths` に無いので、ナビの側で層を絞る形にした。
-- U1 地形の記述を読む共通の関数を、層のファイルからも使える場所へ移す: 着地(直し 0 回)
-- U2 流れの集積と湿りなどの途中の値を、マスクの計算の外から使えるようにする: 着地(直し 0 回)
-- U3 層の登録の形・共通の格子・段の順に回す処理・タイルへの切り出しを作る: 着地(直し 0 回)
-- U4 登録した層を、地形の記述の解析と NVTRN の書き出しにつなぐ: 着地(直し 0 回)
 
-## 2027-01-01 W0-WR00-LAYER-REGISTRY（run 20270101-090013 の反復 1・2、完了）
+- U1 聞き手の上を覆う樹冠の面積の割合を散布の索引から求め、環境音に渡す: 着地(直し 1 回)
+
+## W0-WR02-CANOPY-DENSITY 聞き手の周りの樹冠の割合を、環境音と残響に渡す 完了（2027-01-01、run 20270101-083231・反復 1）
 - Done:
-  - `Tools/AssetCook/TerrainLayers/` に、地形の層を 1 ファイルずつ登録する仕組みを作り、地形の cook につないだ。登録の一覧は今は空で、既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）は今までのコードのまま動く。
-  - 記述を読む共通の関数を `TerrainSpec.cpp` から `TerrainLayers/TerrainSpecInput` へ移し、層のファイルからも使えるようにした。
-  - `TerrainMasks` に、流れの集積と窪地を埋めた高さを単独で求める `ComputeTerrainFlow` と、8bit に落とす前の値を受け取る任意の出力 `TerrainMaskIntermediates` を足した。
-- 完了条件との対応（番号順）:
-  - (1) 層は `ITerrainLayer` を 1 つ実装する。`ParseSpec`（節を読む）、`Compute`（計算する）、`GetOutputs`（FourCC・画素の形式・意味を宣言する）、`CutTile`（タイルへ切り出す）の 4 つ。切り出しには `CutTerrainLayerTile8`（R8・RG8・RGBA8）と `CutTerrainLayerTile16`（16bit のまま）が使える。
-  - (2) 前の段の結果は `TerrainLayerGrid` で渡す。一度載せた値は書き換えられず、高さを変えられるのは地形の形と水域の彫り込みの段で、流れを求める前だけ。`RunTerrainLayerStages` が、地形の形 → 水域の彫り込み → 穴 → 環境 → 保護 → 踏み跡 → 種の密度の順に回す。既存の `recipe` の計算は、穴と環境の間で動く。
-  - (3) `recipe` の節の無い記述に一時の層の節を 2 つ足して焼き、`HGT0`・`NRM0` の後ろに 2 層が並んだ。
-  - (4) 草原の地形（`Assets/TerrainSpecs/Grassland/GrasslandTerrain.json`）を、作業前のコミット `bc6a4106a` の exe と変更後の exe で焼き、.nvpkg がバイト単位で一致した（SHA-256 `234f0cf96a9a8f9c98eaf4294a3255b7ec3f416062520f44f5f3892444a6ca7f`）。
-  - (5) `recipe` のある記述に同じ一時の層を足して焼き、既存の 7 層の後ろに 2 層が登録の順で並んだ。一時の層と登録は消してある。
-- 証拠: `.harness/runs/20270101-090013/verify-W0-WR00-LAYER-REGISTRY-1-AssetCook.txt`（Debug の AssetCook のビルドが終了コード 0。変えた 7 つの .cpp のコンパイルと AssetCook.exe のリンクまで通った）。焼いて比べた記録は 同じフォルダの `W0-WR00-LAYER-REGISTRY-U4-cook-compare.txt`。
-- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。壊れた記述を渡したときの誤りの文が前と同じことは、コードを読んで確かめただけで、実行しては比べていない。
-- 人が見るときの見どころ: 画面に出る変化は無い。
-- Next: 既存の層をこの登録の形へ移し替える項目。移し替えの後も、草原の .nvpkg が上の SHA-256 と同じになることを目安にできる。
+  - 散布の樹冠の遮蔽物（`SkyOccluderClass::Canopy`）だけを積む水平の格子の索引 `CanopyDensityIndex` を `SkyOcclusion.h`・`.cpp` に足した。一辺 16 m の升目に中心で積み、円に掛かる範囲の升目だけを引く。
+  - `ScatterSystem::SampleCanopyDensity` を足した。聞き手を中心にした円（既定の半径 12 m・標本の間隔 0.75 m。どちらも仮）の標本のうち、頂が聞き手より高い樹冠に覆われた数の割合を 0〜1 で返す。重なりは 1 回だけ数える。樹冠が無ければ 0。
+  - 索引は、チャンクの常駐・非表示・休眠が変わったときにそのチャンクの分だけ直し、散布の解放・World の終了・`Clear` で外す。
+  - `AmbienceEnvironmentSource` がこの値を `CanopyDensity` に入れる。滑らかにする処理は足していない（環境音のミキサーと残響の側に既にある）。「樹冠の密度は未実装」の注記を消した。
+  - 半径と標本の間隔は `GameAudioInputs::SetCanopyDensitySettings` で変えられる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が先頭 833bad6（作業ツリーはきれい）で exit=0。1245 段を回し、変更した 4 本の `.cpp` のコンパイルと `Game.exe` のリンクまで通り、エラーは 0 件。`git diff --numstat` は行末の違いを無視してもしなくても一致した。
+- 証拠: `.harness/runs/20270101-083231/W0-WR02-CANOPY-DENSITY-verify.txt`、`.harness/relay/W0-WR02-CANOPY-DENSITY-U1-verify.txt`。
+- Next: このタスクに残りは無い。
 - Notes:
-  - 層の足し方: 層の .cpp に `extern const TerrainLayerRegistration` の定数を定義し、`TerrainLayerRegistry.cpp` の `AppendTerrainLayerRegistrations` に 1 行足し、`CMakeLists.txt` にファイルを足す。静的な初期化で登録する形は、静的ライブラリでは参照の無いファイルがリンクされず登録が消えるので、使っていない。
-  - ファイルの中の層の並びは登録の順で、計算の段の順ではない。既存の層の並びを保つため、新しい層は一覧の後ろに足す。
-  - 水面の高さのように、高さの範囲で量子化する層は、`CutTile` に渡る `HeightMinM`・`HeightMaxM` を使い、そのタイルの分だけを量子化して `BuildCookedTerrainLayerR16` に渡す（`CutTerrainLayerTile16` は量子化済みの全体の配列を受け取る）。
-  - 穴の段までの層が `Wetness` など `recipe` も出す値を載せると、`recipe` のある記述では「公開済み」として止まる。岸の湿りのような追加の値は、別の値（`WaterDistanceM` など）で渡す。
+  - 遮蔽物の一覧の持ち主は、散布の分が `ScatterSystem`、手置きの分（`SkyOccluderComponent`）が `RenderingCoordinator`。どちらも GameThread にある。計画の WR02 が「散布の樹冠の遮蔽物」と書いており、手置きの分を読む口は `paths` の外に要るので、手置きの樹冠は数えていない。
+  - 休眠中のチャンクの樹冠は数えない（画面に出ないため。雨よけの判定と同じ扱い）。樹冠の遮蔽率では重みを付けない（面積の割合なので）。標本の間に収まる小さな樹冠は数え漏れることがある。
+  - 試験とアプリの起動は回さない決まりなので、実際の聞こえ方は確かめていない。
+  - 人が聴くときの見どころ: 今のシーンでは違いは出ない。どの GameMode も `AttachQuadruped` を呼ばず、環境音の入力が登録されないため。登録された後は、聞き手より高い樹冠を持つ散布の中と外を行き来し、残響が森の設定へ寄って戻ることを聴く。既定の環境音の層には樹冠の曲線が無いので、変わるのは残響だけ。
+  - W0-WR02-CANOPY-DENSITY 要起票: `Assets/Scatter/grassland.forest.placement.json` の `conifer`・`dead_tree` に `sky_occluder` が無く、樹冠を持つのは `grassland.scatter.json` の高さ 1 m の `shrub` だけなので、草原の森の中でも樹冠の割合が 0 のままになる（計画の WR02 の目的「森の中と開けた所で環境音と残響が変わる」に足りない）。
+
+- W0-WR02-CANOPY-DENSITY 要起票: `GrasslandForest.nvsct` だけを常駐させて針葉樹の真下で `SampleCanopyDensity` を呼ぶと 0 を返します。`Assets/Scatter/grassland.forest.placement.json:10–24` の `conifer` と `dead_tree` に `sky_occluder` の指定がなく、森の木が樹冠として登録されません。
+
+- U1 接触をまとめて繰り返し解き、摩擦と反発を入れる: 着地(直し 0 回)
+- U2 表面の契約の文書に、接触での摩擦と反発の合わせ方を書く: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR01-FRICTION 剛体の接触に摩擦と反発を入れ、まとめて繰り返し解く（run 20270101-083231 の反復 1、完了）
+- Done:
+  - `PhysicsModule::ResolveContacts` を「接触を集める → 速度を繰り返し解く → 位置を繰り返し直す → Hit を積む」の順に作り直した。以前の解き方は残していない。
+  - 摩擦の力積の上限は「係数 × その接触で積算した法線の力積」。係数は、摩擦が両面の相乗平均、反発が大きい方。表面を明示していない面は `SurfacePhysicalDesc` の既定値（0.6 と 0）。
+  - 接触は `ColliderHandle` の昇順に解く。Hit は接触ごとに 1 歩 1 回で、`NormalImpulse` は積算した値。トリガーの判定と通知の順番は変えていない。
+  - `IPhysicsModule::SetContactSolverSettings` を足した。繰り返しの回数（8 回）・反発の閾値（0.5 m/s）・残すめり込み（1 mm）を変えられる。どれも仮の値。
+  - `SurfaceTypes.h` のコメントと `Docs/Architecture/SurfaceContract.md` に合わせ方を書いた。
+- 採った判断:
+  - 摩擦で止めるときは、速度だけでなく、その歩で先に滑った分の位置も戻す。位置を動かしてから接触を見つける順番なので、速度だけでは 30 度の斜面で毎秒 8 cm ほど下り続ける。
+  - めり込みを 1 mm だけ残す。全部押し戻すと、積み重なった物の接触が丸めの誤差で付いたり離れたりして、摩擦が抜ける。
+- コードと計算で追ったこと（起動はしていない）: 摩擦 0.6 の 30 度の斜面では、1 歩の後に速度と位置が元へ戻る（置いた直後の 1 歩だけ、法線の向きに 1 mm 沈む）。35 度では滑る。動く足場に載った物は、摩擦の上限の範囲で足場に付いていく。同じ高さの床 2 枚にまたがっても、押し上げは 1 回分。
+- 証拠: `.harness/runs/20270101-083231/verify-W0-WR01-FRICTION.txt`（Debug の `Game` のビルドが終了コード 0。`PhysicsModule.cpp` のコンパイルと `Game.exe` のリンクまで）、同じ場所の `W0-WR01-FRICTION-U1-trace.txt`（上の計算と行番号）。
+- 回していないもの: 試験、アプリの起動（どちらも回さない決まり）。
+- 人が見るときの見どころ: いま `Game` で `Dynamic` の剛体を作るのは、`--rendering3dtest-physics-smoke` を付けた Rendering3DTest だけ。箱・球・カプセルが平らな床の上に積まれ、震えたり横へ流れたりせずに止まること（形は物理のデバッグ表示で見る）。斜面に剛体を置いた場面はまだ無く、斜面で止まる様子は今の場面では見られない。
+- 既知の限界: 剛体は回転しないので、球も転がらず摩擦で止まる。地形の層ごとの表面は接触では引かず、地形のコライダーに付けた表面だけを見る。キャラクターの移動のコードは変えていないが、キャラクターが押した剛体には床の摩擦が掛かる。
+- Next: W0-WR01-SLEEP（ほぼ止まった剛体を休ませる）。
+- U3 摩擦による位置の補正を反復に入れ、前の歩の接触の力積を次の歩の初期値に使う: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR01-FRICTION 差し戻しの直し: 斜面に積んだ箱も摩擦で止める（run 20270101-083231 の反復 2、完了）
+- Done:
+  - 摩擦で位置を戻す計算を、めり込みを直す反復の中へ移した。相手の剛体が動いた分も見て、接触ごとに積算し、「摩擦係数 × 法線の力積 × 1 歩の時間」を上限にする。
+  - 続いている接触は、前の歩の力積を最初の値に使う。次の歩へ引き継ぐ法線の力積は「今回の最初の値 + 重力 1 歩分」まで。
+  - `Docs/Architecture/SurfaceContract.md` に上の 2 つを書いた。
+- 採った判断:
+  - 位置の計算を反復に入れるだけだと、2 段は止まるが、3 段で毎秒 3〜13 mm、5 段で毎秒 7〜10 cm の滑りが残る（30 度・摩擦 0.6）。このため前の歩の力積も使う。
+  - 前の歩の力積を全部使うと、積んだ箱に強くぶつけた次の歩に、反発 0 でも箱が跳ねる。引き継ぐ量に上限を置いて抑えた。
+- 計算で確かめたこと（実装と同じ式を 2 次元で計算した。ゲームは起動していない）:
+  - 30 度・摩擦 0.6・8 回の反復: 2・3・5・8 段と、上が 10 倍重い 2・3 段で、落ち着いた後の滑りは毎秒 0.001 mm 未満。ハンドルの順番を逆にしても同じ。
+  - 落ち着くまでに最上段がずれる量: 2 段は 0、3 段は 0.4 mm 以下、5 段は 5 mm 以下、8 段は 23 mm 以下。
+  - 箱を 20 m/s まででぶつけた後の上向きの速さ（反発 0）: 2 段は 0、3 段は毎秒 0.01 m 以下、5 段は毎秒 0.03 m 以下。
+- 証拠: `.harness/runs/20270101-083231/` の `verify-W0-WR01-FRICTION-2.txt`（Debug の `Game` のビルドが終了コード 0。`PhysicsModule.cpp` のコンパイルと `Game.exe` のリンクまで）、`W0-WR01-FRICTION-U3-trace.txt`（コードの行番号と手計算）、`W0-WR01-FRICTION-calc/`（上の計算と結果）。
+- 回していないもの: 試験、アプリの起動（どちらも回さない決まり）。
+- 人が見るときの見どころ: 反復 1 に書いた場所と同じ。`--rendering3dtest-physics-smoke` を付けた Rendering3DTest で、積まれた箱・球・カプセルが震えたり横へ流れたり跳ねたりせずに止まること。斜面に箱を積んだ場面はまだ無い。
+- 既知の限界: 段が多いほど、置いた直後に止まるまでのずれが大きい（上の数字）。減らすときは `PhysicsContactSolverSettings::IterationCount` を増やす。
+- Next: W0-WR01-SLEEP（ほぼ止まった剛体を休ませる）。接触の計算を飛ばした組は前の歩の力積を持たないので、起きた直後の積み重なりでわずかにずれることがある。
