@@ -25833,3 +25833,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 ## 2027-01-01 W9-WR50-NVVAT-FORMAT(run 20270101-224742 の反復 1、途中)
 - U1 形式の定数・型・量子化の式・読み込みの宣言を置く: 着地(直し 0 回)
 - U2 読み込みを作る: 着地(直し 0 回)
+- U3 書き出しを作る: 着地(直し 0 回)
