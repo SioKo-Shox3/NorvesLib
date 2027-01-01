@@ -43,7 +43,7 @@
 2027-01-01 屋外の世界の機能（ユーザーの依頼）: 植生の遷移・踏み跡の道・保護の領域・地形の穴と洞窟・湖と川・水面の描画・川の流れの焼き・物の周りの動く水・煙と液体の流体を、`W0-`〜`W9-` の項目で進める。設計の正本は `Docs/Plans/WorldFeatureRoadmap.md`（GPT の批評を2回反映済み）。どのゲームでも使える機能として作り、特定のゲームの題材を入れない。既存の場面の見た目は変えず、確認用の中身は `W1-SCENE` が足す別の地形の組 `GrasslandWorld` にだけ置く。既定を変えるのは `W0-WR01-FRICTION` の摩擦だけ（滑り続けるのは欠陥なので直す）。新しいダウンロードは要らない。要ると分かったら、名前と大きさを書いて止める。コードが計画書と食い違うときは、実物に合わせて進め、変えた所を PROGRESS.md に書く。
 
 ## W0-WR00-LAYER-IO: NVTRN の 16bit の層を読み書きし、読む側が知らない層を飛ばす
-- status: doing
+- status: done
 - gr: WR00
 - done-when: (1) R16（16bit のまま）の層を NVTRN に書き出し、読み込める。途中で 8bit に落とさない。(2) `ScatterTerrainSampler`・草の場の cook・ナビの cook・実行時の高さ場が、使う層だけを展開し、知らない任意の層があっても失敗しない（今は、R16 の層があると散布の読み込みが失敗する。`Tools/AssetCook/ScatterPlacement.cpp` の層の検査）。使う層の形式が違うときは、今までどおり理由を返して断る。(3) 今ある地形の読み書きの結果は変わらない。(4) `Docs/Architecture/NVTRNv0.md` を直す。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`

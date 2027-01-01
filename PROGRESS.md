@@ -24712,3 +24712,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 散布の標本器は使うときに層を展開するので、同じ標本器を複数のスレッドから同時に渡せない。今の呼び出し元は 1 スレッド。
   - ナビの cook は高さ場を作る所で `SPL0`・`SPL1`・`PDL0` も展開する。前からの動きで、これらの形式が約束と違えば、前と同じく理由を返して断る。
 - U3 ナビの cook が、高さの層と水深の層だけを展開する: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR00-LAYER-IO（run 20270101-083231 の反復 2、評価の差し戻しを直して完了）
+- Done:
+  - ナビの cook（`NavTerrainSources.cpp` の `CookedTerrainNavSource::Initialize`）が、計算に使わない `SPL0`・`SPL1`・`PDL0` を展開しないようにした。層の表を `HGT0` だけに絞った地形データの写しを作り、それを高さ場の生成に渡す。層のバイト列そのものは写さない。
+  - `Docs/Architecture/NVTRNv0.md` の、読む側ごとに使う層の表で、ナビの cook の行を「`HGT0` が必須。`WDP0` は任意」に直した。
+- コードを追って確かめた結果:
+  - 形式の違う `SPL0`・`SPL1`・`PDL0` や知らない層があっても、高さ場の生成には `HGT0` しか渡らないので、ナビの初期化は失敗しない。
+  - 高さと傾きの計算、水深の読み取りは変えていない。`HGT0` と `WDP0` が約束と違うときは、前と同じ検査が同じ理由を返して断る。
+  - ほかに NVTRN を読む所も見た。草の場の cook・外周の高さ場・散布は、計算に使う層だけを展開している。実行時の高さ場は `SPL0`・`SPL1`・`PDL0` を実際に使うので、動きを変えていない。
+- 証拠: `.harness/runs/20270101-083231/` の `verify-W0-WR00-LAYER-IO-iter2-1-AssetCook.txt` と `verify-W0-WR00-LAYER-IO-iter2-2-Game.txt`。Debug の AssetCook と Game のビルドがどちらも終了コード 0。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。ナビを実際に焼いて、前の結果と比べてはいない。
+- 人が見るときの見どころ: 画面に出る変化は無い。
+- Next: W0-WR00-LAYER-REGISTRY（地形の cook に層を登録する仕組み）。
+- Notes:
+  - 反復 1 の Notes の最後の項目（ナビの cook が `SPL0`・`SPL1`・`PDL0` も展開する）は、この変更で当てはまらなくなった。
+  - 評価の修正案は、高さ場の生成に「`HGT0` だけを読む」指定を足すものだった。その宣言がある `Library/Core/Public/Rendering/Terrain` はこのタスクの `paths` に無いので、ナビの側で層を絞る形にした。
