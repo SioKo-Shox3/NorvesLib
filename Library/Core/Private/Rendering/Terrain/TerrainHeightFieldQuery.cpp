@@ -242,17 +242,28 @@ namespace NorvesLib::Core::Rendering::Terrain
         const double originZ = (static_cast<double>(ray.Origin.z) - grid.FirstZ) / grid.Spacing;
         const double directionX = direction.x / grid.Spacing;
         const double directionZ = direction.z / grid.Spacing;
+        // 始点で選んだセルが常駐するときだけ地中の判定を行う。最細段では縁に残る地面の升目も探す。
+        uint32_t groundColumn = 0u;
+        uint32_t groundRow = 0u;
         if (Contains(ray.Origin.x, ray.Origin.z)
             && (!residency || IsCellResident(grid, residency,
                 std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride) * stride,
                 std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride) * stride))
-            && (!holes || grid.HoleIdAt(originX, originZ, holes) == kInvalidTerrainHoleId)
+            && (!holes || lod != 0u || grid.FindGroundCell(originX, originZ, residency, holes, groundColumn, groundRow))
             && ray.Origin.y < SampleHeight(ray.Origin.x, ray.Origin.z, lod))
         {
             TerrainRayHit hit;
             hit.Point = ray.Origin;
-            hit.Column = std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride) * stride;
-            hit.Row = std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride) * stride;
+            if (holes && lod == 0u)
+            {
+                hit.Column = groundColumn;
+                hit.Row = groundRow;
+            }
+            else
+            {
+                hit.Column = std::min(static_cast<uint32_t>(originX) / stride, (grid.Columns - 2u) / stride) * stride;
+                hit.Row = std::min(static_cast<uint32_t>(originZ) / stride, (grid.Rows - 2u) / stride) * stride;
+            }
             outHit = hit;
             return true;
         }
@@ -634,8 +645,8 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         // 地表の穴の内側から縁に触れた形を、面法線で上に押し戻さない。
         // 最近点が一致して向きが決まらないときは面法線を使う。
-        template<typename Shape>
-        bool IsAxisOverOpenHole(const TerrainHeightField& field, const TerrainHoleStates* holes,
+        template<typename Grid, typename Shape>
+        bool IsAxisOverOpenHole(const Grid& grid, const TerrainTileResidency* residency, const TerrainHoleStates* holes,
             const Shape& local, const Math::Triangle& triangle, const Math::Vector3& origin, const Math::Vector3& offset)
         {
             Math::Vector3 axisPoint;
@@ -650,8 +661,17 @@ namespace NorvesLib::Core::Rendering::Terrain
                 Math::ClosestPointsSegmentTriangle(local.PointA + offset, local.PointB + offset, triangle,
                     axisPoint, surfacePoint);
             }
-            return axisPoint != surfacePoint
-                && field.IsOpenHoleAt(origin.x + axisPoint.x, origin.z + axisPoint.z, holes);
+            if (axisPoint == surfacePoint)
+            {
+                return false;
+            }
+            const double u = (origin.x + axisPoint.x - grid.FirstX) / grid.Spacing;
+            const double v = (origin.z + axisPoint.z - grid.FirstZ) / grid.Spacing;
+            uint32_t column;
+            uint32_t row;
+            bool overOpenHole;
+            grid.FindGroundCell(u, v, residency, holes, column, row, &overOpenHole);
+            return overOpenHole;
         }
 
         struct BoxPrismPoint
@@ -667,7 +687,8 @@ namespace NorvesLib::Core::Rendering::Terrain
         }
 
         bool ComputeBoxPrismContact(const TerrainHeightField& field, const Math::Triangle& triangle,
-            const Math::OBB& box, const Math::Vector3& origin, Math::GeometryContact& contact)
+            const Math::OBB& box, const Math::Vector3& origin, const TerrainHoleStates* holes,
+            Math::GeometryContact& contact)
         {
             const BoxPrismPoint vertices[3] = {
                 {triangle.V0.x, triangle.V0.y, triangle.V0.z},
@@ -826,8 +847,8 @@ namespace NorvesLib::Core::Rendering::Terrain
             contact.Normal = faceNormal;
             if (bBoundary)
             {
-                const TerrainNormal smooth = field.SampleNormal(static_cast<float>(deepest.X + origin.x),
-                    static_cast<float>(deepest.Z + origin.z), TerrainNormalKind::Smooth);
+                const TerrainNormal smooth = field.SampleGroundNormal(static_cast<float>(deepest.X + origin.x),
+                    static_cast<float>(deepest.Z + origin.z), TerrainNormalKind::Smooth, holes);
                 if (std::isfinite(smooth.X) && std::isfinite(smooth.Y) && std::isfinite(smooth.Z) && smooth.Y > 0.0f)
                 {
                     contact.Normal = Math::Vector3(smooth.X, smooth.Y, smooth.Z);
@@ -852,7 +873,7 @@ namespace NorvesLib::Core::Rendering::Terrain
                 Math::GeometryContact contact;
                 if constexpr (std::is_same_v<Shape, Math::OBB>)
                 {
-                    if (!ComputeBoxPrismContact(field, triangle, local, origin, contact))
+                    if (!ComputeBoxPrismContact(field, triangle, local, origin, holes, contact))
                     {
                         return;
                     }
@@ -877,7 +898,8 @@ namespace NorvesLib::Core::Rendering::Terrain
                         }
                         contact.Point += origin;
                         if (!(contact.Normal.y > 0.0f)
-                            && (!holes || !IsAxisOverOpenHole(field, holes, local, triangle, origin, Math::Vector3())))
+                            && (!holes || !IsAxisOverOpenHole(grid, residency, holes, local, triangle, origin,
+                                Math::Vector3())))
                         {
                             contact.Normal = faceNormal;
                         }
@@ -1042,7 +1064,8 @@ namespace NorvesLib::Core::Rendering::Terrain
                 {
                     candidate.Point += origin;
                     if (!(candidate.Normal.y > 0.0f)
-                        && (!holes || !IsAxisOverOpenHole(field, holes, local, triangle, origin, unit * candidate.Distance)))
+                        && (!holes || !IsAxisOverOpenHole(grid, residency, holes, local, triangle, origin,
+                            unit * candidate.Distance)))
                     {
                         candidate.Normal = faceNormal;
                     }

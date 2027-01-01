@@ -77,6 +77,11 @@ namespace NorvesLib::Core::Rendering::Terrain
         /// 格子座標に接する升目がすべて地表の穴なら番号を返す。開閉を渡した場合はすべて開いていることも求める
         uint32_t HoleIdAt(double u, double v, const TerrainHoleStates* requiredOpen) const;
 
+        /// 接する升目のうち、常駐していて地表の穴が開いていないものを探す。SampleHeight の升目を優先する。
+        /// 見つからなければ、開いた地表の穴が接しているかを outOverOpenHole に返す。
+        bool FindGroundCell(double u, double v, const TerrainTileResidency* residency, const TerrainHoleStates* holes,
+            uint32_t& outColumn, uint32_t& outRow, bool* outOverOpenHole = nullptr) const;
+
         /// 最細の升目が属するタイルの番号
         uint32_t CellTileId(uint32_t column, uint32_t row) const
         {

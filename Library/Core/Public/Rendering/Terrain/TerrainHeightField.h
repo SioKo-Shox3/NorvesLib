@@ -339,6 +339,12 @@ namespace NorvesLib::Core::Rendering::Terrain
         /// 格子の範囲外は 3 成分とも NaN。手続きの作り方では種類によらず間隔 0.5 m の既存の法線を返す
         TerrainNormal SampleNormal(float x, float z, TerrainNormalKind kind) const;
 
+        /// 最細段で、開いた地表の穴を除いて法線を求める。接する地面がなければ 3 成分とも NaN。
+        /// Face は SampleHeight が選ぶ升目を優先し、そこが開いていれば行、列の順で最初に残る升目の面法線を返す。
+        /// Smooth は地面に使われている格子の辺だけで頂点の高さの差を取り、片側だけ残る所では片側差分を使う。
+        /// 開いた地表の穴がなければ SampleNormal(x, z, kind) と同じ。
+        TerrainNormal SampleGroundNormal(float x, float z, TerrainNormalKind kind, const TerrainHoleStates* holes) const;
+
         /// 指定した段の法線。段 0 と手続きの作り方は既存の法線と同じ。
         /// 段 1〜3 は kind が Smooth でも三角形の面法線、段が範囲外なら段 3 を使う。
         /// 格子の範囲外は 3 成分とも NaN
@@ -350,16 +356,19 @@ namespace NorvesLib::Core::Rendering::Terrain
         /// 指定した段の三角形へレイを当てる。範囲外の段は段 3、非常駐のセルは地表がないものとして扱う。
         /// 粗いセルの常駐はその最初の最細の升目が属するタイルで決める。タイルの無い格子では常駐の印を無視する。
         /// 開いた地表の穴を含むセルに達したら、レイ全体を最細段で調べ直し、開いた升目を飛ばす。
+        /// 始点が地表より下でも、選んだセルが非常駐なら地中とはみなさない。最細段では始点に接する
+        /// 常駐かつ開いていない升目があるときだけ距離 0 で当たり、その升目の列と行を返す。
         /// レイ・重なり・掃引のいずれも holes が nullptr なら地表の穴はすべて塞がっているものとする。
         bool Raycast(const Math::Ray& ray, float maxDistance, TerrainRayHit& outHit, uint32_t lod,
             const TerrainTileResidency* residency = nullptr, const TerrainHoleStates* holes = nullptr) const;
 
         /// 格子の各三角形との接触を outContacts に入れ、件数を返す。呼ぶたびに配列を空にする。
         /// 地表の下は固体とし、法線は地形から形へ向く上向きの単位ベクトル。球とカプセルは辺・頂点でも最近点の法線を使う。
-        /// ただし球の中心やカプセルの軸上の最近点が開いた地表の穴の内側にあり、三角形との距離が 0 でなければ、
-        /// 横や下を向く最近点の法線もそのまま返す。
+        /// 球の中心やカプセルの軸上の最近点に開いた地表の穴が接し、常駐する地面が残っていない場合は、
+        /// 三角形との距離が 0 でなければ、横や下を向く最近点の法線もそのまま返す。
         /// 箱の深さは各三角形の下の鉛直の柱と箱の共通部分の最深点から、面法線に沿って測る。
         /// 接触点は最深点の面への射影。最深点の XZ が三角形の辺・頂点なら滑らかな地形法線を使い、取得できなければ面法線を使う。
+        /// 滑らかな法線の計算では、開いた地表の穴にしか使われていない格子の辺を除く。
         /// 手続きの作り方では 0。形の値は有限、半径・半長は非負、箱の軸は正規直交であること
         uint32_t OverlapSphere(const Math::Sphere& sphere, Container::VariableArray<Math::GeometryContact>& outContacts) const;
         uint32_t OverlapCapsule(const Math::Capsule& capsule, Container::VariableArray<Math::GeometryContact>& outContacts) const;
@@ -380,7 +389,8 @@ namespace NorvesLib::Core::Rendering::Terrain
             Math::GeometrySweepHit& outHit) const;
         bool SweepCapsule(const Math::Capsule& capsule, const Math::Vector3& direction, float maxDistance,
             Math::GeometrySweepHit& outHit) const;
-        /// 非常駐タイルと開いた地表の穴の升目を除いて、最細段の三角形へ掃引する
+        /// 非常駐タイルと開いた地表の穴の升目を除いて、最細段の三角形へ掃引する。
+        /// 開いた地表の穴と非常駐タイルの境でも、常駐する地面が残っていなければ重なりと同じ規則で法線を返す。
         bool SweepSphere(const Math::Sphere& sphere, const Math::Vector3& direction, float maxDistance,
             Math::GeometrySweepHit& outHit, const TerrainTileResidency* residency,
             const TerrainHoleStates* holes = nullptr) const;
@@ -453,6 +463,8 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         /// 造成の後の頂点の高さを grid に書く（LoadGrid だけが呼ぶ）。値が不正なら false
         static bool ApplyGrading(const TerrainGrading &grading, GridData &grid);
+        /// 最細段の三角形と頂点の法線を求める。開閉を渡すのは地表の穴が開いているときだけ。
+        TerrainNormal SampleTriangleNormal(float x, float z, TerrainNormalKind kind, const TerrainHoleStates* holes) const;
         float SampleMesas(float x, float z) const;
         float SampleGridHeight(float x, float z) const;
         TerrainNormal SampleGridNormal(float x, float z, float sampleSpacing) const;

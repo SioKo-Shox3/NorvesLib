@@ -326,8 +326,8 @@ namespace NorvesLib::Modules::Physics
             std::max(static_cast<float>(n.y), std::numeric_limits<float>::denorm_min()), static_cast<float>(n.z));
         if (best.bOnBoundary)
         {
-            const Terrain::TerrainNormal smooth = heightField.SampleNormal(static_cast<float>(p.x - offset.x),
-                static_cast<float>(p.z - offset.z), Terrain::TerrainNormalKind::Smooth);
+            const Terrain::TerrainNormal smooth = heightField.SampleGroundNormal(static_cast<float>(p.x - offset.x),
+                static_cast<float>(p.z - offset.z), Terrain::TerrainNormalKind::Smooth, holes);
             if (std::isfinite(smooth.X) && std::isfinite(smooth.Y) && std::isfinite(smooth.Z) && smooth.Y > 0.0f)
             {
                 outContact.Normal = Math::Vector3(smooth.X, smooth.Y, smooth.Z);

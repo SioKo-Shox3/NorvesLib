@@ -427,6 +427,22 @@ namespace NorvesLib::Core::Rendering::Terrain
 
     TerrainNormal TerrainHeightField::SampleNormal(float x, float z, TerrainNormalKind kind) const
     {
+        return SampleTriangleNormal(x, z, kind, nullptr);
+    }
+
+    TerrainNormal TerrainHeightField::SampleGroundNormal(float x, float z, TerrainNormalKind kind,
+        const TerrainHoleStates* holes) const
+    {
+        if (!holes || holes->IsAllClosed() || !HasSurfaceHoles())
+        {
+            return SampleNormal(x, z, kind);
+        }
+        return SampleTriangleNormal(x, z, kind, holes);
+    }
+
+    TerrainNormal TerrainHeightField::SampleTriangleNormal(float x, float z, TerrainNormalKind kind,
+        const TerrainHoleStates* holes) const
+    {
         if (!m_Grid)
         {
             return SampleNormal(x, z, 0.5f);
@@ -439,10 +455,25 @@ namespace NorvesLib::Core::Rendering::Terrain
         const GridData &grid = *m_Grid;
         const double u = (static_cast<double>(x) - grid.FirstX) / grid.Spacing;
         const double v = (static_cast<double>(z) - grid.FirstZ) / grid.Spacing;
-        const uint32_t column = std::min(static_cast<uint32_t>(u), grid.Columns - 2u);
-        const uint32_t row = std::min(static_cast<uint32_t>(v), grid.Rows - 2u);
-        const double fu = u - static_cast<double>(column);
-        const double fv = v - static_cast<double>(row);
+        uint32_t column;
+        uint32_t row;
+        if (!holes)
+        {
+            column = std::min(static_cast<uint32_t>(u), grid.Columns - 2u);
+            row = std::min(static_cast<uint32_t>(v), grid.Rows - 2u);
+        }
+        else if (!grid.FindGroundCell(u, v, nullptr, holes, column, row))
+        {
+            return TerrainNormal{kOutOfRangeHeight, kOutOfRangeHeight, kOutOfRangeHeight};
+        }
+        double fu = u - static_cast<double>(column);
+        double fv = v - static_cast<double>(row);
+        if (holes)
+        {
+            // 丸め誤差の範囲で隣の升目を選ぶと、位置がその升目からわずかにはみ出すことがある。
+            fu = std::clamp(fu, 0.0, 1.0);
+            fv = std::clamp(fv, 0.0, 1.0);
+        }
         const bool mainDiagonal = UsesMainDiagonal(column, row);
         const bool firstTriangle = mainDiagonal ? fu >= fv : fu + fv <= 1.0;
 
@@ -517,10 +548,27 @@ namespace NorvesLib::Core::Rendering::Terrain
                 }
                 const uint32_t vertexColumn = column + (index & 1u);
                 const uint32_t vertexRow = row + (index >> 1u);
-                const uint32_t left = vertexColumn > 0u ? vertexColumn - 1u : vertexColumn;
-                const uint32_t right = vertexColumn < grid.Columns - 1u ? vertexColumn + 1u : vertexColumn;
-                const uint32_t north = vertexRow > 0u ? vertexRow - 1u : vertexRow;
-                const uint32_t south = vertexRow < grid.Rows - 1u ? vertexRow + 1u : vertexRow;
+                uint32_t left = vertexColumn > 0u ? vertexColumn - 1u : vertexColumn;
+                uint32_t right = vertexColumn < grid.Columns - 1u ? vertexColumn + 1u : vertexColumn;
+                uint32_t north = vertexRow > 0u ? vertexRow - 1u : vertexRow;
+                uint32_t south = vertexRow < grid.Rows - 1u ? vertexRow + 1u : vertexRow;
+                if (holes)
+                {
+                    // 頂点を囲む 4 升のうち、辺を共有するどちらかに地面が残ればその辺を使える。
+                    const auto hasGround = [&](uint32_t xCell, uint32_t zCell)
+                    {
+                        return xCell < grid.Columns - 1u && zCell < grid.Rows - 1u
+                            && !holes->IsOpen(grid.CellHoleId(xCell, zCell));
+                    };
+                    const bool northWest = hasGround(vertexColumn - 1u, vertexRow - 1u);
+                    const bool northEast = hasGround(vertexColumn, vertexRow - 1u);
+                    const bool southWest = hasGround(vertexColumn - 1u, vertexRow);
+                    const bool southEast = hasGround(vertexColumn, vertexRow);
+                    left = northWest || southWest ? left : vertexColumn;
+                    right = northEast || southEast ? right : vertexColumn;
+                    north = northWest || northEast ? north : vertexRow;
+                    south = southWest || southEast ? south : vertexRow;
+                }
                 const double xFactor = left != vertexColumn && right != vertexColumn ? 0.5 : 1.0;
                 const double zFactor = north != vertexRow && south != vertexRow ? 0.5 : 1.0;
                 const double dx = (static_cast<double>(grid.At(right, vertexRow)) - grid.At(left, vertexRow)) * xFactor;
@@ -2059,21 +2107,16 @@ namespace NorvesLib::Core::Rendering::Terrain
         return (next - 1)->Id;
     }
 
-    uint32_t TerrainHeightField::GridData::HoleIdAt(double u, double v, const TerrainHoleStates* requiredOpen) const
+    namespace
     {
-        if (HoleMarks.empty() || !(u >= 0.0 && u <= Columns - 1u && v >= 0.0 && v <= Rows - 1u))
-        {
-            return kInvalidTerrainHoleId;
-        }
-
         // 残った地面の三角形は縁も含むので、辺では両側、角では最大 4 升を見る。
-        struct Axis
+        struct CellRange
         {
             uint32_t Selected;
             uint32_t First;
             uint32_t Last;
         };
-        const auto locate = [](double position, uint32_t vertices)
+        CellRange LocateCells(double position, uint32_t vertices)
         {
             const uint32_t selected = std::min(static_cast<uint32_t>(position), vertices - 2u);
             const double rounded = std::round(position);
@@ -2082,12 +2125,72 @@ namespace NorvesLib::Core::Rendering::Terrain
             if (std::abs(position - rounded) <= tolerance && rounded > 0.0 && rounded < vertices - 1u)
             {
                 const uint32_t edge = static_cast<uint32_t>(rounded);
-                return Axis{selected, edge - 1u, edge};
+                return CellRange{selected, edge - 1u, edge};
             }
-            return Axis{selected, selected, selected};
+            return CellRange{selected, selected, selected};
+        }
+    }
+
+    bool TerrainHeightField::GridData::FindGroundCell(double u, double v, const TerrainTileResidency* residency,
+        const TerrainHoleStates* holes, uint32_t& outColumn, uint32_t& outRow, bool* outOverOpenHole) const
+    {
+        if (outOverOpenHole)
+        {
+            *outOverOpenHole = false;
+        }
+        if (!(u >= 0.0 && u <= Columns - 1u && v >= 0.0 && v <= Rows - 1u))
+        {
+            return false;
+        }
+
+        const CellRange columns = LocateCells(u, Columns);
+        const CellRange rows = LocateCells(v, Rows);
+        bool touchesOpenHole = false;
+        const auto tryCell = [&](uint32_t column, uint32_t row)
+        {
+            if (holes && holes->IsOpen(CellHoleId(column, row)))
+            {
+                touchesOpenHole = true;
+                return false;
+            }
+            if (residency && !residency->IsResident(CellTileId(column, row)))
+            {
+                return false;
+            }
+            outColumn = column;
+            outRow = row;
+            return true;
         };
-        const Axis columns = locate(u, Columns);
-        const Axis rows = locate(v, Rows);
+        if (tryCell(columns.Selected, rows.Selected))
+        {
+            return true;
+        }
+        for (uint32_t row = rows.First; row <= rows.Last; ++row)
+        {
+            for (uint32_t column = columns.First; column <= columns.Last; ++column)
+            {
+                if ((column != columns.Selected || row != rows.Selected) && tryCell(column, row))
+                {
+                    return true;
+                }
+            }
+        }
+        if (outOverOpenHole)
+        {
+            *outOverOpenHole = touchesOpenHole;
+        }
+        return false;
+    }
+
+    uint32_t TerrainHeightField::GridData::HoleIdAt(double u, double v, const TerrainHoleStates* requiredOpen) const
+    {
+        if (HoleMarks.empty() || !(u >= 0.0 && u <= Columns - 1u && v >= 0.0 && v <= Rows - 1u))
+        {
+            return kInvalidTerrainHoleId;
+        }
+
+        const CellRange columns = LocateCells(u, Columns);
+        const CellRange rows = LocateCells(v, Rows);
         uint32_t selectedId = kInvalidTerrainHoleId;
         for (uint32_t row = rows.First; row <= rows.Last; ++row)
         {

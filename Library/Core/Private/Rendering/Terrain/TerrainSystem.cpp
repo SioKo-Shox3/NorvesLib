@@ -139,7 +139,8 @@ namespace NorvesLib::Core::Rendering::Terrain
         }
 
         const TerrainHeightField* field = slot->Field.get();
-        if (const TerrainHoleStates* states = slot->HoleStates.get())
+        const TerrainHoleStates* states = slot->HoleStates.get();
+        if (states)
         {
             if (field->IsOpenHoleAt(x, z, states))
             {
@@ -159,7 +160,9 @@ namespace NorvesLib::Core::Rendering::Terrain
             return false;
         }
 
-        const TerrainNormal normal = field->SampleNormal(x, z, TerrainNormalKind::Face, lod);
+        const TerrainNormal normal = states && lod == 0u
+            ? field->SampleGroundNormal(x, z, TerrainNormalKind::Face, states)
+            : field->SampleNormal(x, z, TerrainNormalKind::Face, lod);
         outSample.Height = height;
         outSample.Normal = Math::Vector3(normal.X, normal.Y, normal.Z);
         outSample.SlopeRadians = std::acos(normal.Y);

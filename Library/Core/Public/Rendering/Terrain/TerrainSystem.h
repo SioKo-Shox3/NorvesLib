@@ -65,7 +65,7 @@ namespace NorvesLib::Core::Rendering::Terrain
     {
         bool bValid = false;
         float Height = 0.0f;
-        /// 選んだ段の三角形の面法線。既定は最細段（LOD0）。
+        /// 選んだ段の地面に残る三角形の面法線。既定は最細段（LOD0）。
         Math::Vector3 Normal = Math::Vector3(0.0f, 1.0f, 0.0f);
         /// 面法線と上方向のなす角（acos(Normal.y)）。
         float SlopeRadians = 0.0f;
@@ -111,6 +111,7 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         /// GameThread で地面を引く。範囲が重なる場合は先に登録された高さ場を選ぶ。
         /// 開いた地表の穴の上では Height と bHole だけを入れて false を返し、下の地形は探さない。
+        /// 開いた地表の穴の辺や角に地面が残るときは、その地面の三角形から法線と傾きを求める。
         /// 地形がない、または高さが NaN なら outSample を既定値に戻して false を返す。
         bool SampleGround(float x, float z, GroundSample& outSample) const;
 
