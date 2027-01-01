@@ -25836,3 +25836,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 書き出しを作る: 着地(直し 0 回)
 - U4 資産の一覧から開き、1 フレームずつ読むクラスを作る: 着地(直し 0 回)
 - U5 形式を `NVVATv0.md` に書く: 着地(直し 0 回)
+- U6 ビルドに登録し、書いて読む往復と壊れたデータを実物の組み合わせで確かめる: 着地(直し 0 回)

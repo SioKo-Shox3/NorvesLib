@@ -34,6 +34,9 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedEnvironmentLoader.cpp
     Private/Asset/CookedMeshLoader.cpp
     Private/Asset/CookedMeshWireValidation.cpp
+    Private/Asset/CookedMeshSequenceLoader.cpp
+    Private/Asset/CookedMeshSequenceWriter.cpp
+    Private/Asset/CookedMeshSequenceReader.cpp
     Private/Asset/CookedSkeletalLoader.cpp
     Private/Asset/CookedSkeletalWireValidation.h
     Private/Asset/CookedSkeletalWireValidation.cpp
@@ -782,6 +785,9 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedVideoFormat.h
     Public/Asset/CookedEnvironmentFormat.h
     Public/Asset/CookedMeshFormat.h
+    Public/Asset/CookedMeshSequenceFormat.h
+    Public/Asset/CookedMeshSequenceWriter.h
+    Public/Asset/CookedMeshSequenceReader.h
     Public/Asset/CookedSkeletalFormat.h
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
