@@ -2,6 +2,7 @@
 
 #include "Container/PointerTypes.h"
 #include "Vegetation/DrynessMap.h"
+#include "Vegetation/ProtectionMap.h"
 
 #include <cstdint>
 
@@ -36,6 +37,9 @@ namespace NorvesLib::Core::Vegetation
         DrynessMap& GetDrynessMap();
         /** @brief 読み取り専用の枯れ度マップを取得する。 */
         const DrynessMap& GetDrynessMap() const;
+        /** @brief 植生と踏み跡の保護を管理する地図を取得する。 */
+        ProtectionMap& GetProtectionMap();
+        const ProtectionMap& GetProtectionMap() const;
         /** @brief World のチャンネルの dt（ポーズとヒットストップに従う）で進める。 */
         void Tick(float worldDeltaSeconds);
         /** @brief GameThread で変更時だけ草と下草の描画データを公開する。未登録なら草は null、下草は削除する。 */
@@ -45,6 +49,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         DrynessMap m_DrynessMap;
+        ProtectionMap m_ProtectionMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;

@@ -97,6 +97,10 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TerrainGroundHeightSource.cpp
     Private/Vegetation/Vegetation.cpp
     Private/Vegetation/DrynessMap.cpp
+    Private/Vegetation/ProtectionRegion.cpp
+    Private/Vegetation/ProtectionRegionSet.cpp
+    Private/Vegetation/ProtectionTerrainData.cpp
+    Private/Vegetation/ProtectionMap.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
     Private/Particle/VfxSchema.cpp
@@ -876,6 +880,10 @@ set(PUBLIC_HEADERS
     Public/Vegetation/TerrainGroundHeightSource.h
     Public/Vegetation/Vegetation.h
     Public/Vegetation/DrynessMap.h
+    Public/Vegetation/ProtectionRegion.h
+    Public/Vegetation/ProtectionRegionSet.h
+    Public/Vegetation/ProtectionTerrainData.h
+    Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h

@@ -24850,3 +24850,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - ファイルの中の層の並びは登録の順で、計算の段の順ではない。既存の層の並びを保つため、新しい層は一覧の後ろに足す。
   - 水面の高さのように、高さの範囲で量子化する層は、`CutTile` に渡る `HeightMinM`・`HeightMaxM` を使い、そのタイルの分だけを量子化して `BuildCookedTerrainLayerR16` に渡す（`CutTerrainLayerTile16` は量子化済みの全体の配列を受け取る）。
   - 穴の段までの層が `Wetness` など `recipe` も出す値を載せると、`recipe` のある記述では「公開済み」として止まる。岸の湿りのような追加の値は、別の値（`WaterDistanceM` など）で渡す。
+- U1 保護の領域の形・重なりの決まり・位置から引く地図と、領域の一覧の読み取りを作る: 着地(直し 0 回)
