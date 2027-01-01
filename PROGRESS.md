@@ -25835,3 +25835,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 GPU の粒の描画で連番の絵を読む: 着地(直し 0 回)
 - U5 画面用の板（CPU の粒）で連番の絵を読む: 着地(直し 0 回)
 - U6 世界に置く板（CPU の粒）で連番の絵を読む: 着地(直し 0 回)
+- U7 VFX の実行処理から連番の絵を描画へ渡す: 着地(直し 0 回)
