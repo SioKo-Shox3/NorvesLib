@@ -25450,3 +25450,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U5（区画のメッシュから穴の升目を抜く・蓋のメッシュを焼く・通しの確かめと AssetCook・Game のビルド）。指示書は `.harness/relay/W4-WR17-HOLE-COOK-U5.brief.md` に用意済みで、そのまま渡せる。
 - Notes: 今の時点では、穴を書いても区画のメッシュは穴の所を描いたまま。蓋もまだ焼けない（どちらも U5）。
   - 文書と実装が違う所が 2 つ残っている（蓋の論理パスの長さの数え方と、区画のメッシュが穴の升目をどこから読むか）。U5 で文書を実装に合わせる。
+- U5 区画のメッシュから穴の升目を抜き、蓋のメッシュを焼き、通しで確かめる: 着地(直し 1 回)

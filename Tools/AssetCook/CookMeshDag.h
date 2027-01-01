@@ -22,7 +22,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t RootClusterCount = 0;
         // 属性の継ぎ目をまたぐ統合を許して簡略化したグループの数(0 なら、すべて継ぎ目を保ったまま半分にできた)
         uint32_t PermissiveGroupCount = 0;
-        // 簡略化の出力が非多様体の辺を作るので、簡略化せずに残したグループの数(0 が望ましい)
+        // 簡略化の候補をすべて断り、元の三角形を残したグループの数
         uint32_t RejectedGroupCount = 0;
         // フォールバックの段の三角形数と、その目標(全体の 1/16 か 32K の小さい方。根の段までしか粗くできなければ超える)
         uint32_t FallbackTriangles = 0;
@@ -59,6 +59,9 @@ namespace NorvesLib::Tools::AssetCook
     //   8. vertexExtras（既定 nullptr）は頂点数（vertexCount）と同じ要素数を持つ。指定した場合は溶接の比較に拡張の頂点も含め、
     //      接線・色・UV1 の違う頂点を一つにしない。Output.VertexExtras に出力の頂点と同じ並びで写す。
     //      簡略化の選び方と誤差には拡張の値を使わない。
+    //   9. bRejectTopViewFolds が真なら、真上（Y 軸方向）から見て三角形の向きが反転する簡略化を採らない。
+    //      入力は高さ場のメッシュのように、真上から見た全三角形の向きがそろっていることが前提。
+    //      bLockOpenBoundary と併用すると、どの段でも、段を混ぜた切り方でも、元の形の外や穴を三角形が覆わない。
     // 結果のクラスタ・インデックスは、クラスタごとに自分の頂点の範囲(最大 128 頂点)を持つ。
     [[nodiscard]] bool BakeMeshLodDag(const Core::Asset::CookedMeshVertex* vertices,
                                       size_t vertexCount,
@@ -70,5 +73,6 @@ namespace NorvesLib::Tools::AssetCook
                                       uint32_t rootMaxClusters = 0,
                                       uint32_t rootMinTriangles = 0,
                                       bool bLockOpenBoundary = false,
-                                      const Core::Rendering::MeshVertexExtra* vertexExtras = nullptr);
+                                      const Core::Rendering::MeshVertexExtra* vertexExtras = nullptr,
+                                      bool bRejectTopViewFolds = false);
 }

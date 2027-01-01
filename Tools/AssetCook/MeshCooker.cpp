@@ -3424,15 +3424,13 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        // LOD の階層を焼いて NVMESH v1
-        // を作る。頂点の溶接・クラスタ化・簡略化の繰り返しは CookMeshDag
-        // が行い、
-        // ここでは入力の変換・材質の参照・書き出し・読み込みでの自己検証を受け持つ。
+        // 入力の頂点を変換し、CookMeshDag で LOD の階層を作る。材質の参照を加えて NVMESH v1 に書き出し、読み直して検証する。
         bool CookLodGraphMesh(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                               const MaterialReferences& materialReferences, MeshCookResult& outResult,
                               AnsiString& error, uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters,
                               uint32_t dagRootMinTriangles = 0, bool bLockOpenBoundary = false,
-                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {})
+                              Core::Container::Span<const Core::Rendering::MeshVertexExtra> vertexExtras = {},
+                              bool bRejectTopViewFolds = false)
         {
             if (!vertexExtras.empty() && vertexExtras.size() != vertices.size())
             {
@@ -3457,7 +3455,7 @@ namespace NorvesLib::Tools::AssetCook
             AnsiString dagError;
             if (!BakeMeshLodDag(cookedVertices.data(), cookedVertices.size(), indices.data(), indices.size(), dag,
                                 dagError, fallbackMinTriangles, dagRootMaxClusters, dagRootMinTriangles,
-                                bLockOpenBoundary, vertexExtras.empty() ? nullptr : vertexExtras.data()))
+                                bLockOpenBoundary, vertexExtras.empty() ? nullptr : vertexExtras.data(), bRejectTopViewFolds))
             {
                 error = AnsiString("LOD の階層の焼き込みに失敗しました: ") + dagError;
                 return false;
@@ -4879,6 +4877,80 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // 区画と蓋で同じ格子点を同じ世界座標に丸め、法線も地形全体の高さ場から求める。
+        bool BuildTerrainNvtrnVertex(const Core::Rendering::Terrain::TerrainHeightField& field,
+                                     const Core::Rendering::Terrain::TerrainGridLayout& layout,
+                                     uint32_t globalColumn, uint32_t globalRow, MeshVertexPnt& vertex, AnsiString& error)
+        {
+            namespace Terrain = NorvesLib::Core::Rendering::Terrain;
+            const float normalSpacing = static_cast<float>(layout.Spacing * 0.5);
+            const double lastX = layout.FirstX + static_cast<double>(layout.Columns - 1) * layout.Spacing;
+            const double lastZ = layout.FirstZ + static_cast<double>(layout.Rows - 1) * layout.Spacing;
+            // float に丸めた端が格子の外へ出たときだけ、法線の採取点を最も近い内側の float に寄せる。
+            const auto sampleCoordinate = [](float value, double first, double last)
+            {
+                if (static_cast<double>(value) < first)
+                {
+                    return std::nextafter(value, std::numeric_limits<float>::infinity());
+                }
+                if (static_cast<double>(value) > last)
+                {
+                    return std::nextafter(value, -std::numeric_limits<float>::infinity());
+                }
+                return value;
+            };
+            const float x = static_cast<float>(layout.FirstX + static_cast<double>(globalColumn) * layout.Spacing);
+            const float z = static_cast<float>(layout.FirstZ + static_cast<double>(globalRow) * layout.Spacing);
+            const float y = field.GetGridVertexHeight(globalColumn, globalRow);
+            Terrain::TerrainNormal normal = field.SampleNormal(x, z, normalSpacing);
+            if (!field.Contains(x, z))
+            {
+                normal = field.SampleNormal(sampleCoordinate(x, layout.FirstX, lastX),
+                                             sampleCoordinate(z, layout.FirstZ, lastZ), normalSpacing);
+            }
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+                !std::isfinite(normal.X) || !std::isfinite(normal.Y) || !std::isfinite(normal.Z))
+            {
+                error = "NVTRN の頂点の位置・法線が有限でありません";
+                return false;
+            }
+            vertex.Position[0] = x;
+            vertex.Position[1] = y;
+            vertex.Position[2] = z;
+            vertex.Normal[0] = normal.X;
+            vertex.Normal[1] = normal.Y;
+            vertex.Normal[2] = normal.Z;
+            vertex.TexCoord[0] = x / kTerrainNvtrnTextureTileMeters;
+            vertex.TexCoord[1] = z / kTerrainNvtrnTextureTileMeters;
+            return true;
+        }
+
+        // 各行で升目の左右の頂点が連続するので、上下の行の左端だけを受け取る。
+        void AppendTerrainNvtrnCell(VariableArray<uint32_t>& indices, uint32_t column, uint32_t row,
+                                    uint32_t i00, uint32_t i01)
+        {
+            const uint32_t i10 = i00 + 1;
+            const uint32_t i11 = i01 + 1;
+            if (Core::Rendering::Terrain::UsesMainDiagonal(column, row))
+            {
+                indices.push_back(i00);
+                indices.push_back(i10);
+                indices.push_back(i11);
+                indices.push_back(i00);
+                indices.push_back(i11);
+                indices.push_back(i01);
+            }
+            else
+            {
+                indices.push_back(i00);
+                indices.push_back(i10);
+                indices.push_back(i01);
+                indices.push_back(i10);
+                indices.push_back(i11);
+                indices.push_back(i01);
+            }
+        }
+
         bool BuildTerrainNvtrnTileGeometryInternal(const Core::Asset::CookedTerrainData& terrain,
             uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
         {
@@ -4903,54 +4975,29 @@ namespace NorvesLib::Tools::AssetCook
             const uint32_t side = cells + 1;
             const uint32_t firstColumn = tileX * cells;
             const uint32_t firstRow = tileZ * cells;
-            const float normalSpacing = static_cast<float>(layout.Spacing * 0.5);
-            const double lastX = layout.FirstX + static_cast<double>(layout.Columns - 1) * layout.Spacing;
-            const double lastZ = layout.FirstZ + static_cast<double>(layout.Rows - 1) * layout.Spacing;
-            // float に丸めた端が格子の外へ出たときだけ、法線の採取点を最も近い内側の float に寄せる。
-            const auto sampleCoordinate = [](float value, double first, double last)
+
+            // 区画に重なる区間だけを切り出す。穴が掛からない区画には印の配列を作らない。
+            VariableArray<uint8_t> holes;
+            for (const auto& hole : terrain.SurfaceHoles)
             {
-                if (static_cast<double>(value) < first)
+                for (const auto& span : hole.Spans)
                 {
-                    return std::nextafter(value, std::numeric_limits<float>::infinity());
-                }
-                if (static_cast<double>(value) > last)
-                {
-                    return std::nextafter(value, -std::numeric_limits<float>::infinity());
-                }
-                return value;
-            };
-            auto& vertices = outGeometry.Vertices;
-            vertices.resize(static_cast<size_t>(side) * side);
-            for (uint32_t row = 0; row < side; ++row)
-            {
-                for (uint32_t column = 0; column < side; ++column)
-                {
-                    const uint32_t globalColumn = firstColumn + column;
-                    const uint32_t globalRow = firstRow + row;
-                    const float x = static_cast<float>(layout.FirstX + static_cast<double>(globalColumn) * layout.Spacing);
-                    const float z = static_cast<float>(layout.FirstZ + static_cast<double>(globalRow) * layout.Spacing);
-                    const float y = field->GetGridVertexHeight(globalColumn, globalRow);
-                    Terrain::TerrainNormal normal = field->SampleNormal(x, z, normalSpacing);
-                    if (!field->Contains(x, z))
+                    if (span.CellZ < firstRow || span.CellZ >= firstRow + cells)
                     {
-                        normal = field->SampleNormal(sampleCoordinate(x, layout.FirstX, lastX),
-                                                     sampleCoordinate(z, layout.FirstZ, lastZ), normalSpacing);
+                        continue;
                     }
-                    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-                        !std::isfinite(normal.X) || !std::isfinite(normal.Y) || !std::isfinite(normal.Z))
+                    const uint32_t begin = std::max(firstColumn, span.CellX);
+                    const uint32_t end = std::min(firstColumn + cells, span.CellX + span.CellCount);
+                    if (begin >= end)
                     {
-                        error = "NVTRN の区画の頂点の位置・法線が有限でありません";
-                        return false;
+                        continue;
                     }
-                    MeshVertexPnt& vertex = vertices[static_cast<size_t>(row) * side + column];
-                    vertex.Position[0] = x;
-                    vertex.Position[1] = y;
-                    vertex.Position[2] = z;
-                    vertex.Normal[0] = normal.X;
-                    vertex.Normal[1] = normal.Y;
-                    vertex.Normal[2] = normal.Z;
-                    vertex.TexCoord[0] = x / kTerrainNvtrnTextureTileMeters;
-                    vertex.TexCoord[1] = z / kTerrainNvtrnTextureTileMeters;
+                    if (holes.empty())
+                    {
+                        holes.resize(static_cast<size_t>(cells) * cells);
+                    }
+                    const size_t offset = static_cast<size_t>(span.CellZ - firstRow) * cells + (begin - firstColumn);
+                    std::fill_n(holes.data() + offset, end - begin, uint8_t{1});
                 }
             }
 
@@ -4960,40 +5007,163 @@ namespace NorvesLib::Tools::AssetCook
             {
                 for (uint32_t column = 0; column < cells; ++column)
                 {
-                    const uint32_t i00 = row * side + column;
-                    const uint32_t i10 = i00 + 1;
-                    const uint32_t i01 = i00 + side;
-                    const uint32_t i11 = i01 + 1;
-                    if (Terrain::UsesMainDiagonal(firstColumn + column, firstRow + row))
+                    if (!holes.empty() && holes[static_cast<size_t>(row) * cells + column])
                     {
-                        indices.push_back(i00);
-                        indices.push_back(i10);
-                        indices.push_back(i11);
-                        indices.push_back(i00);
-                        indices.push_back(i11);
-                        indices.push_back(i01);
+                        continue;
                     }
-                    else
+                    const uint32_t i00 = row * side + column;
+                    AppendTerrainNvtrnCell(indices, firstColumn + column, firstRow + row, i00, i00 + side);
+                }
+            }
+            if (indices.empty())
+            {
+                error = AnsiString("地表の穴を除くと区画 (") + FormatInteger(tileX) + "," + FormatInteger(tileZ) +
+                        ") に三角形が残りません";
+                return false;
+            }
+
+            // 穴の内側で使われない頂点を飛ばし、格子の順を保って番号を詰める。
+            VariableArray<uint32_t> remap;
+            if (!holes.empty())
+            {
+                remap.resize(static_cast<size_t>(side) * side);
+                for (uint32_t index : indices)
+                {
+                    remap[index] = 1;
+                }
+            }
+            auto& vertices = outGeometry.Vertices;
+            vertices.reserve(static_cast<size_t>(side) * side);
+            for (uint32_t row = 0; row < side; ++row)
+            {
+                for (uint32_t column = 0; column < side; ++column)
+                {
+                    if (!remap.empty())
                     {
-                        indices.push_back(i00);
-                        indices.push_back(i10);
-                        indices.push_back(i01);
-                        indices.push_back(i10);
-                        indices.push_back(i11);
-                        indices.push_back(i01);
+                        auto& index = remap[static_cast<size_t>(row) * side + column];
+                        if (index == 0)
+                        {
+                            continue;
+                        }
+                        index = static_cast<uint32_t>(vertices.size());
+                    }
+                    if (!BuildTerrainNvtrnVertex(*field, layout, firstColumn + column, firstRow + row,
+                                                 vertices.emplace_back(), error))
+                    {
+                        return false;
                     }
                 }
             }
-
+            if (!remap.empty())
+            {
+                for (auto& index : indices)
+                {
+                    index = remap[index];
+                }
+            }
             return true;
         }
 
-        // NVTRN の全タイルを高さ場に戻し、指定区画の世界座標のメッシュを焼く。
+        bool BuildTerrainNvtrnHoleLidGeometryInternal(const Core::Asset::CookedTerrainData& terrain,
+            uint32_t holeId, AnsiStringView logicalPath, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
+        {
+            namespace Terrain = NorvesLib::Core::Rendering::Terrain;
+            outGeometry = {};
+            const auto* hole = terrain.FindSurfaceHole(holeId);
+            if (!hole)
+            {
+                error = AnsiString("地表の穴の番号 ") + FormatInteger(holeId) + " が見つかりません。登録された番号: ";
+                if (terrain.SurfaceHoles.empty())
+                {
+                    error += "なし";
+                }
+                for (size_t i = 0; i < terrain.SurfaceHoles.size() && i < 8; ++i)
+                {
+                    if (i != 0)
+                    {
+                        error += ", ";
+                    }
+                    error += FormatInteger(terrain.SurfaceHoles[i].Id);
+                }
+                if (terrain.SurfaceHoles.size() > 8)
+                {
+                    error += " ほか";
+                }
+                return false;
+            }
+            if (!logicalPath.empty() && logicalPath != AnsiStringView(hole->LidLogicalPath))
+            {
+                error = AnsiString("地表の穴 ") + FormatInteger(holeId) + " の蓋の論理パスが一致しません。指定: " +
+                        AnsiString(logicalPath) + "、表: " + hole->LidLogicalPath;
+                return false;
+            }
+            AnsiString fieldError;
+            const auto field = Terrain::TerrainHeightField::CreateFromCookedTerrain(terrain, fieldError);
+            if (!field)
+            {
+                error = AnsiString("NVTRN から高さ場を作れません: ") + fieldError;
+                return false;
+            }
+
+            const Terrain::TerrainGridLayout layout = field->GetGridLayout();
+
+            // 区間の上下の格子点だけを集める。行順に並べて、隣の行と共有する点を 1 つにまとめる。
+            const uint64_t stride = layout.Columns;
+            VariableArray<uint64_t> points;
+            size_t cellCount = 0;
+            for (const auto& span : hole->Spans)
+            {
+                const uint64_t first = span.CellZ * stride + span.CellX;
+                for (uint64_t x = 0; x <= span.CellCount; ++x)
+                {
+                    points.push_back(first + x);
+                    points.push_back(first + x + stride);
+                }
+                cellCount += span.CellCount;
+            }
+            std::sort(points.begin(), points.end());
+            points.erase(std::unique(points.begin(), points.end()), points.end());
+            if (points.size() > UINT32_MAX || cellCount > UINT32_MAX / 6)
+            {
+                error = "地表の穴の蓋の頂点数または索引数が上限を超えています";
+                return false;
+            }
+            auto& vertices = outGeometry.Vertices;
+            vertices.reserve(points.size());
+            for (uint64_t point : points)
+            {
+                if (!BuildTerrainNvtrnVertex(*field, layout, static_cast<uint32_t>(point % stride),
+                                             static_cast<uint32_t>(point / stride), vertices.emplace_back(), error))
+                {
+                    return false;
+                }
+            }
+
+            auto& indices = outGeometry.Indices;
+            indices.reserve(cellCount * 6);
+            const auto indexOf = [&](uint64_t point)
+            {
+                return static_cast<uint32_t>(std::lower_bound(points.begin(), points.end(), point) - points.begin());
+            };
+            for (const auto& span : hole->Spans)
+            {
+                const uint64_t first = span.CellZ * stride + span.CellX;
+                const uint32_t top = indexOf(first);
+                const uint32_t bottom = indexOf(first + stride);
+                for (uint32_t x = 0; x < span.CellCount; ++x)
+                {
+                    AppendTerrainNvtrnCell(indices, span.CellX + x, span.CellZ, top + x, bottom + x);
+                }
+            }
+            return true;
+        }
+
+        // 地形の記述または NVTRN を読み、近景の区画・外周の区画・地表の穴の蓋を同じ設定で焼く。
         bool CookTerrainNvtrnTileInternal(const uint8_t* inputBytes, size_t inputSize,
                                           const std::filesystem::path& inputPath, uint32_t tileX, uint32_t tileZ,
                                           AnsiStringView format, AnsiStringView logicalPath, MeshCookResult& outResult,
                                           AnsiString& error, uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters,
-                                          bool bOuter = false)
+                                          TerrainTileSource source)
         {
             namespace Asset = NorvesLib::Core::Asset;
             namespace TerrainFormat = NorvesLib::Core::Asset::CookedTerrainFormatV0;
@@ -5035,8 +5205,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             const Asset::CookedTerrainData& terrain = parsed.Terrain;
             TerrainNvtrnTileGeometry geometry;
-            if (!(bOuter ? BuildTerrainNvtrnOuterTileGeometry(terrain, tileX, tileZ, geometry, error)
-                         : BuildTerrainNvtrnTileGeometry(terrain, tileX, tileZ, geometry, error)))
+            const bool bOuter = source == TerrainTileSource::NvtrnOuter;
+            const bool bLid = source == TerrainTileSource::NvtrnHoleLid;
+            const bool bBuilt = bLid ? BuildTerrainNvtrnHoleLidGeometryInternal(terrain, tileX, logicalPath, geometry, error)
+                              : bOuter ? BuildTerrainNvtrnOuterTileGeometry(terrain, tileX, tileZ, geometry, error)
+                                       : BuildTerrainNvtrnTileGeometry(terrain, tileX, tileZ, geometry, error);
+            if (!bBuilt)
             {
                 return false;
             }
@@ -5044,24 +5218,35 @@ namespace NorvesLib::Tools::AssetCook
             const auto& indices = geometry.Indices;
             const uint32_t cells = bOuter ? terrain.OuterRing.TileCells : terrain.TileCells;
             MeshCookResult result;
-            if (!CookLodGraphMesh(vertices, indices, {}, result, error, fallbackMinTriangles, dagRootMaxClusters, 0, true))
+            const bool bHasHoles = source == TerrainTileSource::Nvtrn &&
+                                   indices.size() / 6 < static_cast<size_t>(cells) * cells;
+            if (!CookLodGraphMesh(vertices, indices, {}, result, error, fallbackMinTriangles, dagRootMaxClusters,
+                                  0, true, {}, bLid || bHasHoles))
             {
                 return false;
             }
             uint64_t hash = Fnv1a64Update(Format::Fnv1a64OffsetBasis, nvtrnBytes, nvtrnSize);
-            if (bOuter)
+            if (bOuter || bLid)
             {
-                constexpr AnsiStringView outerMarker("terrain-tile:nvtrn:outer");
-                hash = Fnv1a64Update(hash, reinterpret_cast<const uint8_t*>(outerMarker.data()), outerMarker.size());
+                const AnsiStringView marker = bLid ? "terrain-tile:nvtrn:hole-lid" : "terrain-tile:nvtrn:outer";
+                hash = Fnv1a64Update(hash, reinterpret_cast<const uint8_t*>(marker.data()), marker.size());
             }
             hash = Fnv1a64UpdateLe64(hash, tileX);
-            hash = Fnv1a64UpdateLe64(hash, tileZ);
-            hash = Fnv1a64UpdateLe64(hash, cells);
+            if (!bLid)
+            {
+                hash = Fnv1a64UpdateLe64(hash, tileZ);
+                hash = Fnv1a64UpdateLe64(hash, cells);
+            }
             hash = Fnv1a64UpdateLe64(hash, std::bit_cast<uint32_t>(kTerrainNvtrnTextureTileMeters));
             hash = Fnv1a64UpdateLe64(hash, kTerrainNvtrnTileVersion);
             result.SourceHash = hash;
             result.InputFiles = std::move(specResult.InputFiles);
-            if (bOuter)
+            if (bLid)
+            {
+                std::printf("TERRAIN_NVTRN_HOLE_LID id=%u cells=%zu vertices=%zu triangles=%zu\n",
+                            tileX, indices.size() / 6, vertices.size(), indices.size() / 3);
+            }
+            else if (bOuter)
             {
                 std::printf("TERRAIN_NVTRN_OUTER_TILE tile=%u,%u tiles=%ux%u vertices=%zu triangles=%zu edge_vertices=%u\n",
                     tileX, tileZ, terrain.OuterRing.TileCountX, terrain.OuterRing.TileCountZ,
@@ -6192,6 +6377,22 @@ namespace NorvesLib::Tools::AssetCook
         {
             source = TerrainTileSource::Nvtrn;
             rest = rest.substr(nvtrnPrefix.size());
+            const AnsiStringView lidPrefix("hole-lid:");
+            if (rest.substr(0, lidPrefix.size()) == lidPrefix)
+            {
+                rest = rest.substr(lidPrefix.size());
+                uint32_t id = 0;
+                const char* const end = rest.data() + rest.size();
+                const auto parsed = std::from_chars(rest.data(), end, id);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || id == 0)
+                {
+                    return false;
+                }
+                outTileX = id;
+                outTileZ = 0;
+                outSource = TerrainTileSource::NvtrnHoleLid;
+                return true;
+            }
             const AnsiStringView outerPrefix("outer:");
             if (rest.size() > outerPrefix.size() && rest.substr(0, outerPrefix.size()) == outerPrefix)
             {
@@ -6263,6 +6464,12 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
     {
         return BuildTerrainNvtrnTileGeometryInternal(terrain, tileX, tileZ, outGeometry, error);
+    }
+
+    bool BuildTerrainNvtrnHoleLidGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t holeId, TerrainNvtrnTileGeometry& outGeometry, AnsiString& error)
+    {
+        return BuildTerrainNvtrnHoleLidGeometryInternal(terrain, holeId, {}, outGeometry, error);
     }
 
     bool BuildTerrainNvtrnOuterTileGeometry(const Core::Asset::CookedTerrainData& terrain,
@@ -6509,7 +6716,7 @@ namespace NorvesLib::Tools::AssetCook
                                       uint32_t dagRootMaxClusters)
     {
         return CookTerrainNvtrnTileInternal(inputBytes, inputSize, inputPath, tileX, tileZ, format, logicalPath,
-                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters);
+                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters, TerrainTileSource::Nvtrn);
     }
 
     bool CookTerrainNvtrnOuterTileToNvmesh(const uint8_t* inputBytes, size_t inputSize,
@@ -6520,7 +6727,18 @@ namespace NorvesLib::Tools::AssetCook
                                       uint32_t dagRootMaxClusters)
     {
         return CookTerrainNvtrnTileInternal(inputBytes, inputSize, inputPath, tileX, tileZ, format, logicalPath,
-                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters, true);
+                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters, TerrainTileSource::NvtrnOuter);
+    }
+
+    bool CookTerrainNvtrnHoleLidToNvmesh(const uint8_t* inputBytes, size_t inputSize,
+                                      const std::filesystem::path& inputPath, uint32_t holeId,
+                                      NorvesLib::Core::Container::AnsiStringView format,
+                                      NorvesLib::Core::Container::AnsiStringView logicalPath, MeshCookResult& outResult,
+                                      NorvesLib::Core::Container::AnsiString& error, uint32_t fallbackMinTriangles,
+                                      uint32_t dagRootMaxClusters)
+    {
+        return CookTerrainNvtrnTileInternal(inputBytes, inputSize, inputPath, holeId, 0, format, logicalPath,
+                                            outResult, error, fallbackMinTriangles, dagRootMaxClusters, TerrainTileSource::NvtrnHoleLid);
     }
 
     bool CheckTerrainDemTileSeam(uint32_t tileAX, uint32_t tileAZ, uint32_t tileBX, uint32_t tileBZ, bool& outPass,

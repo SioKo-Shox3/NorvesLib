@@ -217,9 +217,11 @@ namespace NorvesLib::Tools::AssetCook
         Dem,
         Nvtrn,
         NvtrnOuter,
+        NvtrnHoleLid,
     };
 
     // --generate の区画番号と入力の種類を読む。DEM・NVTRN の区画数は入力から決まるため、クック時に範囲を確かめる。
+    // terrain-tile:nvtrn:hole-lid:<id> では outTileX に穴の番号（1～4294967295）、outTileZ に 0 を返す。
     [[nodiscard]] bool TryParseTerrainTileGenerate(Core::Container::AnsiStringView generate, uint32_t& outTileX,
                                                    uint32_t& outTileZ, TerrainTileSource& outSource);
 
@@ -255,7 +257,7 @@ namespace NorvesLib::Tools::AssetCook
                                                   uint32_t dagRootMaxClusters = 0,
                                                   bool bAllowCliffDetail = true);
 
-    // 地形区画の位置・法線・UV と、三角形の頂点番号。共有辺の細かい頂点数も返す。
+    // 区画と蓋の位置・法線・UV と三角形の頂点番号。外周区画は近景と接する辺の頂点数も返す。
     struct TerrainNvtrnTileVertex
     {
         float Position[3] = {};
@@ -270,13 +272,18 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t EdgeVertexCount = 0;
     };
 
+    // 地表の穴を除き、残った升目が使う頂点だけを格子の行順に並べる。
     [[nodiscard]] bool BuildTerrainNvtrnTileGeometry(const Core::Asset::CookedTerrainData& terrain,
         uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, Core::Container::AnsiString& error);
     [[nodiscard]] bool BuildTerrainNvtrnOuterTileGeometry(const Core::Asset::CookedTerrainData& terrain,
         uint32_t tileX, uint32_t tileZ, TerrainNvtrnTileGeometry& outGeometry, Core::Container::AnsiString& error);
 
+    // 指定した穴の全升目を 1 枚の蓋にまとめる。区画をまたいでも同じ格子点の頂点は共有する。
+    [[nodiscard]] bool BuildTerrainNvtrnHoleLidGeometry(const Core::Asset::CookedTerrainData& terrain,
+        uint32_t holeId, TerrainNvtrnTileGeometry& outGeometry, Core::Container::AnsiString& error);
+
     // NVTRN または地形 spec の区画を NVMESH v1 に焼く。spec の相対パスは inputPath の親を基準に解決する。
-    // 外周の頂点は階層のどの段でも動かさない。
+    // 地表の穴の升目には三角形を作らず、穴の縁と区画の外周の頂点を LOD の全段で固定する。
     [[nodiscard]] bool CookTerrainNvtrnTileToNvmesh(const uint8_t* inputBytes,
                                                     size_t inputSize,
                                                     const std::filesystem::path& inputPath,
@@ -295,6 +302,18 @@ namespace NorvesLib::Tools::AssetCook
                                                     const std::filesystem::path& inputPath,
                                                     uint32_t tileX,
                                                     uint32_t tileZ,
+                                                    Core::Container::AnsiStringView format,
+                                                    Core::Container::AnsiStringView logicalPath,
+                                                    MeshCookResult& outResult,
+                                                    Core::Container::AnsiString& error,
+                                                    uint32_t fallbackMinTriangles = 0,
+                                                    uint32_t dagRootMaxClusters = 0);
+
+    // NVTRN または地形 spec から穴の蓋を焼き、縁を LOD の全段で固定する。logicalPath は表の LidLogicalPath と一致させる。
+    [[nodiscard]] bool CookTerrainNvtrnHoleLidToNvmesh(const uint8_t* inputBytes,
+                                                    size_t inputSize,
+                                                    const std::filesystem::path& inputPath,
+                                                    uint32_t holeId,
                                                     Core::Container::AnsiStringView format,
                                                     Core::Container::AnsiStringView logicalPath,
                                                     MeshCookResult& outResult,
