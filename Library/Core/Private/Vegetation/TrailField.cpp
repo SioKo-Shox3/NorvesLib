@@ -137,11 +137,19 @@ namespace NorvesLib::Core::Vegetation
         return true;
     }
 
-    bool TrailField::Reset(uint64_t stepIndex) noexcept
+    void TrailField::ResetProtection() noexcept
     {
         m_Protection = {};
+        m_NextProtection = {};
+        m_bHasNextProtection = false;
+        m_bCapturedAtDeposit = false;
         m_ProtectionRevision = 0;
-        m_bProtectionMapChanged = m_pProtectionMap != nullptr;
+        m_bProtectionMapChanged = true;
+    }
+
+    bool TrailField::Reset(uint64_t stepIndex) noexcept
+    {
+        ResetProtection();
         m_Detached.clear();
         m_Active.clear();
         m_Chunks.clear();
@@ -520,9 +528,7 @@ namespace NorvesLib::Core::Vegetation
         }
 
         // 次の回復か加算の始めに、記録のない升目への上限も含めて地図から引き直す。
-        m_Protection = {};
-        m_ProtectionRevision = 0;
-        m_bProtectionMapChanged = true;
+        ResetProtection();
         for (auto& base : m_Bases)
         {
             base.bCheckProtection = true;
@@ -555,10 +561,28 @@ namespace NorvesLib::Core::Vegetation
         }
     }
 
-    void TrailField::PrepareStep(bool bStepDaysChanged) noexcept
+    void TrailField::CaptureProtection() noexcept
     {
         const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
-        const bool bChanged = m_bProtectionMapChanged || revision != m_ProtectionRevision;
+        if (!m_bProtectionMapChanged && revision == m_ProtectionRevision)
+        {
+            return;
+        }
+
+        m_NextProtection = m_pProtectionMap ? m_pProtectionMap->CaptureSnapshot() : ProtectionSnapshot{};
+        m_bHasNextProtection = true;
+        m_ProtectionRevision = revision;
+        m_bProtectionMapChanged = false;
+    }
+
+    void TrailField::PrepareStep(bool bStepDaysChanged) noexcept
+    {
+        // 時計の進行中は、回復を終えた後の加算にも刻みの始めの保護を使う。
+        if (!m_bCapturedAtDeposit || (m_pClockAdvancing && !*m_pClockAdvancing))
+        {
+            CaptureProtection();
+        }
+        const bool bChanged = m_bHasNextProtection;
         // 格子は末尾に足し、保護の確認はまとめて済ませる。未確認の格子があれば末尾も未確認。
         const bool bNewBase = !m_Bases.empty() && m_Bases.back().bCheckProtection;
         if (!bChanged && !bStepDaysChanged && !bNewBase)
@@ -566,18 +590,10 @@ namespace NorvesLib::Core::Vegetation
             return;
         }
 
-        ProtectionSnapshot next;
         Container::VariableArray<ProtectionBounds> ranges;
         if (bChanged)
         {
-            if (m_pProtectionMap)
-            {
-                next = m_pProtectionMap->CaptureSnapshot();
-            }
-            // 追いつき中に入力元が地図を借り替えたら、その変更は次の回復か加算で取り込む。
-            m_ProtectionRevision = revision;
-            m_bProtectionMapChanged = false;
-            ranges = m_Protection.GetChangedBounds(next);
+            ranges = m_Protection.GetChangedBounds(m_NextProtection);
             for (auto& bounds : ranges)
             {
                 bounds = Simulation::GetChunkRange(bounds, m_Config.ChunkSizeMeters, m_Config.CellSizeMeters);
@@ -597,7 +613,8 @@ namespace NorvesLib::Core::Vegetation
         }
         if (bChanged)
         {
-            m_Protection = std::move(next);
+            m_Protection = std::exchange(m_NextProtection, {});
+            m_bHasNextProtection = false;
         }
         if (bStepDaysChanged || !ranges.empty())
         {
@@ -1217,6 +1234,12 @@ namespace NorvesLib::Core::Vegetation
 
     void TrailField::OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept
     {
+        if (phase == WorldSimulationPhase::TrailDeposit)
+        {
+            CaptureProtection();
+            m_bCapturedAtDeposit = true;
+            return;
+        }
         if (phase != WorldSimulationPhase::TrailRecovery)
         {
             return;
@@ -1258,6 +1281,10 @@ namespace NorvesLib::Core::Vegetation
         if (CrossesDay(m_StepIndex, step.StepDays))
         {
             m_Today.clear();
+        }
+        if (!m_pClockAdvancing)
+        {
+            m_bCapturedAtDeposit = false;
         }
     }
 
@@ -1352,18 +1379,15 @@ namespace NorvesLib::Core::Vegetation
 
     void TrailField::CatchUp(DetachedChunk& detached, uint64_t stepIndex, bool bMarkChanges) noexcept
     {
+        if (m_pVegetationState && m_pVegetationState->GetConfig().ChunkSizeMeters == m_Config.ChunkSizeMeters)
+        {
+            // 踏み跡だけが先に進んでいても、値を変える前に植生がその刻みの強さを読めるようにする。
+            m_pVegetationState->CatchUpChunkTo(detached.Coord, stepIndex);
+        }
+        // 入力元が踏み跡を読む間に、回復が進んで記録が消えることもある。
         if (detached.LastStep >= stepIndex)
         {
             return;
-        }
-        if (m_pVegetationState && m_pVegetationState->GetConfig().ChunkSizeMeters == m_Config.ChunkSizeMeters)
-        {
-            // 入力元が各刻みの踏み跡を読むと、ここへ戻るまでに回復が進み、記録が消えることもある。
-            m_pVegetationState->CatchUpChunkTo(detached.Coord, stepIndex);
-            if (detached.LastStep >= stepIndex)
-            {
-                return;
-            }
         }
         const auto it = m_Chunks.find(MakeChunkKey(detached.Coord));
         if (it != m_Chunks.end() && !it->second.bStopped)

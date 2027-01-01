@@ -176,27 +176,38 @@ namespace NorvesLib::Core::Vegetation
         m_bProtectionMapChanged = true;
     }
 
-    void VegetationState::PrepareStep(bool bStepDaysChanged) noexcept
+    void VegetationState::CaptureProtection() noexcept
     {
         const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
-        const bool bProtectionChanged = m_bProtectionMapChanged || revision != m_ProtectionRevision;
+        if (!m_bProtectionMapChanged && revision == m_ProtectionRevision)
+        {
+            return;
+        }
+
+        m_NextProtection = m_pProtectionMap ? m_pProtectionMap->CaptureSnapshot() : ProtectionSnapshot{};
+        m_bHasNextProtection = true;
+        m_ProtectionRevision = revision;
+        m_bProtectionMapChanged = false;
+    }
+
+    void VegetationState::PrepareStep(bool bStepDaysChanged) noexcept
+    {
+        // TrailDeposit に登録していない場合は、この段の始めに保護を写す。
+        if (!m_bCapturedAtDeposit)
+        {
+            CaptureProtection();
+        }
+        m_bCapturedAtDeposit = false;
+        const bool bProtectionChanged = m_bHasNextProtection;
         if (!bProtectionChanged && !bStepDaysChanged)
         {
             return;
         }
 
-        // 追いつき中に入力の持ち主が地図を変更したり借り替えたりしたら、次の刻みで取り込む。
-        ProtectionSnapshot next;
         Container::VariableArray<ProtectionBounds> ranges;
         if (bProtectionChanged)
         {
-            if (m_pProtectionMap)
-            {
-                next = m_pProtectionMap->CaptureSnapshot();
-            }
-            m_ProtectionRevision = revision;
-            m_bProtectionMapChanged = false;
-            ranges = m_Protection.GetChangedBounds(next);
+            ranges = m_Protection.GetChangedBounds(m_NextProtection);
             for (auto& bounds : ranges)
             {
                 bounds = Simulation::GetChunkRange(bounds, m_Config.ChunkSizeMeters, m_Config.CellSizeMeters);
@@ -220,7 +231,8 @@ namespace NorvesLib::Core::Vegetation
         }
         if (bProtectionChanged)
         {
-            m_Protection = std::move(next);
+            m_Protection = std::exchange(m_NextProtection, {});
+            m_bHasNextProtection = false;
         }
 
         // 追いつく途中で初めて記録ができたチャンクも含める。
@@ -292,6 +304,10 @@ namespace NorvesLib::Core::Vegetation
         m_Active.clear();
         m_FreezeByChunk.clear();
         m_Protection = {};
+        m_NextProtection = {};
+        m_bHasNextProtection = false;
+        m_bCapturedAtDeposit = false;
+        m_ProtectionRevision = 0;
         m_bProtectionMapChanged = true;
         m_Chunks.clear();
         m_Revisions.clear();
@@ -936,7 +952,17 @@ namespace NorvesLib::Core::Vegetation
 
     void VegetationState::OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept
     {
-        if (m_bInSource || phase != WorldSimulationPhase::VegetationApproach)
+        if (m_bInSource)
+        {
+            return;
+        }
+        if (phase == WorldSimulationPhase::TrailDeposit)
+        {
+            CaptureProtection();
+            m_bCapturedAtDeposit = true;
+            return;
+        }
+        if (phase != WorldSimulationPhase::VegetationApproach)
         {
             return;
         }

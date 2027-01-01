@@ -18,13 +18,18 @@ namespace NorvesLib::Core::Vegetation
         m_State.SetProtectionMap(&m_ProtectionMap);
         m_TrailField.SetProtectionMap(&m_ProtectionMap);
         m_TrailField.m_pVegetationState = &m_State;
+        m_TrailField.m_pClockAdvancing = &m_Clock.m_bAdvancing;
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
+        m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
+        m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
         m_Clock.RegisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
 
     Vegetation::~Vegetation()
     {
+        m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
+        m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }

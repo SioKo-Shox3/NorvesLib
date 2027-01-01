@@ -8,8 +8,8 @@
  * G < c なら通るたびに G = min(c, G + i × (1 − G / c) × (1 − f))。刻みの始めに G を上限 c まで切り下げる。
  * 凍結が完全なら上限だけを適用し、加算も回復もしない。ほかは t = min(焼いた強さ G0, c) として
  * G += (t − G) × (1 − exp(−日数 / T)) × (1 − f)。差が固定する差 × (1 − f) 以下なら t にそろえる。
- * T = 戻る日数 × (1 + 消えにくさ × (倍率 − 1))。保護が変わると、加算や回復の前に
- * 影響を受ける外れたチャンクを古い保護で追いつかせてから写しを替える。
+ * T = 戻る日数 × (1 + 消えにくさ × (倍率 − 1))。刻みの始めに植生と同時に保護を写す。
+ * 保護が変わる範囲では、外れたチャンクを前の保護で追いつかせてから新しい保護で加算や回復を行う。
  * 道の印は出す値以上で付き、消す値以下で消え、その間では直前の状態を保つ。c が 0 なら印も消す。
  */
 
@@ -57,7 +57,11 @@ namespace NorvesLib::Core::Vegetation
         uint64_t Revision = 0;
     };
 
-    /** @brief GameThread 専用。時計の TrailRecovery で元の強さへ戻す。 */
+    /**
+     * @brief GameThread 専用。持ち主が時計の TrailDeposit と TrailRecovery に登録し、破棄前に解除する。
+     * TrailDeposit で保護を写し、TrailRecovery で元の強さへ戻す。単独で使うときは回復の終わりまで写しを使う。
+     * TrailDeposit に登録しないときは、加算や回復の始めに保護を写す。
+     */
     class TrailField final : public IWorldSimulationStage
     {
     public:
@@ -69,11 +73,17 @@ namespace NorvesLib::Core::Vegetation
 
         /** @brief チャンクの記録も外れた印もないときだけ変更できる。升目やチャンクの寸法を変えると当日の加算量も消える。 */
         bool SetConfig(const TrailFieldConfig& config) noexcept;
-        /** @brief 設定と格子を残し、強さと印を始まりの状態に戻す。保護の写しと外れた印は消す。 */
+        /**
+         * @brief 設定と格子を残し、強さと印を始まりの状態に戻す。保護の写しと外れた印は消す。
+         * 刻みの途中でも、次に保護を使うときに地図を写し直す。
+         */
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
 
-        /** @brief 加算と回復に使う地図を借りる。地図を破棄する前に nullptr で外すか、別の地図を渡す。 */
+        /**
+         * @brief 加算と回復に使う地図を借りる。刻みの途中で借り替えた地図は次の刻みから使う。
+         * 時計の外で加算するときはその時点の地図を使う。地図を破棄する前に nullptr で外すか、別の地図を渡す。
+         */
         void SetProtectionMap(const ProtectionMap* pMap) noexcept;
 
         /**
@@ -88,6 +98,7 @@ namespace NorvesLib::Core::Vegetation
          * @brief 外れたチャンクを指定の刻みの終わりまで進める。進めた分より前や現在より先は指定できない。
          * 復元中に限り、遅れが保存されていないチャンクでは過去の刻みも同じ値として読み取れる。
          * 植生を同じチャンクで 1 刻みずつ追いつかせるときに、各刻みの踏み跡を読み取るために使う。
+         * 植生の入力元が問い合わせ中に踏み跡に対して行えるのは、この関数の呼び出しと値の読み取りだけ。
          */
         bool CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept;
         /** @brief 両端を含む世界座標の範囲に掛かる、外れたチャンクを進める。 */
@@ -100,7 +111,9 @@ namespace NorvesLib::Core::Vegetation
         bool DetachBase(TrailBaseId id) noexcept;
 
         /**
-         * @brief TrailDeposit か時計が止まっている間に呼ぶ。その場で足し、停止中の分は次の刻みの始めに足した扱いになる。
+         * @brief TrailDeposit の段か、時計が止まっている間に呼ぶ。その場で足す。
+         * TrailDeposit の段では、刻みの始めに写した保護を使う。
+         * 時計が止まっている間は、呼んだ時点の地図を使い、次の刻みの始めに足した分として数える。
          * 飽和と凍結で減る前の量 i を、通り手ごとに 1 日分ずつ数える。
          * その升目の上限に達したら次の升目へ進み、全升目の合計が上限に達したら線分の途中でも加算を終える。
          * 無効な線分は何も変えず false を返す。
@@ -190,6 +203,8 @@ namespace NorvesLib::Core::Vegetation
 
         bool DiffersFromBase(const TrailCell& cell) const noexcept;
         bool ChangedSince(const Chunk& previous) const noexcept;
+        void ResetProtection() noexcept;
+        void CaptureProtection() noexcept;
         void PrepareStep(bool bStepDaysChanged) noexcept;
         Chunk& GetOrCreateChunk(VegetationChunkCoord coord, bool& outInserted) noexcept;
         void SampleProtection(Chunk& chunk) const noexcept;
@@ -212,9 +227,14 @@ namespace NorvesLib::Core::Vegetation
         void MarkChanged(VegetationChunkCoord coord) noexcept;
 
         VegetationState* m_pVegetationState = nullptr;
+        const bool* m_pClockAdvancing = nullptr;
         const ProtectionMap* m_pProtectionMap = nullptr;
         // 外れたチャンクの未計算の刻みには、どのチャンクでもこの写しを使える。
         ProtectionSnapshot m_Protection;
+        // 刻みの始めに写した変更は、前の保護で追いつくまで別に持つ。
+        ProtectionSnapshot m_NextProtection;
+        bool m_bHasNextProtection = false;
+        bool m_bCapturedAtDeposit = false;
         uint64_t m_ProtectionRevision = 0;
         bool m_bProtectionMapChanged = false;
         bool m_bRestoring = false;

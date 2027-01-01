@@ -62,7 +62,9 @@ namespace NorvesLib::Core::Vegetation
         ProtectionMap(ProtectionMap&&) = delete;
         ProtectionMap& operator=(ProtectionMap&&) = delete;
 
-        // 領域の変更と地形の付け外しはいつ呼んでもその場で地図に反映し、植生には次の刻みから効く。
+        // 領域の変更と地形の付け外しはその場で地図に反映し、植生と踏み跡には次の刻みから効く。
+        // 刻みの途中や入力元への問い合わせ中に変えた分も、両方に次の刻みから効く。
+        // 時計の外で踏み跡を足すときは、呼んだ時点の地図を使う。
         ProtectionRegionId AddRegion(const ProtectionRegion& region);
         bool UpdateRegion(ProtectionRegionId id, const ProtectionRegion& region);
         bool RemoveRegion(ProtectionRegionId id);
