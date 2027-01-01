@@ -1,5 +1,6 @@
 ﻿#include "Asset/CookedTerrainFormat.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -12,6 +13,12 @@ namespace NorvesLib::Core::Asset
         bool IsHole(const CookedTerrainOuterRing& ring, uint32_t x, uint32_t z) noexcept;
         uint32_t TileFlags(const CookedTerrainOuterRing& ring, uint32_t x, uint32_t z) noexcept;
         bool IsValid(const CookedTerrainOuterRing& ring, const CookedTerrainData& nearTerrain) noexcept;
+    }
+
+    namespace TerrainSurfaceHoleDetail
+    {
+        bool ValidateAndSetBounds(Container::VariableArray<CookedTerrainSurfaceHole>& holes,
+                                  uint32_t width, uint32_t height, bool bCheckStoredBounds);
     }
 
     namespace
@@ -80,6 +87,50 @@ namespace NorvesLib::Core::Asset
         void WriteDouble(uint8_t* bytes, size_t offset, double value) noexcept
         {
             WriteLe64(bytes, offset, std::bit_cast<uint64_t>(value));
+        }
+
+        void WriteSurfaceHoleTable(uint8_t* table, const Container::VariableArray<CookedTerrainSurfaceHole>& holes,
+                                   uint32_t spanCount, uint32_t stringBytes)
+        {
+            namespace Header = SurfaceHoleTableOffset;
+            namespace Record = SurfaceHoleRecordOffset;
+            namespace Span = SurfaceHoleSpanOffset;
+            WriteLe32(table, Header::HoleCount, static_cast<uint32_t>(holes.size()));
+            WriteLe32(table, Header::SpanCount, spanCount);
+            WriteLe32(table, Header::StringBytes, stringBytes);
+
+            uint8_t* record = table + SurfaceHoleTableHeaderSize;
+            uint8_t* spans = record + holes.size() * SurfaceHoleRecordSize;
+            uint8_t* strings = spans + spanCount * SurfaceHoleSpanSize;
+            uint32_t nextString = 0;
+            uint32_t nextSpan = 0;
+            for (const auto& hole : holes)
+            {
+                WriteLe32(record, Record::Id, hole.Id);
+                WriteLe32(record, Record::NameOffset, nextString);
+                WriteLe32(record, Record::NameSize, static_cast<uint32_t>(hole.Name.size()));
+                std::memcpy(strings + nextString, hole.Name.data(), hole.Name.size());
+                nextString += static_cast<uint32_t>(hole.Name.size());
+                WriteLe32(record, Record::LidPathOffset, nextString);
+                WriteLe32(record, Record::LidPathSize, static_cast<uint32_t>(hole.LidLogicalPath.size()));
+                std::memcpy(strings + nextString, hole.LidLogicalPath.data(), hole.LidLogicalPath.size());
+                nextString += static_cast<uint32_t>(hole.LidLogicalPath.size());
+                WriteLe32(record, Record::FirstSpan, nextSpan);
+                WriteLe32(record, Record::SpanCount, static_cast<uint32_t>(hole.Spans.size()));
+                WriteLe32(record, Record::CellMinX, hole.CellMinX);
+                WriteLe32(record, Record::CellMinZ, hole.CellMinZ);
+                WriteLe32(record, Record::CellCountX, hole.CellCountX);
+                WriteLe32(record, Record::CellCountZ, hole.CellCountZ);
+                for (const auto& span : hole.Spans)
+                {
+                    WriteLe32(spans, Span::CellX, span.CellX);
+                    WriteLe32(spans, Span::CellZ, span.CellZ);
+                    WriteLe32(spans, Span::CellCount, span.CellCount);
+                    spans += SurfaceHoleSpanSize;
+                }
+                nextSpan += static_cast<uint32_t>(hole.Spans.size());
+                record += SurfaceHoleRecordSize;
+            }
         }
 
         bool IsValidLayer(const CookedTerrainLayerDesc& layer, size_t index) noexcept
@@ -309,10 +360,16 @@ namespace NorvesLib::Core::Asset
             return fail(CookedTerrainWriteStatus::IntegerOverflow);
         }
 
+        const bool bHasSurfaceHoles = !desc.SurfaceHoles.empty();
+        bool bHasHoleLayer = false;
         uint64_t stringTableSize = 0;
         for (size_t layerIndex = 0; layerIndex < desc.Layers.size(); ++layerIndex)
         {
             const auto& layer = desc.Layers[layerIndex];
+            if (layer.FourCC == HoleLayerFourCC)
+            {
+                bHasHoleLayer = true;
+            }
             if (!IsValidLayer(layer, layerIndex))
             {
                 return fail(CookedTerrainWriteStatus::InvalidLayer);
@@ -359,8 +416,49 @@ namespace NorvesLib::Core::Asset
                 return fail(CookedTerrainWriteStatus::InvalidOuterRing);
             }
         }
+
+        if (bHasSurfaceHoles != bHasHoleLayer)
+        {
+            return fail(CookedTerrainWriteStatus::InvalidSurfaceHoles);
+        }
+        Container::VariableArray<CookedTerrainSurfaceHole> holes;
+        uint32_t spanCount = 0;
+        uint32_t stringBytes = 0;
+        uint64_t surfaceHoleTableSize = 0;
+        if (bHasSurfaceHoles)
+        {
+            constexpr uint32_t limit = std::numeric_limits<uint32_t>::max();
+            if (desc.SurfaceHoles.size() > limit)
+            {
+                return fail(CookedTerrainWriteStatus::IntegerOverflow);
+            }
+            holes = desc.SurfaceHoles;
+            std::sort(holes.begin(), holes.end(), [](const auto& a, const auto& b)
+            {
+                return a.Id < b.Id;
+            });
+            if (!TerrainSurfaceHoleDetail::ValidateAndSetBounds(holes, desc.CellCountX, desc.CellCountZ, false))
+            {
+                return fail(CookedTerrainWriteStatus::InvalidSurfaceHoles);
+            }
+            for (const auto& hole : holes)
+            {
+                // 名前と論理パスはそれぞれ 255 バイト以下。
+                const size_t length = hole.Name.size() + hole.LidLogicalPath.size();
+                if (hole.Spans.size() > limit - spanCount || length > limit - stringBytes)
+                {
+                    return fail(CookedTerrainWriteStatus::IntegerOverflow);
+                }
+                spanCount += static_cast<uint32_t>(hole.Spans.size());
+                stringBytes += static_cast<uint32_t>(length);
+            }
+            surfaceHoleTableSize = ComputeSurfaceHoleTableSize(static_cast<uint32_t>(holes.size()), spanCount, stringBytes);
+        }
+
+        uint64_t surfaceHoleTableOffset = 0;
         uint64_t payloadOffset = 0;
-        if (!CheckedAdd(stringTableOffset, stringTableSize, payloadOffset) || !AlignPayload(payloadOffset, payloadOffset))
+        if (!CheckedAdd(stringTableOffset, stringTableSize, surfaceHoleTableOffset) ||
+            !CheckedAdd(surfaceHoleTableOffset, surfaceHoleTableSize, payloadOffset) || !AlignPayload(payloadOffset, payloadOffset))
         {
             return fail(CookedTerrainWriteStatus::IntegerOverflow);
         }
@@ -506,12 +604,11 @@ namespace NorvesLib::Core::Asset
         std::memcpy(data, Magic, MagicSize);
         WriteLe32(data, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
         WriteLe16(data, HeaderOffset::VersionMajor, VersionMajor);
-        WriteLe16(data, HeaderOffset::VersionMinor, desc.bHasOuterRing ? VersionMinorOuterRing : VersionMinor);
+        const uint16_t minor = bHasSurfaceHoles ? VersionMinorSurfaceHoles : (desc.bHasOuterRing ? VersionMinorOuterRing : VersionMinor);
+        WriteLe16(data, HeaderOffset::VersionMinor, minor);
         WriteLe32(data, HeaderOffset::EndianMarker, EndianMarker);
-        if (desc.bHasOuterRing)
-        {
-            WriteLe32(data, HeaderOffset::Flags, HeaderFlagOuterRing);
-        }
+        WriteLe32(data, HeaderOffset::Flags, (desc.bHasOuterRing ? HeaderFlagOuterRing : 0u) |
+                                           (bHasSurfaceHoles ? HeaderFlagSurfaceHoles : 0u));
         WriteLe64(data, HeaderOffset::FileSize, fileSize);
         WriteLe32(data, HeaderOffset::CellCountX, desc.CellCountX);
         WriteLe32(data, HeaderOffset::CellCountZ, desc.CellCountZ);
@@ -569,6 +666,12 @@ namespace NorvesLib::Core::Asset
             WriteLe32(data, recordOffset + LayerRecordOffset::SemanticSize, static_cast<uint32_t>(layer.Semantic.size()));
             std::memcpy(data + static_cast<size_t>(stringTableOffset) + semanticOffset, layer.Semantic.data(), layer.Semantic.size());
             semanticOffset += static_cast<uint32_t>(layer.Semantic.size());
+        }
+
+        if (bHasSurfaceHoles)
+        {
+            WriteLe64(data, HeaderOffset::SurfaceHoleTableSize, surfaceHoleTableSize);
+            WriteSurfaceHoleTable(data + static_cast<size_t>(surfaceHoleTableOffset), holes, spanCount, stringBytes);
         }
 
         rangeIndex = 0;
@@ -635,14 +738,18 @@ namespace NorvesLib::Core::Asset
             WriteLe64(data, height + TileLayerRangeOffset::DataHash, range.DataHash);
         }
         WriteLe64(data, HeaderOffset::PayloadHash, ComputeCookedTerrainFileHash({data, bytes.size()}));
-        if (desc.bHasOuterRing)
+        if (desc.bHasOuterRing || bHasSurfaceHoles)
         {
-            // 同じ読み手の規則で縁を照合し、入力のバイト列を余分に複製しない。
+            // 読み手で外周の縁と地表の穴の印を照合する。バイト列は所有権を移して複製を避ける。
             auto owner = Container::MakeShared<Container::VariableArray<uint8_t>>();
             owner->swap(bytes);
             const auto parsed = ParseCookedTerrain(AssetBlob::FromOwnedBytes(owner));
             if (!parsed.Succeeded())
             {
+                if (parsed.Status == CookedTerrainParseStatus::InvalidSurfaceHoles)
+                {
+                    return fail(CookedTerrainWriteStatus::InvalidSurfaceHoles);
+                }
                 if (parsed.Status == CookedTerrainParseStatus::OuterEdgeMismatch)
                 {
                     return fail(CookedTerrainWriteStatus::OuterEdgeMismatch);
@@ -651,7 +758,7 @@ namespace NorvesLib::Core::Asset
                 {
                     return fail(CookedTerrainWriteStatus::IntegerOverflow);
                 }
-                return fail(CookedTerrainWriteStatus::InvalidOuterRing);
+                return fail(desc.bHasOuterRing ? CookedTerrainWriteStatus::InvalidOuterRing : CookedTerrainWriteStatus::InvalidSurfaceHoles);
             }
             outBytes.swap(*owner);
             return CookedTerrainWriteStatus::Success;

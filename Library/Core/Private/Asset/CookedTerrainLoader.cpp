@@ -1,5 +1,6 @@
 ﻿#include "Asset/CookedTerrainFormat.h"
 
+#include "Container/Set.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -40,6 +41,75 @@ namespace NorvesLib::Core::Asset
                 flags |= OuterTileFlagSharedNegX;
             }
             return flags;
+        }
+    }
+
+    namespace TerrainSurfaceHoleDetail
+    {
+        bool ValidateAndSetBounds(Container::VariableArray<CookedTerrainSurfaceHole>& holes,
+                                  uint32_t width, uint32_t height, bool bCheckStoredBounds)
+        {
+            const auto validText = [](const Container::AnsiString& text)
+            {
+                if (text.empty() || text.size() > CookedTerrainFormatV0::MaxSemanticBytes)
+                {
+                    return false;
+                }
+                for (const char ch : text)
+                {
+                    if (ch < 0x20 || ch > 0x7e)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            Container::Set<Container::AnsiStringView> names;
+            Container::Set<Container::AnsiStringView> paths;
+            uint32_t previousId = 0;
+            for (auto& hole : holes)
+            {
+                if (hole.Id <= previousId || !validText(hole.Name) || !validText(hole.LidLogicalPath) ||
+                    !names.emplace(hole.Name.data(), hole.Name.size()).second ||
+                    !paths.emplace(hole.LidLogicalPath.data(), hole.LidLogicalPath.size()).second || hole.Spans.empty())
+                {
+                    return false;
+                }
+                previousId = hole.Id;
+
+                uint32_t minX = width;
+                uint32_t maxX = 0;
+                const uint32_t minZ = hole.Spans.front().CellZ;
+                uint32_t lastZ = minZ;
+                uint32_t endX = 0;
+                for (const auto& span : hole.Spans)
+                {
+                    // endX は直前の区間の次の升目。同じ行でここから始まる区間は隣接する。
+                    if (span.CellZ >= height || span.CellX >= width || span.CellCount == 0 ||
+                        span.CellCount > width - span.CellX || span.CellZ < lastZ ||
+                        (span.CellZ == lastZ && endX != 0 && span.CellX <= endX))
+                    {
+                        return false;
+                    }
+                    lastZ = span.CellZ;
+                    endX = span.CellX + span.CellCount;
+                    minX = std::min(minX, span.CellX);
+                    maxX = std::max(maxX, endX);
+                }
+                const uint32_t countX = maxX - minX;
+                const uint32_t countZ = lastZ - minZ + 1;
+                if (bCheckStoredBounds && (hole.CellMinX != minX || hole.CellMinZ != minZ ||
+                                           hole.CellCountX != countX || hole.CellCountZ != countZ))
+                {
+                    return false;
+                }
+                hole.CellMinX = minX;
+                hole.CellMinZ = minZ;
+                hole.CellCountX = countX;
+                hole.CellCountZ = countZ;
+            }
+            return !holes.empty();
         }
     }
 
@@ -120,6 +190,135 @@ namespace NorvesLib::Core::Asset
                 if (data[offset] != 0)
                 {
                     return false;
+                }
+            }
+            return true;
+        }
+
+        bool ReadSurfaceHoleTable(const uint8_t* table, size_t tableSize, CookedTerrainData& terrain)
+        {
+            namespace Header = SurfaceHoleTableOffset;
+            namespace Record = SurfaceHoleRecordOffset;
+            namespace Span = SurfaceHoleSpanOffset;
+            const uint32_t count = ReadLe32(table, Header::HoleCount);
+            const uint32_t spanCount = ReadLe32(table, Header::SpanCount);
+            const uint32_t stringBytes = ReadLe32(table, Header::StringBytes);
+            if (ReadLe32(table, Header::Reserved) != 0 ||
+                ComputeSurfaceHoleTableSize(count, spanCount, stringBytes) != tableSize ||
+                count > spanCount || count > terrain.SurfaceHoles.max_size())
+            {
+                return false;
+            }
+
+            // 合計が表の大きさと一致してから、各区画の先頭を求めて配列を確保する。
+            const uint8_t* record = table + SurfaceHoleTableHeaderSize;
+            const uint8_t* spans = record + count * SurfaceHoleRecordSize;
+            const char* strings = reinterpret_cast<const char*>(spans + spanCount * SurfaceHoleSpanSize);
+            uint32_t nextString = 0;
+            uint32_t nextSpan = 0;
+            const auto readText = [&](uint32_t offset, uint32_t size, Container::AnsiString& text)
+            {
+                if (offset != nextString || size > MaxSemanticBytes || size > stringBytes - nextString)
+                {
+                    return false;
+                }
+                text.append(strings + offset, size);
+                nextString += size;
+                return true;
+            };
+            terrain.SurfaceHoles.resize(count);
+            for (auto& hole : terrain.SurfaceHoles)
+            {
+                const uint32_t length = ReadLe32(record, Record::SpanCount);
+                if (ReadLe32(record, Record::Reserved) != 0 || ReadLe32(record, Record::FirstSpan) != nextSpan ||
+                    length > spanCount - nextSpan || length > hole.Spans.max_size() ||
+                    !readText(ReadLe32(record, Record::NameOffset), ReadLe32(record, Record::NameSize), hole.Name) ||
+                    !readText(ReadLe32(record, Record::LidPathOffset), ReadLe32(record, Record::LidPathSize), hole.LidLogicalPath))
+                {
+                    return false;
+                }
+                hole.Id = ReadLe32(record, Record::Id);
+                hole.CellMinX = ReadLe32(record, Record::CellMinX);
+                hole.CellMinZ = ReadLe32(record, Record::CellMinZ);
+                hole.CellCountX = ReadLe32(record, Record::CellCountX);
+                hole.CellCountZ = ReadLe32(record, Record::CellCountZ);
+                hole.Spans.resize(length);
+                for (auto& span : hole.Spans)
+                {
+                    span.CellX = ReadLe32(spans, Span::CellX);
+                    span.CellZ = ReadLe32(spans, Span::CellZ);
+                    span.CellCount = ReadLe32(spans, Span::CellCount);
+                    spans += SurfaceHoleSpanSize;
+                }
+                nextSpan += length;
+                record += SurfaceHoleRecordSize;
+            }
+            return nextSpan == spanCount && nextString == stringBytes &&
+                   TerrainSurfaceHoleDetail::ValidateAndSetBounds(terrain.SurfaceHoles, terrain.CellCountX, terrain.CellCountZ, true);
+        }
+
+        bool SurfaceHoleLayerMatches(const CookedTerrainData& terrain, uint32_t layerIndex)
+        {
+            const auto& layer = terrain.Layers[layerIndex];
+            if (layer.PixelFormat != CookedTexturePixelFormat::R8UNorm ||
+                layer.ColorSpace != CookedTextureColorSpace::Linear || layer.Semantic != HoleSemantic)
+            {
+                return false;
+            }
+
+            // 近景全体に印を付ける。外接矩形だけでは、別の穴が同じ升目を使っているか判定できない。
+            Container::VariableArray<uint8_t> marks;
+            const uint64_t cellCount = static_cast<uint64_t>(terrain.CellCountX) * terrain.CellCountZ;
+            if (cellCount > marks.max_size())
+            {
+                return false;
+            }
+            marks.resize(static_cast<size_t>(cellCount), 0);
+            for (const auto& hole : terrain.SurfaceHoles)
+            {
+                for (const auto& span : hole.Spans)
+                {
+                    const size_t first = static_cast<size_t>(span.CellZ) * terrain.CellCountX + span.CellX;
+                    for (size_t i = first; i < first + span.CellCount; ++i)
+                    {
+                        if (marks[i] != 0)
+                        {
+                            return false;
+                        }
+                        marks[i] = 255;
+                    }
+                }
+            }
+
+            const uint32_t side = terrain.GetSamplesPerSide();
+            for (uint32_t index = 0; index < terrain.Tiles.size(); ++index)
+            {
+                const auto parsed = ParseCookedTexture(terrain.GetLayerBlob(index, layerIndex), true);
+                const auto& texture = parsed.Texture;
+                if (!parsed.Succeeded() || texture.LayerCount != 1 || texture.Width != side || texture.Height != side)
+                {
+                    return false;
+                }
+                const auto samples = texture.GetMipBytes(0);
+                if (samples.size() != static_cast<uint64_t>(side) * side)
+                {
+                    return false;
+                }
+                // 共有辺は隣のタイルの升目を参照する。近景の右端と下端だけは常に 0。
+                const auto& tile = terrain.Tiles[index];
+                for (uint32_t z = 0; z < side; ++z)
+                {
+                    const uint32_t cellZ = tile.TileZ * terrain.TileCells + z;
+                    for (uint32_t x = 0; x < side; ++x)
+                    {
+                        const uint32_t cellX = tile.TileX * terrain.TileCells + x;
+                        const uint8_t mark = cellX == terrain.CellCountX || cellZ == terrain.CellCountZ
+                            ? 0 : marks[static_cast<size_t>(cellZ) * terrain.CellCountX + cellX];
+                        if (samples[static_cast<size_t>(z) * side + x] != mark)
+                        {
+                            return false;
+                        }
+                    }
                 }
             }
             return true;
@@ -244,6 +443,16 @@ namespace NorvesLib::Core::Asset
         {
             return IsValidOuterRing(ring, nearTerrain);
         }
+    }
+
+    const CookedTerrainSurfaceHole* CookedTerrainData::FindSurfaceHole(uint32_t id) const noexcept
+    {
+        const auto it = std::lower_bound(SurfaceHoles.begin(), SurfaceHoles.end(), id,
+                                         [](const CookedTerrainSurfaceHole& hole, uint32_t value)
+                                         {
+                                             return hole.Id < value;
+                                         });
+        return it != SurfaceHoles.end() && it->Id == id ? &*it : nullptr;
     }
 
     uint32_t CookedTerrainData::GetSamplesPerSide() const noexcept
@@ -449,8 +658,10 @@ namespace NorvesLib::Core::Asset
         }
         const uint16_t minor = ReadLe16(data, HeaderOffset::VersionMinor);
         const uint32_t flags = ReadLe32(data, HeaderOffset::Flags);
-        if (ReadLe16(data, HeaderOffset::VersionMajor) != VersionMajor || minor > VersionMinorOuterRing ||
-            (minor == VersionMinorOuterRing && flags != HeaderFlagOuterRing))
+        const bool bHasSurfaceHoles = minor == VersionMinorSurfaceHoles;
+        if (ReadLe16(data, HeaderOffset::VersionMajor) != VersionMajor || minor > VersionMinorSurfaceHoles ||
+            (minor == VersionMinorOuterRing && flags != HeaderFlagOuterRing) ||
+            (bHasSurfaceHoles && flags != HeaderFlagSurfaceHoles && flags != (HeaderFlagSurfaceHoles | HeaderFlagOuterRing)))
         {
             return Fail(CookedTerrainParseStatus::UnsupportedVersion);
         }
@@ -467,8 +678,9 @@ namespace NorvesLib::Core::Asset
         {
             return Fail(CookedTerrainParseStatus::FileSizeMismatch);
         }
+        const uint64_t surfaceHoleTableSize = ReadLe64(data, HeaderOffset::SurfaceHoleTableSize);
         if ((minor == VersionMinor && flags != 0) || ReadLe32(data, HeaderOffset::Reserved0) != 0 ||
-            ReadLe32(data, HeaderOffset::Reserved1) != 0 || ReadLe64(data, HeaderOffset::Reserved2) != 0)
+            ReadLe32(data, HeaderOffset::Reserved1) != 0 || (!bHasSurfaceHoles && surfaceHoleTableSize != 0))
         {
             return Fail(CookedTerrainParseStatus::ReservedFieldNonZero);
         }
@@ -519,7 +731,7 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedTerrainParseStatus::RecordSizeMismatch);
         }
 
-        terrain.bHasOuterRing = minor == VersionMinorOuterRing;
+        terrain.bHasOuterRing = (flags & HeaderFlagOuterRing) != 0;
         uint64_t outerGridCount = 0;
         uint64_t outerTileCount = 0;
         uint64_t outerHeightSize = 0;
@@ -578,6 +790,7 @@ namespace NorvesLib::Core::Asset
         uint64_t layerEnd = 0;
         uint64_t tileEnd = 0;
         uint64_t stringEnd = 0;
+        uint64_t tablesEnd = 0;
         uint64_t expectedPayloadOffset = 0;
         uint64_t payloadEnd = 0;
         const uint64_t samplesPerSide = static_cast<uint64_t>(terrain.TileCells) + 1;
@@ -590,7 +803,8 @@ namespace NorvesLib::Core::Asset
             !CheckedAdd(layerTableOffset, layerTableSize, layerEnd) ||
             !CheckedAdd(tileTableOffset, tileTableSize, tileEnd) ||
             !CheckedAdd(stringTableOffset, stringTableSize, stringEnd) ||
-            !AlignPayload(stringEnd, expectedPayloadOffset) ||
+            !CheckedAdd(stringEnd, surfaceHoleTableSize, tablesEnd) ||
+            !AlignPayload(tablesEnd, expectedPayloadOffset) ||
             !CheckedAdd(payloadOffset, payloadSize, payloadEnd))
         {
             return Fail(CookedTerrainParseStatus::IntegerOverflow);
@@ -609,7 +823,8 @@ namespace NorvesLib::Core::Asset
             !IsRangeWithin(tileTableOffset, tileTableSize, fileSize) ||
             !IsRangeWithin(stringTableOffset, stringTableSize, fileSize) ||
             !IsRangeWithin(payloadOffset, payloadSize, fileSize) ||
-            !IsZeroFilled(data, static_cast<size_t>(stringEnd), static_cast<size_t>(payloadOffset)))
+            (bHasSurfaceHoles && surfaceHoleTableSize < SurfaceHoleTableHeaderSize) ||
+            !IsZeroFilled(data, static_cast<size_t>(tablesEnd), static_cast<size_t>(payloadOffset)))
         {
             return Fail(CookedTerrainParseStatus::TableLayoutMismatch);
         }
@@ -946,6 +1161,14 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedTerrainParseStatus::OuterEdgeMismatch);
         }
         terrain.SourceBlob = std::move(sourceBlob);
+        const int32_t holeLayer = terrain.FindLayer(HoleLayerFourCC);
+        if (bHasSurfaceHoles != (holeLayer >= 0) ||
+            (bHasSurfaceHoles &&
+             (!ReadSurfaceHoleTable(data + static_cast<size_t>(stringEnd), static_cast<size_t>(surfaceHoleTableSize), terrain) ||
+              !SurfaceHoleLayerMatches(terrain, static_cast<uint32_t>(holeLayer)))))
+        {
+            return Fail(CookedTerrainParseStatus::InvalidSurfaceHoles);
+        }
         result.Status = CookedTerrainParseStatus::Success;
         return result;
     }
