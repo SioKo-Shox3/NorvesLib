@@ -373,6 +373,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/GpuParticle/GpuParticleEmitterAllocator.cpp
     Private/Rendering/GpuParticle/GpuParticleSimulationPass.cpp
     Private/Rendering/GpuParticle/GpuParticleDrawPass.cpp
+    Private/Rendering/ParticleFlipbook.cpp
     Private/Rendering/Screen.cpp
     Private/Rendering/View.cpp
     Private/Rendering/CanvasView.cpp
@@ -1025,6 +1026,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/GpuParticle/GpuParticleSimulationPass.h
     Public/Rendering/GpuParticle/GpuParticleDrawPass.h
     Public/Rendering/GpuParticle/GpuParticleDraw.h
+    Public/Rendering/ParticleFlipbook.h
     Public/Rendering/TextureAssetTypes.h
     Public/Rendering/TextureAsyncTypes.h
     Public/Rendering/VertexLayout.h
