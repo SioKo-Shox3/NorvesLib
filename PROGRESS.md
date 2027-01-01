@@ -25279,3 +25279,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U3（格子からメッシュを帯ごとに作る公開の関数）、その後に U4（勾配と逆を向く三角形の直しと、AssetCook・Game のビルド）。指示書は `.harness/relay/` に用意済みで、そのまま渡せる。
 - Notes: 置き場所は Core の Math にした。並列の計算は、呼ぶ側が渡す `JobSystem` を使い、渡さなければ直列で動く形にする。
 - U3 格子から等値面のメッシュを帯ごとに作る: 着地(直し 0 回)
+- U4 勾配と逆を向く三角形を直し、全体を確かめる: 着地(直し 0 回)

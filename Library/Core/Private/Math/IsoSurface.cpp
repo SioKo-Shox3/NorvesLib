@@ -164,6 +164,9 @@ namespace
         CellPoint Gradient;
         FixedArray<uint32_t, 8> Ring = FixedArray<uint32_t, 8>(Missing);
         uint32_t Center = Missing;
+        uint8_t IndexCount = 0; // 最大 8 枚分
+        uint8_t OpposedCount = 0;
+        bool bRebuild = false;
     };
 
     struct SampleEdges
@@ -184,16 +187,32 @@ namespace
         Vector3 Normal;
     };
 
+    struct VertexSource
+    {
+        Vector3 Mean;
+        size_t EdgeEnd;
+    };
+
     struct Layer
     {
         VariableArray<Crossing> Crossings;
         VariableArray<Face> Faces;
         VariableArray<Vertex> Vertices;
+        // 升目と面の頂点だけを頂点順に記録する。交点の配列はこの後増えない。
+        VariableArray<VertexSource> Sources;
+        VariableArray<Crossing*> VertexEdges;
+        VariableArray<uint32_t> Revert;
         size_t VertexStart = 0;
         size_t IndexStart = 0;
         size_t IndexCount = 0;
         IsoSurfaceReport Report;
         IsoSurfaceResult Result;
+
+        Core::Container::Span<Crossing* const> SourceEdges(size_t local) const
+        {
+            const size_t begin = local == 0 ? 0 : Sources[local - 1].EdgeEnd;
+            return {VertexEdges.data() + begin, Sources[local].EdgeEnd - begin};
+        }
     };
 
     // 境の線分を挟む 2 つの面頂点の間では、升目のある側だけをたどる。
@@ -360,7 +379,16 @@ namespace
         void AddCell(const Coord& base, const CellLoops& loops, Layer& layer);
         void AddFace(const Face& face, Layer& layer);
         void AddCenters(Layer& layer);
-        void Triangulate(size_t z, Layer& layer, IsoSurfaceMesh& mesh) const;
+
+        const Layer& VertexLayer(size_t z, uint32_t vertex) const
+        {
+            // 辺の周りの頂点は、辺の始点と同じ層か一つ下の層にある。
+            return m_Layers[z - (vertex < m_Layers[z].VertexStart)];
+        }
+
+        bool OpposesGradients(size_t z, const Crossing& edge, const CellPoint& normal,
+                              Core::Container::Span<const uint32_t> vertices) const;
+        void Triangulate(size_t z, Layer& layer, IsoSurfaceMesh& mesh, bool bMark) const;
     };
 
     double SurfaceBuilder::Refine(const Coord& base, int axis, double a, double b) const
@@ -464,7 +492,8 @@ namespace
             }
         }
 
-        PointResult Solve(const IsoSurfaceSettings& settings, int axis = -1, bool bMidpoint = false) const
+        PointResult Solve(const IsoSurfaceSettings& settings, CellPoint& fallback, int axis = -1,
+                          bool bMidpoint = false) const
         {
             CellPoint low(settings.Inset);
             CellPoint high(1.0 - settings.Inset);
@@ -476,14 +505,11 @@ namespace
             for (int i = 0; i < 3; ++i)
             {
                 mean[i] = Sum[i] / static_cast<double>(Count);
+                fallback[i] = std::clamp(mean[i], low[i], high[i]);
             }
             if (bMidpoint)
             {
-                for (int i = 0; i < 3; ++i)
-                {
-                    mean[i] = std::clamp(mean[i], low[i], high[i]);
-                }
-                return {mean};
+                return {fallback};
             }
             return SolveCellPoint({Planes, Count}, mean, low, high, axis, settings.FeatureThreshold);
         }
@@ -546,13 +572,16 @@ namespace
                 start[std::min(u, v)] += i & 1;
                 start[std::max(u, v)] += (i >> 1) & 1;
                 Crossing& edge = Edge(start, axis);
+                layer.VertexEdges.push_back(&edge);
                 planes.Add(edge, start, base);
                 const bool bPositiveU = start[u] == base[u];
                 const bool bPositiveV = start[v] == base[v];
                 const int slot = bPositiveV ? (bPositiveU ? 1 : 3) : (bPositiveU ? 7 : 5);
                 edge.Ring[slot] = static_cast<uint32_t>(layer.Vertices.size());
             }
-            const PointResult point = planes.Solve(m_Settings);
+            CellPoint fallback;
+            const PointResult point = planes.Solve(m_Settings, fallback);
+            layer.Sources.push_back({Position(base, fallback), layer.VertexEdges.size()});
             bClamped |= point.bClamped;
             bNoGradient &= point.bNoPlanes;
             layer.Vertices.push_back({Position(base, point.Point), ToVector(Unit(planes.Normal))});
@@ -616,9 +645,12 @@ namespace
                 Crossing& edge = Edge(start, axis);
                 const int slot = ((axis + 1) % 3 == other ? 0 : 2) + 4 * (id & 1);
                 edge.Ring[slot] = static_cast<uint32_t>(layer.Vertices.size());
+                layer.VertexEdges.push_back(&edge);
                 planes.Add(edge, start, face.Base);
             }
-            const PointResult point = planes.Solve(m_Settings, face.Axis, face.Lines.Count == 2);
+            CellPoint fallback;
+            const PointResult point = planes.Solve(m_Settings, fallback, face.Axis, face.Lines.Count == 2);
+            layer.Sources.push_back({Position(face.Base, fallback), layer.VertexEdges.size()});
             layer.Vertices.push_back({Position(face.Base, point.Point), ToVector(Unit(planes.Normal))});
         }
     }
@@ -630,7 +662,7 @@ namespace
             const auto& r = edge.Ring;
             if (r[0] == Missing && r[2] == Missing && r[4] == Missing && r[6] == Missing)
             {
-                layer.IndexCount += 6;
+                edge.IndexCount = 6;
             }
             else
             {
@@ -645,9 +677,10 @@ namespace
                 layer.Vertices.push_back({Position(Coordinates(edge.Sample), offset), ToVector(edge.Gradient)});
                 VisitFan(edge, [&](int, int)
                 {
-                    layer.IndexCount += 3;
+                    edge.IndexCount += 3;
                 });
             }
+            layer.IndexCount += edge.IndexCount;
             if (layer.IndexCount > UINT32_MAX)
             {
                 layer.Result = {Error::IndexCountOverflow, edge.Sample};
@@ -656,13 +689,50 @@ namespace
         }
     }
 
-    void SurfaceBuilder::Triangulate(size_t z, Layer& layer, IsoSurfaceMesh& mesh) const
+    bool SurfaceBuilder::OpposesGradients(size_t z, const Crossing& edge, const CellPoint& normal,
+                                           Core::Container::Span<const uint32_t> vertices) const
+    {
+        bool bHasGradient = false;
+        const auto agrees = [&](const CellPoint& g)
+        {
+            bHasGradient |= g[0] != 0.0 || g[1] != 0.0 || g[2] != 0.0;
+            return normal[0] * g[0] + normal[1] * g[1] + normal[2] * g[2] > 0.0;
+        };
+        if (agrees(edge.Gradient))
+        {
+            return false;
+        }
+        // 稜線の片側の勾配と合えばよい。頂点の平均法線では判定しない。
+        for (uint32_t vertex : vertices)
+        {
+            const Layer& owner = VertexLayer(z, vertex);
+            for (const Crossing* source : owner.SourceEdges(vertex - owner.VertexStart))
+            {
+                if (source != &edge && agrees(source->Gradient))
+                {
+                    return false;
+                }
+            }
+        }
+        return bHasGradient;
+    }
+
+    void SurfaceBuilder::Triangulate(size_t z, Layer& layer, IsoSurfaceMesh& mesh, bool bMark) const
     {
         size_t cursor = layer.IndexStart;
-        for (const Crossing& edge : layer.Crossings)
+        for (Crossing& edge : layer.Crossings)
         {
+            // 割り方を変えても枚数は同じ。動いた頂点に触れない部分の索引と判定はそのまま使う。
+            if (!bMark && !edge.bRebuild)
+            {
+                cursor += edge.IndexCount;
+                continue;
+            }
+            layer.Report.RemainingOpposedTriangleCount -= edge.OpposedCount;
+            edge.OpposedCount = 0;
             const int axis = edge.Axis;
-            const bool bForward = (m_Grid.Values[edge.Sample] < m_Settings.IsoValue) == m_Settings.bFaceIncreasing;
+            const bool bIncreasing = m_Grid.Values[edge.Sample] < m_Settings.IsoValue;
+            const bool bForward = bIncreasing == m_Settings.bFaceIncreasing;
             const auto vertex = [&](int slot)
             {
                 // x 辺では v が z、y 辺では u が z。負の側の頂点だけが一つ下の層に属する。
@@ -672,10 +742,27 @@ namespace
             const auto emit = [&](uint32_t a, uint32_t b, uint32_t c)
             {
                 const Vector3& p = mesh.Positions[a];
-                if (!(Project(Difference(mesh.Positions[b], p), Difference(mesh.Positions[c], p), axis) > 0.0))
+                const CellPoint ab = Difference(mesh.Positions[b], p);
+                const CellPoint ac = Difference(mesh.Positions[c], p);
+                if (!(Project(ab, ac, axis) > 0.0))
                 {
                     layer.Result = {Error::InvalidTriangle, edge.Sample};
                     return;
+                }
+                // 表裏の指定によらず、値が増える側で勾配と比べる。扇の中心は交点そのものなので動かさない。
+                const CellPoint& u = bIncreasing ? ab : ac;
+                const CellPoint& v = bIncreasing ? ac : ab;
+                const CellPoint normal{Project(u, v, 0), Project(u, v, 1), Project(u, v, 2)};
+                const uint32_t corners[] = {a, b, c};
+                const size_t first = edge.Center == Missing ? 0 : 1;
+                const Core::Container::Span<const uint32_t> vertices(corners + first, 3 - first);
+                if (OpposesGradients(z, edge, normal, vertices))
+                {
+                    ++edge.OpposedCount;
+                    if (bMark)
+                    {
+                        layer.Revert.insert(layer.Revert.end(), vertices.begin(), vertices.end());
+                    }
                 }
                 mesh.Indices[cursor++] = a;
                 mesh.Indices[cursor++] = bForward ? b : c;
@@ -705,6 +792,7 @@ namespace
                 emit(q[i], q[i + 1], q[i + 2]);
                 emit(q[i + 2], q[(i + 3) % 4], q[i]);
             }
+            layer.Report.RemainingOpposedTriangleCount += edge.OpposedCount;
             if (layer.Result.Error != Error::None)
             {
                 return;
@@ -836,10 +924,45 @@ namespace
             }
             layer.Vertices = VariableArray<Vertex>();
         }
-        return ForLayers([&](size_t z, Layer& layer)
+        result = ForLayers([&](size_t z, Layer& layer)
         {
-            Triangulate(z, layer, mesh);
+            Triangulate(z, layer, mesh, true);
         });
+        if (result.Error != Error::None)
+        {
+            return result;
+        }
+
+        // 帯ごとに付けた印を層の順にまとめる。同じ頂点の位置は一度しか変わらない。
+        for (size_t z = 0; z < m_Layers.size(); ++z)
+        {
+            for (uint32_t vertex : m_Layers[z].Revert)
+            {
+                const Layer& owner = VertexLayer(z, vertex);
+                const Vector3& mean = owner.Sources[vertex - owner.VertexStart].Mean;
+                if (mesh.Positions[vertex] != mean)
+                {
+                    StoreVector(mesh.Positions[vertex], mean);
+                    ++mesh.Report.RevertedVertexCount;
+                    for (Crossing* edge : owner.SourceEdges(vertex - owner.VertexStart))
+                    {
+                        edge->bRebuild = true;
+                    }
+                }
+            }
+        }
+        if (mesh.Report.RevertedVertexCount != 0)
+        {
+            result = ForLayers([&](size_t z, Layer& layer)
+            {
+                Triangulate(z, layer, mesh, false);
+            });
+        }
+        for (const Layer& layer : m_Layers)
+        {
+            mesh.Report.RemainingOpposedTriangleCount += layer.Report.RemainingOpposedTriangleCount;
+        }
+        return result;
     }
 } // namespace
 
