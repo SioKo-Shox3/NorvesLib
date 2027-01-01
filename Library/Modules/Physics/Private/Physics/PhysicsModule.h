@@ -45,6 +45,8 @@ namespace NorvesLib::Modules::Physics
         void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override;
         bool Initialize() override;
         void Tick(float deltaTime) override;
+        EPhysicsResult SetContactSolverSettings(const PhysicsContactSolverSettings& settings) override;
+        PhysicsContactSolverSettings GetContactSolverSettings() const override;
         void StepPreFixed(float fixedDeltaTime) override;
         void StepFixed(float fixedDeltaTime) override;
         EPhysicsResult RegisterStaticColliderChunk(StaticColliderChunkKey key,
@@ -94,7 +96,32 @@ namespace NorvesLib::Modules::Physics
             bool bRetired = false;
             Math::Vector3 PendingImpulse;
             Math::Vector3 PreStepPosition;
+            Math::Vector3 IntegratedVelocity;
+            Math::Vector3 PositionCorrection;
             bool bHadPreStepSnapshot = false;
+        };
+
+        struct SolverContact
+        {
+            Core::Scene::ColliderHandle First;
+            Core::Scene::ColliderHandle Second;
+            Math::GeometryContact Contact;
+            // ResolveContacts の間だけ参照する。動かない側は nullptr。
+            BodySlot* FirstBody = nullptr;
+            BodySlot* SecondBody = nullptr;
+            float FirstInverseMass = 0.0f;
+            float SecondInverseMass = 0.0f;
+            float Friction = 0.0f;
+            float TargetNormalSpeed = 0.0f;
+            Math::Vector3 StepSlide;
+            float NormalImpulse = 0.0f;
+            Math::Vector3 TangentImpulse;
+            float PositionImpulse = 0.0f;
+            Core::Scene::SurfaceId FirstSurface{};
+            Core::Scene::SurfaceId SecondSurface{};
+
+            Math::Vector3 RelativeVelocity() const;
+            void ApplyImpulse(const Math::Vector3& impulse) const;
         };
 
         struct TriggerPairState
@@ -187,6 +214,9 @@ namespace NorvesLib::Modules::Physics
         void UpdateKinematicVelocities(float fixedDeltaTime);
         void IntegrateDynamics(float fixedDeltaTime);
         void ResolveContacts(float fixedDeltaTime);
+        void CollectContacts(float fixedDeltaTime, const PhysicsContactSolverSettings& settings);
+        void SolveContactVelocities(const PhysicsContactSolverSettings& settings);
+        void SolveContactPositions(float fixedDeltaTime, const PhysicsContactSolverSettings& settings);
         void BuildEventQueue();
         void DispatchEvents();
         void PublishSnapshot();
@@ -277,6 +307,8 @@ namespace NorvesLib::Modules::Physics
         Core::Container::VariableArray<TriggerPairState> m_PreviousTriggerPairs;
         Core::Container::VariableArray<TriggerPairState> m_CurrentTriggerPairs;
         Core::Container::VariableArray<PendingPhysicsEvent> m_PendingEvents;
+        PhysicsContactSolverSettings m_ContactSolverSettings;
+        Core::Container::VariableArray<SolverContact> m_SolverContacts;
         PhysicsBroadphase m_WorkingBroadphase;
         PhysicsBroadphase m_PublishedBroadphase;
     };
