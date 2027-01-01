@@ -1130,6 +1130,18 @@ namespace NorvesLib::Core::Scatter
         return kInvalidScatterHandle;
     }
 
+    void ScatterSystem::CollectScatterNames(Container::VariableArray<Container::AnsiString>& outNames) const
+    {
+        outNames.clear();
+        for (const auto& scatter : m_Scatters)
+        {
+            if (!scatter.Name.empty())
+            {
+                outNames.push_back(scatter.Name);
+            }
+        }
+    }
+
     Container::TSharedPtr<const Asset::CookedScatterData> ScatterSystem::GetData(ScatterHandle handle) const
     {
         const auto* scatter = Find(handle);

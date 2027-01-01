@@ -33,6 +33,7 @@ namespace NorvesLib::Modules::AI
         bool bDynamicStaleAtFinish = false;
         Core::Container::VariableArray<NavCellCoord> Cells;
         Core::Container::VariableArray<Math::Vector3> Points;
+        Core::Container::VariableArray<uint16_t> PointLayers;
         Core::Container::VariableArray<NavPathTileStamp> Tiles;
     };
 
@@ -62,6 +63,7 @@ namespace NorvesLib::Modules::AI
         ENavPathStatus GetPathStatus(PathHandle handle) const override;
         ENavPathReason GetPathReason(PathHandle handle) const override;
         Core::Container::Span<const Math::Vector3> GetPath(PathHandle handle) const override;
+        Core::Container::Span<const uint16_t> GetPathLayers(PathHandle handle) const override;
         bool BuildPathPolyline(PathHandle handle, Math::PolylinePath& outPath) const override;
         bool CancelPath(PathHandle handle) override;
         bool ReleasePath(PathHandle handle) override;
@@ -112,9 +114,12 @@ namespace NorvesLib::Modules::AI
             bool bDynamicStaleAtFinish = false;
             Math::Vector3 Start;
             Math::Vector3 Goal;
+            uint16_t StartLayer = kNavSurfaceLayer;
+            uint16_t GoalLayer = kNavSurfaceLayer;
             NavPathQuery Query;
             Core::Container::VariableArray<NavCellCoord> Cells;
             Core::Container::VariableArray<Math::Vector3> Points;
+            Core::Container::VariableArray<uint16_t> PointLayers;
             Core::Container::VariableArray<NavPathTileStamp> Tiles;
         };
 

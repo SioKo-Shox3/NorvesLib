@@ -3,6 +3,7 @@
 
 #include "Asset/CookedCollisionFormat.h"
 #include "CollisionFitter.h"
+#include "TriangleMeshBuilder.h"
 #include "Resource/ImportSettings.h"
 
 namespace NorvesLib::Core::Asset
@@ -26,6 +27,9 @@ namespace NorvesLib::Tools::AssetCook
     {
         Core::AssetImport::CollisionImportMode Mode = Core::AssetImport::CollisionImportMode::None;
         Core::Container::VariableArray<CollisionCookShapeReport> Shapes;
+        TriangleMeshBuildReport TriangleMesh;
+        size_t SurfaceCount = 0;
+        // 三角形メッシュでは体積とその比率を計算せず、4 項目とも 0 とする。
         float SolidVolume = 0.0f, ShapeVolume = 0.0f, VolumeRatio = 0.0f, HullVolumeRetained = 1.0f;
         uint32_t Milliseconds = 0;
     };
@@ -47,9 +51,16 @@ namespace NorvesLib::Tools::AssetCook
     void FillCollisionReference(Core::Container::AnsiStringView modelLogicalPath, uint64_t sourceHash,
                                 Core::Asset::AssetCookedReference& reference);
 
-    // 変換・修復後の頂点を溶接して形状を作る。成功時だけ結果を更新し、SourceHash は呼び出し側が設定する。
+    struct CollisionTriangleSurfaces
+    {
+        Core::Container::Span<const uint16_t> Indices;
+        Core::Container::Span<const Core::Container::String> Names;
+    };
+
+    // 変換・修復後の頂点と索引から形状を作る。成功時だけ結果を更新し、SourceHash は呼び出し側が設定する。
     [[nodiscard]] bool CookCollisionShapes(const CollisionFitInput& input,
                                            const Core::AssetImport::CollisionImportSettings& settings,
                                            Core::Container::AnsiStringView modelLogicalPath, CollisionCookResult& out,
-                                           Core::Container::AnsiString& error);
+                                           Core::Container::AnsiString& error,
+                                           CollisionTriangleSurfaces surfaces = {});
 }

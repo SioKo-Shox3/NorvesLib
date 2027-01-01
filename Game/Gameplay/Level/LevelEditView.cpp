@@ -253,12 +253,18 @@ namespace Game::LevelEdit
         m_bAttached = false;
         m_pController = nullptr;
         ResetModeState();
+#if NORVES_BUILD_DEVELOPMENT
+        m_ScatterPanel = {};
+#endif
     }
 
     void LevelEditView::ResetModeState()
     {
         m_Operations.ClearSelection();
         m_Commands.clear();
+#if NORVES_BUILD_DEVELOPMENT
+        m_ScatterPanel.ResetModeState();
+#endif
         m_MarkerCount = 0;
         m_bHasSelection = false;
         m_SelectedKey.clear();
@@ -588,7 +594,11 @@ namespace Game::LevelEdit
         Math::Vector3 brushPoint;
         Math::Vector3 brushNormal;
         const bool bPaintContinuously = m_bContinuousPaint && m_Operations.HasPaintMasks();
-        const bool bHasBrushPoint = (bPaintContinuously || m_bDrawBrush) && bHasRay &&
+        bool bNeedsGround = bPaintContinuously || m_bDrawBrush;
+#if NORVES_BUILD_DEVELOPMENT
+        bNeedsGround = bNeedsGround || m_ScatterPanel.NeedsGroundPoint();
+#endif
+        const bool bHasBrushPoint = bNeedsGround && bHasRay &&
             m_Operations.RaycastGround(ctx.EngineRef.GetSceneQuery(), ray,
                                        Level::LevelEditOperations::kDefaultRayDistance, brushPoint, brushNormal);
         if (bPaintContinuously && bHasBrushPoint)
@@ -653,6 +663,12 @@ namespace Game::LevelEdit
                                 Math::Vector4(1.0f, 0.85f, 0.2f, 1.0f));
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        const Math::Vector3 cameraPosition(camera.PositionX, camera.PositionY, camera.PositionZ);
+        m_ScatterPanel.Tick(ctx.EngineRef, camera.IsValid() ? &cameraPosition : nullptr,
+                            bHasBrushPoint ? &brushPoint : nullptr);
+#endif
 
         m_bPaintMasksBound = m_Operations.HasPaintMasks();
         m_PaintMaskLayout = m_Operations.GetPaintMaskLayout();
@@ -763,6 +779,9 @@ namespace Game::LevelEdit
                     m_DrawStats.Drawn, m_DrawStats.CulledByDistance, m_DrawStats.CulledByBudget, m_DrawStats.VerticesAdded);
         ImGui::Text("マーカーの数: %zu", m_MarkerCount);
 
+#if NORVES_BUILD_DEVELOPMENT
+        m_ScatterPanel.OnImGui();
+#endif
         if (ImGui::CollapsingHeader("草の密度・枯れのペイント"))
         {
             ImGui::PushID("PaintMasks");

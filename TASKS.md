@@ -138,7 +138,9 @@
 - status: todo
 - after: W1-WR05-VEGETATION-STATE
 - gr: WR07
-- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。1 フレームの上限で切り替えが数フレームに分かれるときは、そのフレームで見直しが済み、同じ段（常駐中で画面の外・常駐中で待ち時間切れ・常駐の要求なし）で切り替えられる候補を、チャンクをまたいで比べ、隠すときは順位の高い個体から、戻すときは低い個体から選ぶ。描画を始めるのを待つ組は、常駐の候補の順に先に合わせてよく、この比較に含めない。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。分類のある個体を密度で出し入れしても、分類の無い散布の当たりと、セルの記述に直接書いた当たりは登録し直さず、続いている重なりに `OverlapBegin`・`OverlapEnd` を出さない（セルの当たりと散布チャンクの当たりの両方）。同じ鍵で登録した分類のある個体どうしは、まとめて登録し直してよい。(7) セルの記述が参照する散布の一部が外れていても、残っている分類のある散布の印が変わったら、そのセルの分類のある種の当たりを作り直し、隠れた個体の当たりを外す。外れている散布の分は、その作り直しで除く。散布を外しただけのときは、今と同じくセルの当たりを残してよい。同じ名前で入れ直した散布は、その散布か、同じセルの分類のある別の散布の印が次に変わって作り直すときに拾う。それまで、またはセルを読み込み直すまで、除いた当たりが戻らなくてよい。初めて登録するときに参照する散布か種が見つからなければ、今と同じく失敗にする。
+- done-when: (1) 同じセルに `static-colliders` の項目が二つ以上あり、別々の項目が植生の分類のある散布 A と B を参照しているとき、A を外した後に、そのセルと重なるチャンクで B の印が変わったら、B の項目に加えて A の項目の分類のある種の当たり（鍵 0x03）も作り直し、A の当たりを除く。同じ名前の A が入れ直されていれば、新しい A の隠れていない個体の当たりを登録する。対象は登録済み（休眠中を含む）の項目で、休眠中なら保存してある当たりだけを差し替える。分類の無い散布の当たりと、セルの記述に直接書いた当たり（鍵 0x01）は登録し直さない。A を外しただけで、同じセルの分類のある散布の印がまだ変わっていない間は、A の当たりが残ってよい。
+  (2) 手の印か密度の印のどちらかが変わったチャンクは、隠れた個体の集合が変わらなくても `OnScatterHiddenChanged` で受け手に知らせる。一つの項目が分類のある A と B を参照し、B を手で隠してから A を外し、B に密度の印が付いたときに、A の当たりが外れる。描画・空の遮蔽・散布チャンクの当たり（鍵 0x02 と 0x04）は、今と同じく隠れた個体の集合が変わったときだけ更新する。印だけが変わったときに、セルの分類のある種の当たりをまとめて登録し直すのは認める。
+  (3) Debug の `Game` と `AssetCook` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Private/Engine/Engine.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
@@ -197,7 +199,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR09 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR08-PROTECTION-COOK: 地形の記述の保護の領域を `PRT0` に焼く
-- status: todo
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS, W2-WR08-PROTECTION-MAP
 - gr: WR08
 - done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層も一覧も書かず、地形のパッケージと manifest の地形の行は今と同じ。manifest から消すのは、前に地形と一緒に焼いた一覧の行（既存の地形の行が `nvtrn.v0.height16`・`Trn0` で、一覧の行が `raw.v0`、項目名が「地形の項目名 + `.protection.json`」、パッケージと `source_hash` が地形の行と同じ）だけにする。それ以外の行は残し、残る行のパッケージと出力先が重なるときは今までどおり止める。モデルの衝突形状など、地形以外の焼き込みの競合の検査は変えない。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
@@ -206,13 +208,13 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR10-SCATTER-EDITS: 散布の手の修正を差分で持ち、作り直しの後に当て直す
-- status: todo
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS
 - gr: WR10
 - done-when: (1) `<散布の名前>.edits.json` に、消す・動かす・回す・大きさを変える・足す、の記録を書ける。個体の ID は、種の名前・乱数の種・升目の間隔・セルの座標から作り、採用された後の並び順に依らない。足した個体は、記録に書いた名前を ID にする。乱数の種か間隔が変わったら、その種の記録は全部「対象なし」にし、近い個体へ付け替えない。(2) cook が自動の配置の後に記録を当てる。結果は記録の順番に依らない（同じ個体への記録が2つあれば誤り）。(3) 対象の見つからない記録は、捨てずに一覧で出し、`--strict` なら失敗にする。(4) 開発ビルドの配置の道具から、選んだ個体の修正を記録へ書き出せる。(5) 記録が無ければ出力は今と同じ。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.h, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Level, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.h, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/SingleAssetCook.h, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/AssetCookLegacyOptions.h, Tools/AssetCook/Main.cpp, Scripts/CookAssets.ps1, Library/Core/CMakeLists.txt, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Level, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR10 と「段をまたぐ決まり」。着手時に、今の `ScatterCandidate` の `CellX`・`CellZ`・`SortKey` で ID が安定するかを確かめ、足りなければ NVSCT に欄を足す。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR11-WORLD-VALIDATE: 焼いた世界を点検して、誤りを JSON と文で出す命令を足す
@@ -306,7 +308,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-FORMAT: `NVCOL` に三角形メッシュと境界の木を足し、cook で焼く
-- status: todo
+- status: done
 - gr: WR19
 - done-when: (1) `NVCOL` に三角形メッシュの種類を足す。頂点は塊ごとの範囲で 16bit に量子化し、隣の三角形の番号、三角形の組ごとの表面の名前、焼いた境界の木を持つ。1 つの塊は 64 k 三角形までで、超えたら分ける。(2) 読み込みが、範囲外の番号・つぶれた三角形・木の輪・大きさの食い違いを、理由を分けて断る。(3) 取り込みの設定（sidecar）で、静的なモデルの当たりに三角形メッシュを選べる。(4) 既存の形の読み書きとバイト列は変わらない。(5) `Docs/Architecture/NVCOLv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -317,13 +319,13 @@
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
 - status: todo
 - gr: WR20
-- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方を `Docs/Architecture/CaveSpec.md` に書く。
+- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。柱と入口の端が岩や空洞に届くかは、勾配を選ぶために点をずらす前の値で判定し、柱の端が岩の面に触れていれば（1e-6 m 以内の差を含む）岩に届いたとみなす。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。勾配は、値を決める面が一つに決まる点ではその面の勾配にする。複数の面の値の差が「1e-6 m と、通路の区間の長さの 1e-9 倍の大きい方」以下の点では、並ぶ面のどれかの勾配か、その間の勾配でよい。ただし、区間の端で最小値が決まる点では、区間の長さによる幅を使わず、丸め誤差の範囲だけを並ぶとみなす。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方と、(1)(2) の判定の幅を `Docs/Architecture/CaveSpec.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR20-CAVE-MESH: 格子の値から等値面のメッシュを作る部品（双対の方法）を作る
-- status: todo
+- status: done
 - gr: WR20
 - done-when: (1) 一様な格子の値と勾配の関数から、角を保ったメッシュを作る部品を Core の Math か AssetCook に置く。洞窟と液体の表面の両方で使う。(2) 出力は、つながりが閉じていて（境の面を除く）、つぶれた三角形と裏返った面が無い。だめな升目の扱いを決める。(3) 帯に分けて計算し、スレッド数で結果が変わらない。(4) 境の面で切れた所の辺を、輪の列として返せる（入口をつなぐため）。(5) 閉じているか・面の向き・つながりの数を調べる関数を一緒に置く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -331,7 +333,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR24-NAV-KEY: ナビの升目とタイルの座標に、層の番号を含む形を入れる
-- status: todo
+- status: done
 - gr: WR24
 - done-when: (1) `NavCellCoord`・`NavTileCoord`・そのキー・経路の結果・要求・非同期の写し・動く障害物の層・保存の形が、層の番号（0=地表）を持てる。今のキーは X と Z で 64bit を使い切っているので、層を含むキーの形を決める。(2) 層 0 だけのとき、経路・費用・同じ費用のときの選ぶ順番・NVNAV のバイト列が今と同じ。(3) この項目では層 1 以上を作らない（型と受け渡しだけ）。(4) AI の文書に、キーの形と順番の決まりを書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -390,9 +392,9 @@
 - status: todo
 - after: W0-WR00-TERRAIN-LAYERS
 - gr: WR17
-- done-when: (1) 地形の記述に `holes` の節（円・箱・多角形・PNG）を足し、升目ごとの印を `HOL0`（R8・線形、0 か 255）に焼く。標本 (x, z) は、それを最小の角に持つ升目の印。(2) `--generate terrain-tile:nvtrn:<x>,<z>` が、穴の升目の三角形を出さない。粗い段でも穴が塞がらず、縁の頂点は簡略化で動かない。(3) 穴の名前・安定した番号・属する升目の範囲・塞ぐ蓋（元の地表と同じ形の小さな描画のメッシュ）の資産の対応を、NVTRN の任意の節か付属の資産に保存する。`HOL0` は二値のまま。同じ升目を複数の穴に割り当てる記述は誤りにする。外周の帯には穴を開けられない（誤りにする）。(4) 節が無ければ、NVTRN もメッシュも今とバイト単位で同じ。(5) `CookedTerrainFormat.h` に FourCC と意味の文字列、`Docs/Architecture/NVTRNv0.md` に層を足す。
+- done-when: (1) 地形の記述に `holes` の節（円・箱・多角形・PNG）を足し、升目ごとの印を `HOL0`（R8・線形、0 か 255）に焼く。標本 (x, z) は、それを最小の角に持つ升目の印。円・箱・多角形では、升目の中心が形の内側か境界にあれば穴とし、境界から外側へのずれが升目の一辺の 1/1000 未満なら境界上とみなす。この判定と外接矩形は、中心・半径・半寸法・頂点・回転角・升目の中心を `float` に丸めず、倍精度で計算する。(2) `--generate terrain-tile:nvtrn:<x>,<z>` が、穴の升目の三角形を出さない。粗い段でも穴が塞がらず、縁の頂点は簡略化で動かない。(3) 穴の名前・安定した番号・属する升目の範囲・塞ぐ蓋（元の地表と同じ形の小さな描画のメッシュ）の資産の対応を、NVTRN の任意の節か付属の資産に保存する。`HOL0` は二値のまま。同じ升目を複数の穴に割り当てる記述は誤りにする。外周の帯には穴を開けられない（誤りにする）。(4) 節が無ければ、NVTRN もメッシュも今とバイト単位で同じ。(5) `CookedTerrainFormat.h` に FourCC と意味の文字列、`Docs/Architecture/NVTRNv0.md` に層を足す。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Library/Core/Public/Asset/CookedTerrainFormat.h, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CookMeshDag.h, Tools/AssetCook/CookMeshDag.cpp, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/Main.cpp, Tools/AssetCook/CMakeLists.txt, Tools/AssetCook/TerrainLayers, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/Private/Asset/CookedTerrainWriter.cpp, Library/Core/Private/Asset/CookedTerrainLoader.cpp, Scripts/CookAssets.ps1, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR17 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-CONTACT: 動く剛体と三角形メッシュの接触を解く
@@ -13438,3 +13440,53 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Modules/Physics/Public/Physics/IPhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Core/Public/Scatter/ScatterSystem.h, Library/Core/Private/Scatter/ScatterSystem.cpp, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
 - from: W1-WR07-SCATTER-APPLY
 - notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+
+## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
+- status: todo
+- after: W2-WR10-SCATTER-EDITS
+- done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
+  (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。
+  (3) 手の修正で元の個体のチャンクを探す処理（`FindScatterChunk` と、1 つのセルだけを評価する処理）も、(1)・(2) と同じ境目を使う。自動の配置が置いた個体は、境目の隙間や地形の端にあっても、消す・変える記録の対象として見つかる。境目の計算は 1 か所にまとめる。
+  (4) 手で置く配置の一覧（`ScatterPlacementList.cpp`）も、`floor((位置 - 原点) / chunk_size_m)` ではなく同じ境目でチャンクを決める。`chunk_size_m` が 3.2 で位置が 3.2 の個体を焼ける。格子の外の位置を拒む条件は今と同じ。
+  (5) 幅を `float32` でぴったり表せる入力（32 m など）の出力は、バイト単位で今と変わらない。NVSCT の形式と、`EncodeScatterInstance`・`DecodeScatterInstance` の範囲の検査は変えない。
+  (6) `Docs/Architecture/NVSCTv0.md` の、チャンクが所有する範囲の説明と、配置の一覧のチャンクの求め方の説明を、実装に合わせる。
+  (7) notes の再現条件が失敗しなくなることと (1)〜(5) を、差分とコードと式を追って確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: W2-WR10-SCATTER-EDITS
+- notes: 統合ブランチの fd19d9870 のコードを読み、式を計算して確かめた。cook は実行していない。
+  原因: `PlaceScatterChunk` は `double` の `ChunkSizeM` で境目を決めるが、`ScatterBaker.cpp` は `float32` に丸めた `ChunkSizeMeters` を `EncodeScatterInstance` に渡し、そこで範囲の外と判定されて cook 全体が失敗する。
+  再現条件: 原点 0、タイル幅 32 m、`chunk_size_m=3.2`、種の名前 `type_a`、`seed` 12345、`min_spacing_m` 2.104531031743875、除外条件なし、密度は受理確率が 1 になる値。セル (2,1) の X は 3.2000000199999996 で、間引きの後も残る。自動の配置はチャンク 1 に入れるが、書き出し側のチャンク 1 の下端は 3.200000047683716 なので失敗する。
+  配置の一覧でも同じ取り違えがある。幅 3.2 m では、位置が 3.2・6.4・12.8・16.0 などの切りのよい値のときに「個体を NVSCT のレコードへ量子化できません」になる計算になる。
+  今ある `Assets/Scatter` の 2 つの入力は幅 32 m なので、この失敗は起きない。
+  W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。
+
+## W4-WR17-HOLE-FIELD-P1: 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない
+- status: todo
+- after: W4-WR17-HOLE-COOK
+- done-when: (1) `Tools/AssetCook/MeshCooker.cpp` の NVTRN の区画を焼く処理が、穴の有無に関わらず `CookLodGraphMesh` の `bRejectTopViewFolds` に真を渡す。対象は近景の区画（`terrain-tile:nvtrn:<x>,<z>`）、外周の区画、穴の蓋。穴の有無を見るためだけの変数（`bHasHoles`）は、ほかで使っていなければ消す。
+  (2) 最細段の三角形が、真上から見てすべて同じ向きであることを、近景と外周の区画を組み立てるコードで確かめる。そのうえで、簡略化した段に採られる候補がどの経路（通常・再試行・非多様体の辺を許す場合）でも `HasTopViewFold` を通ることを確かめる。
+  (3) 荒野の区画（`terrain-tile:<x>,<z>` と `terrain-tile:dem:`）、球、glTF などほかのモデルには渡さず、出力を変えない。荒野の崖には張り出しがあり、真上から見た向きがそろう前提が成り立たない。
+  (4) 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 つ上げる。`--asset-set` からは地形の区画を焼けないので、`CookerRevisions::Model` は変えない。
+  (5) `Docs/Architecture/NVTRNv0.md` の、裏返る候補を採らない対象の説明（今は「穴が掛かる区画と蓋」）を、近景と外周の全区画と蓋に直す。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。草原の地形の区画を焼き直す必要があることも書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/MeshCooker.cpp, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W4-WR17-HOLE-FIELD
+- notes: `bRejectTopViewFolds` と `HasTopViewFold` は、W4-WR17-HOLE-COOK のブランチにだけある（`CookMeshDag.cpp`）。そのタスクが統合されてから始める。不具合の記録は同じタスクの U5 の確かめにある。穴の掛からない 9 区画のうち草原の (3,1) と (3,3) の 2 区画で、升目の中の標本が延べ 45 点重なっていた。穴の掛かる 15 区画は、裏返る候補を断る処理を通したので重なりが 0 点だった。
+
+## W4-WR17-HOLE-COOK-P1: 90 度単位で回した保護の領域で、境界の上の点を内側と判定する
+- status: todo
+- done-when: (1) `Library/Core/Private/Vegetation/ProtectionRegion.cpp` で、`Yaw` から cos と sin を求める処理を 1 か所にまとめ、`EvaluateProtectionCoverage` と `GetProtectionBounds` の両方が使う。
+  (2) `Yaw` が 90 度の整数倍を `float` に丸めた値とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 1 か所に置き、理由をコメントに書く。幅は、記述の `yaw_degrees` を `float` のラジアンにした誤差と、`ProtectionRegionComponent` が持ち主の回転から `atan2` で求めた誤差（1e-7 ラジアン程度）を吸収できる大きさにする。360 度を超える角度では、`float` の刻みが粗くなる分も見込む。
+  (3) 中心 `[4,4]`・`half_extents_m` `[2,2]`・`falloff_m` 0 の箱で、`yaw_degrees` が 90・180・270・-90 のどれでも、境界の上の点 (6,6)・(2,2)・(2,6)・(6,2) の強さが 1 になる。多角形も、90 度単位で回したときに、辺と頂点の上の点が回さないときと同じく 1 になる。
+  (4) 外接矩形と内外の判定が同じ cos と sin を使い、境界の上の点が `ProtectionRegionSet` の升目の索引から漏れない。
+  (5) 円と、90 度の整数倍とみなさない角度の結果は、ビット単位で今と同じ。中心や寸法の 10 進数を `float` に直したときの差は、このタスクでは扱わない。
+  (6) (1)〜(5) を差分と式を追って確かめ、`PROGRESS.md` に書く。Debug の `Game` と `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Vegetation/ProtectionRegion.cpp, Library/Core/Public/Vegetation/ProtectionRegion.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: W4-WR17-HOLE-COOK
+- notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。

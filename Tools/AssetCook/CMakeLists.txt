@@ -50,6 +50,8 @@ add_library(AssetCookLib STATIC
     CollisionCook.h
     CollisionFitter.cpp
     CollisionFitter.h
+    TriangleMeshBuilder.cpp
+    TriangleMeshBuilder.h
     CookStateFile.cpp
     CookStateFile.h
     CookStateFileTestAccess.h
@@ -186,6 +188,7 @@ add_library(AssetCookLib STATIC
     TerrainLayers/TerrainNormalLayer.cpp
     TerrainLayers/TerrainRecipeLayer.cpp
     TerrainLayers/TerrainEnvironmentLayer.cpp
+    TerrainLayers/TerrainProtectionLayer.cpp
     TerrainCliffDetail.cpp
     TerrainCliffDetail.h
     CookedTerrainQuery.cpp

@@ -314,8 +314,9 @@ namespace NorvesLib::Modules::AI
         const auto result = m_Navigation.LoadTile(std::move(tile));
         if (result != ENavTileResult::Ok)
         {
-            NORVES_LOG_WARNING("AI", "NAV_TILE_LOAD_FAILED cell=%u x=%d z=%d reason=%s タイルを格子に登録できません",
-                context.Cell, coord.X, coord.Z, result == ENavTileResult::Mismatch ? "Mismatch" : "InvalidTile");
+            NORVES_LOG_WARNING("AI", "NAV_TILE_LOAD_FAILED cell=%u x=%d z=%d layer=%u reason=%s タイルを格子に登録できません",
+                context.Cell, coord.X, coord.Z, static_cast<unsigned>(coord.Layer),
+                result == ENavTileResult::Mismatch ? "Mismatch" : "InvalidTile");
             return EStreamingStepResult::Failed;
         }
         state.Loaded.push_back({coord, m_Navigation.GetGrid().GetTileGeneration(coord), bytes});

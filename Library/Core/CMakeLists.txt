@@ -17,6 +17,10 @@ set(PRIVATE_SOURCES
     Private/Save/SettingsStore.cpp
     Private/Math/GeometryIntersection.cpp
     Private/Math/ConvexGeometry.cpp
+    Private/Math/TriangleMeshTopology.cpp
+    Private/Math/IsoSurfaceCell.h
+    Private/Math/IsoSurface.cpp
+    Private/Math/TriangleMesh.cpp
     Private/Camera/CameraCollisionSolver.cpp
     Private/Camera/LockOnTarget.cpp
     Private/Camera/SceneCameraProbe.cpp
@@ -552,6 +556,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/Terrain/TerrainSystem.cpp
     Private/Rendering/Terrain/TerrainPlacementGround.cpp
     Private/Scatter/ScatterSystem.cpp
+    Private/Scatter/ScatterEdits.cpp
     Private/Rendering/MegaGeometryPass.cpp
     Private/Rendering/HiZPyramidPass.cpp
     Private/Rendering/SkinningComputePass.cpp
@@ -1185,6 +1190,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/Terrain/TerrainSystem.h
     Public/Rendering/Terrain/TerrainPlacementGround.h
     Public/Scatter/ScatterSystem.h
+    Public/Scatter/ScatterEdits.h
+    Public/Scatter/ScatterCell.h
     # Object
     Public/Object/Invocation.h
     Public/Object/ObjectCast.h
@@ -1282,6 +1289,9 @@ set(PUBLIC_HEADERS
     Public/Math/GeometryTypes.h
     Public/Math/GeometryIntersection.h
     Public/Math/ConvexGeometry.h
+    Public/Math/TriangleMeshTopology.h
+    Public/Math/IsoSurface.h
+    Public/Math/TriangleMesh.h
     Public/Math/Curves.h
     Public/Math/PolylinePath.h
     # Thread

@@ -50,6 +50,7 @@ namespace NorvesLib::Tools::AssetCook
         // lodgraph で外部画像を別に焼く場合は、元の論理パスを材質に残す。
         bool bReferenceExternalModelImages = false;
         bool bSkipIfUnchanged = false;
+        bool bStrictScatterEdits = false;
         Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
         ClipOptimizeCookOptions ClipOptimize;
         VideoCookSettings Video;

@@ -490,6 +490,15 @@ namespace
                 outOptions.HeightRangeMin = minimum;
                 outOptions.HeightRangeMax = maximum;
             }
+            else if (argument == "--strict")
+            {
+                if (equals != std::string::npos || outOptions.bStrictScatterEdits)
+                {
+                    error = equals != std::string::npos ? "--strict に値は指定できません" : "--strict が重複しています";
+                    return false;
+                }
+                outOptions.bStrictScatterEdits = true;
+            }
             else if (argument == "--require-16bit")
             {
                 outOptions.bRequire16Bit = true;
@@ -782,6 +791,10 @@ namespace
             << "       AssetCook --input <terrain_spec.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvtrn> --entry-type Trn0 "
             << "--format nvtrn.v0.height16\n"
+            << "       AssetCook --input <spec.scatter.json|list.placement.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind world --entry <entry.nvsct> --entry-type Sct0 "
+            << "--format nvsct.v0.inst16 [--strict]\n"
+            << "         --strict を付けると、散布の修正対象が見つからない場合は出力を書き込まずに終了します。\n"
             << "       AssetCook --input <terrain_spec.json|terrain.nvtrn> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind model --entry <entry.nvmesh> --entry-type Msh0 "
             << "--format nvmesh.v1.mesh3d.pnt.u32.lodgraph --variant default --generate terrain-tile:nvtrn:<x>,<z>\n"
@@ -983,7 +996,7 @@ int main(int argc, char **argv)
     error = NorvesLib::Tools::AssetCook::Detail::ToStdString(cookError);
     if (!bSucceeded)
     {
-        std::cerr << "AssetCook error: " << error << "\n";
+        std::cerr << (request.bStrictScatterEdits ? "エラー: " : "AssetCook error: ") << error << "\n";
         return 1;
     }
 
