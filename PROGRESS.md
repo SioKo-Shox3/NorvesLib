@@ -24726,3 +24726,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W1-WR04-HABITAT-COOK（草の場と散布の cook がこの規則を使う）。
 - Notes: 0 に近すぎる数の誤りの文も「有限の 4 個の数を昇順に…」になる。種の名前と欄で場所は分かるので、文は分けていない。
 - U1 チャンクごとの版とまとめて差し替える口を足し、GPU の常駐をチャンクの版で判断する: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-085232 の反復 1、途中）
+- Done: U1。`GrassField` に `ApplyChunks`（全件を検査してからまとめて反映し、場の版は 1 回だけ進む）と `GetChunkRevision` を足した。描画の写しに場の番号・種の表の版・チャンクごとの版を載せ、`GrassFieldGpuWindow` はこの 3 つで常駐を判断する。Debug の `Game` のビルドは終了コード 0。
+- In progress: 完了条件の (3)。`BuildRenderData` は今も全チャンクの画素を写す。U2（画素を共有の領域に置き、写しはそこを指すだけにする）と U3（空の遮蔽に渡す下草の層を、変わったチャンクの範囲だけ直す）が残っている。
+- Next: U2、その後に U3。指示書は `.harness/relay/W1-WR06-CHUNK-REVISION-U2.brief.md` と `-U3.brief.md` に書いてあり、そのまま渡せる。
+- Notes:
+  - 画素の配列を読む所の多くが `paths` の外にあるので、読み方を変えずに済むよう、`LayerAPixels`・`LayerBPixels` は読み取り専用の範囲（Span）に変える設計にした。
