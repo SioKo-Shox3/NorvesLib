@@ -25694,3 +25694,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 前の実行枠で仕上がった U5 の差分(GridSimulation と GridSimulationPass)をそのまま当て直す: 着地(直し 0 回)
 - U6 使い方の文書と GPU の並びの一覧を書く: 着地(直し 0 回)
 - U8 計算を記録しないフレームでも時計を進め、止めていた間の時間を後で数え直さないようにする: 着地(直し 0 回)
+
+## 2027-01-01 W8-WR40-GRID-CORE（run 20270101-222228 の反復 1、完了）
+- Done: 2 次元の格子の計算を並べて回す土台 `GridSimulation` を足した（上の U1〜U8 の 7 件。U5 は実行枠が替わって取り込めなかったので、同じ差分を U7 として当て直した）。
+  - 登録: 描画の側で `GridSimulationPass::GetSimulation()` に領域（格子の名前・形式・解像度・今と前、段のシェーダー・読む格子・書く格子・繰り返しの回数・定数）を登録すると、RenderGraph の上で登録順に回る。
+  - 刻み: 固定の刻みで 0〜上限の回数を回し、余りを補間の割合（`Alpha`）として公開する。計算を止めていた間の時間は、戻した後に数え直さない。
+  - 窓: 世界に固定した窓を升目の単位で移し、出てきた升目は境の値で埋める。窓が飛んだとき・初回・`bReset`・時刻が戻ったときは初期化する。
+  - 資源: 画像は土台が持ち、定数・入力・記述子セットは毎フレーム `FrameResourceLane` から借りる。使う側はフレームの番号を扱わない。計算は既存の計算のパスと同じく描画のコマンドリストに記録する（エンジンに非同期の計算キューは無い）。
+  - GameThread は `RenderWorld::SetGridSimulationInputs` で設定と入力の一覧だけを `FramePacket` に載せる。
+  - 登録が無ければ何も宣言せず、資源も作らない。今は登録する利用者が 0 なので、どのシーンの描画も変わらない。`WorldFieldPass` は載せ替えていない。
+  - 文書: `Docs/Architecture/GridSimulation.md`（使い方）、`Docs/Architecture/GpuLayoutRegistry.md` の第 18 節（定数と束縛の並び）。
+  - ビルド: `verify` の Game（Debug）は終了コード 0（`.harness/relay/W8-WR40-GRID-CORE.verify/verify-1.txt`、写しは `.harness/runs/20270101-222228/verify-1.txt`）。Release の Game も単位の中で終了コード 0（`.harness/runs/20270101-222228/U5-prev-unit-verify.txt`）。
+- Next: `W8-WR40-GRID-3D`（3 次元の格子を同じ登録の形で使えるようにする）。
+- Notes: 撮影・計測の確かめは回さない決まり。この土台を使う計算がまだ無いので、GPU の上では 1 度も動かしていない。
+  - 人が見るときの見どころ: 今はどのシーンも見た目が変わらないこと（ランチャーと各シーンが前と同じに出る）。動きを見られるのは、この上に最初の計算を登録するタスクが入ってからで、そのときは窓を移した直後の縁の値、初期化の直後、今と前の補間を見る。
+  - 仮の値: 刻み 1/60 秒・1 フレームの上限 2 回・升目 0.25 m は登録かフレームの設定で変えられる。1 領域 1 フレームの dispatch の予算 1024 回は `GridSimulation.h` の定数（`GridSimulationMaxDispatchesPerFrame`）。
+  - 初期化するフレームは窓のシェーダーが全部の画像を初期の値で埋めるだけで、段は回らない。段の共通の定数の `bReset` は今は常に 0 が届く。
+  - 窓だけが動いた次のフレームでは、段に届く `Shift` が 0 でも「前」の画像の原点が古いことがある。描画の側は `GetGridState` が返す画像ごとの原点を使う（文書に書いた）。
+  - 同じ `TotalTime` の 2 回目の更新は、`bReset` の要求も含めて省く（`WorldFieldPass` と同じ扱い）。
+  - 判断: 記録の無いフレームと `bEnabled` が false の間も時計の起点を進めるようにした（U8）。止めていた時間が再開のときにまとめて回るのを避けるため。
