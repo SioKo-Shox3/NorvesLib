@@ -40,6 +40,11 @@ namespace NorvesLib::Core::Asset
         inline constexpr const char* ProtectionSemantic = "terrain.protection.freeze";
         // 地形の論理パスの末尾に付けて、保護領域の一覧を探す。
         inline constexpr const char* ProtectionRegionListSuffix = ".protection.json";
+        // RGBA8UNorm・線形の埋め込み NVTEX。各成分は無次元で、0..255 を 0..1 として読む。
+        // R は流れの集積を対数で正規化した値。大きいほど水が集まる。
+        // G は日当たり、B は風当たり、A は土の深さ。いずれも平地を 0.5 とする。
+        inline constexpr AssetPackageFourCC EnvironmentLayerFourCC = MakeAssetPackageFourCC('E', 'N', 'V', '0');
+        inline constexpr const char* EnvironmentSemantic = "terrain.environment.r=flow.g=sun.b=wind.a=soil_depth";
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('T', 'r', 'n', '0');
         inline constexpr const char* ManifestFormat = "nvtrn.v0.height16";
         // 高さは z 行ごとに x 昇順の uint16 リトルエンディアン標本。

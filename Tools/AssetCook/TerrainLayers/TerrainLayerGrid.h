@@ -10,6 +10,7 @@ namespace NorvesLib::Tools::AssetCook
         Shape,
         WaterCarve,
         Hole,
+        Surface, // 確定した高さから法線や地表のマスクを求める段。
         Environment,
         Protection,
         Trail,
@@ -62,7 +63,6 @@ namespace NorvesLib::Tools::AssetCook
 
     private:
         friend bool RunTerrainLayerStages(Core::Container::Span<const TerrainLayerInstance> layers,
-                                          TerrainLayerStage first, TerrainLayerStage last,
                                           TerrainLayerComputeContext& context, Core::Container::AnsiString& error);
         [[nodiscard]] bool BeginStage(TerrainLayerStage stage, Core::Container::AnsiString& error);
 
