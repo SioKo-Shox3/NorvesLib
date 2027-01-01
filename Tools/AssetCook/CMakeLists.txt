@@ -50,6 +50,8 @@ add_library(AssetCookLib STATIC
     CollisionCook.h
     CollisionFitter.cpp
     CollisionFitter.h
+    TriangleMeshBuilder.cpp
+    TriangleMeshBuilder.h
     CookStateFile.cpp
     CookStateFile.h
     CookStateFileTestAccess.h

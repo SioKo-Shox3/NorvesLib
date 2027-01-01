@@ -25210,3 +25210,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 三角形メッシュの型・復号・検査を Math に足す: 着地(直し 0 回)
 - U2 取り込みの設定に collision.mode の triangle_mesh を足す: 着地(直し 0 回)
 - U3 NVCOL v0 に三角形メッシュの区画の読み書きを足し、資産から共有ポインタで渡す: 着地(直し 0 回)
+- U4 三角形の列から塊・隣・境界の木を作る処理を AssetCook に足す: 着地(直し 0 回)
