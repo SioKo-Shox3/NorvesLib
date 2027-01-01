@@ -36,6 +36,12 @@ namespace NorvesLib::Core::Vegetation
         bool SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
                         ProtectionGrid& out) const;
 
+        /**
+         * @brief 指定した段階の保護が効き得る範囲を、置いた領域と地形の領域ごとに返す。焼いた凍結の格子は含めない。
+         * 領域の優先度は見ないので、範囲の中の強さは Sample か SampleGrid で確かめる。
+         */
+        Container::VariableArray<ProtectionBounds> GetStageBounds(ProtectionStage stage) const;
+
         /** @brief 値が変わり得る範囲を返す。移動は前後の両方、地形の組が違えば全域を含める。 */
         Container::VariableArray<ProtectionBounds> GetChangedBounds(const ProtectionSnapshot& next) const;
 
@@ -56,7 +62,9 @@ namespace NorvesLib::Core::Vegetation
         ProtectionMap(ProtectionMap&&) = delete;
         ProtectionMap& operator=(ProtectionMap&&) = delete;
 
-        // 領域の変更と地形の付け外しはいつ呼んでもその場で地図に反映し、植生には次の刻みから効く。
+        // 領域の変更と地形の付け外しはその場で地図に反映し、植生と踏み跡には次の刻みから効く。
+        // 刻みの途中や入力元への問い合わせ中に変えた分も、両方に次の刻みから効く。
+        // 時計の外で踏み跡を足すときは、呼んだ時点の地図を使う。
         ProtectionRegionId AddRegion(const ProtectionRegion& region);
         bool UpdateRegion(ProtectionRegionId id, const ProtectionRegion& region);
         bool RemoveRegion(ProtectionRegionId id);

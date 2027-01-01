@@ -1,152 +1,32 @@
 ﻿// 地形の凍結の強さを補間し、保護領域の配列と一覧ファイルを同じ規則で検査する。
 #include "Vegetation/ProtectionTerrainData.h"
 
-#include "Asset/CookedTerrainFormat.h"
+#include "TerrainLayerSamples.h"
 #include "Text/JsonDocument.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <cstring>
 #include <limits>
-#include <new>
 #include <numbers>
-#include <stdexcept>
 #include <utility>
 
 namespace NorvesLib::Core::Vegetation
 {
     float ProtectionStrengthGrid::Sample(double x, double z) const
     {
-        if (Columns == 0 || Rows == 0 || Samples.size() != static_cast<uint64_t>(Columns) * Rows ||
-            !std::isfinite(Spacing) || Spacing <= 0)
+        TerrainLayerSamples::Corners corners;
+        if (!TerrainLayerSamples::FindCorners(*this, x, z, TerrainLayerSamples::Protection.BytesPerPixel, corners))
         {
             return 0;
         }
-        // 端の標本を割り算の丸めで範囲外にしないよう、ワールド座標で先に判定する。
-        const double lastX = OriginX + (Columns - 1) * Spacing;
-        const double lastZ = OriginZ + (Rows - 1) * Spacing;
-        if (!(x >= OriginX && x <= lastX && z >= OriginZ && z <= lastZ) ||
-            !std::isfinite(x) || !std::isfinite(z))
-        {
-            return 0;
-        }
-        const double u = x == lastX && x != OriginX ? Columns - 1 : std::min<double>((x - OriginX) / Spacing, Columns - 1);
-        const double v = z == lastZ && z != OriginZ ? Rows - 1 : std::min<double>((z - OriginZ) / Spacing, Rows - 1);
-
-        const size_t x0 = static_cast<size_t>(u);
-        const size_t z0 = static_cast<size_t>(v);
-        const size_t x1 = std::min<size_t>(x0 + 1, Columns - 1);
-        const size_t z1 = std::min<size_t>(z0 + 1, Rows - 1);
-        const double a = Samples[z0 * Columns + x0];
-        const double b = Samples[z0 * Columns + x1];
-        const double c = Samples[z1 * Columns + x0];
-        const double d = Samples[z1 * Columns + x1];
-        const double tx = u - static_cast<double>(x0);
-        const double tz = v - static_cast<double>(z0);
-        // 差で補間すると、四隅がすべて 255 のときは両方向とも差が 0 になり厳密に 1 が残る。
-        const double top = a + (b - a) * tx;
-        const double bottom = c + (d - c) * tx;
-        return static_cast<float>((top + (bottom - top) * tz) / 255.0);
+        return corners.Interpolate(0);
     }
 
     bool BuildProtectionStrengthGrid(const Asset::CookedTerrainData& terrain, ProtectionStrengthGrid& out,
                                      const char*& outError)
     {
-        out.OriginX = out.OriginZ = out.Spacing = 0;
-        out.Columns = out.Rows = 0;
-        out.Samples.clear();
-        outError = nullptr;
-        const int32_t index = terrain.FindLayer(Asset::CookedTerrainFormatV0::ProtectionLayerFourCC);
-        if (index < 0)
-        {
-            return true;
-        }
-        const auto layerIndex = static_cast<uint32_t>(index);
-        const auto& layer = terrain.Layers[layerIndex];
-        if (layer.Encoding != Asset::CookedTerrainFormatV0::LayerEncodingEmbeddedNvtex ||
-            layer.PixelFormat != Asset::CookedTexturePixelFormat::R8UNorm ||
-            layer.ColorSpace != Asset::CookedTextureColorSpace::Linear ||
-            layer.Semantic != Asset::CookedTerrainFormatV0::ProtectionSemantic)
-        {
-            outError = "PRT0 の格納方法、画素形式、色空間、意味の文字列のいずれかが正しくありません";
-            return false;
-        }
-
-        // 端の標本を加えても各辺が 32 ビットに収まれば、標本数は 64 ビットで計算できる。
-        const uint64_t tileCount = static_cast<uint64_t>(terrain.TileCountX) * terrain.TileCountZ;
-        if (terrain.TileCells == 0 || tileCount == 0 || tileCount > UINT32_MAX || terrain.Tiles.size() != tileCount ||
-            terrain.CellCountX == UINT32_MAX || terrain.CellCountZ == UINT32_MAX ||
-            static_cast<uint64_t>(terrain.TileCountX) * terrain.TileCells != terrain.CellCountX ||
-            static_cast<uint64_t>(terrain.TileCountZ) * terrain.TileCells != terrain.CellCountZ ||
-            !std::isfinite(terrain.OriginX) || !std::isfinite(terrain.OriginZ) ||
-            !std::isfinite(terrain.CellSizeM) || terrain.CellSizeM <= 0)
-        {
-            outError = "PRT0 の格子の寸法、原点、標本間隔またはタイル数が正しくありません";
-            return false;
-        }
-        const uint32_t columns = terrain.CellCountX + 1;
-        const uint32_t rows = terrain.CellCountZ + 1;
-        const uint64_t count = static_cast<uint64_t>(columns) * rows;
-        if (count > out.Samples.max_size())
-        {
-            outError = "PRT0 の標本数が配列の上限を超えています";
-            return false;
-        }
-
-        try
-        {
-            const size_t side = terrain.TileCells + 1;
-            Container::VariableArray<uint8_t> samples(static_cast<size_t>(count));
-            for (uint32_t i = 0; i < tileCount; ++i)
-            {
-                const auto& tile = terrain.Tiles[i];
-                if (tile.TileX >= terrain.TileCountX || tile.TileZ >= terrain.TileCountZ)
-                {
-                    outError = "PRT0 のタイル座標が格子の範囲外です";
-                    return false;
-                }
-                const auto parsed = Asset::ParseCookedTexture(terrain.GetLayerBlob(i, layerIndex), true);
-                const auto& texture = parsed.Texture;
-                if (!parsed.Succeeded() || texture.PixelFormat != Asset::CookedTexturePixelFormat::R8UNorm ||
-                    texture.ColorSpace != Asset::CookedTextureColorSpace::Linear || texture.LayerCount != 1 ||
-                    texture.Width != side || texture.Height != side)
-                {
-                    outError = "PRT0 のタイルには高さと同じ標本数で線形の R8UNorm を 1 層持つ NVTEX が必要です";
-                    return false;
-                }
-                const auto bytes = texture.GetMipBytes(0);
-                if (bytes.size() != side * side)
-                {
-                    outError = "PRT0 の mip0 のバイト数がタイルの標本数と一致しません";
-                    return false;
-                }
-                // 共有辺は水たまりの層と同じく、後で読むタイルの標本を使う。
-                const size_t column = tile.TileX * terrain.TileCells;
-                const size_t row = tile.TileZ * terrain.TileCells;
-                for (size_t z = 0; z < side; ++z)
-                {
-                    std::memcpy(samples.data() + (row + z) * columns + column, bytes.data() + z * side, side);
-                }
-            }
-            out.Samples = std::move(samples);
-        }
-        catch (const std::bad_alloc&)
-        {
-            outError = "PRT0 の格子を作るメモリを確保できません";
-            return false;
-        }
-        catch (const std::length_error&)
-        {
-            outError = "PRT0 の配列が格納上限を超えています";
-            return false;
-        }
-        out.Columns = columns;
-        out.Rows = rows;
-        out.OriginX = terrain.OriginX;
-        out.OriginZ = terrain.OriginZ;
-        out.Spacing = terrain.CellSizeM;
-        return true;
+        return TerrainLayerSamples::BuildGrid(terrain, TerrainLayerSamples::Protection, out, outError);
     }
 
     namespace

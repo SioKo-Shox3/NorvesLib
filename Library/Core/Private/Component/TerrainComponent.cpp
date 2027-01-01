@@ -160,6 +160,38 @@ namespace NorvesLib::Core::Component
             }
         }
 
+        Vegetation::TrailBaseId AttachTerrainTrailBase(
+            Vegetation::TrailField& field, const Container::String& terrainPath, const Asset::CookedTerrainData& terrain)
+        {
+            try
+            {
+                Vegetation::TrailBaseGrid grid;
+                const char* error = nullptr;
+                if (!Vegetation::BuildTrailBaseGrid(terrain, grid, error))
+                {
+                    LOG_WARNING("TERRAIN_COMPONENT_TRAIL_SKIPPED path=%s reason=%s", terrainPath.c_str(), error);
+                    return 0;
+                }
+                if (grid.Samples.empty())
+                {
+                    return 0;
+                }
+
+                const auto id = field.AttachBase(Container::MakeShared<Vegetation::TrailBaseGrid>(std::move(grid)));
+                if (id == 0)
+                {
+                    LOG_WARNING("TERRAIN_COMPONENT_TRAIL_SKIPPED path=%s reason=%s",
+                                terrainPath.c_str(), "踏み跡の格子を登録できません");
+                }
+                return id;
+            }
+            catch (const std::exception& exception)
+            {
+                LOG_WARNING("TERRAIN_COMPONENT_TRAIL_SKIPPED path=%s reason=%s", terrainPath.c_str(), exception.what());
+                return 0;
+            }
+        }
+
         struct CookedTerrainLayerTexture
         {
             Rendering::TextureHandle Handle = Rendering::TextureHandle::Invalid();
@@ -436,6 +468,7 @@ namespace NorvesLib::Core::Component
         }
         m_TerrainSystem = &Engine::GEngine->GetTerrainSystem();
         m_ProtectionMap = &Engine::GEngine->GetVegetation().GetProtectionMap();
+        m_TrailField = &Engine::GEngine->GetVegetation().GetTrailField();
         m_RenderResources = &Engine::GEngine->GetRenderResources();
 
         if (!world->FindComponentTick(StaticClass()))
@@ -476,18 +509,23 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
-    void TerrainComponent::DetachProtection()
+    void TerrainComponent::DetachProtectionAndTrailBase()
     {
         if (m_ProtectionId != Vegetation::InvalidProtectionTerrainId)
         {
             m_ProtectionMap->DetachTerrain(m_ProtectionId);
             m_ProtectionId = Vegetation::InvalidProtectionTerrainId;
         }
+        if (m_TrailBaseId != 0)
+        {
+            m_TrailField->DetachBase(m_TrailBaseId);
+            m_TrailBaseId = 0;
+        }
     }
 
     bool TerrainComponent::LoadTerrain()
     {
-        DetachProtection();
+        DetachProtectionAndTrailBase();
         auto assetSystem = m_TerrainSystem->GetAssetSystem();
         if (!assetSystem)
         {
@@ -621,8 +659,9 @@ namespace NorvesLib::Core::Component
             }
         }
 
-        // 地形の準備が終わってから、近景の格子と領域の一覧をまとめて地図に付ける。
+        // 読み込みに失敗した地形の保護や踏み跡が残らないように、地形の準備が終わってから登録する。
         m_ProtectionId = AttachTerrainProtection(*m_ProtectionMap, *assetSystem, terrainPath, parsed.Terrain);
+        m_TrailBaseId = AttachTerrainTrailBase(*m_TrailField, terrainPath, parsed.Terrain);
         return true;
     }
 
@@ -1286,8 +1325,9 @@ namespace NorvesLib::Core::Component
             return;
         }
         ScopedFlag ending(m_bEndingPlay);
-        DetachProtection();
+        DetachProtectionAndTrailBase();
         m_ProtectionMap = nullptr;
+        m_TrailField = nullptr;
         SetTickEnabled(false);
         ReleaseAllTiles();
         ReleaseSplatTextures();
