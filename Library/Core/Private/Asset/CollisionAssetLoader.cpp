@@ -53,6 +53,11 @@ namespace NorvesLib::Core::Asset
         // どちらの一覧の凸包も資産内の同じ表を参照する。
         m_ConvexVertices = std::move(data.ConvexVertices);
         m_ConvexPlanes = std::move(data.ConvexPlanes);
+        m_TriangleMeshes.reserve(data.TriangleMeshes.size());
+        for (auto& mesh : data.TriangleMeshes)
+        {
+            m_TriangleMeshes.push_back(Container::MakeShared<const Math::TriangleMesh>(std::move(mesh)));
+        }
         SetResourceState(ResourceState::Loaded);
     }
 
@@ -74,6 +79,7 @@ namespace NorvesLib::Core::Asset
         Container::VariableArray<CookedCollisionShape>().swap(m_BoneShapes);
         Container::VariableArray<Math::Vector3>().swap(m_ConvexVertices);
         Container::VariableArray<Math::Vector4>().swap(m_ConvexPlanes);
+        Container::VariableArray<Container::TSharedPtr<const Math::TriangleMesh>>().swap(m_TriangleMeshes);
         SetResourceState(ResourceState::Unloaded);
     }
 
@@ -89,6 +95,11 @@ namespace NorvesLib::Core::Asset
         for (const auto& shape : m_BoneShapes)
         {
             bytes += (shape.JointName.capacity() + 1) * sizeof(Container::String::value_type);
+        }
+        bytes += m_TriangleMeshes.capacity() * sizeof(Container::TSharedPtr<const Math::TriangleMesh>);
+        for (const auto& mesh : m_TriangleMeshes)
+        {
+            bytes += mesh->GetMemorySize();
         }
         return bytes;
     }
@@ -128,6 +139,16 @@ namespace NorvesLib::Core::Asset
             return {};
         }
         return {m_ConvexPlanes.data() + shape.ConvexPlaneFirst, shape.ConvexPlaneCount};
+    }
+
+    Container::TSharedPtr<const Math::TriangleMesh> CollisionAssetResource::GetTriangleMesh(
+        const CookedCollisionShape& shape) const noexcept
+    {
+        if (shape.Kind != CookedCollisionShapeKind::TriangleMesh || shape.TriangleMeshIndex >= m_TriangleMeshes.size())
+        {
+            return nullptr;
+        }
+        return m_TriangleMeshes[shape.TriangleMeshIndex];
     }
 
     const char* GetCollisionAssetLoadStatusName(CollisionAssetLoadStatus status) noexcept

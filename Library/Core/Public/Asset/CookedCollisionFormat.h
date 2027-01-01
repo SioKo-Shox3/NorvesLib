@@ -6,6 +6,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Quaternion.h"
+#include "Math/TriangleMesh.h"
 #include "Math/Vector3.h"
 #include "Math/Vector4.h"
 
@@ -23,6 +24,8 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint32_t EndianMarker = 0x01020304u;
         inline constexpr uint32_t HeaderSize = 96;
         inline constexpr uint32_t ShapeRecordSize = 72;
+        inline constexpr uint32_t TriangleMeshFlag = 1u;
+        inline constexpr uint32_t TriangleMeshHeaderSize = 64;
         inline constexpr uint32_t SectionAlignment = 16;
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('C', 'o', 'l', '0');
         inline constexpr const char* ManifestFormat = "nvcol.v0.shapes";
@@ -67,6 +70,7 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t ConvexPlaneFirst = 60;
             inline constexpr size_t ConvexPlaneCount = 64;
             inline constexpr size_t Reserved1 = 68;
+            inline constexpr size_t TriangleMeshIndex = Reserved1; // 種類 4 だけがこの欄を使う。
         } // ShapeRecordOffset
 
         static_assert(MagicSize == HeaderOffset::HeaderSize);
@@ -80,20 +84,22 @@ namespace NorvesLib::Core::Asset
         Box = 1,
         Capsule = 2,
         Convex = 3,
+        TriangleMesh = 4,
     };
 
     struct CookedCollisionShape
     {
         CookedCollisionShapeKind Kind = CookedCollisionShapeKind::Sphere;
-        Math::Vector3 Position; // 資産空間での中心。
+        Math::Vector3 Position; // 資産空間での形の局所原点。
         Math::Quaternion Rotation; // 局所軸から資産空間への回転。
-        // 球は半径、箱は各軸の半寸法、カプセルは半径と局所 +Y 軸の半高。残りの成分と凸包はゼロ。
+        // 球は半径、箱は各軸の半寸法、カプセルは半径と局所 +Y 軸の半高。残りの成分、凸包、三角形メッシュはゼロ。
         Math::Vector3 Dimensions;
         Container::String JointName; // 空なら関節なし。
         uint32_t ConvexVertexFirst = 0;
         uint32_t ConvexVertexCount = 0;
         uint32_t ConvexPlaneFirst = 0;
         uint32_t ConvexPlaneCount = 0;
+        uint32_t TriangleMeshIndex = 0;
     };
 
     struct CookedCollisionData
@@ -102,6 +108,7 @@ namespace NorvesLib::Core::Asset
         Container::VariableArray<Math::Vector3> ConvexVertices; // 形の局所空間。
         // 形の局所空間での (nx, ny, nz, d)。n は外向きの単位法線で、内側は n·p + d ≤ 0。
         Container::VariableArray<Math::Vector4> ConvexPlanes;
+        Container::VariableArray<Math::TriangleMesh> TriangleMeshes; // 関節を持たない三角形メッシュを形の順に格納する。
     };
 
     enum class CookedCollisionParseStatus : uint8_t
@@ -128,6 +135,23 @@ namespace NorvesLib::Core::Asset
         InvalidConvexHull,
         StringOutOfRange,
         InvalidString,
+        TriangleMeshSizeMismatch,
+        TriangleMeshReferenceMismatch,
+        TriangleMeshJointNotAllowed,
+        TriangleMeshCountOutOfRange,
+        TriangleMeshChunkRangeMismatch,
+        TriangleMeshInvalidQuantization,
+        TriangleMeshVertexIndexOutOfRange,
+        TriangleMeshSurfaceIndexOutOfRange,
+        TriangleMeshNeighborIndexOutOfRange,
+        TriangleMeshDegenerateTriangle,
+        TriangleMeshNeighborMismatch,
+        TriangleMeshInvalidNodeData,
+        TriangleMeshNodeIndexOutOfRange,
+        TriangleMeshTreeCycle,
+        TriangleMeshTreeTooDeep,
+        TriangleMeshTreeCoverageMismatch,
+        TriangleMeshTreeBoundsMismatch,
     };
 
     enum class CookedCollisionWriteStatus : uint8_t
@@ -142,6 +166,7 @@ namespace NorvesLib::Core::Asset
         InvalidConvexHull,
         InvalidString,
         IntegerOverflow,
+        InvalidTriangleMesh,
     };
 
     struct CookedCollisionParseResult
@@ -168,7 +193,7 @@ namespace NorvesLib::Core::Asset
         return hash;
     }
 
-    // 凸包の範囲を保持し、関節名は形の順に詰めて書く。失敗時は出力を空にする。
+    // 形の順に関節名を書き、続けてメッシュごとに表面名を書く。失敗時は出力を空にする。
     [[nodiscard]] CookedCollisionWriteStatus SerializeCookedCollision(
         const CookedCollisionData& data, Container::VariableArray<uint8_t>& outBytes);
     [[nodiscard]] CookedCollisionParseResult ParseCookedCollision(Container::Span<const uint8_t> bytes);
