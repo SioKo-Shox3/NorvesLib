@@ -518,7 +518,7 @@ namespace NorvesLib::Modules::AI
         }
 
         out.Tiles.clear();
-        Core::Container::UnorderedSet<uint64_t> seen;
+        Core::Container::UnorderedSet<NavCoordKey, NavCoordKeyHash> seen;
         const auto recordTile = [&](NavTileCoord coord)
         {
             if (seen.insert(coord.ToKey()).second)

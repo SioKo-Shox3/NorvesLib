@@ -67,11 +67,11 @@ namespace NorvesLib::Modules::AI
         /// 読み込み済みのタイル数を返す。
         uint32_t GetLoadedTileCount() const;
 
-        /// Z、X の昇順で並ぶタイルを添字で返す。範囲外なら nullptr。
+        /// 層、Z、X の昇順で並ぶタイルを添字で返す。範囲外なら nullptr。
         const NavTile* GetLoadedTile(uint32_t index) const;
 
         /// ワールド座標をセル単位で切り下げる。各軸の NaN は 0、範囲外の値は整数の上下限に収める。
-        NavCellCoord WorldToCell(float x, float z) const;
+        NavCellCoord WorldToCell(float x, float z, uint16_t layer = kNavSurfaceLayer) const;
 
         /// セル中心の XZ 座標と地面の高さを返す。未読み込みなら高さは 0。
         Math::Vector3 GetCellCenter(NavCellCoord cell) const;
@@ -102,7 +102,7 @@ namespace NorvesLib::Modules::AI
         /// 二分探索で指定座標のタイルの挿入位置を求める。
         size_t FindTileIndex(NavTileCoord coord) const;
 
-        /// タイル境界で隣り合う成分を結び、格子全体の連結成分に番号を振り直す。
+        /// 同じ層のタイル境界で隣り合う成分を結び、格子全体の連結成分に番号を振り直す。
         void RebuildConnectivity();
 
         NavGridDesc m_Desc;

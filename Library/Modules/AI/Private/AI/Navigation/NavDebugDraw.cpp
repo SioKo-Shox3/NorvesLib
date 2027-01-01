@@ -83,7 +83,7 @@ namespace NorvesLib::Modules::AI
             return true;
         }
 
-        // タイルは Z、X 順。空の行や描画範囲外の列をまとめて飛ばす。
+        // タイルは層、Z、X の昇順。空の行や描画範囲外の列をまとめて飛ばす。
         uint32_t LowerBoundTile(const NavGrid& grid, uint32_t first, NavTileCoord coord)
         {
             uint32_t last = grid.GetLoadedTileCount();
@@ -91,7 +91,7 @@ namespace NorvesLib::Modules::AI
             {
                 const uint32_t middle = first + (last - first) / 2;
                 const NavTileCoord current = grid.GetLoadedTile(middle)->Coord;
-                if (current.Z < coord.Z || (current.Z == coord.Z && current.X < coord.X))
+                if (NavCoordLess{}(current, coord))
                 {
                     first = middle + 1;
                 }
@@ -115,15 +115,15 @@ namespace NorvesLib::Modules::AI
             return;
         }
 
-        const NavCellCoord centerCell = grid.WorldToCell(center.x, center.z);
+        const NavCellCoord centerCell = grid.WorldToCell(center.x, center.z, kNavSurfaceLayer);
         const int64_t extent = static_cast<int64_t>((std::min)(
             std::ceil(static_cast<double>(settings.Radius) / desc.CellSize), static_cast<double>(UINT32_MAX)));
         const NavCellCoord firstCell = {
             static_cast<int32_t>((std::max<int64_t>)(INT32_MIN, centerCell.X - extent)),
-            static_cast<int32_t>((std::max<int64_t>)(INT32_MIN, centerCell.Z - extent))};
+            static_cast<int32_t>((std::max<int64_t>)(INT32_MIN, centerCell.Z - extent)), centerCell.Layer};
         const NavCellCoord lastCell = {
             static_cast<int32_t>((std::min<int64_t>)(INT32_MAX, centerCell.X + extent)),
-            static_cast<int32_t>((std::min<int64_t>)(INT32_MAX, centerCell.Z + extent))};
+            static_cast<int32_t>((std::min<int64_t>)(INT32_MAX, centerCell.Z + extent)), centerCell.Layer};
         const NavTileCoord firstTile = grid.CellToTile(firstCell);
         const NavTileCoord lastTile = grid.CellToTile(lastCell);
         const double radiusSquared = static_cast<double>(settings.Radius) * settings.Radius;
@@ -133,13 +133,13 @@ namespace NorvesLib::Modules::AI
         while (const NavTile* tile = grid.GetLoadedTile(tileIndex))
         {
             const NavTileCoord coord = tile->Coord;
-            if (coord.Z > lastTile.Z)
+            if (coord.Layer != kNavSurfaceLayer || coord.Z > lastTile.Z)
             {
                 break;
             }
             if (coord.X < firstTile.X)
             {
-                tileIndex = LowerBoundTile(grid, tileIndex + 1, {firstTile.X, coord.Z});
+                tileIndex = LowerBoundTile(grid, tileIndex + 1, {firstTile.X, coord.Z, coord.Layer});
                 continue;
             }
             if (coord.X > lastTile.X)
@@ -148,7 +148,7 @@ namespace NorvesLib::Modules::AI
                 {
                     break;
                 }
-                tileIndex = LowerBoundTile(grid, tileIndex + 1, {firstTile.X, coord.Z + 1});
+                tileIndex = LowerBoundTile(grid, tileIndex + 1, {firstTile.X, coord.Z + 1, coord.Layer});
                 continue;
             }
             ++tileIndex;
@@ -168,7 +168,7 @@ namespace NorvesLib::Modules::AI
                     {
                         continue;
                     }
-                    Vector3 point = grid.GetCellCenter({static_cast<int32_t>(x), static_cast<int32_t>(z)});
+                    Vector3 point = grid.GetCellCenter({static_cast<int32_t>(x), static_cast<int32_t>(z), coord.Layer});
                     const double dx = static_cast<double>(point.x) - center.x;
                     const double dz = static_cast<double>(point.z) - center.z;
                     if (dx * dx + dz * dz > radiusSquared)
