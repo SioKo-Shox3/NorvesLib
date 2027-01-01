@@ -24,6 +24,7 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Rendering/SunShadowParameters.h"
 #include "Rendering/WorldFieldTypes.h"
+#include "Rendering/GridSimulationTypes.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/RenderedObjectHistory.h"
 #include "Rendering/MegaGeometryMirror.h"
@@ -711,6 +712,15 @@ namespace NorvesLib::Core::Rendering
         void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
 
         /**
+         * @brief 格子の計算に使う設定と入力を領域ごとに指定する（GameThread）。
+         *
+         * 描画コマンドの生成前に毎フレーム呼ぶ。渡した一覧はそのフレームの FramePacket にだけ載る。
+         * 呼ばなかったフレームは領域の登録時に指定した既定の設定を使い、主カメラの XZ 座標を中心に計算する。
+         * 格子と計算の段は描画側の GridSimulation に登録する。
+         */
+        void SetGridSimulationInputs(Container::Span<const GridSimulationFrameInput> inputs);
+
+        /**
          * @brief このフレームの帯の頂点と描画範囲を設定する（GameThread）
          * @param trails 描画コマンド生成前に設定し、FramePacket へ値コピーした後は保持を空にする
          */
@@ -1071,6 +1081,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<WorldFieldInteractor> m_WorldFieldInteractors;
         Container::VariableArray<WorldFieldDrynessSource> m_WorldFieldDrynessSources;
         Container::VariableArray<WorldFieldPuddleSource> m_WorldFieldPuddleSources;
+        Container::VariableArray<GridSimulationFrameInput> m_GridSimulationInputs;
         RibbonTrailScene m_RibbonTrails;
         DecalScene m_Decals;
         GpuParticleScene m_GpuParticles;

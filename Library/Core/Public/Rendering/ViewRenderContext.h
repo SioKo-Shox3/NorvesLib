@@ -13,6 +13,7 @@
 #include "Rendering/CloudShadow.h"
 #include "Rendering/SkyOcclusion.h"
 #include "Rendering/WorldFieldTypes.h"
+#include "Rendering/GridSimulationTypes.h"
 #include "Rendering/VirtualShadowMapClipmap.h"
 #include "Rendering/VirtualShadowMapPointLights.h"
 #include "FrameCommand.h"
@@ -886,6 +887,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 手置きの水たまりの源のスナップショット（FramePacket::WorldFieldPuddleSources を指す）。 */
         const Container::VariableArray<WorldFieldPuddleSource>* SnapshotWorldFieldPuddleSources = nullptr;
+
+        /** @brief FramePacket が所有する格子計算の設定と入力を読み取る。 */
+        const Container::VariableArray<GridSimulationFrameInput>* SnapshotGridSimulationInputs = nullptr;
 
         /** @brief 帯の頂点と描画範囲のスナップショット（FramePacket::Scene.RibbonTrails を指す） */
         const RibbonTrailScene *SnapshotRibbonTrails = nullptr;

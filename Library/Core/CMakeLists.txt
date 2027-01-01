@@ -399,6 +399,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/GrassBladeMesh.cpp
     Private/Rendering/WorldFieldPass.cpp
     Private/Rendering/WorldFieldTypes.cpp
+    Private/Rendering/GridSimulationTypes.cpp
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
@@ -1107,6 +1108,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/GrassPass.h
     Public/Rendering/WorldFieldPass.h
     Public/Rendering/WorldFieldTypes.h
+    Public/Rendering/GridSimulationTypes.h
     Public/Rendering/GrassGenerateReference.h
     Public/Rendering/GrassFieldGpuWindow.h
     Public/Rendering/GrassTileSelector.h
