@@ -22,6 +22,7 @@ namespace NorvesLib::Math
     };
 
     /// 並列時は両方の関数を複数のスレッドから同時に呼ぶ。同じ位置には同じ値を返すこと。
+    /// Gradient は辺の交点と三角形の重心で呼ぶ。候補の位置を調べるときにも呼ぶ。
     /// 長さが 0 か有限でない勾配は使わない。値が有限でない辺や端の符号が格子と異なる辺では線形補間を使う。
     struct IsoSurfaceField
     {
@@ -38,6 +39,8 @@ namespace NorvesLib::Math
         int LayersPerBand = 8; // 仮。1 以上。
         bool bFaceIncreasing = true; // true なら値の大きい側、false なら小さい側を表にする。
         Thread::JobSystem* Jobs = nullptr; // 指定しなければ直列
+        // 割り直し後の逆向きの枚数が上限を超えたら失敗。0 なら頂点の移動先を探さない。
+        size_t MaxRepairTriangleCount = 4096; // 仮
     };
 
     struct IsoSurfaceReport
@@ -48,7 +51,8 @@ namespace NorvesLib::Math
         size_t NoGradientCellCount = 0; // どの輪にも使える勾配がない升目
         size_t SplitFaceCount = 0; // 頂点を足した格子の面。線分が 2 本でも 1 面。
         size_t RevertedVertexCount = 0; // 交点の平均に戻して位置が変わった頂点
-        size_t RemainingOpposedTriangleCount = 0; // 戻した後も全ての有効な勾配と逆を向く三角形
+        // 割り直し後の探索で動かした頂点数。同じ頂点は 1 回だけ数え、やり直した場合は最後の探索だけを数える。
+        size_t AdjustedVertexCount = 0;
     };
 
     struct IsoSurfaceMesh
@@ -79,7 +83,8 @@ namespace NorvesLib::Math
         VertexCountOverflow,
         IndexCountOverflow,
         InvalidTriangle,
-        InvalidBoundary
+        InvalidBoundary,
+        OpposedTriangle
     };
 
     struct IsoSurfaceResult
@@ -90,16 +95,21 @@ namespace NorvesLib::Math
 
     const char* DescribeIsoSurfaceError(EIsoSurfaceError error);
 
-    /// 成功時は格子の境を除いて閉じ、三角形はつぶれず、元の辺に沿って見た向きも裏返らない。
-    /// 勾配との一致は保証しない。値が増える側の法線が、3 頂点の元になった交点の有効な勾配全てと
-    /// 90 度以上離れた三角形を RemainingOpposedTriangleCount に数える。有効な勾配がなければ除く。
+    /// 成功時は格子の境を除いて閉じ、三角形はつぶれず、元の辺に沿って見ても裏返らない。
+    /// 値が増える側の面法線と重心の勾配の内積は正になる。重心の勾配が使えない場合は、
+    /// 頂点の元になった交点の勾配のうち少なくとも 1 つと内積が正になる。どれも使えなければ判定しない。
     /// 升目より薄い形は欠けることがあり、近い面どうしの交わりは防げない。
-    ///
-    /// 升目に複数の輪があれば別々に解く。勾配が使えない輪は交点の平均を使い、箱を出た解は軸を固定して解き直す。
-    /// 面の向かい合う 2 つの角だけが内側なら、等値との差の積が小さい対角を分ける。同点なら内側を分ける。
-    /// 隣の升目と同じ頂点の組を 2 本の線分が結ぶときは、線分ごとに中点を置く。
-    /// 逆を向く三角形では升目の頂点を交点の平均、面の頂点を中点に戻し、箱に収めて一度だけ割り直す。
     /// cross(p1 - p0, p2 - p0) が表を向く。角の法線は平均なので、硬い陰影には面の向きごとに頂点を分けること。
+    ///
+    /// 面の向かい合う 2 つの角だけが内側なら、等値との差の積が小さい対角を分ける。同点なら内側を分ける。
+    /// 升目の輪ごとに頂点を求める。勾配が使えなければ交点の平均を使い、箱を出た解は軸を固定して解き直す。
+    /// 隣の升目と同じ頂点の組を 2 本の線分が結ぶときは、線分ごとに中点を置く。
+    /// 逆を向く三角形があれば、枚数が減るときだけ四角形の対角線を替える。逆向きが残ったら、
+    /// 升目の頂点を交点の平均、面の頂点を中点に戻し、箱に収めて同じ手順で割り直す。
+    /// さらに残れば箱の中で 1 頂点ずつ動かし、逆向きが減る位置だけを採る。辺の交点は動かさない。
+    /// 枚数が同じなら移動前の位置に近い点を選び、距離も同じなら先に調べた点を選ぶ。
+    /// 動かしても直らなければ探索前の状態に戻し、同じ枚数なら先の候補を選んで一度だけやり直す。
+    /// 値と勾配が食い違うなどして逆向きが残ると OpposedTriangle で失敗する。
     /// 失敗時は出力を空にする。格子に等値面がない場合は空のまま成功する。
     IsoSurfaceResult BuildIsoSurface(const IsoSurfaceGrid& grid, const IsoSurfaceField& field,
                                      IsoSurfaceMesh& outMesh, const IsoSurfaceSettings& settings = {});

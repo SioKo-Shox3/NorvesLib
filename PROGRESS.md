@@ -25295,3 +25295,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定の値（`Inset` 0.01、`FeatureThreshold` 0.1、`RefinementSteps` 8、`LayersPerBand` 8）は仮で、どれも設定で変えられる。
   - 使い捨ての計算では、`JobSystem` を同じ呼び方の小さな代わりに置き換えた。本物の `ParallelFor` を通した実行はしていない（全部終わってから返ることは、ヘッダーの説明で確かめた）。
   - 試験・アプリの起動・撮影は回していない（回さない決まり）。まだどのシーンからも呼ばれないので、見た目は変わらず、人が見る場所も無い。
+- U5 裏返った三角形を含むメッシュを、成功として返さない: 着地(直し 1 回)
