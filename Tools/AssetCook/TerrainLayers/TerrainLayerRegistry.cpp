@@ -75,7 +75,9 @@ namespace NorvesLib::Tools::AssetCook
     {
         // ここでの登録順が NVTRN 内の層の並びになる。新しい層は末尾に追加する。
         // 静的ライブラリからも各層がリンクされるよう、各 .cpp で定義した定数を直接参照する。
+        extern const TerrainLayerRegistration TerrainNormalLayerRegistration;
         extern const TerrainLayerRegistration TerrainRecipeLayerRegistration;
+        out.push_back(&TerrainNormalLayerRegistration);
         out.push_back(&TerrainRecipeLayerRegistration);
         return true;
     }

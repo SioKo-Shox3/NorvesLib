@@ -1,8 +1,7 @@
-﻿// 地形格子を全体で量子化し、法線・LOD 誤差付きの NVTRN v0 を生成する。
+﻿// 高さを格子全体で量子化し、各層の出力とタイルの LOD 誤差を NVTRN v0 にまとめる。
 #include "TerrainCooker.h"
 
 #include "TerrainLayers/TerrainLayerRegistry.h"
-#include "TextureCooker.h"
 #include "Asset/AssetManifest.h"
 
 #include <algorithm>
@@ -55,16 +54,9 @@ namespace NorvesLib::Tools::AssetCook
             return "Unknown";
         }
 
-        struct NormalRg
-        {
-            uint8_t R = 0;
-            uint8_t G = 0;
-        };
-
         struct TileBuffers
         {
             VariableArray<uint8_t> HeightBytes;
-            VariableArray<uint8_t> NormalBytes;
             VariableArray<VariableArray<uint8_t>> RegisteredLayerBytes;
         };
 
@@ -102,11 +94,6 @@ namespace NorvesLib::Tools::AssetCook
                             DescribeOutput(binding).c_str(), Format::MaxSemanticBytes);
             }
             return true;
-        }
-
-        uint8_t EncodeNormalComponent(double value)
-        {
-            return static_cast<uint8_t>(std::clamp(std::round((value * 0.5 + 0.5) * 255.0), 0.0, 255.0));
         }
 
         float ComputeLodError(const VariableArray<float>& heights, uint32_t tileCells, uint32_t stride)
@@ -357,28 +344,15 @@ namespace NorvesLib::Tools::AssetCook
             const double hi = heightMax;
             const double range = hi - lo;
             VariableArray<uint16_t> quantized(sampleCount);
-            VariableArray<NormalRg> normals(sampleCount);
-            // 全体で一度だけ量子化と差分を行い、共有辺でも同じ標本値と法線を使う。
+            // 高さは格子全体で一度だけ量子化し、共有辺でも同じ標本値を使う。
             for (uint32_t z = 0; z < grid.Height; ++z)
             {
-                const uint32_t prevZ = z == 0 ? z : z - 1;
-                const uint32_t nextZ = z == grid.Height - 1 ? z : z + 1;
                 for (uint32_t x = 0; x < grid.Width; ++x)
                 {
                     const size_t index = static_cast<size_t>(z) * grid.Width + x;
                     quantized[index] = range > 0.0
                         ? static_cast<uint16_t>(std::clamp(std::round((grid.HeightsM[index] - lo) / range * 65535.0), 0.0, 65535.0))
                         : 0;
-                    const uint32_t prevX = x == 0 ? x : x - 1;
-                    const uint32_t nextX = x == grid.Width - 1 ? x : x + 1;
-                    const double dhdx = (grid.HeightsM[static_cast<size_t>(z) * grid.Width + nextX] -
-                                         grid.HeightsM[static_cast<size_t>(z) * grid.Width + prevX]) /
-                                        ((nextX - prevX) * cell);
-                    const double dhdz = (grid.HeightsM[static_cast<size_t>(nextZ) * grid.Width + x] -
-                                         grid.HeightsM[static_cast<size_t>(prevZ) * grid.Width + x]) /
-                                        ((nextZ - prevZ) * cell);
-                    const double length = std::sqrt(dhdx * dhdx + 1.0 + dhdz * dhdz);
-                    normals[index] = {EncodeNormalComponent(-dhdx / length), EncodeNormalComponent(-dhdz / length)};
                 }
             }
 
@@ -389,7 +363,6 @@ namespace NorvesLib::Tools::AssetCook
             const size_t tileSamples = static_cast<size_t>(side) * side;
             VariableArray<TileBuffers> buffers(tileCount);
             VariableArray<float> tileHeights(tileSamples);
-            VariableArray<uint8_t> rgba(tileSamples * 4);
             CookedTerrainWriteDesc desc;
             desc.CellCountX = grid.Width - 1;
             desc.CellCountZ = grid.Height - 1;
@@ -398,17 +371,12 @@ namespace NorvesLib::Tools::AssetCook
             desc.CellSizeM = cellFloat;
             desc.HeightMinM = heightMin;
             desc.HeightMaxM = heightMax;
-            desc.Layers.resize(2);
+            desc.Layers.resize(1);
             desc.Layers[0].FourCC = Format::HeightLayerFourCC;
             desc.Layers[0].Encoding = Format::LayerEncodingRawHeight16;
             desc.Layers[0].PixelFormat = CookedTexturePixelFormat::R16UNorm;
             desc.Layers[0].ColorSpace = CookedTextureColorSpace::Linear;
             desc.Layers[0].Semantic = TerrainHeightSemantic;
-            desc.Layers[1].FourCC = TerrainNormalLayerFourCC;
-            desc.Layers[1].Encoding = Format::LayerEncodingEmbeddedNvtex;
-            desc.Layers[1].PixelFormat = CookedTexturePixelFormat::RG8UNorm;
-            desc.Layers[1].ColorSpace = CookedTextureColorSpace::Linear;
-            desc.Layers[1].Semantic = TerrainNormalSemantic;
             VariableArray<TerrainLayerOutputBinding> outputs;
             if (!CollectTerrainLayerOutputs(settings.Layers, outputs, outError))
             {
@@ -454,25 +422,10 @@ namespace NorvesLib::Tools::AssetCook
                             const double fraction = static_cast<double>(value) / 65535.0;
                             const float hq = static_cast<float>(lo * (1.0 - fraction) + hi * fraction);
                             tileHeights[localIndex] = hq;
-                            rgba[localIndex * 4] = normals[globalIndex].R;
-                            rgba[localIndex * 4 + 1] = normals[globalIndex].G;
-                            rgba[localIndex * 4 + 2] = 0;
-                            rgba[localIndex * 4 + 3] = 255;
                         }
                     }
                     FinalizeTile(tile, tileHeights, tileCells, cell, 0.0, 0.0, desc.LodCount);
-                    // RGBA8 の R・G を線形 RG8 に焼く。ミップは領域平均で、法線の再正規化は行わない。
-                    TextureCookResult normalTexture;
-                    AnsiString textureError;
-                    if (!CookRgba8ToNvtex(Span<const uint8_t>(rgba.data(), rgba.size()), side, side,
-                                          "nvtex.v0.rg8.linear", normalTexture, textureError))
-                    {
-                        return Fail(outError, "タイル (%u, %u) の NRM0 を生成できません: %s。標本数と RGBA8 入力を確認してください。",
-                                    tx, tz, textureError.c_str());
-                    }
-                    data.NormalBytes = std::move(normalTexture.NvtexBytes);
                     tile.LayerBytes.push_back(Span<const uint8_t>(data.HeightBytes.data(), data.HeightBytes.size()));
-                    tile.LayerBytes.push_back(Span<const uint8_t>(data.NormalBytes.data(), data.NormalBytes.size()));
 
                     // 全出力の置き場を先に確保し、書き出しが終わるまで各 Span の参照先を動かさない。
                     data.RegisteredLayerBytes.resize(outputs.size());

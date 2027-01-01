@@ -576,8 +576,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         if (!BuildCookedTerrain(grid.GetHeights(), settings, candidate.Build, detail))
         {
-            const auto& path = settings.Layers.empty() ? candidate.Spec.HeightSourcePath : absoluteSpec;
-            return FailStage("書き出し", path, detail, outError);
+            return FailStage("書き出し", absoluteSpec, detail, outError);
         }
 
         // 各層が持つ全体格子の配列は、タイルの書き出しが終われば不要になる。

@@ -5,10 +5,7 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
-    // NRM0: 世界座標（y が上）の単位法線の x・z を RG8 に入れ、y は sqrt(max(0, 1 - x² - z²)) で復元する。
-    inline constexpr Core::Asset::AssetPackageFourCC TerrainNormalLayerFourCC = Core::Asset::MakeAssetPackageFourCC('N', 'R', 'M', '0');
     inline constexpr const char* TerrainHeightSemantic = "height";
-    inline constexpr const char* TerrainNormalSemantic = "normal.world.xz";
 
     // 入力画像の全矩形を外周の矩形へ対応させる。格子寸法が違う場合は双線形補間する。
     struct TerrainOuterRingInput
@@ -39,8 +36,8 @@ namespace NorvesLib::Tools::AssetCook
         float HeightMaxM = 0.0f;
     };
 
-    // 計算後の高さから法線・量子化した高さ・外周との境界を作り、タイルごとに LOD 誤差・AABB を求める。
-    // NVTRN v0 には HGT0・NRM0 に続けて、各層の出力を登録順に書く。各層の出力は GetOutputs の順に並べる。
+    // 高さを量子化して外周との境界をそろえ、タイルごとに LOD 誤差・AABB を求める。
+    // NVTRN v0 には HGT0 に続けて、各層の出力を登録順に書く。各層の出力は GetOutputs の順に並べる。
     // 同じ入力からは同じバイト列を生成する。
     [[nodiscard]] bool BuildCookedTerrain(const TerrainHeightGrid& grid, const TerrainBuildSettings& settings,
                                           TerrainBuildResult& outResult, Core::Container::AnsiString& outError);
