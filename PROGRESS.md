@@ -25380,3 +25380,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 突き合わせでは、記録が無くても焼けない 96 通りを外した。反復 2 の `要起票` に書いた、チャンクの幅を `float32` に丸めた境目の隙間に個体が入る不具合で、W2-WR10-SCATTER-EDITS-P1 で扱う。
   - W2-WR10-SCATTER-EDITS-P1 の完了条件 (3) にある `FindScatterChunk` は、使う所が無くなったので消した。元の個体のチャンクは `PlaceScatterCell` が返し、判定は `ScatterPlacement.cpp` の `FindOwningChunkAxis` にある。
 - Next: W2-WR11-WORLD-VALIDATE。
+
+- W2-WR10-SCATTER-EDITS 要起票: 原点0、幅32 mの平地、`chunk_size_m=3.2`、`type_a`、`seed=12345`、`min_spacing_m=2.104531031743875`、密度1、除外なしで、記録がなくてもセル (2,1) の量子化に失敗します。既に `W2-WR10-SCATTER-EDITS-P1` に登録済みです。
