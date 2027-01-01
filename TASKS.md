@@ -13461,3 +13461,32 @@ TASK にした理由（判断の根拠）:
   配置の一覧でも同じ取り違えがある。幅 3.2 m では、位置が 3.2・6.4・12.8・16.0 などの切りのよい値のときに「個体を NVSCT のレコードへ量子化できません」になる計算になる。
   今ある `Assets/Scatter` の 2 つの入力は幅 32 m なので、この失敗は起きない。
   W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。
+
+## W4-WR17-HOLE-FIELD-P1: 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない
+- status: todo
+- after: W4-WR17-HOLE-COOK
+- done-when: (1) `Tools/AssetCook/MeshCooker.cpp` の NVTRN の区画を焼く処理が、穴の有無に関わらず `CookLodGraphMesh` の `bRejectTopViewFolds` に真を渡す。対象は近景の区画（`terrain-tile:nvtrn:<x>,<z>`）、外周の区画、穴の蓋。穴の有無を見るためだけの変数（`bHasHoles`）は、ほかで使っていなければ消す。
+  (2) 最細段の三角形が、真上から見てすべて同じ向きであることを、近景と外周の区画を組み立てるコードで確かめる。そのうえで、簡略化した段に採られる候補がどの経路（通常・再試行・非多様体の辺を許す場合）でも `HasTopViewFold` を通ることを確かめる。
+  (3) 荒野の区画（`terrain-tile:<x>,<z>` と `terrain-tile:dem:`）、球、glTF などほかのモデルには渡さず、出力を変えない。荒野の崖には張り出しがあり、真上から見た向きがそろう前提が成り立たない。
+  (4) 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 つ上げる。`--asset-set` からは地形の区画を焼けないので、`CookerRevisions::Model` は変えない。
+  (5) `Docs/Architecture/NVTRNv0.md` の、裏返る候補を採らない対象の説明（今は「穴が掛かる区画と蓋」）を、近景と外周の全区画と蓋に直す。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。草原の地形の区画を焼き直す必要があることも書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/MeshCooker.cpp, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W4-WR17-HOLE-FIELD
+- notes: `bRejectTopViewFolds` と `HasTopViewFold` は、W4-WR17-HOLE-COOK のブランチにだけある（`CookMeshDag.cpp`）。そのタスクが統合されてから始める。不具合の記録は同じタスクの U5 の確かめにある。穴の掛からない 9 区画のうち草原の (3,1) と (3,3) の 2 区画で、升目の中の標本が延べ 45 点重なっていた。穴の掛かる 15 区画は、裏返る候補を断る処理を通したので重なりが 0 点だった。
+
+## W4-WR17-HOLE-COOK-P1: 90 度単位で回した保護の領域で、境界の上の点を内側と判定する
+- status: todo
+- done-when: (1) `Library/Core/Private/Vegetation/ProtectionRegion.cpp` で、`Yaw` から cos と sin を求める処理を 1 か所にまとめ、`EvaluateProtectionCoverage` と `GetProtectionBounds` の両方が使う。
+  (2) `Yaw` が 90 度の整数倍を `float` に丸めた値とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 1 か所に置き、理由をコメントに書く。幅は、記述の `yaw_degrees` を `float` のラジアンにした誤差と、`ProtectionRegionComponent` が持ち主の回転から `atan2` で求めた誤差（1e-7 ラジアン程度）を吸収できる大きさにする。360 度を超える角度では、`float` の刻みが粗くなる分も見込む。
+  (3) 中心 `[4,4]`・`half_extents_m` `[2,2]`・`falloff_m` 0 の箱で、`yaw_degrees` が 90・180・270・-90 のどれでも、境界の上の点 (6,6)・(2,2)・(2,6)・(6,2) の強さが 1 になる。多角形も、90 度単位で回したときに、辺と頂点の上の点が回さないときと同じく 1 になる。
+  (4) 外接矩形と内外の判定が同じ cos と sin を使い、境界の上の点が `ProtectionRegionSet` の升目の索引から漏れない。
+  (5) 円と、90 度の整数倍とみなさない角度の結果は、ビット単位で今と同じ。中心や寸法の 10 進数を `float` に直したときの差は、このタスクでは扱わない。
+  (6) (1)〜(5) を差分と式を追って確かめ、`PROGRESS.md` に書く。Debug の `Game` と `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Vegetation/ProtectionRegion.cpp, Library/Core/Public/Vegetation/ProtectionRegion.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: W4-WR17-HOLE-COOK
+- notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。
