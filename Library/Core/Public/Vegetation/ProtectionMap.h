@@ -1,4 +1,5 @@
 ﻿// 置いた保護領域と地形に付属する保護を合わせ、植生と踏み跡の保護の強さを返す。
+// 保護の対象は植生と踏み跡だけで、移動や行動は制限しない。
 #pragma once
 
 #include "Vegetation/ProtectionTerrainData.h"

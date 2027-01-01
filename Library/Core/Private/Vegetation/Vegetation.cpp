@@ -12,6 +12,7 @@ namespace NorvesLib::Core::Vegetation
 {
     Vegetation::Vegetation() noexcept
     {
+        m_State.SetProtectionMap(&m_ProtectionMap);
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -19,6 +20,8 @@ namespace NorvesLib::Core::Vegetation
     Vegetation::~Vegetation()
     {
         m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
+        // 地図は状態より先に破棄されるため、ここで通知を解除する。
+        m_State.UnregisterProtectionMap();
     }
 
     WorldSimulationClock& Vegetation::GetWorldSimulationClock() noexcept

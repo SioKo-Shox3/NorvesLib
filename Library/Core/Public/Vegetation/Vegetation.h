@@ -23,7 +23,7 @@ namespace NorvesLib::Core::Vegetation
     class GrassField;
 
     /**
-     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、世界の時計と植生の状態を持つ。
+     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計と植生の状態を持つ。
      * 日数は呼び手が時計の Advance で進める。EnvironmentSystem の時刻とは連動しない。
      */
     class Vegetation
