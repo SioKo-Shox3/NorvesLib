@@ -22,7 +22,10 @@ namespace NorvesLib::Core::Vegetation
         float StartX, StartZ, EndX, EndZ, WidthMeters, Weight;
     };
 
-    /** @brief GameThread 専用。借りた時計の TrailDeposit で、保護を写した後に呼ぶ。 */
+    /**
+     * @brief GameThread 専用。借りた時計の TrailDeposit で、保護を写した後に呼ぶ。
+     * 世界の保存には未反映の線分と升目ごとの量を含める。踏み跡の差を捨てるときは両方とも捨てる。
+     */
     class TrailDepositQueue final : public IWorldSimulationStage
     {
     public:
@@ -30,11 +33,13 @@ namespace NorvesLib::Core::Vegetation
         TrailDepositQueue(const TrailDepositQueue&) = delete;
         TrailDepositQueue& operator=(const TrailDepositQueue&) = delete;
 
-        /** @brief 0 は受け付けない。上限を下げたときは古い線分からその場でまとめる。 */
+        /**
+         * @brief 上限を下げたときは古い線分からその場でまとめる。
+         * 時計の進行中、入力の問い合わせ中、上限が 0 のときは断る。
+         */
         bool SetConfig(const TrailDepositQueueConfig& config) noexcept;
         /** @brief 移動した日と線分を記録する。日ごとの上限は踏み跡に足すときに適用する。 */
         bool Add(TrailWalkerId walker, const TrailMovement& movement) noexcept;
-        void Clear() noexcept;
 
         size_t GetPendingSegmentCount() const noexcept
         {
@@ -50,6 +55,8 @@ namespace NorvesLib::Core::Vegetation
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
 
     private:
+        friend class Vegetation;
+
         struct GroupKey
         {
             int64_t Day;
@@ -74,7 +81,19 @@ namespace NorvesLib::Core::Vegetation
             Container::UnorderedMap<uint64_t, Container::UnorderedMap<uint32_t, size_t>> Offsets;
         };
 
-        bool IsValidMovement(const TrailMovement& movement) const noexcept;
+        struct SavedState
+        {
+            Container::VariableArray<PendingSegment> Segments;
+            Container::Map<GroupKey, Group> Groups;
+            size_t CellCount = 0;
+        };
+
+        bool Serialize(Container::VariableArray<uint8_t>& bytes) const noexcept;
+        static VegetationRestoreResult ReadSave(Container::Span<const uint8_t> bytes, const WorldSimulationClockState& clock,
+                                                 const TrailField::SavedState& trails, SavedState& out) noexcept;
+        void ApplySave(SavedState&& saved, VegetationRestoreResult trailResult) noexcept;
+        void Clear() noexcept;
+        static bool IsValidMovement(const TrailField& field, const TrailMovement& movement) noexcept;
         void CompactIfFull() noexcept;
         void Accumulate(size_t count) noexcept;
 
