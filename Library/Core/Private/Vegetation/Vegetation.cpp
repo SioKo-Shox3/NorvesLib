@@ -147,13 +147,14 @@ namespace NorvesLib::Core::Vegetation
     void Vegetation::PublishRenderData(Rendering::RenderWorld& renderWorld)
     {
         if (m_bPublishedOnce && (!m_pGrassField ||
-            (m_PublishedData && m_PublishedData->ContentRevision == m_pGrassField->GetRevision() &&
+            (m_PublishedData && m_PublishedData->FieldId == m_pGrassField->GetFieldId() &&
+             m_PublishedData->ContentRevision == m_pGrassField->GetRevision() &&
              m_PublishedData->GroundHeightField == m_GroundHeightField)))
         {
             return;
         }
 
-        auto data = m_pGrassField ? m_pGrassField->BuildRenderData(m_GroundHeightField) : nullptr;
+        auto data = m_pGrassField ? m_pGrassField->BuildRenderDataWithGround(m_GroundHeightField) : nullptr;
         bool bPublishUndergrowth = true;
         if (!data || data->Chunks.empty())
         {

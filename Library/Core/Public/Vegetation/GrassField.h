@@ -59,7 +59,8 @@ namespace NorvesLib::Core::Vegetation
 
     /**
      * @brief GameThread 専用の草の場。チャンクの LayerA / LayerB を正本として保持する。
-     * const クエリは内部状態を書き換えず再入可能。更新とクエリを並行して実行しないこと。
+     * BuildRenderData を含む const クエリは内部状態を書き換えず再入可能。
+     * 更新とクエリを並行して実行しないこと。
      * 踏み倒し（GR44）と枯れ度（GR45）は別系統で扱い、この本体を書き換えない。
      * 遮蔽による「見えない」のしきい値は GR24 が決める。
      */
@@ -68,10 +69,14 @@ namespace NorvesLib::Core::Vegetation
     public:
         /** @brief プロセス内で一意の番号を持つ空の場を作る。 */
         explicit GrassField(const GrassFieldDesc& desc = {});
-        GrassField(const GrassField&) = delete;
-        GrassField& operator=(const GrassField&) = delete;
-        GrassField(GrassField&&) = delete;
-        GrassField& operator=(GrassField&&) = delete;
+        /** @brief 画素を複製し、新しい番号の場を作る。地面の借用先は同じ。 */
+        GrassField(const GrassField& other);
+        /** @brief 画素を複製し、場の番号を新しくする。代入前の写しは引き続き読める。 */
+        GrassField& operator=(const GrassField& other);
+        /** @brief 場の番号ごと引き継ぎ、元を同じ設定で新しい番号の空の場にする。 */
+        GrassField(GrassField&& other) noexcept;
+        /** @brief 場の番号ごと引き継ぎ、元を同じ設定で新しい番号の空の場にする。 */
+        GrassField& operator=(GrassField&& other) noexcept;
 
         /** @brief チャンクの寸法と両層の解像度を返す。 */
         const GrassFieldDesc& GetDesc() const;
@@ -110,6 +115,8 @@ namespace NorvesLib::Core::Vegetation
          * 画素が同じでも進み、RemoveChunk と SetSpeciesTable は呼び出すたびに 1 進む。
          */
         uint64_t GetRevision() const;
+        /** @brief 描画用の写しと共通の、プロセス内で一意な場の番号を返す。 */
+        uint64_t GetFieldId() const;
         /** @brief いずれかの層の画素が最後に変わったときの場の版を返す。チャンクがなければ 0。 */
         uint64_t GetChunkRevision(GrassChunkCoord coord) const;
 
@@ -142,11 +149,13 @@ namespace NorvesLib::Core::Vegetation
         /** @brief カメラの位置で地面から確保する草丈を返す。 */
         float GetCameraClearance(const Math::Vector3& position) const;
         /**
-         * @brief 場の番号と各版、地面の高さ場を含む描画用の写しを作る。
+         * @brief 場の番号と各版を含む描画用の写しを作る。
          * 画素の領域とチャンクの一覧の根を共有する。更新時に共有中の節だけを複製する。
          */
-        Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData(
-            Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField = nullptr);
+        Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData() const;
+        /** @brief 指定した地面の高さ場を含む描画用の写しを作る。 */
+        Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderDataWithGround(
+            Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField) const;
         /**
          * @brief 保持する全チャンクを覆う下草の層を、テクセル中心の草丈と密度から作る。
          * 不正な幅・解像度、チャンクなし、配置を表せない場合は false を返し、出力を変更しない。
@@ -186,6 +195,12 @@ namespace NorvesLib::Core::Vegetation
             Container::VariableArray<uint8_t> LayerB;
         };
 
+        // 更新を挟まない写しは、同じ区画を参照するので持ち主を共有する。
+        struct PixelOwner
+        {
+            Container::TSharedPtr<const PixelStorage> Storage;
+        };
+
         struct Snapshot
         {
             uint64_t Serial;
@@ -212,6 +227,8 @@ namespace NorvesLib::Core::Vegetation
         void FillUndergrowth(const Rendering::SkyOcclusionFieldLayout& layout,
             Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels, UndergrowthRect rect) const;
 
+        void Swap(GrassField& other) noexcept;
+        void PreparePixelUpdate();
         void PruneSnapshots();
         void ReclaimSlots();
         bool IsSlotVisible(const Chunk& chunk) const;
@@ -238,6 +255,7 @@ namespace NorvesLib::Core::Vegetation
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
         Rendering::GrassFieldChunkList m_RenderChunks;
         Container::TSharedPtr<PixelStorage> m_Pixels;
+        Container::TSharedPtr<const PixelOwner> m_PixelOwner;
         Container::VariableArray<uint32_t> m_FreeSlots;
         Container::VariableArray<RetiredSlot> m_RetiredSlots;
         Container::VariableArray<Snapshot> m_Snapshots;
@@ -245,7 +263,7 @@ namespace NorvesLib::Core::Vegetation
         GrassSpeciesTable m_SpeciesTable;
         ConstantGroundHeightSource m_DefaultGround;
         const IGroundHeightSource* m_pGroundHeightSource = nullptr;
-        const uint64_t m_FieldId;
+        uint64_t m_FieldId;
         uint64_t m_Revision = 0;
         uint64_t m_SpeciesRevision = 0;
     };

@@ -281,6 +281,76 @@ namespace NorvesLib::Core::Vegetation
     {
     }
 
+    GrassField::GrassField(const GrassField& other)
+        : m_Desc(other.m_Desc)
+        , m_Chunks(other.m_Chunks)
+        , m_RenderChunks(other.m_RenderChunks)
+        , m_Pixels(other.m_Pixels ? Container::MakeShared<PixelStorage>(*other.m_Pixels) : nullptr)
+        , m_PixelOwner(m_Pixels ? Container::MakeShared<PixelOwner>(m_Pixels) : nullptr)
+        , m_FreeSlots(other.m_FreeSlots)
+        , m_SpeciesTable(other.m_SpeciesTable)
+        , m_DefaultGround(other.m_DefaultGround)
+        , m_pGroundHeightSource(other.m_pGroundHeightSource)
+        , m_FieldId(g_NextFieldId.fetch_add(1, std::memory_order_relaxed))
+        , m_Revision(other.m_Revision)
+        , m_SpeciesRevision(other.m_SpeciesRevision)
+    {
+        // 元の写しからは新しい領域が見えないので、区画の使用履歴は引き継がない。
+        for (auto& [key, chunk] : m_Chunks)
+        {
+            chunk.WrittenAt = 0;
+        }
+        for (const RetiredSlot& retired : other.m_RetiredSlots)
+        {
+            m_FreeSlots.push_back(retired.Slot);
+        }
+    }
+
+    GrassField& GrassField::operator=(const GrassField& other)
+    {
+        if (this != &other)
+        {
+            GrassField copy(other);
+            Swap(copy);
+        }
+        return *this;
+    }
+
+    GrassField::GrassField(GrassField&& other) noexcept
+        : GrassField(other.m_Desc)
+    {
+        Swap(other);
+    }
+
+    GrassField& GrassField::operator=(GrassField&& other) noexcept
+    {
+        if (this != &other)
+        {
+            GrassField moved(std::move(other));
+            Swap(moved);
+        }
+        return *this;
+    }
+
+    void GrassField::Swap(GrassField& other) noexcept
+    {
+        std::swap(m_Desc, other.m_Desc);
+        m_Chunks.swap(other.m_Chunks);
+        std::swap(m_RenderChunks, other.m_RenderChunks);
+        m_Pixels.swap(other.m_Pixels);
+        m_PixelOwner.swap(other.m_PixelOwner);
+        m_FreeSlots.swap(other.m_FreeSlots);
+        m_RetiredSlots.swap(other.m_RetiredSlots);
+        m_Snapshots.swap(other.m_Snapshots);
+        std::swap(m_SnapshotSerial, other.m_SnapshotSerial);
+        std::swap(m_SpeciesTable, other.m_SpeciesTable);
+        std::swap(m_DefaultGround, other.m_DefaultGround);
+        std::swap(m_pGroundHeightSource, other.m_pGroundHeightSource);
+        std::swap(m_FieldId, other.m_FieldId);
+        std::swap(m_Revision, other.m_Revision);
+        std::swap(m_SpeciesRevision, other.m_SpeciesRevision);
+    }
+
     const GrassFieldDesc& GrassField::GetDesc() const
     {
         return m_Desc;
@@ -290,6 +360,24 @@ namespace NorvesLib::Core::Vegetation
     {
         return (static_cast<uint64_t>(static_cast<uint32_t>(coord.X)) << 32) |
                static_cast<uint32_t>(coord.Z);
+    }
+
+    void GrassField::PreparePixelUpdate()
+    {
+        if (!m_PixelOwner)
+        {
+            return;
+        }
+        if (m_PixelOwner.use_count() == 1)
+        {
+            // 別スレッドが最後の写しを手放す前の読み取りを、区画への上書きより先に完了させる。
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return;
+        }
+
+        auto nextOwner = Container::MakeShared<PixelOwner>(m_Pixels);
+        m_Snapshots.push_back({++m_SnapshotSerial, m_PixelOwner});
+        m_PixelOwner = std::move(nextOwner);
     }
 
     void GrassField::PruneSnapshots()
@@ -341,6 +429,7 @@ namespace NorvesLib::Core::Vegetation
         const uint32_t spare = m_Pixels ? std::max(m_Desc.SpareChunkSlots, chunkCount / 2) : m_Desc.SpareChunkSlots;
         const uint32_t capacity = chunkCount + std::min(spare, maxSlots - chunkCount);
         auto pixels = Container::MakeShared<PixelStorage>();
+        auto owner = Container::MakeShared<PixelOwner>(pixels);
         pixels->LayerA.resize(capacity * bytesA);
         pixels->LayerB.resize(capacity * bytesB);
 
@@ -363,6 +452,7 @@ namespace NorvesLib::Core::Vegetation
         }
         m_RenderChunks = std::move(chunks);
         m_Pixels = std::move(pixels);
+        m_PixelOwner = std::move(owner);
         m_Snapshots.clear();
         m_RetiredSlots.clear();
         m_FreeSlots.clear();
@@ -443,6 +533,8 @@ namespace NorvesLib::Core::Vegetation
             return false;
         }
 
+        // 除去する区画の RetiredAt に、直前までの写しの番号も含める。
+        PreparePixelUpdate();
         ++m_Revision;
         for (const auto& [key, entry] : pending)
         {
@@ -571,6 +663,11 @@ namespace NorvesLib::Core::Vegetation
     uint64_t GrassField::GetRevision() const
     {
         return m_Revision;
+    }
+
+    uint64_t GrassField::GetFieldId() const
+    {
+        return m_FieldId;
     }
 
     uint64_t GrassField::GetChunkRevision(GrassChunkCoord coord) const
@@ -1023,8 +1120,13 @@ namespace NorvesLib::Core::Vegetation
         return true;
     }
 
-    Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderData(
-        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField)
+    Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderData() const
+    {
+        return BuildRenderDataWithGround(nullptr);
+    }
+
+    Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderDataWithGround(
+        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField) const
     {
         auto data = Container::MakeShared<Rendering::GrassFieldRenderData>();
         data->ChunkSizeMeters = m_Desc.ChunkSizeMeters;
@@ -1035,15 +1137,7 @@ namespace NorvesLib::Core::Vegetation
         data->SpeciesRevision = m_SpeciesRevision;
         data->GroundHeightField = std::move(groundHeightField);
         data->Chunks = m_RenderChunks;
-
-        // 写しの構造体を複製しても、最後の複製が消えるまで同じ持ち主を追跡する。
-        struct PixelOwner
-        {
-            Container::TSharedPtr<const PixelStorage> Storage;
-        };
-        PruneSnapshots();
-        data->PixelOwner = Container::MakeShared<PixelOwner>(m_Pixels);
-        m_Snapshots.push_back({++m_SnapshotSerial, data->PixelOwner});
+        data->PixelOwner = m_PixelOwner;
         if (m_Pixels)
         {
             data->LayerAPixels = {m_Pixels->LayerA.data(), m_Pixels->LayerA.size()};
