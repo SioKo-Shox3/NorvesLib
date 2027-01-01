@@ -25835,3 +25835,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 読み込みを作る: 着地(直し 0 回)
 - U3 書き出しを作る: 着地(直し 0 回)
 - U4 資産の一覧から開き、1 フレームずつ読むクラスを作る: 着地(直し 0 回)
+- U5 形式を `NVVATv0.md` に書く: 着地(直し 0 回)
