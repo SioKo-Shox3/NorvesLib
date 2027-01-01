@@ -216,11 +216,16 @@ namespace NorvesLib::Modules::Physics
 
     bool ComputeConvexHeightFieldContact(const Terrain::TerrainHeightField& heightField,
         const Math::Vector3& fieldOrigin, const Terrain::TerrainTileResidency* residency,
-        const Math::ConvexHull& hull, Math::GeometryContact& outContact)
+        const Terrain::TerrainHoleStates* holes, const Math::ConvexHull& hull, Math::GeometryContact& outContact)
     {
         if (!heightField.IsGrid() || !hull.IsValid())
         {
             return false;
+        }
+
+        if (holes && (holes->IsAllClosed() || !heightField.HasSurfaceHoles()))
+        {
+            holes = nullptr;
         }
 
         const Math::Vector3& center = hull.GetCenter();
@@ -272,7 +277,8 @@ namespace NorvesLib::Modules::Physics
             const double z1 = zAt(row + 1u);
             for (uint32_t column = columns.Begin; column < columns.End; ++column)
             {
-                if (residency && !residency->IsResident(heightField.GetCellTileId(column, row)))
+                if ((residency && !residency->IsResident(heightField.GetCellTileId(column, row))) ||
+                    (holes && heightField.IsOpenHoleCell(column, row, holes)))
                 {
                     continue;
                 }

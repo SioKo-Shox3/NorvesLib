@@ -25656,3 +25656,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - タスクの `paths` の外では、`Docs/Architecture/NVTRNv0.md` の「実行時の高さ場・当たり判定は `HOL0` を読まない」の箇所を U4 で直す。
 - U2 高さ場のレイ・重なり・掃引が、開いた穴の升目を飛ばす: 着地(直し 0 回)
 - U3 地形の部品が蓋を置き、番号ごとの開閉で当たりと蓋の表示を同時に切り替える: 着地(直し 0 回)
+- U4 物理の問い合わせと剛体の接触が開いた穴を飛ばし、全体のビルドを通す: 着地(直し 0 回)
