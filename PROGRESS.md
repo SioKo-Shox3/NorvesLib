@@ -24765,3 +24765,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 反復 1 の Notes の最後の項目（ナビの cook が `SPL0`・`SPL1`・`PDL0` も展開する）は、この変更で当てはまらなくなった。
   - 評価の修正案は、高さ場の生成に「`HGT0` だけを読む」指定を足すものだった。その宣言がある `Library/Core/Public/Rendering/Terrain` はこのタスクの `paths` に無いので、ナビの側で層を絞る形にした。
 - U1 地形の記述を読む共通の関数を、層のファイルからも使える場所へ移す: 着地(直し 0 回)
+- U2 流れの集積と湿りなどの途中の値を、マスクの計算の外から使えるようにする: 着地(直し 0 回)

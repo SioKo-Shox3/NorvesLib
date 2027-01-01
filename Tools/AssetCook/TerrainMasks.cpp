@@ -1,6 +1,7 @@
 ﻿// 全体格子で湿り・地表・草密度・凹み度を計算し、ペイントを適用する。
 #include "TerrainMasks.h"
 
+#include "Container/PointerTypes.h"
 #include "Thread/Thread.h"
 
 #include <algorithm>
@@ -105,6 +106,33 @@ namespace NorvesLib::Tools::AssetCook
         private:
             VariableArray<FloodEntry> m_entries;
         };
+
+        bool ValidateGridDimensions(const TerrainHeightGrid& grid, AnsiString& outError)
+        {
+            if (grid.Width < 2 || grid.Height < 2)
+            {
+                return Fail(outError, "高さ格子は %u×%u 標本です。幅・高さをそれぞれ 2 以上にしてください。", grid.Width, grid.Height);
+            }
+            const uint64_t count64 = static_cast<uint64_t>(grid.Width) * grid.Height;
+            if (count64 > std::numeric_limits<size_t>::max() / 4 || grid.HeightsM.size() != count64)
+            {
+                return Fail(outError, "高さ格子 %u×%u の標本数は %zu 個か格納上限を超えています。格納可能な寸法と Width*Height 個の高さを指定してください。",
+                            grid.Width, grid.Height, grid.HeightsM.size());
+            }
+            return true;
+        }
+
+        bool ValidateGridHeights(const TerrainHeightGrid& grid, AnsiString& outError)
+        {
+            for (size_t i = 0; i < grid.HeightsM.size(); ++i)
+            {
+                if (!std::isfinite(grid.HeightsM[i]))
+                {
+                    return Fail(outError, "高さ標本 (x=%zu, z=%zu) が非有限です。有限の高さ [m] に修正してください。", i % grid.Width, i / grid.Width);
+                }
+            }
+            return true;
+        }
 
         void ComputeFlowAccumulation(const TerrainHeightGrid& grid, VariableArray<double>& accumulation, VariableArray<double>& filled)
         {
@@ -715,21 +743,41 @@ namespace NorvesLib::Tools::AssetCook
         }
     }
 
-    bool ComputeTerrainMasks(const TerrainHeightGrid& grid, double cellSizeM, uint32_t seed, const TerrainRecipe& recipe,
-                             Span<const TerrainPaintImage> paints, TerrainMaskFields& outFields, AnsiString& outError, uint32_t threadCount)
+    bool ComputeTerrainFlow(const TerrainHeightGrid& grid, VariableArray<double>& outAccumulation,
+                            VariableArray<double>& outFilledHeightsM, AnsiString& outError)
     {
         outError.clear();
         try
         {
-            if (grid.Width < 2 || grid.Height < 2)
+            if (ValidateGridDimensions(grid, outError) && ValidateGridHeights(grid, outError))
             {
-                return Fail(outError, "高さ格子は %u×%u 標本です。幅・高さをそれぞれ 2 以上にしてください。", grid.Width, grid.Height);
+                ComputeFlowAccumulation(grid, outAccumulation, outFilledHeightsM);
+                return true;
             }
-            const uint64_t count64 = static_cast<uint64_t>(grid.Width) * grid.Height;
-            if (count64 > std::numeric_limits<size_t>::max() / 4 || grid.HeightsM.size() != count64)
+        }
+        catch (const std::bad_alloc&)
+        {
+            Fail(outError, "地形の流れ %u×%u の計算用メモリを確保できません。入力寸法を小さくしてください。", grid.Width, grid.Height);
+        }
+        catch (const std::length_error&)
+        {
+            Fail(outError, "地形の流れ %u×%u の計算用配列が格納上限を超えました。入力寸法を小さくしてください。", grid.Width, grid.Height);
+        }
+        outAccumulation.clear();
+        outFilledHeightsM.clear();
+        return false;
+    }
+
+    bool ComputeTerrainMasks(const TerrainHeightGrid& grid, double cellSizeM, uint32_t seed, const TerrainRecipe& recipe,
+                             Span<const TerrainPaintImage> paints, TerrainMaskFields& outFields, AnsiString& outError, uint32_t threadCount,
+                             TerrainMaskIntermediates* outIntermediates)
+    {
+        outError.clear();
+        try
+        {
+            if (!ValidateGridDimensions(grid, outError))
             {
-                return Fail(outError, "高さ格子 %u×%u の標本数は %zu 個か格納上限を超えています。格納可能な寸法と Width*Height 個の高さを指定してください。",
-                            grid.Width, grid.Height, grid.HeightsM.size());
+                return false;
             }
             if (!std::isfinite(cellSizeM) || cellSizeM <= 0.0)
             {
@@ -743,13 +791,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(outError, "ペイント画像は %zu 個、recipe の指定は %zu 個です。同じ順序で同じ数の画像を渡してください。", paints.size(), recipe.Paints.size());
             }
-            const size_t count = static_cast<size_t>(count64);
-            for (size_t i = 0; i < count; ++i)
+            const size_t count = grid.HeightsM.size();
+            if (!ValidateGridHeights(grid, outError))
             {
-                if (!std::isfinite(grid.HeightsM[i]))
-                {
-                    return Fail(outError, "高さ標本 (x=%zu, z=%zu) が非有限です。有限の高さ [m] に修正してください。", i % grid.Width, i / grid.Width);
-                }
+                return false;
             }
             if (!ValidateRecipe(recipe, cellSizeM, std::max(grid.Width, grid.Height) - 1, outError))
             {
@@ -815,6 +860,15 @@ namespace NorvesLib::Tools::AssetCook
             {
                 result.SplatLayerNames.push_back(layer.Name);
             }
+            Core::Container::TUniquePtr<TerrainMaskIntermediates> intermediates;
+            if (outIntermediates)
+            {
+                intermediates = Core::Container::MakeUnique<TerrainMaskIntermediates>();
+                intermediates->Wetness.resize(count);
+                intermediates->DryGrass.resize(count);
+                intermediates->Road.resize(count);
+                intermediates->Rock.resize(count);
+            }
             const double flowDenominator = std::log1p(recipe.Wetness.FlowRefCells);
             const double drySpacing = recipe.DryGrass.Noise.ScaleM / cellSizeM;
             const uint64_t seedHash = SplitMix64(seed);
@@ -865,6 +919,13 @@ namespace NorvesLib::Tools::AssetCook
                     if (!std::isfinite(slope) || !std::isfinite(wet) || !std::isfinite(dry) || !std::isfinite(road) || !std::isfinite(rock))
                     {
                         return Fail(outError, "標本 (x=%u, z=%u) のマスクを有限値で計算できません。高さ・標本間隔・recipe の値の範囲を見直してください。", x, z);
+                    }
+                    if (intermediates)
+                    {
+                        intermediates->Wetness[index] = wet;
+                        intermediates->DryGrass[index] = dry;
+                        intermediates->Road[index] = road;
+                        intermediates->Rock[index] = rock;
                     }
                     result.MaskRgba[index * 4] = Quantize(wet);
                     result.MaskRgba[index * 4 + 1] = Quantize(dry);
@@ -921,6 +982,12 @@ namespace NorvesLib::Tools::AssetCook
                                accumulation, filled, threadCount, result.PuddleR8, outError))
             {
                 return false;
+            }
+            if (intermediates)
+            {
+                intermediates->FlowAccumulation = std::move(accumulation);
+                intermediates->FilledHeightsM = std::move(filled);
+                *outIntermediates = std::move(*intermediates);
             }
             outFields = std::move(result);
             return true;
