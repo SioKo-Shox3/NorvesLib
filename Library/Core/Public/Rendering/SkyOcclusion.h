@@ -1,8 +1,11 @@
 ﻿// 空からの光を遮る設定と、遮蔽物の鉛直区間を表す。
 #pragma once
 
+#include "Container/Map.h"
 #include "Container/Span.h"
+#include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
+#include "Math/MathForward.h"
 #include "Rendering/RenderExtension/RenderExtensionData.h"
 
 #include <cstddef>
@@ -273,6 +276,48 @@ namespace NorvesLib::Core::Rendering
     /** @brief GPU の三角関数の丸め差を含む、遮蔽物の水平の外接矩形を求める。 */
     void GetSkyOccluderHorizontalBounds(const SkyOccluderProxy& proxy,
         double& outMinX, double& outMinZ, double& outMaxX, double& outMaxZ);
+
+    /// 聞き手を中心に、樹冠が上から覆う面積の割合を求める設定。
+    struct CanopyDensitySettings
+    {
+        float RadiusMeters = 12.0f;         // 標本を取る円の半径。仮の既定値。
+        float SampleSpacingMeters = 0.75f;  // 標本の間隔。仮の既定値。
+    };
+
+    /// 樹冠の中心を水平格子に登録し、グループ単位で更新する。GameThread 専用。
+    class CanopyDensityIndex
+    {
+    public:
+        void ReplaceGroup(std::uint64_t key, Container::Span<const SkyOccluderProxy> occluders);
+        void RemoveGroup(std::uint64_t key);
+        void Clear();
+        [[nodiscard]] float Sample(const Math::Vector3& position, const CanopyDensitySettings& settings) const;
+
+    private:
+        struct Cell
+        {
+            std::int32_t X;
+            std::int32_t Z;
+            bool operator==(const Cell&) const = default;
+        };
+
+        struct CellHash
+        {
+            std::size_t operator()(Cell cell) const;
+        };
+
+        struct Group
+        {
+            Container::VariableArray<Cell> Cells;
+            double MaxExtent = 0.0;
+        };
+
+        using CellGroups = Container::UnorderedMap<std::uint64_t, Container::VariableArray<SkyOccluderProxy>>;
+        Container::UnorderedMap<Cell, CellGroups, CellHash> m_Cells;
+        Container::UnorderedMap<std::uint64_t, Group> m_Groups;
+        // 広がりごとのグループ数。最大の樹冠を外しても全体を調べ直さずに済む。
+        Container::Map<double, std::size_t> m_ExtentCounts;
+    };
 
     /**
      * @brief 散布チャンクの遮蔽物の連続範囲と水平の外接矩形。

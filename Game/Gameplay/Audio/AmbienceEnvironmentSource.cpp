@@ -1,4 +1,4 @@
-﻿// 風の時刻を描画とそろえ、気象、風、足元の草の密度を環境音に渡す。
+﻿// 風の時刻を描画とそろえ、気象、風、樹冠が覆う面積の割合、足元の草の密度を環境音に渡す。
 #include "AmbienceEnvironmentSource.h"
 
 #include "Audio/IAudioModule.h"
@@ -9,6 +9,7 @@
 #include "Object/World.h"
 #include "Rendering/RenderingCoordinator.h"
 #include "Rendering/SceneProxy.h"
+#include "Scatter/ScatterSystem.h"
 #include "Vegetation/GrassField.h"
 #include "Vegetation/Vegetation.h"
 
@@ -59,6 +60,11 @@ namespace Game::Gameplay::Audio
                 Rendering::WindDirectionXZ(wind, dirX, dirZ);
                 const float gust = Rendering::WindGustNoise(wind, dirX, dirZ, position.x, position.z, time);
                 sample.WindGust = std::clamp(wind.GustStrength * gust, 0.0f, 1.0f);
+            }
+
+            if (inputs.Scatter && inputs.bHasListener)
+            {
+                sample.CanopyDensity = inputs.Scatter->SampleCanopyDensity(inputs.ListenerPosition, inputs.CanopySettings);
             }
 
             if (inputs.GrassField && inputs.bHasGrassProbe)
@@ -119,6 +125,11 @@ namespace Game::Gameplay::Audio
         m_GrassProbe = Core::EntityHandle::Invalid();
     }
 
+    void AmbienceEnvironmentSource::SetCanopyDensitySettings(const Rendering::CanopyDensitySettings& settings)
+    {
+        m_CanopySettings = settings;
+    }
+
     AudioModule::AudioEnvironmentSample AmbienceEnvironmentSource::SampleEnvironment() const
     {
         m_Clock.Update();
@@ -126,6 +137,8 @@ namespace Game::Gameplay::Audio
         const auto& environment = engine.GetEnvironment();
         AmbienceEnvironmentInputs inputs;
         inputs.Environment = &environment;
+        inputs.Scatter = &engine.GetScatterSystem();
+        inputs.CanopySettings = m_CanopySettings;
         inputs.GameTimeSeconds = m_Clock.GetSeconds();
         const auto* audio = AudioModule::FindAudioModule(Core::Module::GetModuleRegistry());
         AudioModule::AudioListenerState listener;
