@@ -1,15 +1,23 @@
 ﻿// 配置の順序を保ち、候補と統計を NVSCT v0 の表にまとめる。
 #include "ScatterBaker.h"
+#include "Container/Map.h"
+#include "Container/Set.h"
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
+#include <cstdio>
 #include <limits>
+#include <utility>
 
 namespace NorvesLib::Tools::AssetCook
 {
     using Core::Container::AnsiString;
     using Core::Container::Span;
     using Core::Container::VariableArray;
+    using Core::Scatter::ScatterEditMissReason;
+    using Core::Scatter::ScatterEditOperation;
+    using Core::Scatter::ScatterEditRecord;
     namespace Asset = Core::Asset;
 
     namespace
@@ -30,6 +38,160 @@ namespace NorvesLib::Tools::AssetCook
                                                         -std::numeric_limits<float>::infinity());
             }
             return result;
+        }
+
+        struct ChunkSpecies
+        {
+            int32_t X;
+            int32_t Z;
+            size_t Species;
+
+            auto operator<=>(const ChunkSpecies&) const = default;
+        };
+
+        struct Cell
+        {
+            int64_t X;
+            int64_t Z;
+
+            auto operator<=>(const Cell&) const = default;
+        };
+
+        struct ChunkEdits
+        {
+            Core::Container::Set<Cell> Removed;
+            VariableArray<ScatterCandidate> Inserted;
+        };
+
+        struct ResolvedEdits
+        {
+            VariableArray<ScatterEditRecord> Records;
+            Core::Container::Map<ChunkSpecies, ChunkEdits> ByChunk;
+        };
+
+        bool OutsideTerrain(const ScatterEditRecord& edit, double x, double z, AnsiString& error)
+        {
+            char position[80];
+            std::snprintf(position, sizeof(position), "(%.17g, %.17g)", x, z);
+            error = FormatScatterEditId(edit) + " の位置 " + position + " は地形の範囲外です";
+            return false;
+        }
+
+        bool ResolveEdits(const ScatterBakeDesc& desc, ScatterTerrainSampler& terrain,
+                          Asset::CookedScatterWriteDesc& output, ResolvedEdits& edits,
+                          ScatterBakeStats& stats, AnsiString& error)
+        {
+            if (!ValidateScatterEdits(*desc.pEdits, error))
+            {
+                return false;
+            }
+            edits.Records = desc.pEdits->Records;
+            std::sort(edits.Records.begin(), edits.Records.end(), [](const auto& a, const auto& b)
+            {
+                return CompareScatterEditId(a, b) < 0;
+            });
+            for (size_t i = 0; i < edits.Records.size(); ++i)
+            {
+                const auto& edit = edits.Records[i];
+                const auto it = std::find_if(desc.Species.begin(), desc.Species.end(), [&](const auto& rule)
+                {
+                    return rule.Name == edit.Species;
+                });
+                if (it == desc.Species.end())
+                {
+                    stats.MissedEdits.push_back({edit, ScatterEditMissReason::UnknownSpecies});
+                    continue;
+                }
+                if (edit.Seed != desc.Params.Seed)
+                {
+                    stats.MissedEdits.push_back({edit, ScatterEditMissReason::SeedChanged});
+                    continue;
+                }
+                const size_t s = static_cast<size_t>(it - desc.Species.begin());
+                auto& species = output.Species[s];
+                const double spacing = ResolveScatterMinSpacing(*it);
+                if (edit.MinSpacingMeters != spacing)
+                {
+                    stats.MissedEdits.push_back({edit, ScatterEditMissReason::SpacingChanged, spacing});
+                    continue;
+                }
+
+                ScatterCandidate candidate;
+                ChunkSpecies key{0, 0, s};
+                if (edit.Operation != ScatterEditOperation::Add)
+                {
+                    bool bPlaced = false;
+                    if (!PlaceScatterCell(desc.Params, *it, terrain, edit.CellX, edit.CellZ,
+                                          output.GridCountX, output.GridCountZ, candidate, key.X, key.Z, bPlaced, error))
+                    {
+                        return false;
+                    }
+                    if (!bPlaced)
+                    {
+                        stats.MissedEdits.push_back({edit, ScatterEditMissReason::CellNotPlaced});
+                        continue;
+                    }
+                    edits.ByChunk[key].Removed.insert({edit.CellX, edit.CellZ});
+                }
+                ++stats.AppliedEditCount;
+                if (edit.Operation == ScatterEditOperation::Remove)
+                {
+                    continue;
+                }
+
+                if (edit.bHasPosition &&
+                    (edit.PositionX < terrain.GetMinX() || edit.PositionX >= terrain.GetMaxX() ||
+                     edit.PositionZ < terrain.GetMinZ() || edit.PositionZ >= terrain.GetMaxZ()))
+                {
+                    return OutsideTerrain(edit, edit.PositionX, edit.PositionZ, error);
+                }
+                if (!ApplyScatterEdit(desc.Params, *it, terrain, edit, candidate, error))
+                {
+                    error = FormatScatterEditId(edit) + " " + error;
+                    return false;
+                }
+                if (edit.bHasPosition)
+                {
+                    // 記録の位置で地形を読んでから、量子化に使う幅で行き先を決める。
+                    key.X = FitScatterEditAxis(candidate.X, output.OriginX, output.ChunkSizeMeters, output.GridCountX);
+                    key.Z = FitScatterEditAxis(candidate.Z, output.OriginZ, output.ChunkSizeMeters, output.GridCountZ);
+                }
+                if (edit.bHasScale)
+                {
+                    // 最小間隔は元の規則のまま。量子化の幅が変わると、同じ種の他の個体の大きさも丸めで変わり得る。
+                    const float scale = static_cast<float>(candidate.Scale);
+                    species.ScaleMin = std::min(species.ScaleMin, scale);
+                    species.ScaleMax = std::max(species.ScaleMax, scale);
+                }
+                candidate.EditIndex = i;
+                edits.ByChunk[key].Inserted.push_back(candidate);
+            }
+            return true;
+        }
+
+        void ApplyChunkEdits(const ChunkEdits& edits, VariableArray<ScatterCandidate>& candidates)
+        {
+            // 間引き済みの配置から除くので、周囲のセルの採否は変わらない。
+            if (!edits.Removed.empty())
+            {
+                const auto end = std::remove_if(candidates.begin(), candidates.end(), [&](const auto& candidate)
+                {
+                    return edits.Removed.contains({candidate.CellX, candidate.CellZ});
+                });
+                candidates.erase(end, candidates.end());
+            }
+            if (!edits.Inserted.empty())
+            {
+                candidates.insert(candidates.end(), edits.Inserted.begin(), edits.Inserted.end());
+                std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b)
+                {
+                    if (IsScatterCandidateBefore(a, b))
+                    {
+                        return true;
+                    }
+                    return !IsScatterCandidateBefore(b, a) && a.EditIndex < b.EditIndex;
+                });
+            }
         }
     } // namespace
 
@@ -159,6 +321,11 @@ namespace NorvesLib::Tools::AssetCook
         }
         ScatterBakeStats result;
         result.Species.resize(desc.Species.size());
+        ResolvedEdits edits;
+        if (desc.pEdits && !desc.pEdits->Records.empty() && !ResolveEdits(desc, sampler, output, edits, result, error))
+        {
+            return false;
+        }
         VariableArray<VariableArray<ScatterCandidate>> candidates;
         candidates.resize(desc.Species.size());
         for (const auto& coord : chunks)
@@ -173,6 +340,14 @@ namespace NorvesLib::Tools::AssetCook
                 if (!PlaceScatterChunk(params, desc.Species[s], sampler, coord.ChunkX, coord.ChunkZ, candidates[s], &placement, error))
                 {
                     return false;
+                }
+                if (!edits.ByChunk.empty())
+                {
+                    const auto it = edits.ByChunk.find({coord.ChunkX, coord.ChunkZ, s});
+                    if (it != edits.ByChunk.end())
+                    {
+                        ApplyChunkEdits(it->second, candidates[s]);
+                    }
                 }
                 auto& total = result.Species[s];
                 total.InstanceCount += candidates[s].size();
@@ -216,7 +391,17 @@ namespace NorvesLib::Tools::AssetCook
                     if (!Asset::EncodeScatterInstance(value, chunk, output.Species[s], output.ChunkSizeMeters,
                                                        output.OriginX, output.OriginZ, record))
                     {
+                        if (candidate.EditIndex != SIZE_MAX)
+                        {
+                            error = FormatScatterEditId(edits.Records[candidate.EditIndex]) + " を NVSCT のレコードへ量子化できません";
+                            return false;
+                        }
                         return Fail(error, u8"散布の候補を NVSCT のレコードへ量子化できません");
+                    }
+                    if (candidate.EditIndex != SIZE_MAX)
+                    {
+                        const auto& edit = edits.Records[candidate.EditIndex];
+                        output.EditedInstances.push_back({output.Instances.size(), edit.CellX, edit.CellZ, edit.Name});
                     }
                     output.Instances.push_back(record);
                 }
@@ -228,7 +413,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         if (stats)
         {
-            *stats = result;
+            *stats = std::move(result);
         }
         return true;
     }

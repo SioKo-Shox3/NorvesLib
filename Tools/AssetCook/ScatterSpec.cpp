@@ -1,6 +1,8 @@
 ﻿// 地形への参照と全入力のハッシュを確かめてから散布を焼く。
 #include "ScatterSpec.h"
 
+#include "NativeCookPath.h"
+#include "Scatter/ScatterEdits.h"
 #include "TerrainSpec.h"
 #include "ScatterPlacementList.h"
 #include "Asset/AssetManifest.h"
@@ -618,6 +620,55 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool LoadEdits(const std::filesystem::path& path, bool bPlacement, Core::Scatter::ScatterEditSet& edits,
+                       AnsiString& fileName, AnsiString& error)
+        {
+            auto editPath = path;
+            if (editPath.extension() == ".json")
+            {
+                editPath.replace_extension();
+                if (editPath.extension() == (bPlacement ? ".placement" : ".scatter"))
+                {
+                    editPath.replace_extension();
+                }
+            }
+            editPath += ".edits.json";
+
+            // リンク先の欠落やアクセス拒否を、記録がない場合と区別する。
+            std::error_code ec;
+            const auto status = std::filesystem::symlink_status(editPath, ec);
+            if (status.type() == std::filesystem::file_type::not_found)
+            {
+                return true;
+            }
+            if (!Detail::EncodeCookPathUtf8(editPath.filename(), fileName))
+            {
+                return Fail(error, u8"散布の修正ファイル名を UTF-8 に変換できません");
+            }
+            if (ec)
+            {
+                error = fileName + " の状態を確認できません";
+                return false;
+            }
+            if (bPlacement)
+            {
+                error = fileName + " は配置の一覧には使えません。一覧を直接直してください";
+                return false;
+            }
+            VariableArray<uint8_t> bytes;
+            if (!Read(editPath, bytes, error))
+            {
+                error = fileName + " を読み込めません";
+                return false;
+            }
+            if (!Core::Scatter::ParseScatterEdits({bytes.data(), bytes.size()}, edits, error))
+            {
+                error = fileName + " の修正を読み込めません。 " + error;
+                return false;
+            }
+            return true;
+        }
+
         bool Cook(const std::filesystem::path& path, ScatterSpecCookResult& out, AnsiString& error)
         {
             VariableArray<uint8_t> specBytes;
@@ -630,6 +681,12 @@ namespace NorvesLib::Tools::AssetCook
             AnsiString marker, placementError;
             bool bPlacement = false;
             const bool bParsedPlacement = ParseScatterPlacementListDocument({specBytes.data(), specBytes.size()}, placementDocument, marker, bPlacement, placementError);
+            Core::Scatter::ScatterEditSet edits;
+            AnsiString editFileName;
+            if (!LoadEdits(path, bPlacement, edits, editFileName, error))
+            {
+                return false;
+            }
             if (bPlacement)
             {
                 if (!bParsedPlacement)
@@ -721,6 +778,18 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (!edits.Records.empty())
+            {
+                // 記録の並びや空白に依存せず、空なら従来のハッシュを保つ。
+                VariableArray<uint8_t> canonical;
+                if (!Core::Scatter::SerializeScatterEdits(edits, canonical, error))
+                {
+                    error = editFileName + " の修正を変換できません。 " + error;
+                    return false;
+                }
+                HashFile(result.SourceHash, {canonical.data(), canonical.size()});
+                desc.pEdits = &edits;
+            }
             uint32_t usedMask = 0;
             for (const auto& rule : desc.Species)
             {
@@ -734,6 +803,10 @@ namespace NorvesLib::Tools::AssetCook
             desc.Params.OriginZ = terrain.OriginZ;
             if (!BakeScatter(desc, terrain, {}, result.Bytes, &result.Stats, error))
             {
+                if (desc.pEdits)
+                {
+                    error = editFileName + " の適用中に散布を焼けませんでした。 " + error;
+                }
                 return false;
             }
             const auto scatter = Asset::ParseCookedScatter(Asset::AssetBlob::CopyBytes({result.Bytes.data(), result.Bytes.size()}));

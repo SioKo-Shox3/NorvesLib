@@ -203,6 +203,24 @@ namespace NorvesLib::Core::Asset
         {
             return Status::InvalidVariationSeeds;
         }
+        if (desc.EditedInstances.size() > UINT32_MAX)
+        {
+            return Status::TooLarge;
+        }
+        for (size_t i = 0; i < desc.EditedInstances.size(); ++i)
+        {
+            const auto& edited = desc.EditedInstances[i];
+            if (edited.InstanceIndex >= desc.Instances.size() ||
+                (i != 0 && edited.InstanceIndex <= desc.EditedInstances[i - 1].InstanceIndex) ||
+                (!edited.Name.empty() && (edited.CellX != 0 || edited.CellZ != 0)))
+            {
+                return Status::InvalidEditedInstances;
+            }
+            if (!edited.Name.empty() && !AddStringSize(edited.Name, stringSize))
+            {
+                return Status::TooLarge;
+            }
+        }
 
         // 件数の上限により、範囲表までの表の積と和は uint64 に収まる。
         const uint64_t speciesOffset = HeaderSize;
@@ -239,7 +257,13 @@ namespace NorvesLib::Core::Asset
         {
             return Status::TooLarge;
         }
-        const uint64_t fileSize = variationSeedOffset + variationSeedSize;
+        const uint64_t editedInstanceOffset = variationSeedOffset + variationSeedSize;
+        const uint64_t editedInstanceSize = static_cast<uint64_t>(desc.EditedInstances.size()) * EditedInstanceRecordSize;
+        if (editedInstanceOffset > UINT64_MAX - editedInstanceSize)
+        {
+            return Status::TooLarge;
+        }
+        const uint64_t fileSize = editedInstanceOffset + editedInstanceSize;
         Container::VariableArray<uint8_t> bytes;
         if (fileSize > bytes.max_size())
         {
@@ -259,6 +283,7 @@ namespace NorvesLib::Core::Asset
         WriteLe(data, HeaderOffset::GridCountZ, desc.GridCountZ, 4);
         WriteLe(data, HeaderOffset::SpeciesCount, speciesCount, 4);
         WriteLe(data, HeaderOffset::ChunkCount, chunkCount, 4);
+        WriteLe(data, HeaderOffset::EditedInstanceCount, desc.EditedInstances.size(), 4);
         WriteLe(data, HeaderOffset::OriginX, std::bit_cast<uint64_t>(desc.OriginX), 8);
         WriteLe(data, HeaderOffset::OriginZ, std::bit_cast<uint64_t>(desc.OriginZ), 8);
         WriteLe(data, HeaderOffset::SpeciesTableOffset, speciesOffset, 8);
@@ -365,6 +390,19 @@ namespace NorvesLib::Core::Asset
         for (size_t i = 0; i < desc.VariationSeeds.size(); ++i)
         {
             WriteLe(data, static_cast<size_t>(variationSeedOffset + i * VariationSeedRecordSize), desc.VariationSeeds[i], 4);
+        }
+        for (size_t i = 0; i < desc.EditedInstances.size(); ++i)
+        {
+            const auto& edited = desc.EditedInstances[i];
+            const size_t record = static_cast<size_t>(editedInstanceOffset + i * EditedInstanceRecordSize);
+            WriteLe(data, record + EditedInstanceRecordOffset::InstanceIndex, edited.InstanceIndex, 8);
+            WriteLe(data, record + EditedInstanceRecordOffset::CellX, std::bit_cast<uint64_t>(edited.CellX), 8);
+            WriteLe(data, record + EditedInstanceRecordOffset::CellZ, std::bit_cast<uint64_t>(edited.CellZ), 8);
+            if (!edited.Name.empty())
+            {
+                WriteString(data, record + EditedInstanceRecordOffset::Name, static_cast<size_t>(stringOffset),
+                            writtenStrings, edited.Name);
+            }
         }
         WriteLe(data, HeaderOffset::PayloadHash, ComputeCookedScatterFileHash(Container::Span<const uint8_t>(bytes)), 8);
         outBytes = std::move(bytes);
