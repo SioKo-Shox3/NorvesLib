@@ -189,7 +189,7 @@ namespace NorvesLib::Modules::Physics
                 Math::Sphere local = query;
                 local.Center -= proxy.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                proxy.HeightField->OverlapSphere(local, contacts, proxy.TileResidency.get());
+                proxy.HeightField->OverlapSphere(local, contacts, proxy.TileResidency.get(), proxy.HoleStates.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
@@ -226,7 +226,7 @@ namespace NorvesLib::Modules::Physics
                 Math::OBB local = query;
                 local.Center -= proxy.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                proxy.HeightField->OverlapBox(local, contacts, proxy.TileResidency.get());
+                proxy.HeightField->OverlapBox(local, contacts, proxy.TileResidency.get(), proxy.HoleStates.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
@@ -254,7 +254,7 @@ namespace NorvesLib::Modules::Physics
                 local.PointA -= proxy.HeightFieldOrigin;
                 local.PointB -= proxy.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                proxy.HeightField->OverlapCapsule(local, contacts, proxy.TileResidency.get());
+                proxy.HeightField->OverlapCapsule(local, contacts, proxy.TileResidency.get(), proxy.HoleStates.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
@@ -473,7 +473,7 @@ namespace NorvesLib::Modules::Physics
             {
                 const Math::Ray local(ray.Origin - proxy.HeightFieldOrigin, ray.Direction);
                 Core::Rendering::Terrain::TerrainRayHit terrainHit;
-                if (!proxy.HeightField->Raycast(local, maxDistance, terrainHit, 0u, proxy.TileResidency.get()))
+                if (!proxy.HeightField->Raycast(local, maxDistance, terrainHit, 0u, proxy.TileResidency.get(), proxy.HoleStates.get()))
                 {
                     return false;
                 }
@@ -1071,14 +1071,14 @@ namespace NorvesLib::Modules::Physics
                 {
                     Math::Sphere local = query.Sphere;
                     local.Center -= proxy.HeightFieldOrigin;
-                    bHit = proxy.HeightField->SweepSphere(local, query.Direction, query.MaxDistance, hit, proxy.TileResidency.get());
+                    bHit = proxy.HeightField->SweepSphere(local, query.Direction, query.MaxDistance, hit, proxy.TileResidency.get(), proxy.HoleStates.get());
                 }
                 else
                 {
                     Math::Capsule local = shape;
                     local.PointA -= proxy.HeightFieldOrigin;
                     local.PointB -= proxy.HeightFieldOrigin;
-                    bHit = proxy.HeightField->SweepCapsule(local, query.Direction, query.MaxDistance, hit, proxy.TileResidency.get());
+                    bHit = proxy.HeightField->SweepCapsule(local, query.Direction, query.MaxDistance, hit, proxy.TileResidency.get(), proxy.HoleStates.get());
                 }
                 if (bHit)
                 {
@@ -2047,7 +2047,7 @@ namespace NorvesLib::Modules::Physics
                 Math::Sphere local = second.Sphere;
                 local.Center -= first.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                first.HeightField->OverlapSphere(local, contacts, first.TileResidency.get());
+                first.HeightField->OverlapSphere(local, contacts, first.TileResidency.get(), first.HoleStates.get());
                 return StoreHeightFieldContact(first, contacts, outContact, false);
             }
             case EPhysicsProxyShape::Box:
@@ -2055,7 +2055,7 @@ namespace NorvesLib::Modules::Physics
                 Math::OBB local = second.Box;
                 local.Center -= first.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                first.HeightField->OverlapBox(local, contacts, first.TileResidency.get());
+                first.HeightField->OverlapBox(local, contacts, first.TileResidency.get(), first.HoleStates.get());
                 return StoreHeightFieldContact(first, contacts, outContact, false);
             }
             case EPhysicsProxyShape::Capsule:
@@ -2064,14 +2064,15 @@ namespace NorvesLib::Modules::Physics
                 local.PointA -= first.HeightFieldOrigin;
                 local.PointB -= first.HeightFieldOrigin;
                 Core::Container::VariableArray<Math::GeometryContact> contacts;
-                first.HeightField->OverlapCapsule(local, contacts, first.TileResidency.get());
+                first.HeightField->OverlapCapsule(local, contacts, first.TileResidency.get(), first.HoleStates.get());
                 return StoreHeightFieldContact(first, contacts, outContact, false);
             }
             case EPhysicsProxyShape::HeightField:
                 return false;
             case EPhysicsProxyShape::Convex:
                 return first.HeightField && ComputeConvexHeightFieldContact(*first.HeightField,
-                    first.HeightFieldOrigin, first.TileResidency.get(), *second.Convex, outContact);
+                    first.HeightFieldOrigin, first.TileResidency.get(), first.HoleStates.get(),
+                    *second.Convex, outContact);
             }
             return false;
         case EPhysicsProxyShape::Convex:
@@ -2090,7 +2091,8 @@ namespace NorvesLib::Modules::Physics
                 break;
             case EPhysicsProxyShape::HeightField:
                 bHit = second.HeightField && ComputeConvexHeightFieldContact(*second.HeightField,
-                    second.HeightFieldOrigin, second.TileResidency.get(), *first.Convex, outContact);
+                    second.HeightFieldOrigin, second.TileResidency.get(), second.HoleStates.get(),
+                    *first.Convex, outContact);
                 break;
             case EPhysicsProxyShape::Convex:
                 return Math::ComputeContact(*first.Convex, *second.Convex, outContact);

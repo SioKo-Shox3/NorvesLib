@@ -1,5 +1,6 @@
 ﻿// クック済み地形の高さ場と区画メッシュを所有し、層の表からスプラット材質を作って区画を配置する。
 // 地形は BeginPlay ではなくパス設定後の最初の Tick で読むため、作成してから値を設定できる。
+// 地表の穴に掛かる区画がある間は蓋を持ち、開閉に合わせて表示を切り替える。
 // 流し込みを有効にすると、区画を 1 つずつ出し入れできる。
 // World は保持せず、必要なときに持ち主から取得する。部品だけを外すときは、その場で区画の子とモデルを片付ける。
 // 持ち主ごと外れるときは子を Inner の連鎖に任せ、モデルは EndPlay で返す。高さ場とテクスチャも EndPlay で返す。
@@ -57,6 +58,13 @@ namespace NorvesLib::Core::Component
         /// 地形を読む最初の Tick までに設定する。有効なら区画を自動で置かず、PlaceTileAt / RemoveTileAt で 1 つずつ出し入れする。
         void SetTileStreaming(bool bEnabled) { m_bTileStreaming = bEnabled; }
         bool IsTileStreaming() const { return m_bTileStreaming; }
+
+        /// GameThread で地表の穴の当たり・地面の問い合わせと蓋の表示を切り替える。
+        /// 物理の世界には区画の常駐の印と同じく、次に物理が形の写しを作るときに反映される。
+        /// 開閉はシーンに保存せず、読み込むたびにすべて塞ぐ。読込み前・取り外し後・無い番号は偽。同じ状態の指定は真。
+        bool SetHoleOpen(uint32_t holeId, bool bOpen);
+        /// GameThread で地表の穴が開いているかを返す。読込み前・取り外し後・無い番号は偽。
+        bool IsHoleOpen(uint32_t holeId) const;
 
         /// 以下の区画の操作・照会はすべて GameThread で行う。読込み前・範囲外の操作は何もしない。
         /// World の外や取り外し・終了の途中では配置できず、偽を返す。配置済みなら真。常駐の印は呼ぶ側が設定する。
@@ -124,6 +132,13 @@ namespace NorvesLib::Core::Component
             Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> HeightField;
         };
 
+        struct SurfaceHoleLid
+        {
+            uint32_t HoleId = 0;
+            Container::String LogicalPath;
+            Container::VariableArray<uint32_t> TileIds;
+        };
+
         struct PlacedTile
         {
             uint64_t ChildSerial = 0;
@@ -133,6 +148,8 @@ namespace NorvesLib::Core::Component
 
         void SetDefaults();
         bool LoadTerrain();
+        void BuildSurfaceHoleLids();
+        bool CanAccessSurfaceHoles() const;
         void DetachProtectionAndTrailBase();
         void LoadSplatMaterial(const Rendering::Terrain::TerrainHeightField& heightField, bool bNeedsOuterMaterial);
         void ReleaseSplatTextures();
@@ -140,6 +157,7 @@ namespace NorvesLib::Core::Component
         void PlacePendingTiles();
         /// record は m_Tiles と同じ並びの配置の記録の番号（近景は行優先の番号、外周はその後ろ）。
         bool PlaceTile(const TileCoordinate& tile, uint32_t record);
+        bool PlaceMesh(size_t record, const Container::String& logicalPath);
         Entity* FindTileChild(uint64_t childSerial);
         void ReleaseTile(size_t record, bool bRemoveChild);
         void ReleaseAllTiles();
@@ -161,7 +179,9 @@ namespace NorvesLib::Core::Component
         bool m_bTileStreaming = false;
         TileSite m_TileSite{this};
         Container::VariableArray<TileCoordinate> m_Tiles;
-        // 子 Entity 自身の通し番号で区画の子を見分ける。ECS の行を作る前でも、別の World に移っても、
+        Container::VariableArray<SurfaceHoleLid> m_Lids;
+        // 配置の記録は近景と外周（m_Tiles）の後ろに地表の穴の蓋（m_Lids）を並べ、区画だけを数える。
+        // 子 Entity 自身の通し番号で区画と蓋の子を見分ける。ECS の行を作る前でも、別の World に移っても、
         // メッシュ部品を付け替えても、同じ子を指す。
         Container::VariableArray<PlacedTile> m_PlacedTiles;
         uint32_t m_TileCountX = 0;

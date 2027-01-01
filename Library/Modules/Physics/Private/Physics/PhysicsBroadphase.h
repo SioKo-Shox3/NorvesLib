@@ -11,6 +11,7 @@
 namespace NorvesLib::Core::Rendering::Terrain
 {
     class TerrainHeightField;
+    class TerrainHoleStates;
     class TerrainTileResidency;
 }
 
@@ -53,6 +54,8 @@ namespace NorvesLib::Modules::Physics
         Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHeightField> HeightField;
         // 地形のタイルの常駐の印の写し。空なら全常駐。
         Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainTileResidency> TileResidency;
+        // 地表の穴の開閉状態の写し。空ならすべて塞がっている。
+        Core::Container::TSharedPtr<const Core::Rendering::Terrain::TerrainHoleStates> HoleStates;
         // 高さ場の原点の世界座標。世界座標への変換はこの値を足す平行移動だけ。
         Math::Vector3 HeightFieldOrigin;
         Math::AABB Bounds;

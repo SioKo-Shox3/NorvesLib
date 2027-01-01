@@ -230,7 +230,7 @@
 - status: todo
 - after: W4-WR24-NAV-KEY
 - gr: WR13
-- done-when: (1) 焼く印を「どの向きでも通れない」と「向きしだいで通れる」に分ける。今の `SteepSlope` の上限までは向きしだい、崖と設定の絶対の上限より急な所は通れない。(2) ナビのタイルが升目の高さを持つ（無ければ足す）。`NavAgentProfile` に登り・下りの傾きの上限と費用を足す。既定は「なし」で、そのときは今の印の意味と同じ経路になる。(3) 隣の升目との高さの差から、一歩ごとに通れるかと費用を求める関数を1つ置き、探索・直線の見通し・経路を滑らかにする処理・途中までの経路が全部それを使う。(4) 急な斜面では、斜めに登る経路が求まる。(5) 幅の余裕と斜めの移動の扱いは今と同じ。(6) 古い NVNAV を読める。`Docs/Architecture/NVNAVv0.md` と AI の文書に書く。
+- done-when: 次の 3 つだけを満たす。(1) 直線の費用を数えるとき、縦横に続く2歩は前から順に組にし、反対側の脇が通れずまとめられなければ1歩目だけを確定して、2歩目は次の一歩とまとめられるかを調べる。例: 原点 (0,0)、セル幅 1 m、平地、(0,1) だけ通行不能、(2,1) だけ浅瀬、`Radius=0.05`、`ClimbExtraPer128=1`、`ShallowWaterExtraPer128=256` で、(0,0) と (2,1) の中心を結ぶ直線の費用が 671 になり、探索の 640 より高いので折れ点が残り、仕上げた経路の費用が 640 になる。(2) 傾きの上限か割増がある通り手では、升目の中心を `float` に丸めたずれを戻した座標を、直線が格子の境界を越える位置と線分の長さに使い、隣り合う升目の中心を結ぶ斜めの一歩の費用を探索と同じにする。傾きの上限も割増も無い通り手の計算は変えない。例: 原点 (65536,0)、セル幅 `0.1f` m、平地、全セル通行可能、(0,1) だけ浅瀬、ほかの設定は (1) と同じで、(0,0) から (1,1) への直線と仕上げた経路の費用が、探索と同じ 181 になる。(3) `Game` と `AssetCook` の Debug ビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/NVNAVv0.md, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
@@ -274,9 +274,9 @@
 - status: todo
 - after: W3-WR12-TRAIL-FIELD, W1-WR06-GRASS-APPLY
 - gr: WR15
-- done-when: (1) 踏み跡の強さを、植生の状態の目標を抑える値として渡す（草・低木・木で効きを変えられる）。(2) 地形ごとに踏み跡の低い解像度のテクスチャ（1 m）を持ち、`Advance` の後だけ更新する。地形のシェーダーが、指定した層（記述の名前）の重みに強さを足し、縁を雑音で崩す。(3) 地形を描く全部の経路（通常・MegaGeometry・ビジビリティバッファ）で同じ見た目になる。(4) 表面の種類の問い合わせも、踏み跡の上では指定した層の表面を返す。(5) 踏み跡が無ければ今と同じ画素。(6) 新しいシェーダーは `shaders.manifest.json` に足す。
+- done-when: (1) 分類のパス（`MaterialTileClassifyPass`）に ID のラスタの参照が無いとき、`IsClassifyReady()` が偽を返し、最初のフレームから、描く前に通常の GBuffer の描画を選ぶ。(2) 踏み跡の地図は、升目の境界まで外側に広げた縦横がどちらも 16,777,216 升以内の地形にだけ作る。どちらかがこれを超える地形では、地形ごとに 1 回警告し、地面の描画にも足元の照会にも踏み跡を使わない。この上限と理由を `Docs/Architecture/TerrainTrail.md` に書き、同じ文書の「すべて描ける」という説明をこの上限と食い違わせない。(3) verify の Debug ビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Assets/Shaders/Common/TerrainLayerBlend.glsl, Assets/Shaders, Library/Core/Private/Rendering, Library/Core/Public/Rendering, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Private/Scene/TerrainSurfaceProvider.cpp, Library/Core/Private/Component/TerrainComponent.cpp, TASKS.md, PROGRESS.md
+- paths: Assets/Shaders/Common/TerrainLayerBlend.glsl, Assets/Shaders, Library/Core/Private/Rendering, Library/Core/Public/Rendering, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Private/Scene/TerrainSurfaceProvider.cpp, Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, Docs/Architecture/TerrainTrail.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR15 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W3-WR16-TRAIL-DEPOSIT: 動くものが通った線分をためて、踏み跡に足す Component を足す
@@ -317,9 +317,9 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
-- status: blocked
+- status: todo
 - gr: WR20
-- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。柱と入口の端が岩や空洞に届くかは、勾配を選ぶために点をずらす前の値で判定し、柱の端が岩の面に触れていれば（1e-6 m 以内の差を含む）岩に届いたとみなす。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。勾配は、値を決める面が一つに決まる点ではその面の勾配にする。複数の面の値の差が「1e-6 m と、通路の区間の長さの 1e-9 倍の大きい方」以下の点では、並ぶ面のどれかの勾配か、その間の勾配でよい。ただし、区間の端で最小値が決まる点では、区間の長さによる幅を使わず、丸め誤差の範囲だけを並ぶとみなす。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方と、(1)(2) の判定の幅を `Docs/Architecture/CaveSpec.md` に書く。
+- done-when: (1) 地層の段が急な部屋で、値を決める床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`floor` の `flatness` 1・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.125・`depth_m` 512・`edge_ratio` 0.001953125、部屋は `rounded_box` 1 つ（`center` [0, 0.8748779296875, 0]、`half_extents_m` [600, 600, 600]、`corner_radius_m` 1）。`CaveSdf::Sample({488.7713, 0.8748779296875, 0})` の勾配が (0, -1/L, 0) になる（L は `GetSlopeLimit` の値で、約 6291457）。(2) 別の寸法でも同じく床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`blend_m` 1、`floor` の `flatness` 0.5・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.1・`depth_m` 2000・`edge_ratio` 0.001、部屋は `rounded_box` 1 つ（`center` [0, 2500.70195, 0]、`half_extents_m` [5000, 5000, 5000]、`corner_radius_m` 0）。`CaveSdf::Sample({4565.5168, 0.69995, 0})` の勾配が (0, -1/L, 0) になる（L は約 6.0e7）。(3) 部屋の床と壁の比較、通路・部屋・入口の合成、柱の合成のどれでも、勾配を選ぶために点をずらすことで各形の値が変わる量が、L で割る前の値で 1e-6 m 程度以下になる（ずらす幅を 1e-9 m と 1e-6 m ÷ L の小さい方にする）。(4) L が 1000 未満の記述では、ずらす幅が今と同じ 1e-9 m で、`Sample` の値と勾配が変わらない。(5) `Docs/Architecture/CaveSpec.md` の、点をずらす幅と値の変化の説明が実装と合っている。(6) verify の AssetCook の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
@@ -342,10 +342,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR24 と「段をまたぐ決まり」。この後に W3-WR13-NAV-GRADE、W3-WR13-NAV-OVERLAY、W4-WR24-NAV-LAYERS が続く。探索の本体を同時に書き換えないよう、この順にする。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-QUERY: 三角形メッシュの静的な当たりを登録し、レイと重なりを通す
-- status: blocked
+- status: todo
 - after: W4-WR19-TRIMESH-FORMAT
 - gr: WR19
-- done-when: (1) 静的なコライダーに三角形メッシュの形を足す。動く剛体に付けようとしたら、理由を返して断る。(2) レイと、球・箱・カプセルの重なりが、境界の木を使って正しい当たり・法線・表面の名前・三角形の番号を返す。掃引は次の項目。一様でない拡大は断る。(3) 散布の当たりと、セルの出し入れの静的な当たりの荷でも使える。(4) 問い合わせの結果の順番は、木の形に依らず決定的。(5) 既存の形の結果は変わらない。
+- done-when: 丸めの範囲は 32 × DBL_EPSILON × メッシュの座標での始点と頂点の絶対値の最大、距離の誤差は丸めの範囲をレイと面のなす角の正弦で割った値の 4 倍とする。(1) 三角形メッシュへのレイで、面との交点が最大距離を距離の誤差より大きく超え、最大距離までの区間で辺から丸めの範囲の 5/4 倍以内を通らないときは、外れにする。単精度に直すと最大距離と等しくなる場合も同じ。返す距離は最大距離を超えない。止まった記録の例 1（最大距離 1、面までの距離 1 + 2^-25）は外れ、同じ三角形を z = 0 に置いた例は距離 1 で当たる。(2) 面との交点が始点より後ろにあり、始点から三角形までの距離が丸めの範囲の 5/4 倍を超え、始点より丸めの範囲だけ後ろから最大距離までの区間で辺から丸めの範囲の 5/4 倍以内を通らないレイは、外れにする。止まった記録の例 2（始点 (-2^-46, 0, 0.25)、方向 (-1, 0, 0)）は外れる。この直しのために、始点より先で三角形の内側に表から当たるレイを落とさない。`TriangleMeshQuery.h` の説明を、直した条件に合わせる。(3) `ColliderShapeTransform.cpp` の 291 行と `TriangleMeshShape.h` の 87 行の英語コメント `// namespace` を消す。(4) Debug の `Game` のビルド（verify）が通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Physics, Library/Core/Public/Scene, Library/Core/Private/Scene, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
@@ -416,7 +416,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-HOLE-FIELD: 高さ場の問い合わせと当たりが、穴の升目を地面として扱わない
-- status: todo
+- status: done
 - after: W4-WR17-HOLE-COOK
 - gr: WR17
 - done-when: (1) `TerrainHeightField` が `HOL0` を持ち、位置・升目から穴かどうかを引ける。(2) レイ・重なり・掃引・剛体との接触（`ConvexHeightFieldContact`）が穴の升目を飛ばす。段 1〜3 の問い合わせは、覆う升目に穴があれば最細段で調べる。(3) `GroundSample` に穴の印を足し、`SampleGround` は穴の上で false を返す（高さと印は入れる）。`RaycastGround` は穴を通り抜ける。(4) `SampleHeight` は今と同じ値を返す。(5) 保存された対応から升目の穴の番号を引き、番号ごとに開いている・塞いでいるを切り替えられる。始めは塞いでいる（当たりも問い合わせも地表のまま）。当たりと、対応する蓋のメッシュの表示を同時に切り替える。(6) 層が無ければ結果と費用が今と同じ。
@@ -13490,3 +13490,52 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: W4-WR17-HOLE-COOK
 - notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。
+
+## W3-WR13-NAV-GRADE-P1: 配置の検査が、進む向きによって通れる斜面を持つナビ（NVNAV 0.1）を読めるようにする
+- status: todo
+- after: W3-WR13-NAV-GRADE
+- done-when: (1) `Scripts/Level/nvnav_reader.py` が NVNAV の版 0.0 と 0.1 を読む。ヘッダの長さ（128 / 192 バイト）、升目あたりのバイト数（10 / 11）、許す印のビット（`0x1F` / `0x3F`）を版ごとに 1 か所で決め、ヘッダ長・タイル表の開始位置・本体の開始位置・タイルの長さ・印の検査がすべてその値を使う。ほかの版は今と同じく `UnsupportedVersion` で拒む。
+  (2) 0.1 では、`Docs/Architecture/NVNAVv0.md` の「読み手の検査順」と統合後の `CookedNavLoader.cpp` に合わせ、同じ順番と同じ名前の理由で不正な入力を拒む。対象は、192 バイト未満（`HeaderTooSmall`）、位置 132〜191 の 0 以外の値（`ReservedFieldNonZero`）、絶対の上限が有限でない・通常の上限以下・90 度を超える（`InvalidBakeSettings`）、`0x10` なしで `0x20` が立つ升目（`InvalidCellData`）。
+  (3) `NvnavGrid` が傾斜の絶対の上限を、`NvnavTile` が升目の 11 バイト目の `DirectionalClearanceQ` を持つ。0.0 では、絶対の上限は 0、`DirectionalClearanceQ` は `ClearanceQ` と同じ値にする（C++ の読み手と同じ扱い）。
+  (4) `DirectionalSlope`（`0x20`）の升目は、`validate_level.py --nav` では今の急斜面と同じく通れない升目として扱う。傾斜の上限を個別に持たない通り手の通行と同じ意味で、この升目の `Region` は常に 0。この扱いを `nvnav_reader.py` のコメントに書く。通れない印の集合 `0x1D` は変えない。
+  (5) 0.0 のファイルの読み取り結果、拒む理由、`validate_level.py` の報告の内容は今と変わらない。
+  (6) `Docs/Architecture/NVNAVv0.md` の、`nvnav_reader.py` が 0.1 を拒むという説明を、層 0 だけの 0.0 と 0.1 を読むという説明に直す。
+  (7) (1)〜(5) を差分と C++ の読み手を突き合わせて確かめ、`PROGRESS.md` に書く。`verify` の文法の検査が通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py`
+- paths: Scripts/Level/nvnav_reader.py, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W3-WR13-NAV-GRADE
+- notes: 統合ブランチの `nvnav_reader.py` と `task/W3-WR13-NAV-GRADE` のコードを読んで確かめた不具合。実行はしていない。今の読み手は版が (0, 0) でなければ `UnsupportedVersion` を返し、ヘッダ 128 バイト・升目あたり 10 バイト・印の上位 3 ビットの拒否も固定になっている。元のタスクの cook は、`absolute_max_slope_deg` が `max_walkable_slope_deg` より大きいときだけ 0.1 を書く。リポジトリのナビの記述にこの指定はまだ無いので、焼き直す資産は無い。層 1 以上のタイルを読むことは、このタスクに含めない。変更は Python と文書だけなので、`verify` はビルドの代わりに文法の検査にした。
+
+## W3-WR15-TRAIL-LOOK-P1: 確認用の地形 `GrasslandWorld` の層の表に `trail` の節を書き、踏み跡の上で地面が土に変わるようにする
+- status: todo
+- after: W1-SCENE, W3-WR15-TRAIL-LOOK
+- done-when: (1) `GrasslandWorld` の地形が `LayerTablePath` で使う層の表に、`layers` と同じ階層で `"trail": {"layer": "soil"}` を足す。`full_strength`・`edge_noise`・`edge_noise_wavelength_m` は書かず、コードの既定値（仮の値）を使う。鍵の名前と範囲は、統合後の `TerrainMaterialDesc.cpp` の読み取りと `Docs/Architecture/TerrainTrail.md` に合わせる。
+  (2) 指定する層は、層の表の `layers` と `GrasslandWorld` の地形の記述の塗りの層の両方にあり、`cliff_layer` とは別の層にする。`soil` がこの条件を満たさなければ、満たす土の層の名前を書き、選んだ理由を `PROGRESS.md` に残す。
+  (3) `GrasslandWorld` が既定の草原の表（`Assets/TerrainSpecs/Grassland/GrasslandLayers.json`）を共有していたら、`Assets/TerrainSpecs/GrasslandWorld/` に写しを作って `trail` を足し、`GrasslandWorld` を選んだときだけその写しを使う。専用の表がすでにあれば `GrasslandRoutine.cpp` は変えない。
+  (4) 既定の草原の層の表・地形の記述・見た目は変えない。
+  (5) 表の読み取りが失敗する条件と、`TERRAIN_COMPONENT_TRAIL_SKIPPED` の警告が出る条件のどちらにも当たらないことを、コードと突き合わせて確かめ、`PROGRESS.md` に書く。人が見る場所（`--scene=grassland --grassland-terrain=GrasslandWorld` の踏み跡のある所）と見どころ（道の上で地面が土に寄り、縁が崩れて見えること）も書く。
+  (6) Debug の `Game` と `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Game/GameModes/Grassland/GrasslandRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W3-WR15-TRAIL-LOOK
+- notes: 計画の該当箇所は `Docs/Plans/WorldFeatureRoadmap.md` の「WR15 踏み跡の見た目」（踏み跡の強さを、指定した層を強める地面の混ぜに使う）と「人が見る場所」（`GrasslandWorld` は計画の機能を全部入れた組）。`trail` の節が無い表では、踏み跡は地面の描画と表面の照会に影響しない。`W1-SCENE` と `W3-SCENE` の完了条件には、この節を書く作業が無い。行き先と `TRL0` は `W3-SCENE` が足すので、このタスクでは足さない。
+
+## W3-WR16-TRAIL-DEPOSIT-P1: 塗りの違う地形を 2 つ以上置いたとき、間接光の当たりの色を、光線が当たった地形の塗りで計算する
+- status: todo
+- after: W3-WR15-TRAIL-LOOK
+- done-when: (1) `RayTracingTerrainBlendSnapshot` が、スプラット（塗りの重みで最大 8 層を混ぜる方式）の値を地形ごとに持つ。上限は 4 つ（仮の値。C++ とシェーダーで 1 か所ずつの定数）。同じ `MegaTerrainSplat` を使う区画は 1 件にまとめ、`RenderingCoordinator.cpp` の `AppendMegaInstance` が、各インスタンスにどの件を使うかの番号を入れる。
+  (2) `DiffuseIndirectMain.glsl` の `TerrainSplatBounceAlbedo` が、当たったインスタンスの番号の値・アルベドの配列・重みの地図で色を求める。濡れ度の掛け方と、上位 4 層を選ぶ式は変えない。
+  (3) 固定の 3 層を混ぜる地形とスプラットの地形が同じシーンにあるとき、3 層の地形は 3 層の値、スプラットの地形は自分のスプラットの値で計算する（今は 3 層の値が全部の地形に使われる）。3 層の地形の値は、今と同じくシーンで 1 組のままにする。
+  (4) 踏み跡も、当たった地形の踏み跡の地図と設定で足す。`W3-WR15-TRAIL-LOOK` が入れた「最初の地形の区画だけに踏み跡を足す」印は、不要になれば消す。
+  (5) 上限を超えた地形は、ほかの地形の塗りで計算しない。決めた灰色の反射率（0.2。仮の値で定数 1 か所）に地形の基本色を掛けた色にし、警告を 1 回だけ出す。
+  (6) サンプル画像の配列を画素ごとに違う番号で引けない GPU（`bSampledImageArrayNonUniformIndexing` が偽）でも動くように、切り抜きを使わない構成のシェーダーは定数の番号で分岐して読む。使わない枠には既定の配列テクスチャを束ねる。通常と切り抜きの 2 本を合わせた 3 つの構成で、記述子の並びと定数の大きさをそろえる。
+  (7) スプラットの地形が 1 つだけのシーン、3 層の地形だけのシーン、地形の無いシーンでは、当たりの色の計算結果が今と同じになる。DDGI とパストレーサーは変えない。
+  (8) `Docs/Architecture/GpuLayoutRegistry.md` の「RTGI のスプラット」の節、`FramePacket.h` の「最初に光線のシーンへ入った材質の値を使う」という説明、`Docs/Architecture/TerrainTrail.md` の間接照明の説明を、新しい動きに直す。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。シェーダーの文法を調べる道具（glslangValidator など）が使えるときは、3 つの構成を通した結果も書く。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders/RTGI/DiffuseIndirectMain.glsl, Assets/Shaders/Common/TerrainLayerBlend.glsl, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/TerrainBlendShading.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/FramePacket.h, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/TerrainTrail.md, TASKS.md, PROGRESS.md
+- from: W3-WR16-TRAIL-DEPOSIT
+- notes: 統合ブランチのコードを読んで確かめた不具合で、実行はしていない。`AppendMegaInstance` は `bValid` も `bSplatValid` も立っていないときだけ `snapshot.Splat` に写すので、2 つ目以降の地形の値は捨てられる。シェーダーは、地形の印（`rayProxy.y`）が立つ全部の当たりで、その 1 組を読む。再現の条件は、`LayerTablePath` か塗りの違う `TerrainComponent` を 2 つ置き、RTGI を有効にすること。今の Game の場面にはスプラットの地形を 2 つ置くものが無いので、既存の場面の見た目は変わらない見込み。RenderThread と描画の記述子に触るので、絶対規則 6 の危険地帯に当たる。

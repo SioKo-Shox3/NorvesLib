@@ -5,8 +5,10 @@
 // ---------------------------------------------------------------------------
 #include "Rendering/Terrain/TerrainSystem.h"
 
+#include "Asset/CookedTerrainFormat.h"
 #include "Engine/Engine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -80,6 +82,7 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         TerrainSlot& slot = m_Slots[index];
         slot.Field = std::move(field);
+        slot.HoleStates.reset();
         slot.Puddle = {};
         slot.Previous = m_LastTerrain;
         slot.Next = TerrainHandle::InvalidIndex;
@@ -107,15 +110,8 @@ namespace NorvesLib::Core::Rendering::Terrain
 
     Container::TSharedPtr<const TerrainHeightField> TerrainSystem::FindTerrain(float x, float z) const
     {
-        for (uint32_t index = m_FirstTerrain; index != TerrainHandle::InvalidIndex; index = m_Slots[index].Next)
-        {
-            const TerrainSlot& slot = m_Slots[index];
-            if (slot.Field->Contains(x, z))
-            {
-                return slot.Field;
-            }
-        }
-        return {};
+        const TerrainSlot* slot = FindTerrainSlot(x, z);
+        return slot ? slot->Field : Container::TSharedPtr<const TerrainHeightField>{};
     }
 
     Container::TSharedPtr<const TerrainHeightField> TerrainSystem::GetTerrain(TerrainHandle handle) const
@@ -136,10 +132,26 @@ namespace NorvesLib::Core::Rendering::Terrain
     bool TerrainSystem::SampleGround(float x, float z, GroundSample& outSample, uint32_t lod) const
     {
         outSample = GroundSample{};
-        const TerrainHeightField* field = FindTerrainRaw(x, z);
-        if (!field)
+        const TerrainSlot* slot = FindTerrainSlot(x, z);
+        if (!slot)
         {
             return false;
+        }
+
+        const TerrainHeightField* field = slot->Field.get();
+        const TerrainHoleStates* states = slot->HoleStates.get();
+        if (states)
+        {
+            if (field->IsOpenHoleAt(x, z, states))
+            {
+                outSample.Height = field->SampleHeight(x, z);
+                outSample.bHole = true;
+                return false;
+            }
+            if (lod != 0u && field->HasOpenHoleInLodCell(x, z, lod, states))
+            {
+                lod = 0u;
+            }
         }
 
         const float height = field->SampleHeight(x, z, lod);
@@ -148,7 +160,9 @@ namespace NorvesLib::Core::Rendering::Terrain
             return false;
         }
 
-        const TerrainNormal normal = field->SampleNormal(x, z, TerrainNormalKind::Face, lod);
+        const TerrainNormal normal = states && lod == 0u
+            ? field->SampleGroundNormal(x, z, TerrainNormalKind::Face, states)
+            : field->SampleNormal(x, z, TerrainNormalKind::Face, lod);
         outSample.Height = height;
         outSample.Normal = Math::Vector3(normal.X, normal.Y, normal.Z);
         outSample.SlopeRadians = std::acos(normal.Y);
@@ -170,7 +184,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         {
             const TerrainSlot& slot = m_Slots[index];
             TerrainRayHit hit;
-            if (!slot.Field->Raycast(ray, maxDistance, hit, lod) ||
+            if (!slot.Field->Raycast(ray, maxDistance, hit, lod, nullptr, slot.HoleStates.get()) ||
                 (outHit.bValid && hit.Distance >= outHit.Distance))
             {
                 continue;
@@ -199,6 +213,70 @@ namespace NorvesLib::Core::Rendering::Terrain
         {
             outSamples[index] = GroundSample{};
         }
+    }
+
+    bool TerrainSystem::SetHoleOpen(TerrainHandle handle, uint32_t holeId, bool bOpen)
+    {
+        if (!IsLiveHandle(handle) || holeId == kInvalidTerrainHoleId)
+        {
+            return false;
+        }
+        TerrainSlot& slot = m_Slots[handle.Index];
+        const auto holes = slot.Field->GetSurfaceHoles();
+        const auto hole = std::lower_bound(holes.begin(), holes.end(), holeId,
+            [](const Asset::CookedTerrainSurfaceHole& entry, uint32_t id)
+            {
+                return entry.Id < id;
+            });
+        if (hole == holes.end() || hole->Id != holeId)
+        {
+            return false;
+        }
+        if ((slot.HoleStates && slot.HoleStates->IsOpen(holeId)) == bOpen)
+        {
+            return true;
+        }
+
+        auto states = slot.HoleStates
+            ? Container::MakeShared<TerrainHoleStates>(*slot.HoleStates)
+            : Container::MakeShared<TerrainHoleStates>();
+        states->SetOpen(holeId, bOpen);
+        if (states->IsAllClosed())
+        {
+            slot.HoleStates.reset();
+        }
+        else
+        {
+            slot.HoleStates = std::move(states);
+        }
+        return true;
+    }
+
+    bool TerrainSystem::IsHoleOpen(TerrainHandle handle, uint32_t holeId) const
+    {
+        if (!IsLiveHandle(handle))
+        {
+            return false;
+        }
+        const auto& states = m_Slots[handle.Index].HoleStates;
+        return states && states->IsOpen(holeId);
+    }
+
+    Container::TSharedPtr<const TerrainHoleStates> TerrainSystem::GetHoleStates(const TerrainHeightField& field) const
+    {
+        if (!field.HasSurfaceHoles())
+        {
+            return {};
+        }
+        for (uint32_t index = m_FirstTerrain; index != TerrainHandle::InvalidIndex; index = m_Slots[index].Next)
+        {
+            const TerrainSlot& slot = m_Slots[index];
+            if (slot.Field.get() == &field)
+            {
+                return slot.HoleStates;
+            }
+        }
+        return {};
     }
 
     void TerrainSystem::SetTileResident(uint32_t tileId, bool bResident)
@@ -299,14 +377,14 @@ namespace NorvesLib::Core::Rendering::Terrain
         SetWetness(0.0f);
     }
 
-    const TerrainHeightField* TerrainSystem::FindTerrainRaw(float x, float z) const
+    const TerrainSystem::TerrainSlot* TerrainSystem::FindTerrainSlot(float x, float z) const
     {
         for (uint32_t index = m_FirstTerrain; index != TerrainHandle::InvalidIndex; index = m_Slots[index].Next)
         {
             const TerrainSlot& slot = m_Slots[index];
             if (slot.Field->Contains(x, z))
             {
-                return slot.Field.get();
+                return &slot;
             }
         }
         return nullptr;
@@ -339,6 +417,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         }
 
         slot.Field.reset();
+        slot.HoleStates.reset();
         slot.Puddle = {};
         slot.Previous = TerrainHandle::InvalidIndex;
         --m_TerrainCount;
