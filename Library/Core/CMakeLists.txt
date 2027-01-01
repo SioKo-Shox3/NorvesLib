@@ -545,6 +545,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/Terrain/TerrainSystem.cpp
     Private/Rendering/Terrain/TerrainPlacementGround.cpp
     Private/Scatter/ScatterSystem.cpp
+    Private/Scatter/ScatterEdits.cpp
     Private/Rendering/MegaGeometryPass.cpp
     Private/Rendering/HiZPyramidPass.cpp
     Private/Rendering/SkinningComputePass.cpp
@@ -1176,6 +1177,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/Terrain/TerrainSystem.h
     Public/Rendering/Terrain/TerrainPlacementGround.h
     Public/Scatter/ScatterSystem.h
+    Public/Scatter/ScatterEdits.h
     # Object
     Public/Object/Invocation.h
     Public/Object/ObjectCast.h
