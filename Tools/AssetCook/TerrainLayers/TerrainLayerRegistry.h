@@ -26,6 +26,7 @@ namespace NorvesLib::Tools::AssetCook
         const ITerrainLayer* Layer;
         size_t OutputIndex;
         TerrainLayerOutput Output;
+        const char* Name; // 出力元の登録名。書き出し時のエラーに使う。
     };
 
     using TerrainLayerRegistrations = Core::Container::VariableArray<const TerrainLayerRegistration*>;

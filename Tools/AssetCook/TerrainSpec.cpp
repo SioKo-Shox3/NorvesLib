@@ -4,6 +4,7 @@
 #include "Asset/CookedTextureFormat.h"
 #include "Resource/GltfNativePath.h"
 #include "Text/JsonDocument.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <system_error>
@@ -643,6 +644,19 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool PublishMaskFields(TerrainLayerGrid& grid, TerrainMaskIntermediates& values, AnsiString& error)
+        {
+            // EnsureFlow の後は高さが変わらないので、公開済みの流れと埋めた高さをそのまま使う。
+            using Field = TerrainGridField;
+            return (grid.HasField(Field::FlowAccumulation) ||
+                    grid.PublishField(Field::FlowAccumulation, std::move(values.FlowAccumulation), error)) &&
+                   (grid.HasField(Field::FilledHeightM) ||
+                    grid.PublishField(Field::FilledHeightM, std::move(values.FilledHeightsM), error)) &&
+                   grid.PublishField(Field::Wetness, std::move(values.Wetness), error) &&
+                   grid.PublishField(Field::DryGrass, std::move(values.DryGrass), error) &&
+                   grid.PublishField(Field::Road, std::move(values.Road), error) &&
+                   grid.PublishField(Field::Rock, std::move(values.Rock), error);
+        }
     } // namespace
 
     bool ParseTerrainSpec(Span<const uint8_t> specBytes, const std::filesystem::path& specPath,
@@ -677,9 +691,30 @@ namespace NorvesLib::Tools::AssetCook
         {
             return FailField(absoluteSpec, "$", root, "ルートをオブジェクトにしてください。", outError);
         }
-        const char* rootKeys[] = {"version", "height_source", "height_mapping", "cell_size_m", "tile_cells",
-                                  "fit", "require_bit_depth", "smooth", "seed", "recipe", "outer_ring"};
-        if (!CheckKeys(root, "", rootKeys, sizeof(rootKeys) / sizeof(rootKeys[0]), absoluteSpec, outError))
+        TerrainLayerRegistrations registrations;
+        if (!AppendTerrainLayerRegistrations(registrations, outError))
+        {
+            return false;
+        }
+        VariableArray<const char*> rootKeys = {"version", "height_source", "height_mapping", "cell_size_m", "tile_cells",
+                                              "fit", "require_bit_depth", "smooth", "seed", "recipe", "outer_ring"};
+        for (const auto* registration : registrations)
+        {
+            if (!registration || !registration->SpecKey)
+            {
+                continue;
+            }
+            const char* key = registration->SpecKey;
+            const auto matches = [key](const char* existing)
+            {
+                return std::strcmp(existing, key) == 0;
+            };
+            if (std::none_of(rootKeys.begin(), rootKeys.end(), matches))
+            {
+                rootKeys.push_back(key);
+            }
+        }
+        if (!CheckKeys(root, "", rootKeys.data(), rootKeys.size(), absoluteSpec, outError))
         {
             return false;
         }
@@ -849,6 +884,10 @@ namespace NorvesLib::Tools::AssetCook
             }
             candidate.bHasOuterRing = true;
         }
+        if (!CreateTerrainLayers(registrations, root, absoluteSpec, candidate.CellSizeM, candidate.TileCells, candidate.Layers, outError))
+        {
+            return false;
+        }
         outSpec = std::move(candidate);
         return true;
     }
@@ -920,6 +959,31 @@ namespace NorvesLib::Tools::AssetCook
             outerInput.BlendM = outer.BlendM;
             settings.OuterRing = &outerInput;
         }
+        candidate.SourceWidth = imported.SourceWidth;
+        candidate.SourceHeight = imported.SourceHeight;
+        candidate.SourceBitDepth = imported.SourceBitDepth;
+        candidate.Warnings = std::move(imported.Warnings);
+        for (auto& warning : outerImported.Warnings)
+        {
+            AnsiString text = "outer_ring: ";
+            text += warning;
+            candidate.Warnings.push_back(std::move(text));
+        }
+
+        TerrainLayerGrid grid;
+        if (!grid.Initialize(std::move(imported.Grid), settings.CellSizeM, detail))
+        {
+            return FailStage("格子の初期化", absoluteSpec, detail, outError);
+        }
+        settings.Layers = candidate.Spec.Layers;
+        TerrainLayerInputReader inputs(candidate.SourceHash, candidate.InputFiles);
+        const auto seed = static_cast<uint32_t>(candidate.Spec.Seed);
+        TerrainLayerComputeContext context{grid, seed, candidate.Spec.Import.bFlipZ, inputs, candidate.Warnings};
+        if (!RunTerrainLayerStages(settings.Layers, TerrainLayerStage::Shape, TerrainLayerStage::Hole, context, detail))
+        {
+            return FailStage("層の計算", absoluteSpec, detail, outError);
+        }
+
         TerrainMaskFields fields;
         if (candidate.Spec.bHasRecipe)
         {
@@ -941,28 +1005,26 @@ namespace NorvesLib::Tools::AssetCook
                 candidate.InputFiles.push_back(rule.Path);
                 paints.push_back(std::move(image));
             }
-            if (!ComputeTerrainMasks(imported.Grid, candidate.Spec.CellSizeM, static_cast<uint32_t>(candidate.Spec.Seed),
-                                     candidate.Spec.Recipe, {paints.data(), paints.size()}, fields, detail))
+            TerrainMaskIntermediates values;
+            auto* intermediates = settings.Layers.empty() ? nullptr : &values;
+            if (!ComputeTerrainMasks(grid.GetHeights(), settings.CellSizeM, seed, candidate.Spec.Recipe,
+                                     paints, fields, detail, 0, intermediates) ||
+                (intermediates && !PublishMaskFields(grid, values, detail)))
             {
                 return FailStage("マスクの計算", candidate.Spec.SpecPath, detail, outError);
             }
             settings.Masks = &fields;
         }
-        if (!BuildCookedTerrain(imported.Grid, settings, candidate.Build, detail))
+        if (!RunTerrainLayerStages(settings.Layers, TerrainLayerStage::Environment, TerrainLayerStage::SpeciesDensity, context, detail))
         {
-            return FailStage("書き出し", candidate.Spec.HeightSourcePath, detail, outError);
+            return FailStage("層の計算", absoluteSpec, detail, outError);
+        }
+        if (!BuildCookedTerrain(grid.GetHeights(), settings, candidate.Build, detail))
+        {
+            const auto& path = settings.Layers.empty() ? candidate.Spec.HeightSourcePath : absoluteSpec;
+            return FailStage("書き出し", path, detail, outError);
         }
 
-        candidate.SourceWidth = imported.SourceWidth;
-        candidate.SourceHeight = imported.SourceHeight;
-        candidate.SourceBitDepth = imported.SourceBitDepth;
-        candidate.Warnings = std::move(imported.Warnings);
-        for (auto& warning : outerImported.Warnings)
-        {
-            AnsiString text = "outer_ring: ";
-            text += warning;
-            candidate.Warnings.push_back(std::move(text));
-        }
         outResult = std::move(candidate);
         return true;
     }

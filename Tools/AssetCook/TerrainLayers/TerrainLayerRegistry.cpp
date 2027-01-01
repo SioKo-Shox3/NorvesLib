@@ -2,6 +2,7 @@
 #include "TerrainLayerRegistry.h"
 
 #include "TerrainSpecInput.h"
+#include "Asset/AssetManifest.h"
 
 #include <new>
 #include <stdexcept>
@@ -192,10 +193,11 @@ namespace NorvesLib::Tools::AssetCook
                     if (format != CookedTexturePixelFormat::R8UNorm && format != CookedTexturePixelFormat::RG8UNorm &&
                         format != CookedTexturePixelFormat::RGBA8UNorm && format != CookedTexturePixelFormat::R16UNorm)
                     {
-                        error = "出力の画素形式は R8・RG8・RGBA8・R16 の UNorm にしてください。";
+                        error = AnsiString("FourCC「") + Core::Asset::FormatAssetPackageFourCCText(outputs[index].FourCC) +
+                                "」の画素形式は R8・RG8・RGBA8・R16 の UNorm にしてください。";
                         return false;
                     }
-                    bindings.push_back({instance.Layer.get(), index, std::move(outputs[index])});
+                    bindings.push_back({instance.Layer.get(), index, std::move(outputs[index]), instance.Registration->Name});
                 }
                 return true;
             };
