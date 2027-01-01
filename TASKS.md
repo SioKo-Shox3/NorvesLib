@@ -630,7 +630,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W7-WR35-SWE-SOLVER: 浅水方程式を CPU で解く部品を足す
-- status: todo
+- status: done
 - gr: WR35
 - done-when: (1) `Library/Core/Public/Simulation/ShallowWaterSolver.h` に、底の高さ・水深・流れの格子を持ち、1歩進める部品を置く。有限体積で、静水の復元（Audusse ら 2004）と HLL の流束を使い、底の摩擦はマニングの式を陰的に解く。(2) 式の作りとして、水深が負にならない、静止した湖が動かない、流入・流出を除いて水の量が保たれる。それぞれが成り立つ理由をコードのコメントに書く。(3) 境は、壁・流入（流量）・流出（自由・水位の指定）を升目の列で指定できる。遮る物の升目を持てる。(4) 時間の刻みは CFL の条件から決める。(5) 帯に分けて並列に解き、スレッド数で結果が変わらない。(6) 描画・地形・AssetCook に頼らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
