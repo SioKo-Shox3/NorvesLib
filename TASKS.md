@@ -145,7 +145,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR07 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR03-ENV-LAYER: 地形から流れ・日当たり・風当たり・土の深さの層 `ENV0` を焼く
-- status: todo
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS
 - gr: WR03
 - done-when: (1) 地形の記述に `environment` の節（緯度、卓越風の向き、各値の基準の大きさ）を足し、`ComputeTerrainMasks` の続きで4つの値を求めて NVTRN の `ENV0`（RGBA8・線形、意味の文字列つき）に書く。R=流れの集積、G=日当たり（平地が 0.5）、B=風当たり、A=土の深さ。(2) 全体の格子で計算し、タイルの共有辺の標本が一致する。スレッド数で結果が変わらない。(3) 節の無い記述の出力は、今とバイト単位で同じ。(4) `CookedTerrainFormat.h` に FourCC と意味の文字列を足し、実行時に `TerrainHeightField` から標本を引ける口を足す（層が無ければ既定値）。(5) `Docs/Architecture/NVTRNv0.md` に層を書く。

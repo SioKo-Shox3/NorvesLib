@@ -2,6 +2,7 @@
 #include "Rendering/Terrain/TerrainHeightFieldGrid.h"
 
 #include "Asset/AssetFileReader.h"
+#include "Asset/AssetManifest.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedTextureFormat.h"
 #include "Text/JsonDocument.h"
@@ -1101,51 +1102,66 @@ namespace NorvesLib::Core::Rendering::Terrain
                     }
                 }
             }
-            const int32_t puddleLayer = terrain.FindLayer(Asset::CookedTerrainFormatV0::PuddleLayerFourCC);
-            if (puddleLayer >= 0)
+
+            const auto readOptionalLayer = [&](Asset::AssetPackageFourCC fourCC, Asset::CookedTexturePixelFormat format,
+                                               const char* semantic, size_t bytesPerVertex, Container::VariableArray<uint8_t>& samples)
             {
-                const auto& layer = terrain.Layers[puddleLayer];
-                if (layer.Encoding != Asset::CookedTerrainFormatV0::LayerEncodingEmbeddedNvtex ||
-                    layer.PixelFormat != Asset::CookedTexturePixelFormat::R8UNorm ||
-                    layer.ColorSpace != Asset::CookedTextureColorSpace::Linear ||
-                    layer.Semantic != Asset::CookedTerrainFormatV0::PuddleSemantic)
+                const int32_t layerIndex = terrain.FindLayer(fourCC);
+                if (layerIndex < 0)
                 {
-                    outError = "NVTRN の PDL0 の形式・色空間・意味の文字列が約束と違います";
-                    return {};
+                    return true;
                 }
-                grid->PuddlePotential.resize(static_cast<size_t>(columns * rows));
+                const auto fail = [&](const char* reason)
+                {
+                    outError = "NVTRN の ";
+                    outError += Asset::FormatAssetPackageFourCCText(fourCC);
+                    outError += reason;
+                    return false;
+                };
+                const auto& layer = terrain.Layers[layerIndex];
+                if (layer.Encoding != Asset::CookedTerrainFormatV0::LayerEncodingEmbeddedNvtex ||
+                    layer.PixelFormat != format || layer.ColorSpace != Asset::CookedTextureColorSpace::Linear ||
+                    layer.Semantic != semantic)
+                {
+                    return fail(" の形式・色空間・意味の文字列が約束と違います");
+                }
+                samples.resize(static_cast<size_t>(columns * rows) * bytesPerVertex);
+                const size_t rowBytes = static_cast<size_t>(side) * bytesPerVertex;
                 for (size_t index = 0; index < terrain.Tiles.size(); ++index)
                 {
                     const auto& tile = terrain.Tiles[index];
                     const auto parsed = Asset::ParseCookedTexture(
-                        terrain.GetLayerBlob(static_cast<uint32_t>(index), static_cast<uint32_t>(puddleLayer)), true);
+                        terrain.GetLayerBlob(static_cast<uint32_t>(index), static_cast<uint32_t>(layerIndex)), true);
                     const auto& texture = parsed.Texture;
                     if (!parsed.Succeeded() || texture.Width != side || texture.Height != side ||
-                        texture.LayerCount != 1 || texture.PixelFormat != Asset::CookedTexturePixelFormat::R8UNorm ||
+                        texture.LayerCount != 1 || texture.PixelFormat != format ||
                         texture.ColorSpace != Asset::CookedTextureColorSpace::Linear ||
                         texture.MipCount != Asset::ComputeCookedTextureFullMipCount(static_cast<uint32_t>(side), static_cast<uint32_t>(side)))
                     {
-                        outError = "NVTRN の PDL0 の NVTEX の形式・大きさ・ミップ数が約束と違います";
-                        return {};
+                        return fail(" の NVTEX の形式・大きさ・ミップ数が約束と違います");
                     }
                     const auto mipBytes = texture.GetMipBytes(0);
-                    if (mipBytes.size() != static_cast<size_t>(side * side))
+                    if (mipBytes.size() != static_cast<size_t>(side) * rowBytes)
                     {
-                        outError = "NVTRN の PDL0 の mip0 のバイト数が約束と違います";
-                        return {};
+                        return fail(" の mip0 のバイト数が約束と違います");
                     }
                     // 共有辺は後に読むタイルの値で上書きする。
-                    for (uint32_t z = 0; z <= terrain.TileCells; ++z)
+                    const size_t column = static_cast<size_t>(tile.TileX) * terrain.TileCells;
+                    for (size_t z = 0; z < side; ++z)
                     {
-                        for (uint32_t x = 0; x <= terrain.TileCells; ++x)
-                        {
-                            const size_t source = static_cast<size_t>(z) * static_cast<size_t>(side) + x;
-                            const size_t column = static_cast<size_t>(tile.TileX) * terrain.TileCells + x;
-                            const size_t row = static_cast<size_t>(tile.TileZ) * terrain.TileCells + z;
-                            grid->PuddlePotential[row * grid->Columns + column] = mipBytes[source];
-                        }
+                        const size_t row = static_cast<size_t>(tile.TileZ) * terrain.TileCells + z;
+                        const size_t target = (row * grid->Columns + column) * bytesPerVertex;
+                        std::memcpy(samples.data() + target, mipBytes.data() + z * rowBytes, rowBytes);
                     }
                 }
+                return true;
+            };
+            if (!readOptionalLayer(Asset::CookedTerrainFormatV0::PuddleLayerFourCC, Asset::CookedTexturePixelFormat::R8UNorm,
+                                   Asset::CookedTerrainFormatV0::PuddleSemantic, 1u, grid->PuddlePotential) ||
+                !readOptionalLayer(Asset::CookedTerrainFormatV0::EnvironmentLayerFourCC, Asset::CookedTexturePixelFormat::RGBA8UNorm,
+                                   Asset::CookedTerrainFormatV0::EnvironmentSemantic, 4u, grid->Environment))
+            {
+                return {};
             }
             grid->BuildLodBounds();
             return Container::MakeShared<const TerrainHeightField>(GridTag{}, Container::TSharedPtr<const GridData>(std::move(grid)));
@@ -1537,6 +1553,15 @@ namespace NorvesLib::Core::Rendering::Terrain
         }
     }
 
+    size_t TerrainHeightField::GridData::NearestVertexIndex(float x, float z) const
+    {
+        const double u = (static_cast<double>(x) - FirstX) / Spacing;
+        const double v = (static_cast<double>(z) - FirstZ) / Spacing;
+        const uint32_t column = std::min(static_cast<uint32_t>(std::round(u)), Columns - 1);
+        const uint32_t row = std::min(static_cast<uint32_t>(std::round(v)), Rows - 1);
+        return static_cast<size_t>(row) * Columns + column;
+    }
+
     uint8_t TerrainHeightField::SampleSurface(float x, float z) const
     {
         if (!m_Grid || m_Grid->SplatLayerCount == 0 || !Contains(x, z))
@@ -1544,11 +1569,7 @@ namespace NorvesLib::Core::Rendering::Terrain
             return kInvalidTerrainSurfaceId;
         }
         const GridData& grid = *m_Grid;
-        const double u = (static_cast<double>(x) - grid.FirstX) / grid.Spacing;
-        const double v = (static_cast<double>(z) - grid.FirstZ) / grid.Spacing;
-        const uint32_t column = std::min(static_cast<uint32_t>(std::round(u)), grid.Columns - 1);
-        const uint32_t row = std::min(static_cast<uint32_t>(std::round(v)), grid.Rows - 1);
-        const size_t offset = (static_cast<size_t>(row) * grid.Columns + column) * grid.SplatLayerCount;
+        const size_t offset = grid.NearestVertexIndex(x, z) * grid.SplatLayerCount;
         uint8_t surfaceId = 0;
         for (uint32_t layer = 1; layer < grid.SplatLayerCount; ++layer)
         {
@@ -1572,11 +1593,7 @@ namespace NorvesLib::Core::Rendering::Terrain
             return 0.0f;
         }
         const GridData& grid = *m_Grid;
-        const double u = (static_cast<double>(x) - grid.FirstX) / grid.Spacing;
-        const double v = (static_cast<double>(z) - grid.FirstZ) / grid.Spacing;
-        const uint32_t column = std::min(static_cast<uint32_t>(std::round(u)), grid.Columns - 1);
-        const uint32_t row = std::min(static_cast<uint32_t>(std::round(v)), grid.Rows - 1);
-        return static_cast<float>(grid.PuddlePotential[static_cast<size_t>(row) * grid.Columns + column]) / 255.0f;
+        return static_cast<float>(grid.PuddlePotential[grid.NearestVertexIndex(x, z)]) / 255.0f;
     }
 
     Container::Span<const uint8_t> TerrainHeightField::GetPuddlePotential() const
@@ -1586,6 +1603,36 @@ namespace NorvesLib::Core::Rendering::Terrain
             return {};
         }
         return {m_Grid->PuddlePotential.data(), m_Grid->PuddlePotential.size()};
+    }
+
+    bool TerrainHeightField::HasEnvironment() const
+    {
+        return m_Grid && !m_Grid->Environment.empty();
+    }
+
+    TerrainEnvironmentSample TerrainHeightField::SampleEnvironment(float x, float z) const
+    {
+        if (!HasEnvironment() || !Contains(x, z))
+        {
+            return {};
+        }
+        const GridData& grid = *m_Grid;
+        const size_t offset = grid.NearestVertexIndex(x, z) * 4u;
+        TerrainEnvironmentSample sample;
+        sample.FlowAccumulation = grid.Environment[offset] / 255.0f;
+        sample.SunExposure = grid.Environment[offset + 1u] / 255.0f;
+        sample.WindExposure = grid.Environment[offset + 2u] / 255.0f;
+        sample.SoilDepth = grid.Environment[offset + 3u] / 255.0f;
+        return sample;
+    }
+
+    Container::Span<const uint8_t> TerrainHeightField::GetEnvironment() const
+    {
+        if (!HasEnvironment())
+        {
+            return {};
+        }
+        return {m_Grid->Environment.data(), m_Grid->Environment.size()};
     }
 
     uint32_t TerrainHeightField::GetSplatLayerCount() const

@@ -77,8 +77,10 @@ namespace NorvesLib::Tools::AssetCook
         // 静的ライブラリからも各層がリンクされるよう、各 .cpp で定義した定数を直接参照する。
         extern const TerrainLayerRegistration TerrainNormalLayerRegistration;
         extern const TerrainLayerRegistration TerrainRecipeLayerRegistration;
+        extern const TerrainLayerRegistration TerrainEnvironmentLayerRegistration;
         out.push_back(&TerrainNormalLayerRegistration);
         out.push_back(&TerrainRecipeLayerRegistration);
+        out.push_back(&TerrainEnvironmentLayerRegistration);
         return true;
     }
     catch (const std::bad_alloc&)

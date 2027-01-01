@@ -34,6 +34,11 @@ namespace NorvesLib::Core::Asset
         // R8UNorm・線形の埋め込み NVTEX。R は凹み度（0..255 → 0..1）、層が無い古いデータは 0 として読む。
         inline constexpr AssetPackageFourCC PuddleLayerFourCC = MakeAssetPackageFourCC('P', 'D', 'L', '0');
         inline constexpr const char* PuddleSemantic = "terrain.puddle.potential";
+        // RGBA8UNorm・線形の埋め込み NVTEX。各成分は無次元で、0..255 を 0..1 として読む。
+        // R は流れの集積を対数で正規化した値。大きいほど水が集まる。
+        // G は日当たり、B は風当たり、A は土の深さ。いずれも平地を 0.5 とする。
+        inline constexpr AssetPackageFourCC EnvironmentLayerFourCC = MakeAssetPackageFourCC('E', 'N', 'V', '0');
+        inline constexpr const char* EnvironmentSemantic = "terrain.environment.r=flow.g=sun.b=wind.a=soil_depth";
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('T', 'r', 'n', '0');
         inline constexpr const char* ManifestFormat = "nvtrn.v0.height16";
         // 高さは z 行ごとに x 昇順の uint16 リトルエンディアン標本。

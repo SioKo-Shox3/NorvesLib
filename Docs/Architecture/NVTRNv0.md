@@ -149,7 +149,7 @@ v0.1 ではヘッダ直後の 192..271 に外周の記述があり、レイヤ�
 
 共有辺のビットは位置から求めた 1 本以下で、角で点だけ接するタイルには立たない。
 他のビットは 0。外周は `(TileCells+1)²` 個の `uint16` を持つ HGT0 だけを格納し、
-法線・マスク・スプラットは持たない。writer は外周も z 昇順、各行 x 昇順に並べる。
+法線・マスク・スプラット・環境のレイヤは持たない。writer は外周も z 昇順、各行 x 昇順に並べる。
 読み手は表の順を問わず座標から番号を引く表を作り、穴には `0xFFFFFFFF` を入れる。
 
 ### 外周区画の NVMESH 生成
@@ -437,7 +437,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CookAssets.ps1 -Asse
 | `smooth` | ガウス平滑化の σ [m]。有限で 0 以上。既定 0（平滑化なし） |
 | `seed` | 0..4294967295 の整数。既定 0。マスクの値雑音に使い、スペックのバイトとしても `source_hash` に影響する。高さ処理には使わない |
 | 登録した層の節（`SpecKey`） | 省略可能。指定した節を使う層だけを生成する。節を持たない法線の層は常に生成する |
-| `recipe` | マスクを生成する層の節。指定すると MSK0・GRS0・PDL0、splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する。現在の登録では省略時は HGT0・NRM0 だけ |
+| `recipe` | 指定すると MSK0・GRS0・PDL0 を生成する。splat が 1 層以上なら SPL0、5 層以上なら SPL1 も生成する |
+| `environment` | 指定すると流れ・日当たり・風当たり・土の深さを ENV0 に書く。空のオブジェクトでも生成する。省略すると ENV0 を生成しない |
 
 整数入力の `min_m/max_m` は `max_m >= min_m` を求め、
 `heightM = min_m + v * (max_m - min_m) / D`（PNG8 は `D=255`、ほかは `65535`）で写像する。
@@ -525,6 +526,62 @@ PNG8 は `terrain_height_bit_depth=8` を含む警告を出し、1 段の高さ�
 `max >= min` を求める。`noise` は dry_grass と各 splat 層で共通し、
 省略したキーは `amplitude=0`・`scale_m=16`。振幅 0 なら雑音の影響はない。
 高さの条件は高さの写像後の絶対値 [m] を使う。
+
+### 環境 `environment` のキー・既定値・計算式
+
+ルートに `"environment": {}` を指定すると、近景の全体格子で 4 つの値を求めて `ENV0` に書く。
+`recipe` があれば、そこで求めた流入標本数を使う。`recipe` がなくても同じ方法で流入標本数を求める。
+外周の地形が落とす影は日当たりに含めない。
+
+すべてのキーは省略できる。表の既定値は [TerrainEnvironmentRule](../../Tools/AssetCook/TerrainMasks.h) の仮の値。
+緯度と北の方位には、実行時に太陽の位置を決める [SunPathSettings](../../Library/Core/Public/Environment/SunPath.h) と同じ既定値を使う。
+方位は 0 度が +X、90 度が +Z で、風向には風が吹いていく方位を指定する。
+表の `.` はオブジェクトの階層を表す。各数値は有限とし、どの階層でも未知のキーや重複したキーは拒否する。
+
+| キー | TerrainEnvironmentRule の欄 | 既定値・単位 | 範囲 | 意味 |
+| --- | --- | --- | --- | --- |
+| `latitude_deg` | `LatitudeDeg` | 55 度 | -90..90 | 緯度。北緯を正とする |
+| `north_azimuth_offset_deg` | `NorthAzimuthOffsetDeg` | 0 度 | 有限 | 北の方位 |
+| `wind_yaw_deg` | `WindYawDeg` | 0 度 | 有限 | 風が吹いていく方位 |
+| `flow.ref_cells` | `FlowRefCells` | 2000 標本 | 正 | 流れの値が 1 になる流入標本数 |
+| `sun.range` | `SunRange` | 1（無次元） | 正 | 平地に対する日射比が 1 からこの値だけ離れると、日当たりは 0 か 1 になる |
+| `sun.shadow_soft_deg` | `SunShadowSoftDeg` | 3 度 | 0 以上 | 影の境界を両側にぼかす角度 |
+| `wind.blur_sigma_m` | `WindBlurSigmaM` | 24 m | 0 以上 | 周囲の高さを求めるガウスぼかしの σ |
+| `wind.relief_full_m` | `WindReliefFullM` | 4 m | 正 | 高低差の項が ±1 に達する高低差の絶対値 |
+| `wind.relief_weight` | `WindReliefWeight` | 0.5（無次元） | 0 以上 | 高低差の重み |
+| `wind.slope_full_deg` | `WindSlopeFullDeg` | 30 度 | 0 より大きく 90 以下 | 風に正対する斜面で向きの項が 1 に達する傾斜 |
+| `wind.slope_weight` | `WindSlopeWeight` | 0.5（無次元） | 0 以上 | 斜面の向きの重み |
+| `soil.blur_sigma_m` | `SoilBlurSigmaM` | 8 m | 0 以上 | 凹みを求めるガウスぼかしの σ |
+| `soil.concave_full_m` | `SoilConcaveFullM` | 0.5 m | 正 | 凹みの項が ±1 に達する高低差の絶対値 |
+| `soil.slope_start_deg` | `SoilSlopeStartDeg` | 5 度 | `slope_zero_deg` 未満 | 土が浅くなり始める傾斜 |
+| `soil.slope_zero_deg` | `SoilSlopeZeroDeg` | 45 度 | `slope_start_deg` より大きい | 土の深さが 0 になる傾斜 |
+
+次の式では `sat(v) = clamp(v,0,1)`、`ramp(v,a,b) = sat((v-a)/(b-a))` とし、角度は度で表す。
+`F` は自分を含む流入標本数、`h` は量子化前の高さ [m]、`n` は上向きの単位法線、`slope` は斜面の傾斜。
+`blur(h,σ)` は高さのガウスぼかしで、σ が 0 なら元の高さを使う。
+風と土のどちらも半径 `ceil(3*σ/cell_size_m)` が 4096 標本を超えると計算を中止する。
+
+```text
+R = sat(ln(1+F) / ln(1+flow.ref_cells))
+G = sat(0.5 + 0.5 * (light/flat - 1) / sun.range)
+
+relief = clamp((h - blur(h,wind.blur_sigma_m)) / wind.relief_full_m, -1, 1)
+facing = clamp(-(n.x*cos(wind_yaw_deg) + n.z*sin(wind_yaw_deg)) / sin(wind.slope_full_deg), -1, 1)
+B = sat(0.5 + 0.5 * (wind.relief_weight*relief + wind.slope_weight*facing))
+
+concave = clamp((blur(h,soil.blur_sigma_m) - h) / soil.concave_full_m, -1, 1)
+A = (1 - ramp(slope,soil.slope_start_deg,soil.slope_zero_deg)) * sat(0.5 + 0.5*concave)
+```
+
+日射量 `light` は年の 80・172・266・355 日目について、昼を 8 等分した各区間の中央で
+`区間の時間数 * 可視率 * max(0, dot(n, 太陽への単位ベクトル))` を求め、全区間分を足した値。
+昼のない日は飛ばす。地形の仰角は 45 度刻みの 8 方位で最大値（下限 0 度）を求め、太陽の方位に合わせて線形補間する。
+`d = 太陽高度 - 地形の仰角`、`s = sun.shadow_soft_deg` とすると、可視率は `ramp(d,-s,s)`。
+`s=0` なら `d>0` のときだけ 1 で、ほかは 0。`flat` は法線を真上、地形の仰角を 0 度として同じ方法で求めた日射量。
+
+各値は無次元で、`round(255*値)` を 8bit で記録する。全体が平地で設定が既定値なら、
+日当たり・風当たり・土の深さは 0.5（8bit では 128）になる。
+流れは流入標本数を対数で正規化した値で、平地でも標本ごとに変わり得る。
 
 ### マスクの計算式
 
@@ -623,6 +680,7 @@ splat 以外は、ペイント適用後に `round(clamp(v,0,1)*255)` で 8bit �
    `dx=dh/dx, dz=dh/dz` を求め、`normalize(-dx,1,-dz)` を使う。
    次に `recipe` があればペイントを配列順に読み、同じ高さ格子で湿り・枯れ草・道・岩、splat の重み、
    草密度を求め、最後に凹み度を計算する。
+   `environment` があれば、続く `Environment` の段で流れ・日当たり・風当たり・土の深さを求める。
 4. 外周があれば、各段を終えた近景の高さと外周の入力から外周格子を作る。
    ファイル全体の min/max を float に丸め、`round((heightM-min)/(max-min)*65535)` を
    0..65535 へ制限して近景の高さを `uint16` に量子化する。min と max が等しければ 0 とする。
@@ -654,8 +712,9 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 読み手は R/G を `n=byte*2/255-1` で戻し、上向きの y を
 `sqrt(max(0,1-x²-z²))` で復元する。ミップは領域平均で生成し、法線の再正規化はしない。
 
-現在の登録順は法線、`recipe` の順。`recipe` があるときは HGT0・NRM0 に続けて、
-次の表のうち生成したレイヤだけを表の順に書く。すべて線形の NVTEX 全体を埋め込む。
+層の登録順は法線、`recipe`、`environment`。近景では HGT0・NRM0 に続けて、
+指定した節から生成したレイヤを次の表の順に書く。どちらの節もなければ HGT0・NRM0 だけを書く。
+表の各レイヤには線形の NVTEX 全体を埋め込む。
 
 | FourCC | NVTEX format / PixelFormat | 意味の文字列 | チャンネル |
 | --- | --- | --- | --- |
@@ -664,6 +723,7 @@ R に x、G に z を `round((n*0.5+0.5)*255)`（0..255 に制限）で符号化
 | `SPL1` | `nvtex.v0.rgba8.linear` / RGBA8UNorm | `terrain.splat:` + 層 4..7 の名前をカンマで連結 | RGBA=層 4..7。5 層以上のとき生成 |
 | `GRS0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.grass.density` | R=草密度 |
 | `PDL0` | `nvtex.v0.r8.linear` / R8UNorm | `terrain.puddle.potential` | R=凹み度（水たまりのできやすさ、0..1） |
+| `ENV0` | `nvtex.v0.rgba8.linear` / RGBA8UNorm | `terrain.environment.r=flow.g=sun.b=wind.a=soil_depth` | R=流れ、G=日当たり、B=風当たり、A=土の深さ |
 
 地形の GBuffer シェーダーは `PDL0` から凹み度を読む。
 実行時は `TerrainHeightField::HasPuddlePotential` で層の有無を確認でき、
@@ -758,7 +818,7 @@ out.push_back(&TerrainRecipeLayerRegistration);
 | 2 | `WaterCarve` | 水域を掘り、水深と水面の高さを求める | なし | `WDP0`・`WSL0` |
 | 3 | `Hole` | 穴にする升目を決める | なし | `HOL0` |
 | 4 | `Surface` | 確定した高さから法線と地表のマスクを求める | `NRM0`、`recipe` の `MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0` | なし |
-| 5 | `Environment` | 流れの集積・日当たり・風当たり・土の深さを求める | なし | `ENV0` |
+| 5 | `Environment` | 流れの集積・日当たり・風当たり・土の深さを求める | `ENV0` | なし |
 | 6 | `Protection` | 保護の強さを決める | なし | `PRT0` |
 | 7 | `Trail` | 踏み跡の強さと消えにくさを求める | なし | `TRL0` |
 | 8 | `SpeciesDensity` | 種ごとの密度を求める | なし | なし |
@@ -776,6 +836,7 @@ out.push_back(&TerrainRecipeLayerRegistration);
 `recipe` はペイントを適用した後の `Wetness`・`DryGrass`・`Road`・`Rock` を量子化前の値で公開する。
 別の層が 1 つでも先に公開すると、`recipe` があるスペックでは二重の公開になり cook が止まる。
 `FilledHeightM` と `FlowAccumulation` については `recipe` も未公開の値だけを追加する。
+`environment` は `EnsureFlow` で流れの集積を用意し、量子化前の `SunExposure`・`WindExposure`・`SoilDepth` を格子に公開する。
 
 追加の入力ファイルは `Compute` に渡る `TerrainLayerComputeContext::Inputs` を使い、
 `context.Inputs.Read(path, bytes, error)` で読む。読み取りに成功するとファイルの内容が `source_hash` に、
@@ -797,13 +858,12 @@ out.push_back(&TerrainRecipeLayerRegistration);
 
 #### 予約している層
 
-次の 6 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
+次の 5 層は地形の cook ではすべて未実装である。どの層も省略でき、なくても従来と同じように動く。
 標本はほかの層と同じく、タイルごとに `(TileCells + 1)²` の格子に並べる。
 意味の文字列（`Semantic`）は層を実装するときに決め、この表に書き足す。
 
 | FourCC | 画素の形式 | 意味 | 計算の段 |
 | --- | --- | --- | --- |
-| `ENV0` | RGBA8・線形 | R=流れの集積（対数で正規化）、G=日当たり、B=風当たり、A=土の深さ | `Environment` |
 | `TRL0` | RG8・線形 | R=踏み跡の強さ、G=消えにくさ | `Trail` |
 | `PRT0` | R8・線形 | 保護の強さ（0=なし、1=凍結） | `Protection` |
 | `HOL0` | R8・線形 | 穴の印。標本 (x, z) は、その標本を最小の角に持つ升目が穴かどうかを表す。値は 0 か 255 のみ | `Hole` |
@@ -841,7 +901,8 @@ JSON の空白や seed だけの変更もハッシュを変える。
 | 全体格子と値の受け渡し | [TerrainLayerGrid.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerGrid.cpp) |
 | 法線の計算 | [TerrainNormalLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainNormalLayer.cpp) |
 | `recipe` の読み取り、ペイント画像の読み込み、マスクの出力順 | [TerrainRecipeLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp) |
-| マスクの計算とペイントの適用 | [TerrainMasks.cpp](../../Tools/AssetCook/TerrainMasks.cpp) |
+| `environment` の読み取り、格子への値の公開と `ENV0` の出力 | [TerrainEnvironmentLayer.cpp](../../Tools/AssetCook/TerrainLayers/TerrainEnvironmentLayer.cpp) |
+| マスクと環境の計算、ペイントの適用 | [TerrainMasks.cpp](../../Tools/AssetCook/TerrainMasks.cpp) |
 | 登録した層のタイルの切り出し | [TerrainLayerTiles.cpp](../../Tools/AssetCook/TerrainLayers/TerrainLayerTiles.cpp) |
 | 高さの量子化とタイルの組み立て | [TerrainCooker.cpp](../../Tools/AssetCook/TerrainCooker.cpp) |
 
@@ -995,9 +1056,17 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 | --- | --- |
 | [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
 | [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
-| [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
+| [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`・`ENV0`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
 | [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
 
 `HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
 埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を
 `ParseCookedTexture(blob, true)` に渡し、`GetMipBytes(0)` で行優先のバイト列を得る。
+
+### 実行時の環境の読み取り
+
+[TerrainHeightField](../../Library/Core/Public/Rendering/Terrain/TerrainHeightField.h) の `HasEnvironment()` は
+`ENV0` を読み込んだときに `true` を返す。`SampleEnvironment(x, z)` は最も近い頂点の RGBA をそれぞれ
+255 で割り、`FlowAccumulation`・`SunExposure`・`WindExposure`・`SoilDepth` として返す。
+層がないときや座標が範囲外のときは流れが 0、ほかの 3 値が 0.5 になる。
+`GetEnvironment()` は高さ場が持つ行優先の配列を読み取り専用で返す。各頂点は RGBA 順の 4 バイトで、層がなければ配列は空になる。
