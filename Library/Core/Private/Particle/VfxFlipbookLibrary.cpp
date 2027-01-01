@@ -42,6 +42,21 @@ namespace NorvesLib::Core::Particle
             return true;
         }
 
+        bool IsUsableFlipbookTexture(const RHI::ITexture* texture, const VfxFlipbookImportSettings& settings, bool bLinear)
+        {
+            // sampler2D で読める 1 枚の絵で、各コマに縦横 1 画素以上が必要。
+            if (!texture || texture->GetArraySize() != 1 || texture->GetDepth() > 1 || texture->IsCubemap())
+            {
+                return false;
+            }
+            if (texture->GetWidth() < settings.Columns || texture->GetHeight() < settings.Rows)
+            {
+                return false;
+            }
+            // 密度、温度、移動量は sRGB の変換を通すと値が変わる。
+            return !bLinear || !RHI::GetFormatInfo(texture->GetFormat()).bSrgb;
+        }
+
         ParticleFlipbookFrame MakeFrame(const VfxFlipbookImportSettings& settings)
         {
             ParticleFlipbookFrame frame;
@@ -153,8 +168,7 @@ namespace NorvesLib::Core::Particle
                     }
                     auto& result = bMotion ? current->Motion : current->Main;
                     const auto* texture = handle.IsValid() ? textures.GetRHITexture(handle) : nullptr;
-                    // 密度、温度、移動量は sRGB の変換を通すと値が変わる。
-                    if (!texture || (bLinear && RHI::GetFormatInfo(texture->GetFormat()).bSrgb))
+                    if (!IsUsableFlipbookTexture(texture, current->Settings, bLinear))
                     {
                         result.State = ParticleFlipbookState::Failed;
                         return;

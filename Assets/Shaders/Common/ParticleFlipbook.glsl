@@ -79,31 +79,51 @@ ParticleFlipbookFrames ParticleFlipbookResolveFrames(ParticleFlipbookParams para
     return ParticleFlipbookFrames(current, next, blend);
 }
 
-// 呼び手が分岐や破棄の前に求めたコマ内の微分から、画像ごとにミップ段と内側の余白を決める。
+// コマの境界が画素の途中に来る段では、縮小時に隣のコマが混ざる。
+int ParticleFlipbookLimitLod(int maxLod, uint size, uint cells)
+{
+    if (cells == 1u)
+    {
+        return maxLod;
+    }
+    if (size % cells != 0u)
+    {
+        return 0;
+    }
+    return min(maxLod, findLSB(size / cells));
+}
+
+// 主の絵と動きの絵で、それぞれの大きさに合わせて段と読み取り範囲を決める。
 struct ParticleFlipbookFilter
 {
     float lod;
-    vec2 inset;
+    uvec2 coarseSize;
 };
 
 ParticleFlipbookFilter ParticleFlipbookMakeFilter(sampler2D atlas, uvec2 grid, vec2 cellDx, vec2 cellDy)
 {
-    vec2 cellSize = vec2(textureSize(atlas, 0)) / vec2(grid);
+    uvec2 size = uvec2(textureSize(atlas, 0));
+    vec2 cellSize = vec2(size) / vec2(grid);
     float footprint = max(length(cellDx * cellSize), length(cellDy * cellSize));
-    float maxLod = floor(log2(max(1.0, min(cellSize.x, cellSize.y))));
-    float lod = min(log2(max(1.0, footprint)), min(maxLod, float(textureQueryLevels(atlas) - 1)));
-    // 三線形補間で使う粗い段の半画素を、コマ内の座標に換算する。
-    vec2 coarseSize = vec2(textureSize(atlas, int(ceil(lod))));
-    return ParticleFlipbookFilter(lod, min(0.5 * vec2(grid) / coarseSize, vec2(0.5)));
+    int maxLod = textureQueryLevels(atlas) - 1;
+    maxLod = ParticleFlipbookLimitLod(maxLod, size.x, grid.x);
+    maxLod = ParticleFlipbookLimitLod(maxLod, size.y, grid.y);
+    float lod = min(log2(max(1.0, footprint)), float(maxLod));
+    return ParticleFlipbookFilter(lod, uvec2(textureSize(atlas, int(ceil(lod)))));
 }
 
 vec4 ParticleFlipbookSampleCell(sampler2D atlas, uvec2 grid, uint index, vec2 cellUV,
                                 ParticleFlipbookFilter sampling)
 {
-    // 左上を原点とし、右へ進んでから次の行へ移る。動きの補正後も隣のコマを読まない。
+    // 三線形補間で使う粗い方の段で、コマに丸ごと入る画素の範囲を求める。
     uvec2 cell = uvec2(index % grid.x, index / grid.x);
-    vec2 uv = clamp(cellUV, sampling.inset, 1.0 - sampling.inset);
-    return textureLod(atlas, (vec2(cell) + uv) / vec2(grid), sampling.lod);
+    uvec2 n = sampling.coarseSize;
+    uvec2 first = (cell * n + grid - 1u) / grid;
+    uvec2 end = ((cell + 1u) * n) / grid;
+    vec2 lower = vec2(first) + 0.5;
+    vec2 upper = max(vec2(end) - 0.5, lower);
+    vec2 pixel = (vec2(cell) + cellUV) * vec2(n) / vec2(grid);
+    return textureLod(atlas, clamp(pixel, lower, upper) / vec2(n), sampling.lod);
 }
 
 vec4 ParticleFlipbookSample(sampler2D image, sampler2D motion, ParticleFlipbookParams params,
