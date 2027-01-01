@@ -108,6 +108,7 @@ set(PRIVATE_SOURCES
     Private/Vegetation/ProtectionTerrainData.cpp
     Private/Vegetation/TerrainLayerSamples.h
     Private/Vegetation/TrailBaseGrid.cpp
+    Private/Vegetation/TrailFieldSave.h
     Private/Vegetation/TrailField.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Particle/SwordTrailRibbon.cpp

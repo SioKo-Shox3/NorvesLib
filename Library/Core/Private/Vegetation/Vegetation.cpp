@@ -1,4 +1,6 @@
 ﻿#include "Vegetation/Vegetation.h"
+#include "SimulationSave.h"
+#include "TrailFieldSave.h"
 #include "VegetationStateSave.h"
 
 #include "Rendering/GrassFieldRenderData.h"
@@ -61,32 +63,107 @@ namespace NorvesLib::Core::Vegetation
         return m_Clock.Reset() && m_State.Reset(0) && m_TrailField.Reset(0);
     }
 
-    bool Vegetation::SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept
+    namespace
     {
-        return !m_Clock.IsBusy() && m_State.Serialize(m_Clock.CaptureState(), outBytes);
+        constexpr uint32_t WorldSaveVersion = 1;
+
+        bool ReadSection(Simulation::SaveReader& reader, Container::Span<const uint8_t>& section) noexcept
+        {
+            uint64_t length;
+            if (!reader.Read(length) || length > reader.Remaining())
+            {
+                return false;
+            }
+            section = reader.Data.subspan(reader.Offset, static_cast<size_t>(length));
+            reader.Offset += section.size();
+            return true;
+        }
+    }
+
+    bool Vegetation::SerializeSimulation(Simulation::Bytes& outBytes) const noexcept
+    {
+        if (m_Clock.IsBusy())
+        {
+            return false;
+        }
+
+        const auto clock = m_Clock.CaptureState();
+        Simulation::Bytes vegetation;
+        Simulation::Bytes trails;
+        if (!m_State.Serialize(clock, vegetation) || !m_TrailField.Serialize(clock, trails))
+        {
+            return false;
+        }
+
+        Simulation::Bytes bytes{'N', 'V', 'W', 'S'};
+        Simulation::Write(bytes, WorldSaveVersion);
+        Simulation::Write(bytes, static_cast<uint64_t>(vegetation.size()));
+        bytes.insert(bytes.end(), vegetation.begin(), vegetation.end());
+        Simulation::Write(bytes, static_cast<uint64_t>(trails.size()));
+        bytes.insert(bytes.end(), trails.begin(), trails.end());
+        outBytes = std::move(bytes);
+        return true;
     }
 
     VegetationRestoreResult Vegetation::RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept
     {
+        using Result = VegetationRestoreResult;
         if (m_Clock.IsBusy())
         {
-            return VegetationRestoreResult::Busy;
+            return Result::Busy;
+        }
+        if (!bytes.data() || bytes.size() < 4 || bytes[0] != 'N' || bytes[1] != 'V' || bytes[3] != 'S')
+        {
+            return Result::InvalidData;
+        }
+        if (bytes[2] == 'V')
+        {
+            return Result::UnsupportedVersion;
+        }
+        Simulation::SaveReader reader{bytes, 4};
+        uint32_t version;
+        if (bytes[2] != 'W' || !reader.Read(version))
+        {
+            return Result::InvalidData;
+        }
+        if (version != WorldSaveVersion)
+        {
+            return Result::UnsupportedVersion;
+        }
+
+        Container::Span<const uint8_t> vegetation;
+        Container::Span<const uint8_t> trails;
+        if (!ReadSection(reader, vegetation) || !ReadSection(reader, trails) || reader.Remaining() != 0)
+        {
+            return Result::InvalidData;
         }
 
         VegetationState::SavedState saved;
-        const auto result = m_State.ReadSave(bytes, saved);
-        if (result != VegetationRestoreResult::Restored)
+        TrailField::SavedState savedTrails;
+        auto result = m_State.ReadSave(vegetation, saved);
+        if (result != Result::Restored)
+        {
+            return result;
+        }
+        result = m_TrailField.ReadSave(trails, saved.Clock, savedTrails);
+        if (result != Result::Restored)
         {
             return result;
         }
 
-        // 時計が端数と通算を検査し、復元に成功したときだけ植生にも反映する。
+        // 両方の検査が済んでから、時計が端数と通算を検査して時刻を戻す。
         bool bStepChanged;
         if (!m_Clock.RestoreState(saved.Clock, &bStepChanged))
         {
-            return VegetationRestoreResult::InvalidData;
+            return Result::InvalidData;
         }
-        return m_State.ApplySave(std::move(saved), bStepChanged, m_Clock);
+
+        // 植生が追いつく途中で CatchUpChunkTo を呼ぶと、その刻みの踏み跡を読めるようにする。
+        // 先に踏み跡の起点だけを戻し、植生が追いついてから残りの刻みを進める。
+        const auto trailResult = m_TrailField.ApplySave(savedTrails, bStepChanged, m_Clock);
+        result = m_State.ApplySave(std::move(saved), bStepChanged, m_Clock);
+        m_TrailField.FinishRestore(savedTrails);
+        return result == Result::Restored ? trailResult : result;
     }
 
     bool Vegetation::RegisterGrassField(GrassField* pField)

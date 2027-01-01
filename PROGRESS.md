@@ -25250,3 +25250,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 採った判断: 保護を変えた直後は、線分の通らない升目の値をすぐには変えず、次の刻みで切り下げる。植生の状態と同じ時期にそろえるため。
   - `TRL0` を持つ地形はまだ無いので、地形から元の値が入る様子を画面で見られるのは W3-WR14-TRAIL-COOK の後になる。
+- U5 踏み跡を植生と一緒に保存・復元する: 着地(直し 0 回)

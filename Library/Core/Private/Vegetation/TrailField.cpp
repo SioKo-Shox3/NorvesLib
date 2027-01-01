@@ -1,6 +1,8 @@
 ﻿#include "Vegetation/TrailField.h"
 
 #include "SimulationChunk.h"
+#include "SimulationSave.h"
+#include "TrailFieldSave.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
@@ -9,6 +11,9 @@
 
 namespace NorvesLib::Core::Vegetation
 {
+    using Simulation::Bytes;
+    using Simulation::SaveReader;
+    using Simulation::Write;
     using Simulation::Compact;
     using Simulation::CoordLess;
     using Simulation::MakeChunkKey;
@@ -145,6 +150,389 @@ namespace NorvesLib::Core::Vegetation
         m_StepDays = 0;
         ++m_Generation;
         return true;
+    }
+
+    namespace
+    {
+        constexpr uint32_t TrailSaveVersion = 1;
+
+        template<typename Map>
+        auto SortedKeys(const Map& entries)
+        {
+            Container::VariableArray<typename Map::key_type> keys;
+            keys.reserve(entries.size());
+            for (const auto& [key, value] : entries)
+            {
+                keys.push_back(key);
+            }
+            std::sort(keys.begin(), keys.end());
+            return keys;
+        }
+
+        bool ReadCoord(SaveReader& reader, uint32_t position, VegetationChunkCoord& coord) noexcept
+        {
+            const auto previous = coord;
+            return reader.Read(coord.X) && reader.Read(coord.Z) && (position == 0 || CoordLess(previous, coord));
+        }
+
+        // 強さと今日の量はどちらも番号順で、空のチャンクは書かない。
+        template<typename ReadValue>
+        bool ReadCells(SaveReader& reader, uint32_t cellCount, size_t recordSize, ReadValue readValue) noexcept
+        {
+            uint32_t count;
+            if (!reader.Read(count) || count == 0 || count > cellCount || count > reader.Remaining() / recordSize)
+            {
+                return false;
+            }
+            uint32_t previous = 0;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                uint32_t index;
+                float value;
+                if (!reader.Read(index) || index >= cellCount || (i != 0 && index <= previous) ||
+                    !reader.Read(value) || !Simulation::IsRatio(value) || !readValue(index, value))
+                {
+                    return false;
+                }
+                previous = index;
+            }
+            return true;
+        }
+    }
+
+    bool TrailField::Serialize(const WorldSimulationClockState& clock, Bytes& outBytes) const noexcept
+    {
+        if (clock.StepIndex != m_StepIndex || m_Today.size() > UINT32_MAX)
+        {
+            return false;
+        }
+
+        struct ChunkToWrite
+        {
+            const Chunk* Source;
+            uint64_t LastStep;
+            Container::VariableArray<uint32_t> Indices;
+        };
+        Container::VariableArray<ChunkToWrite> chunks;
+        for (const auto& [key, chunk] : m_Chunks)
+        {
+            const auto last = chunk.bStopped ? m_StepIndex : GetLastStepIndex(chunk.Coord);
+            ChunkToWrite entry{&chunk, last, {}};
+            for (const auto& [index, offset] : chunk.Offsets)
+            {
+                // 元の値のままでも、遅れを進めるときに上限で切られる升目は起点が要る。
+                const auto& cell = chunk.Cells[offset];
+                if (DiffersFromBase(cell) ||
+                    (last < m_StepIndex && cell.Strength > 1.0f - chunk.Protection.NoTrail.Get(index)))
+                {
+                    entry.Indices.push_back(index);
+                }
+            }
+            if (!entry.Indices.empty())
+            {
+                std::sort(entry.Indices.begin(), entry.Indices.end());
+                chunks.push_back(std::move(entry));
+            }
+        }
+        if (chunks.size() > UINT32_MAX)
+        {
+            return false;
+        }
+        std::sort(chunks.begin(), chunks.end(), [](const ChunkToWrite& a, const ChunkToWrite& b)
+        {
+            return CoordLess(a.Source->Coord, b.Source->Coord);
+        });
+
+        Bytes bytes{'N', 'V', 'T', 'F'};
+        Write(bytes, TrailSaveVersion);
+        Write(bytes, m_Config.ChunkSizeMeters);
+        Write(bytes, m_CellsPerSide);
+        Write(bytes, GetBakedAssetHash());
+        Write(bytes, m_StepIndex);
+        Write(bytes, static_cast<uint32_t>(chunks.size()));
+        for (const auto& entry : chunks)
+        {
+            const Chunk& chunk = *entry.Source;
+            Write(bytes, chunk.Coord.X);
+            Write(bytes, chunk.Coord.Z);
+            Write(bytes, entry.LastStep);
+            Write(bytes, static_cast<uint32_t>(entry.Indices.size()));
+            for (uint32_t index : entry.Indices)
+            {
+                const auto& cell = chunk.Cells[chunk.Offsets.at(index)];
+                Write(bytes, index);
+                Write(bytes, cell.Strength);
+                bytes.push_back(cell.bVisible ? 1 : 0);
+            }
+            if (entry.LastStep < m_StepIndex)
+            {
+                // 地図が既に変わっていても、遅れた分にはチャンクが持つ写しを使う。
+                Simulation::WritePlane(bytes, chunk.Protection.Freeze);
+                Simulation::WritePlane(bytes, chunk.Protection.NoTrail);
+            }
+        }
+
+        Write(bytes, static_cast<uint32_t>(m_Today.size()));
+        for (auto walker : SortedKeys(m_Today))
+        {
+            const auto& amounts = m_Today.at(walker);
+            if (amounts.size() > UINT32_MAX)
+            {
+                return false;
+            }
+            Container::VariableArray<VegetationChunkCoord> coords;
+            for (const auto& [key, cells] : amounts)
+            {
+                coords.push_back({static_cast<int32_t>(key >> 32), static_cast<int32_t>(key)});
+            }
+            std::sort(coords.begin(), coords.end(), CoordLess<VegetationChunkCoord>);
+            Write(bytes, walker);
+            Write(bytes, static_cast<uint32_t>(coords.size()));
+            for (const auto coord : coords)
+            {
+                const auto& cells = amounts.at(MakeChunkKey(coord));
+                Write(bytes, coord.X);
+                Write(bytes, coord.Z);
+                Write(bytes, static_cast<uint32_t>(cells.size()));
+                for (auto index : SortedKeys(cells))
+                {
+                    Write(bytes, index);
+                    Write(bytes, cells.at(index));
+                }
+            }
+        }
+        outBytes = std::move(bytes);
+        return true;
+    }
+
+    VegetationRestoreResult TrailField::ReadSave(Container::Span<const uint8_t> bytes,
+                                                 const WorldSimulationClockState& clock, SavedState& out) const noexcept
+    {
+        using Result = VegetationRestoreResult;
+        if (bytes.size() < 8 || bytes[0] != 'N' || bytes[1] != 'V' || bytes[2] != 'T' || bytes[3] != 'F')
+        {
+            return Result::InvalidData;
+        }
+        SaveReader reader{bytes, 4};
+        uint32_t version;
+        if (!reader.Read(version) || version != TrailSaveVersion)
+        {
+            return Result::UnsupportedVersion;
+        }
+
+        // 件数は少なくとも各チャンクに升目が一つ入る長さで確かめ、読めた分だけ格納する。
+        constexpr size_t cellBytes = sizeof(uint32_t) + sizeof(float);
+        constexpr size_t chunkBytes = 2 * sizeof(int32_t) + sizeof(uint32_t);
+        constexpr size_t trailBytes = chunkBytes + sizeof(uint64_t) + cellBytes + 1;
+        constexpr size_t amountBytes = chunkBytes + cellBytes;
+        constexpr size_t walkerBytes = sizeof(TrailWalkerId) + sizeof(uint32_t) + amountBytes;
+        uint64_t step;
+        uint32_t count;
+        if (!reader.Read(out.ChunkSizeMeters) || !std::isfinite(out.ChunkSizeMeters) || out.ChunkSizeMeters <= 0 ||
+            !reader.Read(out.CellsPerSide) || out.CellsPerSide == 0 || out.CellsPerSide > 256 ||
+            !reader.Read(out.BakedAssetHash) || !reader.Read(step) || step != clock.StepIndex ||
+            !reader.Read(count) || count > reader.Remaining() / trailBytes)
+        {
+            return Result::InvalidData;
+        }
+
+        const uint32_t cellCount = out.CellsPerSide * out.CellsPerSide;
+        VegetationChunkCoord coord;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            uint64_t last;
+            if (!ReadCoord(reader, i, coord) || !reader.Read(last) || last > step)
+            {
+                return Result::InvalidData;
+            }
+            Chunk& chunk = out.Chunks[MakeChunkKey(coord)];
+            chunk.Coord = coord;
+            const auto readStrength = [&](uint32_t index, float strength)
+            {
+                bool bVisible;
+                if (!reader.ReadFlag(bVisible))
+                {
+                    return false;
+                }
+                chunk.Offsets.emplace(index, chunk.Cells.size());
+                chunk.Cells.push_back({strength, 0, 0, bVisible});
+                return true;
+            };
+            if (!ReadCells(reader, cellCount, cellBytes + 1, readStrength))
+            {
+                return Result::InvalidData;
+            }
+            if (last < step)
+            {
+                if (!reader.ReadPlane(chunk.Protection.Freeze, cellCount) ||
+                    !reader.ReadPlane(chunk.Protection.NoTrail, cellCount))
+                {
+                    return Result::InvalidData;
+                }
+                out.Delays.push_back({{coord, last}});
+            }
+        }
+
+        if (!reader.Read(count) || count > reader.Remaining() / walkerBytes)
+        {
+            return Result::InvalidData;
+        }
+        TrailWalkerId previous = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            TrailWalkerId walker;
+            uint32_t chunks;
+            if (!reader.Read(walker) || (i != 0 && walker <= previous) || !reader.Read(chunks) ||
+                chunks == 0 || chunks > reader.Remaining() / amountBytes)
+            {
+                return Result::InvalidData;
+            }
+            previous = walker;
+            auto& amounts = out.Today[walker];
+            for (uint32_t j = 0; j < chunks; ++j)
+            {
+                if (!ReadCoord(reader, j, coord))
+                {
+                    return Result::InvalidData;
+                }
+                auto& cells = amounts[MakeChunkKey(coord)];
+                const auto readAmount = [&](uint32_t index, float amount)
+                {
+                    if (amount <= 0)
+                    {
+                        return false;
+                    }
+                    cells.emplace(index, amount);
+                    return true;
+                };
+                if (!ReadCells(reader, cellCount, cellBytes, readAmount))
+                {
+                    return Result::InvalidData;
+                }
+            }
+        }
+        return reader.Remaining() == 0 ? Result::Restored : Result::InvalidData;
+    }
+
+    VegetationRestoreResult TrailField::ApplySave(SavedState& saved, bool bStepChanged,
+                                                  const WorldSimulationClock& clock) noexcept
+    {
+        using Result = VegetationRestoreResult;
+        Result result = Result::Restored;
+        const bool bSizeChanged = !SameBits(saved.ChunkSizeMeters, m_Config.ChunkSizeMeters);
+        const bool bCellsChanged = saved.CellsPerSide != m_CellsPerSide;
+        if (saved.BakedAssetHash != GetBakedAssetHash())
+        {
+            NORVES_LOG_WARNING("TrailField", "焼いた資産のハッシュが異なるため踏み跡の差と今日の量を破棄します。");
+            result = Result::DiscardedAssetMismatch;
+        }
+        else if (bStepChanged || bSizeChanged || bCellsChanged)
+        {
+            NORVES_LOG_WARNING("TrailField", "設定が異なるため踏み跡の差と今日の量を破棄します。"
+                               "stepChanged=%d sizeChanged=%d cellsChanged=%d",
+                               bStepChanged, bSizeChanged, bCellsChanged);
+            result = Result::DiscardedConfigMismatch;
+        }
+        if (result != Result::Restored)
+        {
+            saved.Chunks.clear();
+            saved.Today.clear();
+            saved.Delays.clear();
+        }
+
+        m_StepIndex = clock.GetStepIndex();
+        m_StepDays = clock.GetStepDays();
+        m_Active.clear();
+        // 復元前の値は、追いついた後で版を進めるチャンクを選ぶために残す。
+        m_Chunks.swap(saved.Chunks);
+        m_Today = std::move(saved.Today);
+        for (auto& [key, chunk] : m_Chunks)
+        {
+            for (const auto& [index, offset] : chunk.Offsets)
+            {
+                const auto initial = InitialCell(chunk.Coord, index);
+                auto& cell = chunk.Cells[offset];
+                cell.BaseStrength = initial.BaseStrength;
+                cell.Persistence = initial.Persistence;
+                SetStrength(cell, cell.Strength);
+            }
+        }
+
+        for (auto& [key, detached] : m_Detached)
+        {
+            detached.LastStep = m_StepIndex;
+        }
+        // CatchUpChunkTo が進めるのは外れたチャンクだけなので、遅れている間だけ外す。
+        for (auto& delay : saved.Delays)
+        {
+            const auto key = MakeChunkKey(delay.Chunk.Coord);
+            delay.bReattach = m_Detached.insert_or_assign(key, delay.Chunk).second;
+        }
+        return result;
+    }
+
+    bool TrailField::ChangedSince(const Chunk& previous) const noexcept
+    {
+        for (const auto& [index, offset] : previous.Offsets)
+        {
+            const auto& before = previous.Cells[offset];
+            const auto after = ReadCell(previous.Coord, index);
+            if (!SameBits(before.Strength, after.Strength) || before.bVisible != after.bVisible)
+            {
+                return true;
+            }
+        }
+        // 復元前に記録がなかった升目は、焼いた元の値と比べる。
+        const auto current = m_Chunks.find(MakeChunkKey(previous.Coord));
+        if (current != m_Chunks.end())
+        {
+            for (const auto& [index, offset] : current->second.Offsets)
+            {
+                if (!previous.Offsets.contains(index) && DiffersFromBase(current->second.Cells[offset]))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void TrailField::FinishRestore(const SavedState& saved) noexcept
+    {
+        for (const auto& delay : saved.Delays)
+        {
+            const auto key = MakeChunkKey(delay.Chunk.Coord);
+            CatchUp(m_Detached.at(key), m_StepIndex, false);
+            if (delay.bReattach)
+            {
+                m_Detached.erase(key);
+            }
+        }
+
+        // 次の回復か加算の始めに、記録のない升目への上限も含めて地図から引き直す。
+        m_Protection = {};
+        m_ProtectionRevision = 0;
+        m_bProtectionMapChanged = true;
+        for (auto& base : m_Bases)
+        {
+            base.bCheckProtection = true;
+        }
+        for (auto& [key, chunk] : m_Chunks)
+        {
+            chunk.Protection = {};
+            ResumeChunk(chunk);
+            if (!saved.Chunks.contains(key) && HasDifference(chunk.Coord))
+            {
+                MarkChanged(chunk.Coord);
+            }
+        }
+        for (const auto& [key, previous] : saved.Chunks)
+        {
+            if (ChangedSince(previous))
+            {
+                MarkChanged(previous.Coord);
+            }
+        }
     }
 
     void TrailField::SetProtectionMap(const ProtectionMap* pMap) noexcept
@@ -879,7 +1267,7 @@ namespace NorvesLib::Core::Vegetation
         }
     }
 
-    void TrailField::CatchUp(DetachedChunk& detached, uint64_t stepIndex) noexcept
+    void TrailField::CatchUp(DetachedChunk& detached, uint64_t stepIndex, bool bMarkChanges) noexcept
     {
         if (detached.LastStep == stepIndex)
         {
@@ -892,7 +1280,10 @@ namespace NorvesLib::Core::Vegetation
             PrepareCoefficients(chunk);
             while (detached.LastStep < stepIndex && Recover(chunk))
             {
-                MarkChanged(chunk.Coord);
+                if (bMarkChanges)
+                {
+                    MarkChanged(chunk.Coord);
+                }
                 ++detached.LastStep;
             }
             if (chunk.bStopped && !HasDifference(chunk.Coord))
@@ -962,6 +1353,12 @@ namespace NorvesLib::Core::Vegetation
         return true;
     }
 
+    bool TrailField::DiffersFromBase(const TrailCell& cell) const noexcept
+    {
+        return !SameBits(cell.Strength, cell.BaseStrength) ||
+               cell.bVisible != (cell.BaseStrength >= m_Config.ShowThreshold);
+    }
+
     bool TrailField::HasDifference(VegetationChunkCoord coord) const noexcept
     {
         const auto it = m_Chunks.find(MakeChunkKey(coord));
@@ -972,8 +1369,7 @@ namespace NorvesLib::Core::Vegetation
         const auto& cells = it->second.Cells;
         return std::any_of(cells.begin(), cells.end(), [this](const TrailCell& cell)
         {
-            return !SameBits(cell.Strength, cell.BaseStrength) ||
-                   cell.bVisible != (cell.BaseStrength >= m_Config.ShowThreshold);
+            return DiffersFromBase(cell);
         });
     }
 

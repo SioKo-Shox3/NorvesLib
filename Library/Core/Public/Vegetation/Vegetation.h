@@ -46,13 +46,15 @@ namespace NorvesLib::Core::Vegetation
 
         /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を一緒に初期化する。 */
         bool ResetSimulation() noexcept;
-        /** @brief 時計と植生を進めずに保存する。失敗時は出力を変えない。 */
+        /** @brief 時計、植生、踏み跡を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
         /**
-         * @brief 時計と植生を復元し、外れているチャンクも含めて保存時の刻みまで進める。
-         * 遅れていた刻みの入力を問い合わせるため、入力の持ち主は先に復元しておくこと。
-         * 遅れた分には保存した凍結の強さを使い、続きは次の刻みの始めにある地図に従う。
-         * Advance 中や入力の問い合わせ中は断る。
+         * @brief 時計、植生、踏み跡を復元し、外れたチャンクも含めて復元後の時計に追いつかせる。
+         * 入力の持ち主を先に復元し、焼いた踏み跡の格子を AttachBase で付けておくこと。
+         * 保存時の格子がないとハッシュが合わず、踏み跡の差と今日の量を捨てる。
+         * 遅れた分には保存した保護を使い、続きは次の刻みか AddSegment の始めにある地図に従う。
+         * 両方の差を戻せたら Restored、差を捨てたらその理由を返す。両方なら植生の理由を優先する。
+         * どちらの差を捨てたかはログに残す。データが不正なときや時計の進行中、入力の問い合わせ中は何も変えない。
          */
         VegetationRestoreResult RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept;
 

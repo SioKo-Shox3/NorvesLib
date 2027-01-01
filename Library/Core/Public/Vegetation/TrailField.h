@@ -128,6 +128,15 @@ namespace NorvesLib::Core::Vegetation
         }
 
     private:
+        friend class Vegetation;
+        struct SavedState;
+
+        bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
+        VegetationRestoreResult ReadSave(Container::Span<const uint8_t> bytes, const WorldSimulationClockState& clock,
+                                         SavedState& out) const noexcept;
+        VegetationRestoreResult ApplySave(SavedState& saved, bool bStepChanged, const WorldSimulationClock& clock) noexcept;
+        void FinishRestore(const SavedState& saved) noexcept;
+
         struct Base
         {
             TrailBaseId Id;
@@ -161,13 +170,15 @@ namespace NorvesLib::Core::Vegetation
             uint64_t Value;
         };
 
+        bool DiffersFromBase(const TrailCell& cell) const noexcept;
+        bool ChangedSince(const Chunk& previous) const noexcept;
         void PrepareStep(bool bStepDaysChanged) noexcept;
         Chunk& GetOrCreateChunk(VegetationChunkCoord coord, bool& outInserted) noexcept;
         void SampleProtection(Chunk& chunk) const noexcept;
         void CheckBaseProtection(const Container::VariableArray<ProtectionBounds>& changed) noexcept;
         void TrackLimitedCells(VegetationChunkCoord coord) noexcept;
         void ResumeChunk(Chunk& chunk) noexcept;
-        void CatchUp(DetachedChunk& detached, uint64_t stepIndex) noexcept;
+        void CatchUp(DetachedChunk& detached, uint64_t stepIndex, bool bMarkChanges = true) noexcept;
         void CatchUpBounds(const ProtectionBounds& bounds) noexcept;
         void CatchUpBase(const TrailBaseGrid& grid) noexcept;
         void BuildCoverage(Base& base) const noexcept;
