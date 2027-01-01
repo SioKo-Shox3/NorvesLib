@@ -294,6 +294,8 @@ namespace NorvesLib::Core::Vegetation
         , m_FieldId(g_NextFieldId.fetch_add(1, std::memory_order_relaxed))
         , m_Revision(other.m_Revision)
         , m_SpeciesRevision(other.m_SpeciesRevision)
+        , m_ChunkHistory(other.m_ChunkHistory)
+        , m_OldestCollectableRevision(other.m_OldestCollectableRevision)
     {
         // 元の写しからは新しい領域が見えないので、区画の使用履歴は引き継がない。
         for (auto& [key, chunk] : m_Chunks)
@@ -349,6 +351,8 @@ namespace NorvesLib::Core::Vegetation
         std::swap(m_FieldId, other.m_FieldId);
         std::swap(m_Revision, other.m_Revision);
         std::swap(m_SpeciesRevision, other.m_SpeciesRevision);
+        m_ChunkHistory.swap(other.m_ChunkHistory);
+        std::swap(m_OldestCollectableRevision, other.m_OldestCollectableRevision);
     }
 
     const GrassFieldDesc& GrassField::GetDesc() const
@@ -547,6 +551,7 @@ namespace NorvesLib::Core::Vegetation
             {
                 const Chunk& chunk = it->second;
                 m_RetiredSlots.push_back({chunk.Slot, chunk.WrittenAt, m_SnapshotSerial});
+                m_ChunkHistory.push_back({chunk.Coord, m_Revision});
                 m_RenderChunks.Erase(chunk.Coord.X, chunk.Coord.Z);
                 m_Chunks.erase(it);
             }
@@ -576,6 +581,7 @@ namespace NorvesLib::Core::Vegetation
                 if (entry.bRemoved)
                 {
                     chunk.ContentRevision = m_Revision;
+                    m_ChunkHistory.push_back({chunk.Coord, m_Revision});
                     m_RenderChunks.Set({chunk.Coord.X, chunk.Coord.Z, chunk.Slot * layerABytes,
                                         chunk.Slot * layerBBytes, chunk.ContentRevision});
                 }
@@ -612,6 +618,7 @@ namespace NorvesLib::Core::Vegetation
             }
             chunk.Coord = update.Coord;
             chunk.ContentRevision = m_Revision;
+            m_ChunkHistory.push_back({chunk.Coord, m_Revision});
             chunk.WrittenAt = m_SnapshotSerial;
             const uint32_t offsetA = chunk.Slot * layerABytes;
             const uint32_t offsetB = chunk.Slot * layerBBytes;
@@ -619,6 +626,15 @@ namespace NorvesLib::Core::Vegetation
             // LayerB の A は基礎の枯れ度（cook が地形の枯れ草を写す）なのでそのまま保つ。
             std::memcpy(m_Pixels->LayerB.data() + offsetB, update.LayerB.data(), layerBBytes);
             m_RenderChunks.Set({chunk.Coord.X, chunk.Coord.Z, offsetA, offsetB, chunk.ContentRevision});
+        }
+
+        // 大量に除去すると上限も下がる。版の途中で切っても、その版より後の記録はすべて残る。
+        const size_t historyLimit = 2 * std::max<size_t>(m_Chunks.size(), 64);
+        while (m_ChunkHistory.size() > historyLimit)
+        {
+            const size_t discardCount = m_ChunkHistory.size() / 2;
+            m_OldestCollectableRevision = m_ChunkHistory[discardCount - 1].Revision;
+            m_ChunkHistory.erase(m_ChunkHistory.begin(), m_ChunkHistory.begin() + discardCount);
         }
         return true;
     }
@@ -674,6 +690,25 @@ namespace NorvesLib::Core::Vegetation
     {
         const Chunk* chunk = FindChunk(coord);
         return chunk ? chunk->ContentRevision : 0;
+    }
+
+    bool GrassField::CollectChangedChunks(uint64_t sinceRevision, Container::VariableArray<GrassChunkCoord>& outChunks) const
+    {
+        outChunks.clear();
+        if (sinceRevision < m_OldestCollectableRevision || sinceRevision > m_Revision)
+        {
+            return false;
+        }
+
+        Container::UnorderedSet<uint64_t> seen;
+        for (auto it = m_ChunkHistory.rbegin(); it != m_ChunkHistory.rend() && it->Revision > sinceRevision; ++it)
+        {
+            if (seen.insert(MakeChunkKey(it->Coord)).second)
+            {
+                outChunks.push_back(it->Coord);
+            }
+        }
+        return true;
     }
 
     const GrassField::Chunk* GrassField::FindChunk(GrassChunkCoord coord) const

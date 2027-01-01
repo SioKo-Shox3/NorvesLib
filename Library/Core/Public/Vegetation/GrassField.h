@@ -119,6 +119,11 @@ namespace NorvesLib::Core::Vegetation
         uint64_t GetFieldId() const;
         /** @brief いずれかの層の画素が最後に変わったときの場の版を返す。チャンクがなければ 0。 */
         uint64_t GetChunkRevision(GrassChunkCoord coord) const;
+        /**
+         * @brief 出力を空にし、指定した版より後に追加・変更・除去した座標を重複なく返す。
+         * 指定した版が履歴の範囲より古いか現在より新しければ、出力を空のまま false を返す。
+         */
+        bool CollectChangedChunks(uint64_t sinceRevision, Container::VariableArray<GrassChunkCoord>& outChunks) const;
 
         /** @brief 指定位置の草を調べる。チャンクがなければ bValid は false。 */
         GrassSample Sample(float x, float z) const;
@@ -181,6 +186,12 @@ namespace NorvesLib::Core::Vegetation
             uint64_t ContentRevision = 0;
             uint32_t Slot = 0;
             uint64_t WrittenAt = 0;
+        };
+
+        struct ChunkChange
+        {
+            GrassChunkCoord Coord;
+            uint64_t Revision;
         };
 
         struct PendingChunk
@@ -266,5 +277,7 @@ namespace NorvesLib::Core::Vegetation
         uint64_t m_FieldId;
         uint64_t m_Revision = 0;
         uint64_t m_SpeciesRevision = 0;
+        Container::VariableArray<ChunkChange> m_ChunkHistory;
+        uint64_t m_OldestCollectableRevision = 0;
     };
 } // namespace NorvesLib::Core::Vegetation
