@@ -126,7 +126,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR05 と「段をまたぐ決まり」。計画書の「時間の進め方」に従う。`EnvironmentSystem` の時刻（`SkipTime` など）とは別物で、つなぐのは呼び手の仕事。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR06-GRASS-APPLY: 植生の状態が変わったチャンクだけ、草の密度と丈を差し替える
-- status: todo
+- status: done
 - after: W1-WR05-VEGETATION-STATE, W1-WR06-CHUNK-REVISION
 - gr: WR06
 - done-when: (1) 変わったチャンクについて、焼いた画素に割合を掛けた画素を作り `GrassField::SetChunk` を呼ぶ。焼いた画素は別に持ち、何度変えても劣化しない。(2) 1 フレームに直す数の上限と、見えていないチャンクを先にする設定を持つ。まとめて差し替える口を使う。(3) 割合が 0 のチャンクは消し、戻ったら置き直す。(4) 出し入れされたチャンクにも、状態の割合が当たる。(5) 状態が既定のときは `SetChunk` を呼ばず、今と同じ。

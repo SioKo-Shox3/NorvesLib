@@ -656,6 +656,21 @@ namespace NorvesLib::Core::Vegetation
         return FindChunk(coord) != nullptr;
     }
 
+    bool GrassField::GetChunkPixels(GrassChunkCoord coord, Container::Span<const uint8_t>& outLayerA,
+                                    Container::Span<const uint8_t>& outLayerB) const
+    {
+        const Chunk* pChunk = FindChunk(coord);
+        if (!pChunk)
+        {
+            return false;
+        }
+        const uint32_t bytesA = LayerBytes(m_Desc.LayerAResolution);
+        const uint32_t bytesB = LayerBytes(m_Desc.LayerBResolution);
+        outLayerA = {m_Pixels->LayerA.data() + pChunk->Slot * bytesA, bytesA};
+        outLayerB = {m_Pixels->LayerB.data() + pChunk->Slot * bytesB, bytesB};
+        return true;
+    }
+
     uint32_t GrassField::GetChunkCount() const
     {
         return static_cast<uint32_t>(m_Chunks.size());
