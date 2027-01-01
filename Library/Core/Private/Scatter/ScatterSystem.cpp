@@ -1,5 +1,6 @@
 ﻿// NVSCT の mega と foliage を種ごとにまとめ、距離と共通の予算に従って常駐を切り替える。
 // 当たりの登録時に、種ごとに NVSCT の形か衝突形状の資産の論理パスを受け手に渡す。
+// 常駐・非表示・休眠の変化を樹冠の索引に反映し、聞き手の周りを覆う面積の割合を返す。
 #include "Scatter/ScatterSystem.h"
 
 #include "Component/MegaGeometryScatterComponent.h"
@@ -818,6 +819,11 @@ namespace NorvesLib::Core::Scatter
 
     void ScatterSystem::ReleaseEntities(ScatterState& scatter, bool bRestoreImpostors)
     {
+        // 解放と World 終了のどちらでも、この散布の樹冠だけを外す。
+        for (const auto& chunk : scatter.SkyOccluderChunks)
+        {
+            m_CanopyDensity.RemoveGroup(chunk.Key);
+        }
         World* const world = scatter.WorldPtr;
         const bool bFinalizing = world != nullptr && world->IsFinalizing();
         auto* sceneView = world != nullptr && world->HasFlag(OF_Initialized) ? world->GetSceneView() : nullptr;
@@ -1313,10 +1319,12 @@ namespace NorvesLib::Core::Scatter
         }
         state.bDormant = bDormant;
         const auto& chunks = scatter->SkyOccluderChunks;
-        if (!m_bSkyOccludersDirty && std::any_of(chunks.begin(), chunks.end(),
-            [chunk](const SkyOccluderChunk& entry) { return entry.ChunkIndex == chunk; }))
+        const auto it = std::find_if(chunks.begin(), chunks.end(),
+            [chunk](const SkyOccluderChunk& entry) { return entry.ChunkIndex == chunk; });
+        if (it != chunks.end())
         {
-            // 休眠で変わるのは雨の印だけなので、空の遮蔽の版番号は進めずに再公開する。
+            UpdateCanopyGroup(*scatter, *it);
+            // 描画用には雨の印だけが変わるので、空の遮蔽の版番号は進めずに再公開する。
             m_bSkyOccludersDirty = true;
         }
         bool bFoliageChanged = false;
@@ -1540,6 +1548,23 @@ namespace NorvesLib::Core::Scatter
         }
     }
 
+    float ScatterSystem::SampleCanopyDensity(const Math::Vector3& position,
+                                             const Rendering::CanopyDensitySettings& settings) const
+    {
+        return m_CanopyDensity.Sample(position, settings);
+    }
+
+    void ScatterSystem::UpdateCanopyGroup(const ScatterState& scatter, const SkyOccluderChunk& chunk)
+    {
+        // World 終了後も取っ手が残る。休眠解除や再常駐で古い樹冠を戻さない。
+        if (!scatter.WorldPtr || !chunk.bCanopyDataValid || scatter.Chunks[chunk.ChunkIndex].bDormant)
+        {
+            m_CanopyDensity.RemoveGroup(chunk.Key);
+            return;
+        }
+        m_CanopyDensity.ReplaceGroup(chunk.Key, {chunk.Occluders.data(), chunk.Occluders.size()});
+    }
+
     void ScatterSystem::RebuildSkyOccluderChunk(ScatterState& scatter, uint32_t chunkIndex)
     {
         if (!scatter.bSkyOccluderKeysValid)
@@ -1602,6 +1627,7 @@ namespace NorvesLib::Core::Scatter
         {
             if (existing != chunks.end())
             {
+                m_CanopyDensity.RemoveGroup(existing->Key);
                 chunks.erase(existing);
                 m_bSkyOccludersDirty = true;
             }
@@ -1610,10 +1636,17 @@ namespace NorvesLib::Core::Scatter
         // Clear や再常駐でも番号を戻さず、同じ鍵の古い版と混同させない。
         if (m_SkyOccluderRevision == std::numeric_limits<uint64_t>::max())
         {
+            // 描画用に残る旧版を、休眠解除の際にも索引へ戻さない。
+            if (existing != chunks.end())
+            {
+                existing->bCanopyDataValid = false;
+                m_CanopyDensity.RemoveGroup(existing->Key);
+            }
             LOG_WARNING("散布の遮蔽物の版番号を使い切ったため更新できません");
             return;
         }
         rebuilt.Revision = ++m_SkyOccluderRevision;
+        UpdateCanopyGroup(scatter, rebuilt);
         if (existing != chunks.end())
         {
             *existing = std::move(rebuilt);
@@ -2385,6 +2418,7 @@ namespace NorvesLib::Core::Scatter
             m_bSkyOccludersDirty |= !scatter.SkyOccluderChunks.empty();
         }
         m_Scatters.clear();
+        m_CanopyDensity.Clear();
         // 退役項目は持ち続けたまま、見張りを外す前に退役元との関連を切る。
         for (auto& entry : m_RetiredMegaImpostors)
         {

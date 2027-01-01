@@ -24690,3 +24690,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 変えたのは一覧のデータだけで、CMake はこの一覧を読み込んでいないため、Game のビルドは回していない。Game も起動していない。
   - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
   - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
+- U1 聞き手の上を覆う樹冠の面積の割合を散布の索引から求め、環境音に渡す: 着地(直し 1 回)
