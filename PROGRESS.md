@@ -24850,6 +24850,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - ファイルの中の層の並びは登録の順で、計算の段の順ではない。既存の層の並びを保つため、新しい層は一覧の後ろに足す。
   - 水面の高さのように、高さの範囲で量子化する層は、`CutTile` に渡る `HeightMinM`・`HeightMaxM` を使い、そのタイルの分だけを量子化して `BuildCookedTerrainLayerR16` に渡す（`CutTerrainLayerTile16` は量子化済みの全体の配列を受け取る）。
   - 穴の段までの層が `Wetness` など `recipe` も出す値を載せると、`recipe` のある記述では「公開済み」として止まる。岸の湿りのような追加の値は、別の値（`WaterDistanceM` など）で渡す。
+
 - U1 `recipe` から作る 5 つの層を、登録の形に移す: 着地(直し 0 回)
 - U2 法線の層 `NRM0` を、登録の形に移す: 着地(直し 0 回)
 - U3 層の足し方と、予約している層の表を文書に書く: 着地(直し 0 回)
@@ -24874,3 +24875,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W1-WR03-ENV-LAYER など、層を足す項目。足すときに触るのは、層の .cpp 1 つ・`TerrainLayerRegistry.cpp` の一覧の 2 行・`CMakeLists.txt` の 1 行。
 - Notes:
   - 要起票: `Scripts/CookAssets.ps1` の `$NvtrnTerrainStampSourcePaths`（地形の区画を焼き直すかを決めるソースの一覧）に `Tools/AssetCook/TerrainLayers/` のファイルが 1 つも無い。高さの入力を読む `TerrainSpecInput.cpp` や、高さを変える層を直しても、区画が焼き直されない（`grep TerrainLayers Scripts/CookAssets.ps1` が 0 件。一覧には、移す前の置き場所の `TerrainSpec.cpp`・`TerrainCooker.cpp` だけがある）。高さを変える最初の層（水域の彫り込み）より前に直す必要がある。
+
+- W0-WR00-TERRAIN-LAYERS 要起票: `Scripts/CookAssets.ps1:178–197,687–704` の変更検出対象に `TerrainLayers/` が含まれていない。草原の区画を焼いた後、`TerrainSpecInput.cpp` の高さの読み取り処理だけを変更して AssetCook を再ビルドしても、`-CheckStamps` で既存の区画が `match` となり、通常の差分処理では焼き直されない。
