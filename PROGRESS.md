@@ -24692,3 +24692,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
 - U1 散布の標本器が、種の条件で使う層だけを展開する: 着地(直し 0 回)
 - U2 16bit の層を NVTEX に詰める口と、16bit のまま取り出す口を足す: 着地(直し 0 回)
+
+## 2027-01-01 W0-WR00-LAYER-IO（run 20270101-083231 の反復 1、完了）
+- Done:
+  - `CookedTerrainFormat.h` に `BuildCookedTerrainLayerR16`（uint16 の標本から、層に埋め込む R16UNorm・linear の NVTEX v0.1 を作る）と、`CookedTerrainData::ReadLayerR16`（層の標本を uint16 のまま取り出す）を足した。ナビの水深の層 `WDP0` の 16bit の読み取りは、この関数を使う形にした。
+  - 散布の標本器 `ScatterTerrainSampler` は、初期化では高さだけを確かめ、種の条件が使う層だけを初めて要るときに展開する。
+  - `Docs/Architecture/NVTRNv0.md` に、16bit の層の決まりと、読む側ごとに使う層の表を書いた。
+- コードを追って確かめた結果（完了条件の番号順）:
+  - (1) 一番細かい段は入力の uint16 をそのまま書き、粗い段も 16bit の整数で平均する。8bit の値を経由する所は無い。作ったバイト列は `CookedTerrainTileDesc::LayerBytes` に渡せば `WriteCookedTerrain` が埋め込み、`ParseCookedTerrain` と `ReadLayerR16` で同じ値に戻る。ヘッダ・段の表・ハッシュを `CookedTextureLoader.cpp` の v0.1 の検査項目と 1 つずつ照らし合わせた。
+  - (2) 散布: 展開するのは、密度に指定した層と、道の除外・湿り・枯れ度の条件があるときの `MSK0` だけ。ほかの層は形式が何でも読まない。使う層の形式が違うときの断りの文は前と同じ。草の場の cook（`GRS0`・`MSK0`）、実行時の高さ場（`HGT0`・`SPL0`・`SPL1`・`PDL0`）、ナビの cook（高さ場と同じ層と `WDP0`）は、前から名前で引いた層だけを展開していて、知らない層では失敗しないので、選び方は変えていない。
+  - (3) `WriteCookedTerrain`・`ParseCookedTerrain`・`BuildCookedTerrain`・散布の配置の計算は変えていない。散布の層の検査は、置き場所を移しただけ。
+  - (4) 上の仕様書の変更。
+- 証拠: `.harness/runs/20270101-083231/verify-W0-WR00-LAYER-IO-1-AssetCook.txt` と `verify-W0-WR00-LAYER-IO-2-Game.txt`。Debug の AssetCook と Game のビルドがどちらも終了コード 0。変えた 4 つの .cpp のコンパイルと、2 つの exe のリンクまで通った。`git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。16bit の層の往復と、今ある地形の cook の出力が同じことは、実際に焼いて比べてはいない。
+- 人が見るときの見どころ: 画面に出る変化は無い。散布のある草原の場面で、草木の並びが前と同じこと。
+- Next: W0-WR00-LAYER-REGISTRY（地形の cook に層を登録する仕組み）。地形の記述から 16bit の層を足す入口はそこで作り、タイルごとの標本を `BuildCookedTerrainLayerR16` に渡す。
+- Notes:
+  - 散布の密度に 16bit の層は使えない（形式が違うとして断る）。
+  - 散布の標本器は使うときに層を展開するので、同じ標本器を複数のスレッドから同時に渡せない。今の呼び出し元は 1 スレッド。
+  - ナビの cook は高さ場を作る所で `SPL0`・`SPL1`・`PDL0` も展開する。前からの動きで、これらの形式が約束と違えば、前と同じく理由を返して断る。
