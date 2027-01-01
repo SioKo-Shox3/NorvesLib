@@ -25473,3 +25473,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: 保護の領域（`protection.regions`）でも、90 度回した箱の境界に乗る標本が外と判定される。中心 `[4,4]`・`half_extents_m` `[2,2]`・`yaw_degrees` 90・ぼかし 0 の箱で、標本 (6,6) を箱の向きに直すと 2.0000000874 になり、`NVTRNv0.md` の「内側と境界では強さが 1」と違って 0 になる（`EvaluateProtectionCoverage` の式を Python で計算して確かめた。地形は焼いていない）。直すと `PRT0` の焼いた結果と実行時の判定が変わるので、このタスクでは触っていない。
 
 - W4-WR17-HOLE-COOK 要起票: `protection.regions` で `yaw_degrees: 90`・`falloff_m: 0`・中心 `[4, 4]`・`half_extents_m: [2, 2]` の箱を指定すると、`Library/Core/Private/Vegetation/ProtectionRegion.cpp` の `EvaluateProtectionCoverage` で `float` 化した `Yaw` の丸め誤差により境界上の標本 `(6, 6)` の局所座標絶対値が約 `2.0000000874` となり、仕様どおりの 1 ではなく 0 と判定される。
+- U7 円・箱・多角形の穴の内外と外接矩形を、倍精度のまま計算する: 着地(直し 0 回)

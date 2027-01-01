@@ -33,30 +33,36 @@ namespace NorvesLib::Tools::AssetCook
         namespace Terrain = Core::Asset::CookedTerrainFormatV0;
         namespace Vegetation = Core::Vegetation;
 
+        struct HolePoint
+        {
+            double X, Z;
+        };
+
         struct HoleItem
         {
             CookedTerrainSurfaceHole Hole;
-            // 中心は倍精度で保持し、形は中心を原点とする座標で扱う。
+            Vegetation::ProtectionShape Shape = Vegetation::ProtectionShape::Circle;
             double CenterX = 0, CenterZ = 0;
-            Vegetation::ProtectionRegion Region;
+            double Yaw = 0;
+            double Radius = 0;
+            double HalfExtentX = 0, HalfExtentZ = 0;
+            VariableArray<HolePoint> Points;
             std::filesystem::path PngPath;
             uint32_t Threshold = 128;
         };
 
-        template <typename Number>
-        bool ReadHoleNumber(const JsonValue& value, Number& out)
+        bool ReadHoleNumber(const JsonValue& value, double& out)
         {
             const double number = value.AsNumber();
             if (!value.IsNumber() || !std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max())
             {
                 return false;
             }
-            out = static_cast<Number>(number);
+            out = number;
             return number == 0 || static_cast<float>(number) != 0;
         }
 
-        template <typename Number>
-        bool ReadHolePair(const JsonValue& value, Number& x, Number& z)
+        bool ReadHolePair(const JsonValue& value, double& x, double& z)
         {
             return value.IsArray() && value.GetArraySize() == 2 &&
                    ReadHoleNumber(value.GetArrayElement(0), x) && ReadHoleNumber(value.GetArrayElement(1), z);
@@ -65,7 +71,6 @@ namespace NorvesLib::Tools::AssetCook
         bool ReadHoleRegion(const JsonValue& item, const AnsiString& field, const std::filesystem::path& path,
                             HoleItem& out, AnsiString& error)
         {
-            auto& region = out.Region;
             const auto& shape = item.FindMember("shape").AsString();
             const bool bCircle = shape == "circle";
             const bool bBox = shape == "box";
@@ -96,45 +101,57 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return FailField(path, field + ".yaw_degrees", yaw, NumberError, error);
                 }
-                region.Yaw = static_cast<float>(std::remainder(degrees, 360.0) * (std::numbers::pi / 180.0));
+                out.Yaw = std::remainder(degrees, 360.0) * (std::numbers::pi / 180.0);
             }
 
             const auto value = item.FindMember(geometry);
             const auto location = ChildField(field, geometry);
             if (bCircle)
             {
-                region.Shape = Vegetation::ProtectionShape::Circle;
-                if (!ReadHoleNumber(value, region.Radius))
+                out.Shape = Vegetation::ProtectionShape::Circle;
+                if (!ReadHoleNumber(value, out.Radius))
                 {
                     return FailField(path, location, value, NumberError, error);
                 }
             }
             else if (bBox)
             {
-                region.Shape = Vegetation::ProtectionShape::Box;
-                if (!ReadHolePair(value, region.HalfExtentX, region.HalfExtentZ))
+                out.Shape = Vegetation::ProtectionShape::Box;
+                if (!ReadHolePair(value, out.HalfExtentX, out.HalfExtentZ))
                 {
                     return FailField(path, location, value, PairError, error);
                 }
             }
             else
             {
-                region.Shape = Vegetation::ProtectionShape::Polygon;
+                out.Shape = Vegetation::ProtectionShape::Polygon;
                 if (!value.IsArray())
                 {
                     return FailField(path, location, value, "頂点の配列を指定してください。", error);
                 }
-                region.Points.resize(value.GetArraySize());
-                for (size_t i = 0; i < region.Points.size(); ++i)
+                out.Points.resize(value.GetArraySize());
+                for (size_t i = 0; i < out.Points.size(); ++i)
                 {
-                    auto& point = region.Points[i];
-                    if (!ReadHolePair(value.GetArrayElement(i), point.x, point.y))
+                    auto& point = out.Points[i];
+                    if (!ReadHolePair(value.GetArrayElement(i), point.X, point.Z))
                     {
                         return FailField(path, IndexedField(location, i), value.GetArrayElement(i), PairError, error);
                     }
                 }
             }
 
+            // ProtectionRegion は座標が float で、広い地形では境界上の升目を落とすため、形の検査にだけ使う。
+            Vegetation::ProtectionRegion region;
+            region.Shape = out.Shape;
+            region.Yaw = static_cast<float>(out.Yaw);
+            region.Radius = static_cast<float>(out.Radius);
+            region.HalfExtentX = static_cast<float>(out.HalfExtentX);
+            region.HalfExtentZ = static_cast<float>(out.HalfExtentZ);
+            region.Points.reserve(out.Points.size());
+            for (const auto& point : out.Points)
+            {
+                region.Points.emplace_back(static_cast<float>(point.X), static_cast<float>(point.Z));
+            }
             const auto result = Vegetation::ValidateProtectionRegion(region);
             if (!result.Succeeded())
             {
@@ -244,6 +261,94 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        Vegetation::ProtectionBounds GetHoleBounds(const HoleItem& item)
+        {
+            const double x = item.CenterX;
+            const double z = item.CenterZ;
+            if (item.Shape == Vegetation::ProtectionShape::Circle)
+            {
+                return {x - item.Radius, z - item.Radius, x + item.Radius, z + item.Radius};
+            }
+
+            const double c = std::cos(item.Yaw);
+            const double s = std::sin(item.Yaw);
+            if (item.Shape == Vegetation::ProtectionShape::Box)
+            {
+                const double ex = std::abs(c) * item.HalfExtentX + std::abs(s) * item.HalfExtentZ;
+                const double ez = std::abs(s) * item.HalfExtentX + std::abs(c) * item.HalfExtentZ;
+                return {x - ex, z - ez, x + ex, z + ez};
+            }
+
+            const double limit = std::numeric_limits<double>::max();
+            Vegetation::ProtectionBounds bounds{limit, limit, -limit, -limit};
+            for (const auto& point : item.Points)
+            {
+                const double px = x + (point.X * c + point.Z * s);
+                const double pz = z + (point.Z * c - point.X * s);
+                bounds.MinX = std::min(bounds.MinX, px);
+                bounds.MinZ = std::min(bounds.MinZ, pz);
+                bounds.MaxX = std::max(bounds.MaxX, px);
+                bounds.MaxZ = std::max(bounds.MaxZ, pz);
+            }
+            return bounds;
+        }
+
+        double PolygonDistance(const VariableArray<HolePoint>& points, HolePoint p)
+        {
+            bool bInside = false;
+            double distance = std::numeric_limits<double>::max();
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                const auto& a = points[i];
+                const auto& b = points[(i + 1) % points.size()];
+                const double dx = b.X - a.X;
+                const double dz = b.Z - a.Z;
+                const double cross = dx * (p.Z - a.Z) - dz * (p.X - a.X);
+                if (cross == 0 && p.X >= std::min(a.X, b.X) && p.X <= std::max(a.X, b.X) &&
+                    p.Z >= std::min(a.Z, b.Z) && p.Z <= std::max(a.Z, b.Z))
+                {
+                    return 0;
+                }
+                // +X 方向の半直線と辺の交差を数える。頂点を二重に数えないよう Z の下端だけを含める。
+                if ((a.Z > p.Z) != (b.Z > p.Z) && (cross > 0) == (b.Z > a.Z))
+                {
+                    bInside = !bInside;
+                }
+
+                const double projection = (p.X - a.X) * dx + (p.Z - a.Z) * dz;
+                const double lengthSquared = dx * dx + dz * dz;
+                if (projection <= 0 || projection >= lengthSquared)
+                {
+                    const auto& end = projection <= 0 ? a : b;
+                    distance = std::min(distance, std::hypot(p.X - end.X, p.Z - end.Z));
+                }
+                else
+                {
+                    distance = std::min(distance, std::abs(cross) / std::sqrt(lengthSquared));
+                }
+            }
+            return bInside ? 0 : distance;
+        }
+
+        double HoleDistance(const HoleItem& item, double dx, double dz)
+        {
+            if (item.Shape == Vegetation::ProtectionShape::Circle)
+            {
+                return std::hypot(dx, dz) - item.Radius;
+            }
+
+            const double c = std::cos(item.Yaw);
+            const double s = std::sin(item.Yaw);
+            const HolePoint local{dx * c - dz * s, dx * s + dz * c};
+            if (item.Shape == Vegetation::ProtectionShape::Box)
+            {
+                const double ex = std::max(0.0, std::abs(local.X) - item.HalfExtentX);
+                const double ez = std::max(0.0, std::abs(local.Z) - item.HalfExtentZ);
+                return std::hypot(ex, ez);
+            }
+            return PolygonDistance(item.Points, local);
+        }
+
         AnsiString Coordinates(uint32_t x, uint32_t z)
         {
             char text[48];
@@ -349,7 +454,7 @@ namespace NorvesLib::Tools::AssetCook
                 uint32_t beginX = 0, beginZ = 0;
                 uint32_t endX = grid.Width - 1, endZ = grid.Height - 1;
                 TerrainPaintImage image;
-                auto region = item.Region;
+                const double tolerance = cell / 1000;
                 const bool bFromPng = !item.PngPath.empty();
                 if (bFromPng)
                 {
@@ -361,13 +466,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 else
                 {
-                    // はみ出しは境界の外にぼかしを加える前の形で調べる。
-                    auto bounds = Vegetation::GetProtectionBounds(region);
-                    bounds.MinX += item.CenterX;
-                    bounds.MaxX += item.CenterX;
-                    bounds.MinZ += item.CenterZ;
-                    bounds.MaxZ += item.CenterZ;
-                    const double tolerance = cell / 1000;
+                    const auto bounds = GetHoleBounds(item);
                     if (bounds.MinX < -tolerance || bounds.MinZ < -tolerance ||
                         bounds.MaxX > endX * cell + tolerance || bounds.MaxZ > endZ * cell + tolerance)
                     {
@@ -375,7 +474,6 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                     // 丸め誤差で境界上の升目を落とさないよう、探索範囲と内外判定に同じ許容幅を使う。
-                    region.Falloff = static_cast<float>(tolerance);
                     const auto limitRange = [cell, tolerance](double minimum, double maximum, uint32_t& begin, uint32_t& end)
                     {
                         begin = static_cast<uint32_t>(std::max(0.0, std::floor((minimum - tolerance) / cell)));
@@ -393,9 +491,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         const bool bInside = bFromPng
                             ? image.Values[static_cast<size_t>(z) * image.Width + x] >= item.Threshold
-                            : Vegetation::EvaluateProtectionCoverage(region,
-                                static_cast<float>((x + 0.5) * cell - item.CenterX),
-                                static_cast<float>((z + 0.5) * cell - item.CenterZ)) > 0;
+                            : HoleDistance(item, (x + 0.5) * cell - item.CenterX, (z + 0.5) * cell - item.CenterZ) < tolerance;
                         if (!bInside)
                         {
                             continue;
