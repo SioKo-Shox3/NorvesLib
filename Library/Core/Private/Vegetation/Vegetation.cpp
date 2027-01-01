@@ -10,6 +10,56 @@
 
 namespace NorvesLib::Core::Vegetation
 {
+    namespace
+    {
+        struct ChunkChanges
+        {
+            Container::VariableArray<GrassChunkCoord> Coords;
+            bool bAllChanged = true;
+        };
+
+        ChunkChanges CollectChunkChanges(const Rendering::GrassFieldRenderData& previous,
+                                        const Rendering::GrassFieldRenderData& current)
+        {
+            const auto less = [](const auto& left, const auto& right)
+            {
+                return left.ChunkZ < right.ChunkZ || (left.ChunkZ == right.ChunkZ && left.ChunkX < right.ChunkX);
+            };
+
+            ChunkChanges changes;
+            auto oldChunk = previous.Chunks.begin();
+            auto newChunk = current.Chunks.begin();
+            while (oldChunk != previous.Chunks.end() || newChunk != current.Chunks.end())
+            {
+                if (newChunk == current.Chunks.end() ||
+                    (oldChunk != previous.Chunks.end() && less(*oldChunk, *newChunk)))
+                {
+                    changes.Coords.push_back({oldChunk->ChunkX, oldChunk->ChunkZ});
+                    ++oldChunk;
+                }
+                else if (oldChunk == previous.Chunks.end() || less(*newChunk, *oldChunk))
+                {
+                    changes.Coords.push_back({newChunk->ChunkX, newChunk->ChunkZ});
+                    ++newChunk;
+                }
+                else
+                {
+                    if (oldChunk->ContentRevision != newChunk->ContentRevision)
+                    {
+                        changes.Coords.push_back({newChunk->ChunkX, newChunk->ChunkZ});
+                    }
+                    else
+                    {
+                        changes.bAllChanged = false;
+                    }
+                    ++oldChunk;
+                    ++newChunk;
+                }
+            }
+            return changes;
+        }
+    } // namespace
+
     bool Vegetation::RegisterGrassField(GrassField* pField)
     {
         if (pField == nullptr || (m_pGrassField != nullptr && m_pGrassField != pField))
@@ -32,6 +82,8 @@ namespace NorvesLib::Core::Vegetation
         }
         m_pGrassField = nullptr;
         m_GroundHeightField.reset();
+        m_PublishedData.reset();
+        m_Undergrowth = {};
         m_bPublishedOnce = false;
         return true;
     }
@@ -94,37 +146,58 @@ namespace NorvesLib::Core::Vegetation
 
     void Vegetation::PublishRenderData(Rendering::RenderWorld& renderWorld)
     {
-        const uint64_t revision = m_pGrassField != nullptr ? m_pGrassField->GetRevision() : 0;
-        if (m_bPublishedOnce && m_pPublishedField == m_pGrassField && m_PublishedRevision == revision &&
-            m_pPublishedGroundHeightField == m_GroundHeightField.get())
+        if (m_bPublishedOnce && (!m_pGrassField ||
+            (m_PublishedData && m_PublishedData->ContentRevision == m_pGrassField->GetRevision() &&
+             m_PublishedData->GroundHeightField == m_GroundHeightField)))
         {
             return;
         }
 
-        if (m_pGrassField != nullptr)
+        auto data = m_pGrassField ? m_pGrassField->BuildRenderData(m_GroundHeightField) : nullptr;
+        bool bPublishUndergrowth = true;
+        if (!data || data->Chunks.empty())
         {
-            renderWorld.SetGrassField(m_pGrassField->BuildRenderData(m_GroundHeightField));
+            m_Undergrowth = {};
         }
         else
         {
-            renderWorld.SetGrassField(nullptr);
+            ChunkChanges changes;
+            if (m_bPublishedOnce && m_PublishedData && m_Undergrowth.bValid &&
+                m_PublishedData->FieldId == data->FieldId && m_PublishedData->SpeciesRevision == data->SpeciesRevision)
+            {
+                changes = CollectChunkChanges(*m_PublishedData, *data);
+            }
+
+            // チャンクが散在すると、全件が変わっても更新範囲の合計は全域に届かない。
+            if (changes.bAllChanged)
+            {
+                m_Undergrowth.bValid = m_pGrassField->BuildSkyOcclusionUndergrowth(
+                    m_Undergrowth.Layout, m_Undergrowth.Texels);
+            }
+            else if (!changes.Coords.empty())
+            {
+                m_Undergrowth.bValid = m_pGrassField->UpdateSkyOcclusionUndergrowth(
+                    changes.Coords, m_Undergrowth.Layout, m_Undergrowth.Texels);
+            }
+            else
+            {
+                bPublishUndergrowth = false;
+            }
         }
-        Rendering::SkyOcclusionFieldLayout layout{};
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels;
-        if (m_pGrassField != nullptr && m_pGrassField->BuildSkyOcclusionUndergrowth(layout, texels))
-        {
-            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, layout);
-            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
-                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{texels.data(), texels.size()});
-        }
-        else
+
+        renderWorld.SetGrassField(data);
+        m_PublishedData = std::move(data);
+        if (!m_Undergrowth.bValid)
         {
             renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey.Name);
             renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthKey.Name);
         }
-        m_PublishedRevision = revision;
-        m_pPublishedField = m_pGrassField;
-        m_pPublishedGroundHeightField = m_GroundHeightField.get();
+        else if (bPublishUndergrowth)
+        {
+            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, m_Undergrowth.Layout);
+            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
+                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{m_Undergrowth.Texels});
+        }
         m_bPublishedOnce = true;
     }
 } // namespace NorvesLib::Core::Vegetation

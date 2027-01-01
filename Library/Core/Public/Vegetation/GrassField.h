@@ -155,6 +155,15 @@ namespace NorvesLib::Core::Vegetation
         bool BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
             Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
             float texelMeters = 1.0f, uint32_t maxResolution = 1024u) const;
+        /**
+         * @brief 前回の層を、追加・除去・画素変更のあったチャンクとその縁だけ更新する。
+         * 同じ場と種の表で作った層を渡すこと。配置や点数が変われば全域を作り直す。
+         * 失敗条件は BuildSkyOcclusionUndergrowth と同じで、失敗時は引数を変更しない。
+         */
+        bool UpdateSkyOcclusionUndergrowth(Container::Span<const GrassChunkCoord> changedChunks,
+            Rendering::SkyOcclusionFieldLayout& inOutLayout,
+            Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& inOutTexels,
+            float texelMeters = 1.0f, uint32_t maxResolution = 1024u) const;
 
     private:
         struct Chunk
@@ -183,6 +192,19 @@ namespace NorvesLib::Core::Vegetation
             uint64_t WrittenAt;
             uint64_t RetiredAt;
         };
+
+        struct UndergrowthRect
+        {
+            uint32_t BeginX;
+            uint32_t BeginZ;
+            uint32_t EndX;
+            uint32_t EndZ;
+        };
+
+        bool ComputeUndergrowthLayout(Rendering::SkyOcclusionFieldLayout& outLayout,
+            float texelMeters, uint32_t maxResolution) const;
+        void FillUndergrowth(const Rendering::SkyOcclusionFieldLayout& layout,
+            Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels, UndergrowthRect rect) const;
 
         void PruneSnapshots();
         void ReclaimSlots();

@@ -702,8 +702,7 @@ namespace NorvesLib::Core::Vegetation
         return Sample(position.x, position.z).HeightMeters;
     }
 
-    bool GrassField::BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
+    bool GrassField::ComputeUndergrowthLayout(Rendering::SkyOcclusionFieldLayout& outLayout,
         float texelMeters, uint32_t maxResolution) const
     {
         if (m_Chunks.empty() || !std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
@@ -785,12 +784,18 @@ namespace NorvesLib::Core::Vegetation
             return false;
         }
 
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels(
-            static_cast<size_t>(layout.Width) * layout.Height);
-        for (uint32_t j = 0u; j < layout.Height; ++j)
+        outLayout = layout;
+        return true;
+    }
+
+    void GrassField::FillUndergrowth(const Rendering::SkyOcclusionFieldLayout& layout,
+        Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels, UndergrowthRect rect) const
+    {
+        const double maxFloat = std::numeric_limits<float>::max();
+        for (uint32_t j = rect.BeginZ; j < rect.EndZ; ++j)
         {
             const double z = static_cast<double>(layout.OriginZ) + (static_cast<double>(j) + 0.5) * layout.TexelMeters;
-            for (uint32_t i = 0u; i < layout.Width; ++i)
+            for (uint32_t i = rect.BeginX; i < rect.EndX; ++i)
             {
                 const double x = static_cast<double>(layout.OriginX) + (static_cast<double>(i) + 0.5) * layout.TexelMeters;
                 if (std::abs(x) > maxFloat || std::abs(z) > maxFloat)
@@ -802,8 +807,87 @@ namespace NorvesLib::Core::Vegetation
                     Rendering::ComputeSkyOcclusionUndergrowthLayer(sample.Density, sample.HeightMeters);
             }
         }
+    }
+
+    bool GrassField::BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
+        float texelMeters, uint32_t maxResolution) const
+    {
+        Rendering::SkyOcclusionFieldLayout layout{};
+        if (!ComputeUndergrowthLayout(layout, texelMeters, maxResolution))
+        {
+            return false;
+        }
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels(
+            static_cast<size_t>(layout.Width) * layout.Height);
+        FillUndergrowth(layout, texels, {0, 0, layout.Width, layout.Height});
         outTexels.swap(texels);
         outLayout = layout;
+        return true;
+    }
+
+    bool GrassField::UpdateSkyOcclusionUndergrowth(Container::Span<const GrassChunkCoord> changedChunks,
+        Rendering::SkyOcclusionFieldLayout& inOutLayout,
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& inOutTexels,
+        float texelMeters, uint32_t maxResolution) const
+    {
+        Rendering::SkyOcclusionFieldLayout layout{};
+        if (!ComputeUndergrowthLayout(layout, texelMeters, maxResolution))
+        {
+            return false;
+        }
+
+        const size_t count = static_cast<size_t>(layout.Width) * layout.Height;
+        // 配置は予約欄を含めて 32 バイトで、詰め物はない。
+        if (std::memcmp(&layout, &inOutLayout, sizeof(layout)) != 0 || inOutTexels.size() != count)
+        {
+            inOutTexels.assign(count, {});
+            FillUndergrowth(layout, inOutTexels, {0, 0, layout.Width, layout.Height});
+            inOutLayout = layout;
+            return true;
+        }
+
+        // 補間で隣の画素を読み、欠けていれば ReadPixel がさらに 1 画素先を探す。
+        // 丸めの余裕を加えて粗い層の 3 画素分広げ、点の中心の番号も外側へ丸める。
+        const double chunkSize = m_Desc.ChunkSizeMeters;
+        const double margin = 3.0 * chunkSize / std::min(m_Desc.LayerAResolution, m_Desc.LayerBResolution);
+        // Sample に渡す直前の float への丸めを見込む。最大値では有限な内側の 1 目盛りを使う。
+        const auto floatSpacing = [](double position)
+        {
+            constexpr float maxFloat = std::numeric_limits<float>::max();
+            const float edge = static_cast<float>(std::min(std::abs(position), static_cast<double>(maxFloat)));
+            const float adjacent = std::nextafter(edge, edge == maxFloat ? 0.0f : maxFloat);
+            return std::abs(static_cast<double>(adjacent) - edge);
+        };
+        const auto getRange = [&](int32_t coord, double origin, uint32_t limit, uint32_t& begin, uint32_t& end)
+        {
+            const double low = static_cast<double>(coord) * chunkSize - margin;
+            const double high = (static_cast<double>(coord) + 1.0) * chunkSize + margin;
+            const double first = std::floor((low - floatSpacing(low) - origin) / layout.TexelMeters - 0.5);
+            const double last = std::ceil((high + floatSpacing(high) - origin) / layout.TexelMeters - 0.5);
+            begin = static_cast<uint32_t>(std::clamp(first, 0.0, static_cast<double>(limit)));
+            end = static_cast<uint32_t>(std::clamp(last + 1.0, 0.0, static_cast<double>(limit)));
+        };
+
+        Container::VariableArray<UndergrowthRect> rects;
+        size_t pointCount = 0;
+        for (const GrassChunkCoord coord : changedChunks)
+        {
+            UndergrowthRect rect;
+            getRange(coord.X, layout.OriginX, layout.Width, rect.BeginX, rect.EndX);
+            getRange(coord.Z, layout.OriginZ, layout.Height, rect.BeginZ, rect.EndZ);
+            pointCount += static_cast<size_t>(rect.EndX - rect.BeginX) * (rect.EndZ - rect.BeginZ);
+            if (pointCount >= count)
+            {
+                FillUndergrowth(layout, inOutTexels, {0, 0, layout.Width, layout.Height});
+                return true;
+            }
+            rects.push_back(rect);
+        }
+        for (const UndergrowthRect& rect : rects)
+        {
+            FillUndergrowth(layout, inOutTexels, rect);
+        }
         return true;
     }
 
