@@ -10,6 +10,64 @@
 
 namespace NorvesLib::Core::Vegetation
 {
+    Vegetation::Vegetation() noexcept
+    {
+        m_Clock.m_pReadingInput = &m_State.m_bInSource;
+        m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
+    }
+
+    Vegetation::~Vegetation()
+    {
+        m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
+    }
+
+    WorldSimulationClock& Vegetation::GetWorldSimulationClock() noexcept
+    {
+        return m_Clock;
+    }
+
+    const WorldSimulationClock& Vegetation::GetWorldSimulationClock() const noexcept
+    {
+        return m_Clock;
+    }
+
+    VegetationState& Vegetation::GetVegetationState() noexcept
+    {
+        return m_State;
+    }
+
+    const VegetationState& Vegetation::GetVegetationState() const noexcept
+    {
+        return m_State;
+    }
+
+    bool Vegetation::ResetSimulation() noexcept
+    {
+        return m_Clock.Reset() && m_State.Reset(0);
+    }
+
+    bool Vegetation::SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept
+    {
+        return !m_Clock.IsBusy() && m_State.Serialize(m_Clock.CaptureState(), outBytes);
+    }
+
+    VegetationRestoreResult Vegetation::RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept
+    {
+        if (m_Clock.IsBusy())
+        {
+            return VegetationRestoreResult::Busy;
+        }
+
+        Container::VariableArray<VegetationState::DetachedChunk> pending;
+        const auto result = m_State.Restore(bytes, m_Clock, pending);
+        // 追いつきでは入力を問い合わせるため、入力の持ち主もすべて復元してから進める。
+        for (auto& chunk : pending)
+        {
+            m_State.CatchUp(chunk);
+        }
+        return result;
+    }
+
     bool Vegetation::RegisterGrassField(GrassField* pField)
     {
         if (pField == nullptr || (m_pGrassField != nullptr && m_pGrassField != pField))

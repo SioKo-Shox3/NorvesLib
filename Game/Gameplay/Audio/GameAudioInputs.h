@@ -4,6 +4,7 @@
 #include "ListenerOcclusionFilter.h"
 #include "QuadrupedFootstepComponent.h"
 #include "Container/PointerTypes.h"
+#include "Rendering/SkyOcclusion.h"
 
 namespace NorvesLib::Core::Asset
 {
@@ -54,6 +55,10 @@ namespace Game::Gameplay::Audio
         /// 該当するスコープがなければ、その場で片付ける。
         void Uninstall();
 
+        /// GameThread 専用。樹冠の割合を求める半径と標本の間隔を、現在と次回以降の入力に適用する。
+        /// Uninstall 後も設定を保持する。
+        void SetCanopyDensitySettings(const NorvesLib::Core::Rendering::CanopyDensitySettings& settings);
+
         /// 毎フレーム、シミュレーション後に風の時刻を進め、音の出来事を AI に渡す。
         void Tick();
 
@@ -80,6 +85,7 @@ namespace Game::Gameplay::Audio
         AudioModule::IAudioModule* m_Audio = nullptr;
         ListenerOcclusionFilter m_ListenerFilter;
         NorvesLib::Core::Container::TUniquePtr<NoiseSinkBridge> m_NoiseBridge;
+        NorvesLib::Core::Rendering::CanopyDensitySettings m_CanopySettings{};
         NorvesLib::Core::Container::TUniquePtr<Inputs> m_Inputs;
         bool m_bUninstallPending = false;
     };

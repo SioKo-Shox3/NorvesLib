@@ -1,7 +1,8 @@
-﻿// 地形格子を全体で量子化し、法線・LOD 誤差付きの NVTRN v0 を生成する。
+﻿// 高さを格子全体で量子化し、各層の出力とタイルの LOD 誤差を NVTRN v0 にまとめる。
 #include "TerrainCooker.h"
 
-#include "TextureCooker.h"
+#include "TerrainLayers/TerrainLayerRegistry.h"
+#include "Asset/AssetManifest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,26 +54,46 @@ namespace NorvesLib::Tools::AssetCook
             return "Unknown";
         }
 
-        struct NormalRg
-        {
-            uint8_t R = 0;
-            uint8_t G = 0;
-        };
-
         struct TileBuffers
         {
             VariableArray<uint8_t> HeightBytes;
-            VariableArray<uint8_t> NormalBytes;
-            VariableArray<uint8_t> MaskBytes;
-            VariableArray<uint8_t> Splat0Bytes;
-            VariableArray<uint8_t> Splat1Bytes;
-            VariableArray<uint8_t> GrassBytes;
-            VariableArray<uint8_t> PuddleBytes;
+            VariableArray<VariableArray<uint8_t>> RegisteredLayerBytes;
         };
 
-        uint8_t EncodeNormalComponent(double value)
+        AnsiString DescribeOutput(const TerrainLayerOutputBinding& binding)
         {
-            return static_cast<uint8_t>(std::clamp(std::round((value * 0.5 + 0.5) * 255.0), 0.0, 255.0));
+            return AnsiString("地形の層「") + binding.Name + "」（FourCC「" +
+                   Core::Asset::FormatAssetPackageFourCCText(binding.Output.FourCC) + "」）";
+        }
+
+        bool ValidateOutput(const TerrainLayerOutputBinding& binding, Span<const Core::Asset::CookedTerrainLayerDesc> layers,
+                            AnsiString& error)
+        {
+            namespace Format = Core::Asset::CookedTerrainFormatV0;
+            if (layers.size() >= Format::MaxLayerCount)
+            {
+                return Fail(error, "%s を追加すると層の合計が上限の %u 層を超えます。",
+                            DescribeOutput(binding).c_str(), Format::MaxLayerCount);
+            }
+            for (const auto& layer : layers)
+            {
+                if (layer.FourCC == binding.Output.FourCC)
+                {
+                    return Fail(error, "%s の FourCC が他の層と重複しています。", DescribeOutput(binding).c_str());
+                }
+            }
+            const auto& semantic = binding.Output.Semantic;
+            const auto printable = [](unsigned char ch)
+            {
+                return ch >= 0x20 && ch <= 0x7e;
+            };
+            if (semantic.empty() || semantic.size() > Format::MaxSemanticBytes ||
+                !std::all_of(semantic.begin(), semantic.end(), printable))
+            {
+                return Fail(error, "%s の意味文字列には印字可能な ASCII 文字を 1～%u 文字指定してください。",
+                            DescribeOutput(binding).c_str(), Format::MaxSemanticBytes);
+            }
+            return true;
         }
 
         float ComputeLodError(const VariableArray<float>& heights, uint32_t tileCells, uint32_t stride)
@@ -260,7 +281,6 @@ namespace NorvesLib::Tools::AssetCook
         outError.clear();
         const uint32_t tileCells = settings.TileCells;
         const double cell = settings.CellSizeM;
-        const auto* masks = settings.Masks;
         if (tileCells < 8 || tileCells > 1024 || (tileCells & (tileCells - 1)) != 0)
         {
             return Fail(outError, "TileCells=%u は無効です。8..1024 の 2 の冪にしてください。", tileCells);
@@ -280,36 +300,6 @@ namespace NorvesLib::Tools::AssetCook
         {
             return Fail(outError, "高さ格子 %u×%u の標本数は %zu 個です。HeightsM に Width*Height=%llu 個を格納してください。",
                         grid.Width, grid.Height, grid.HeightsM.size(), static_cast<unsigned long long>(sampleCount64));
-        }
-        if (masks != nullptr)
-        {
-            if (masks->Width != grid.Width || masks->Height != grid.Height)
-            {
-                return Fail(outError, "マスク格子 %u×%u は高さ格子 %u×%u と一致しません。寸法を揃えてください。",
-                            masks->Width, masks->Height, grid.Width, grid.Height);
-            }
-            if (sampleCount64 > std::numeric_limits<size_t>::max() / 4)
-            {
-                return Fail(outError, "マスク格子 %u×%u の RGBA8 配列が格納上限を超えます。入力寸法を小さくしてください。",
-                            grid.Width, grid.Height);
-            }
-            const size_t rgbaBytes = static_cast<size_t>(sampleCount64) * 4;
-            if (masks->MaskRgba.size() != rgbaBytes || masks->GrassR8.size() != sampleCount64 ||
-                (!masks->Splat0Rgba.empty() && masks->Splat0Rgba.size() != rgbaBytes) ||
-                (!masks->Splat1Rgba.empty() && masks->Splat1Rgba.size() != rgbaBytes))
-            {
-                return Fail(outError, "マスク配列の標本数が高さ格子と一致しません。MaskRgba・Splat は標本数の4倍、GrassR8 は標本数のバイト数にしてください。");
-            }
-            if (!masks->PuddleR8.empty() && masks->PuddleR8.size() != sampleCount64)
-            {
-                return Fail(outError, "凹み度配列の標本数が高さ格子と一致しません。PuddleR8 は空にするか、標本数と同じバイト数にしてください。");
-            }
-            const size_t layerCount = masks->SplatLayerNames.size();
-            if (layerCount > 8 || (layerCount > 0) != !masks->Splat0Rgba.empty() ||
-                (layerCount > 4) != !masks->Splat1Rgba.empty())
-            {
-                return Fail(outError, "スプラット層名と配列が矛盾しています。層名は0..8個とし、1層以上なら SPL0、5層以上なら SPL1 を格納してください。");
-            }
         }
         double minD = grid.HeightsM[0];
         double maxD = minD;
@@ -354,28 +344,15 @@ namespace NorvesLib::Tools::AssetCook
             const double hi = heightMax;
             const double range = hi - lo;
             VariableArray<uint16_t> quantized(sampleCount);
-            VariableArray<NormalRg> normals(sampleCount);
-            // 全体で一度だけ量子化と差分を行い、共有辺でも同じ標本値と法線を使う。
+            // 高さは格子全体で一度だけ量子化し、共有辺でも同じ標本値を使う。
             for (uint32_t z = 0; z < grid.Height; ++z)
             {
-                const uint32_t prevZ = z == 0 ? z : z - 1;
-                const uint32_t nextZ = z == grid.Height - 1 ? z : z + 1;
                 for (uint32_t x = 0; x < grid.Width; ++x)
                 {
                     const size_t index = static_cast<size_t>(z) * grid.Width + x;
                     quantized[index] = range > 0.0
                         ? static_cast<uint16_t>(std::clamp(std::round((grid.HeightsM[index] - lo) / range * 65535.0), 0.0, 65535.0))
                         : 0;
-                    const uint32_t prevX = x == 0 ? x : x - 1;
-                    const uint32_t nextX = x == grid.Width - 1 ? x : x + 1;
-                    const double dhdx = (grid.HeightsM[static_cast<size_t>(z) * grid.Width + nextX] -
-                                         grid.HeightsM[static_cast<size_t>(z) * grid.Width + prevX]) /
-                                        ((nextX - prevX) * cell);
-                    const double dhdz = (grid.HeightsM[static_cast<size_t>(nextZ) * grid.Width + x] -
-                                         grid.HeightsM[static_cast<size_t>(prevZ) * grid.Width + x]) /
-                                        ((nextZ - prevZ) * cell);
-                    const double length = std::sqrt(dhdx * dhdx + 1.0 + dhdz * dhdz);
-                    normals[index] = {EncodeNormalComponent(-dhdx / length), EncodeNormalComponent(-dhdz / length)};
                 }
             }
 
@@ -386,12 +363,6 @@ namespace NorvesLib::Tools::AssetCook
             const size_t tileSamples = static_cast<size_t>(side) * side;
             VariableArray<TileBuffers> buffers(tileCount);
             VariableArray<float> tileHeights(tileSamples);
-            VariableArray<uint8_t> rgba(tileSamples * 4);
-            VariableArray<uint8_t> maskRgba(masks != nullptr ? tileSamples * 4 : 0);
-            VariableArray<uint8_t> splat0Rgba(masks != nullptr && !masks->Splat0Rgba.empty() ? tileSamples * 4 : 0);
-            VariableArray<uint8_t> splat1Rgba(masks != nullptr && !masks->Splat1Rgba.empty() ? tileSamples * 4 : 0);
-            VariableArray<uint8_t> grassRgba(masks != nullptr ? tileSamples * 4 : 0);
-            VariableArray<uint8_t> puddleRgba(masks != nullptr && !masks->PuddleR8.empty() ? tileSamples * 4 : 0);
             CookedTerrainWriteDesc desc;
             desc.CellCountX = grid.Width - 1;
             desc.CellCountZ = grid.Height - 1;
@@ -400,65 +371,33 @@ namespace NorvesLib::Tools::AssetCook
             desc.CellSizeM = cellFloat;
             desc.HeightMinM = heightMin;
             desc.HeightMaxM = heightMax;
-            desc.Layers.resize(2);
+            desc.Layers.resize(1);
             desc.Layers[0].FourCC = Format::HeightLayerFourCC;
             desc.Layers[0].Encoding = Format::LayerEncodingRawHeight16;
             desc.Layers[0].PixelFormat = CookedTexturePixelFormat::R16UNorm;
             desc.Layers[0].ColorSpace = CookedTextureColorSpace::Linear;
             desc.Layers[0].Semantic = TerrainHeightSemantic;
-            desc.Layers[1].FourCC = TerrainNormalLayerFourCC;
-            desc.Layers[1].Encoding = Format::LayerEncodingEmbeddedNvtex;
-            desc.Layers[1].PixelFormat = CookedTexturePixelFormat::RG8UNorm;
-            desc.Layers[1].ColorSpace = CookedTextureColorSpace::Linear;
-            desc.Layers[1].Semantic = TerrainNormalSemantic;
-            if (masks != nullptr)
+            VariableArray<TerrainLayerOutputBinding> outputs;
+            if (!CollectTerrainLayerOutputs(settings.Layers, outputs, outError))
             {
-                const auto appendLayer = [&](AssetPackageFourCC fourCC, CookedTexturePixelFormat pixelFormat,
-                                             const AnsiString& semantic)
-                {
-                    CookedTerrainLayerDesc layer;
-                    layer.FourCC = fourCC;
-                    layer.Encoding = Format::LayerEncodingEmbeddedNvtex;
-                    layer.PixelFormat = pixelFormat;
-                    layer.ColorSpace = CookedTextureColorSpace::Linear;
-                    layer.Semantic = semantic;
-                    desc.Layers.push_back(std::move(layer));
-                };
-                const auto appendSplatLayer = [&](size_t firstLayer, AssetPackageFourCC fourCC)
-                {
-                    AnsiString semantic = TerrainSplatSemanticPrefix;
-                    const size_t endLayer = std::min(firstLayer + 4, masks->SplatLayerNames.size());
-                    for (size_t index = firstLayer; index < endLayer; ++index)
-                    {
-                        if (index != firstLayer)
-                        {
-                            semantic.push_back(',');
-                        }
-                        const auto& name = masks->SplatLayerNames[index];
-                        if (semantic.size() > Format::MaxSemanticBytes || name.size() > Format::MaxSemanticBytes - semantic.size())
-                        {
-                            return Fail(outError, "スプラットの意味文字列が255文字を超えます。層名を短くしてください。");
-                        }
-                        semantic.append(name);
-                    }
-                    appendLayer(fourCC, CookedTexturePixelFormat::RGBA8UNorm, semantic);
-                    return true;
-                };
-                appendLayer(TerrainMaskLayerFourCC, CookedTexturePixelFormat::RGBA8UNorm, TerrainMaskSemantic);
-                if (!masks->Splat0Rgba.empty() && !appendSplatLayer(0, TerrainSplat0LayerFourCC))
-                {
-                    return false;
-                }
-                if (!masks->Splat1Rgba.empty() && !appendSplatLayer(4, TerrainSplat1LayerFourCC))
-                {
-                    return false;
-                }
-                appendLayer(TerrainGrassLayerFourCC, CookedTexturePixelFormat::R8UNorm, TerrainGrassSemantic);
-                if (!masks->PuddleR8.empty())
-                {
-                    appendLayer(TerrainPuddleLayerFourCC, CookedTexturePixelFormat::R8UNorm, Core::Asset::CookedTerrainFormatV0::PuddleSemantic);
-                }
+                return false;
             }
+            for (const auto& binding : outputs)
+            {
+                if (!ValidateOutput(binding, desc.Layers, outError))
+                {
+                    return false;
+                }
+                const auto& output = binding.Output;
+                CookedTerrainLayerDesc layer;
+                layer.FourCC = output.FourCC;
+                layer.Encoding = Format::LayerEncodingEmbeddedNvtex;
+                layer.PixelFormat = output.PixelFormat;
+                layer.ColorSpace = output.ColorSpace;
+                layer.Semantic = output.Semantic;
+                desc.Layers.push_back(std::move(layer));
+            }
+
             desc.Tiles.resize(tileCount);
             for (uint32_t tz = 0; tz < tileCountZ; ++tz)
             {
@@ -483,76 +422,25 @@ namespace NorvesLib::Tools::AssetCook
                             const double fraction = static_cast<double>(value) / 65535.0;
                             const float hq = static_cast<float>(lo * (1.0 - fraction) + hi * fraction);
                             tileHeights[localIndex] = hq;
-                            rgba[localIndex * 4] = normals[globalIndex].R;
-                            rgba[localIndex * 4 + 1] = normals[globalIndex].G;
-                            rgba[localIndex * 4 + 2] = 0;
-                            rgba[localIndex * 4 + 3] = 255;
-                            if (masks != nullptr)
-                            {
-                                for (size_t channel = 0; channel < 4; ++channel)
-                                {
-                                    maskRgba[localIndex * 4 + channel] = masks->MaskRgba[globalIndex * 4 + channel];
-                                    if (!splat0Rgba.empty())
-                                    {
-                                        splat0Rgba[localIndex * 4 + channel] = masks->Splat0Rgba[globalIndex * 4 + channel];
-                                    }
-                                    if (!splat1Rgba.empty())
-                                    {
-                                        splat1Rgba[localIndex * 4 + channel] = masks->Splat1Rgba[globalIndex * 4 + channel];
-                                    }
-                                }
-                                grassRgba[localIndex * 4] = masks->GrassR8[globalIndex];
-                                grassRgba[localIndex * 4 + 1] = 0;
-                                grassRgba[localIndex * 4 + 2] = 0;
-                                grassRgba[localIndex * 4 + 3] = 255;
-                                if (!puddleRgba.empty())
-                                {
-                                    puddleRgba[localIndex * 4] = masks->PuddleR8[globalIndex];
-                                    puddleRgba[localIndex * 4 + 1] = 0;
-                                    puddleRgba[localIndex * 4 + 2] = 0;
-                                    puddleRgba[localIndex * 4 + 3] = 255;
-                                }
-                            }
                         }
                     }
                     FinalizeTile(tile, tileHeights, tileCells, cell, 0.0, 0.0, desc.LodCount);
-                    // RGBA8 の R・G を線形 RG8 に焼く。ミップは領域平均で、法線の再正規化は行わない。
-                    TextureCookResult normalTexture;
-                    AnsiString textureError;
-                    if (!CookRgba8ToNvtex(Span<const uint8_t>(rgba.data(), rgba.size()), side, side,
-                                          "nvtex.v0.rg8.linear", normalTexture, textureError))
-                    {
-                        return Fail(outError, "タイル (%u, %u) の NRM0 を生成できません: %s。標本数と RGBA8 入力を確認してください。",
-                                    tx, tz, textureError.c_str());
-                    }
-                    data.NormalBytes = std::move(normalTexture.NvtexBytes);
                     tile.LayerBytes.push_back(Span<const uint8_t>(data.HeightBytes.data(), data.HeightBytes.size()));
-                    tile.LayerBytes.push_back(Span<const uint8_t>(data.NormalBytes.data(), data.NormalBytes.size()));
-                    if (masks != nullptr)
+
+                    // 全出力の置き場を先に確保し、書き出しが終わるまで各 Span の参照先を動かさない。
+                    data.RegisteredLayerBytes.resize(outputs.size());
+                    const TerrainLayerTile region{tx, tz, tileCells, grid.Width, grid.Height, heightMin, heightMax};
+                    for (size_t i = 0; i < outputs.size(); ++i)
                     {
-                        // buffers は全タイル分を確保済みで、各層の所有先を動かさず Span の参照先を保つ。
-                        const auto cookLayer = [&](const VariableArray<uint8_t>& pixels, const char* format,
-                                                   const char* layerName, VariableArray<uint8_t>& bytes)
+                        const auto& binding = outputs[i];
+                        auto& bytes = data.RegisteredLayerBytes[i];
+                        AnsiString detail;
+                        if (!binding.Layer->CutTile(binding.OutputIndex, region, bytes, detail))
                         {
-                            TextureCookResult texture;
-                            if (!CookRgba8ToNvtex(Span<const uint8_t>(pixels.data(), pixels.size()), side, side,
-                                                  format, texture, textureError))
-                            {
-                                return Fail(outError, "タイル (%u, %u) の %s を生成できません: %s。標本数と RGBA8 入力を確認してください。",
-                                            tx, tz, layerName, textureError.c_str());
-                            }
-                            bytes = std::move(texture.NvtexBytes);
-                            tile.LayerBytes.push_back(Span<const uint8_t>(bytes.data(), bytes.size()));
-                            return true;
-                        };
-                        if (!cookLayer(maskRgba, "nvtex.v0.rgba8.linear", "MSK0", data.MaskBytes) ||
-                            (!splat0Rgba.empty() && !cookLayer(splat0Rgba, "nvtex.v0.rgba8.linear", "SPL0", data.Splat0Bytes)) ||
-                            (!splat1Rgba.empty() && !cookLayer(splat1Rgba, "nvtex.v0.rgba8.linear", "SPL1", data.Splat1Bytes)) ||
-                            !cookLayer(grassRgba, "nvtex.v0.r8.linear", "GRS0", data.GrassBytes) ||
-                            (!puddleRgba.empty() && !cookLayer(puddleRgba, "nvtex.v0.r8.linear", "PDL0", data.PuddleBytes)))
-                        {
-                            return false;
+                            return Fail(outError, "%s のタイル %zu (%u, %u) を切り出せません。%s",
+                                        DescribeOutput(binding).c_str(), tileIndex, tx, tz, detail.c_str());
                         }
+                        tile.LayerBytes.push_back(bytes);
                     }
                 }
             }

@@ -158,6 +158,19 @@ namespace NorvesLib::Core::Rendering::Terrain
         Container::Span<const Container::AnsiString> LayerNames;
     };
 
+    /// 地形の頂点ごとの環境条件。各値は無次元で 0..1。ENV0 が無い場合は既定値を使う。
+    struct TerrainEnvironmentSample
+    {
+        /// 流れの集積を対数で正規化した値。大きいほど水が集まる
+        float FlowAccumulation = 0.0f;
+        /// 日当たり。平地は 0.5
+        float SunExposure = 0.5f;
+        /// 風当たり。平地は 0.5
+        float WindExposure = 0.5f;
+        /// 土の深さ。平地は 0.5
+        float SoilDepth = 0.5f;
+    };
+
     /// 造成の範囲 1 つ（ワールドの X・Z に沿った箱）。箱の内側は造成の平面の高さにし、外側は箱からの距離 Blend[m] の間で
     /// 元の高さへ smoothstep で戻す（境で高さと傾きがつながる）。角の外は箱からの距離で測るので、境の形は箱の角を丸めた形になる
     struct TerrainGradePad
@@ -248,6 +261,13 @@ namespace NorvesLib::Core::Rendering::Terrain
         /// 頂点ごとに 1 バイトを持つ行優先の凹み度。格子の並びは GetGridLayout と同じ。
         /// 層が無い・手続きの作り方では空。返す範囲は高さ場が所有する
         Container::Span<const uint8_t> GetPuddlePotential() const;
+        /// NVTRN の環境条件の層（ENV0）を読み込んだ場合だけ true
+        bool HasEnvironment() const;
+        /// 最も近い頂点の環境条件。層が無い場合、手続き生成の地形、範囲外では既定値を返す
+        TerrainEnvironmentSample SampleEnvironment(float x, float z) const;
+        /// 頂点ごとに流れの集積・日当たり・風当たり・土の深さの順に 4 バイト（RGBA）を持つ行優先の配列。
+        /// 層が無ければ空。返す範囲は高さ場が所有する
+        Container::Span<const uint8_t> GetEnvironment() const;
         /// スプラットの層数。手続きの作り方では 0
         uint32_t GetSplatLayerCount() const;
         /// スプラットの層の名前。範囲外は空

@@ -92,17 +92,19 @@ namespace NorvesLib::Tools::AssetCook
     class ScatterTerrainSampler
     {
     public:
-        // 地形の値と層の解析結果を所有し、初期化後の標本化を読み取りだけにする。
+        // 地形を値として保持し、格子と高さを検査する。散布に使う層はここでは展開しない。
         [[nodiscard]] bool Initialize(const Core::Asset::CookedTerrainData& terrain,
                                       Core::Container::AnsiString& error);
+        // 指定の層があれば一度だけ展開する。層がない場合も true を返し、存在は HasLayerChannel で判定する。
+        [[nodiscard]] bool LoadLayerIfPresent(Core::Asset::AssetPackageFourCC fourCC, Core::Container::AnsiString& error);
         // 全体格子の対角線を使い、メッシュと同じ世界座標の三角形上の高さを返す。
         [[nodiscard]] bool SampleHeight(double x, double z, double& y) const;
         // SampleHeight と同じ三角形の上向きの単位面法線を返す。
         [[nodiscard]] bool SampleNormal(double x, double z, float (&normal)[3]) const;
-        // セル角の標本を双一次補間し、正規化したチャンネル値を返す。
+        // 展開済みの層のセル角の標本を双一次補間し、正規化したチャンネル値を返す。
         [[nodiscard]] bool SampleLayerChannel(Core::Asset::AssetPackageFourCC fourCC, uint8_t channel,
                                               double x, double z, float& value) const;
-        // 配置を始める前に、必要な層とチャンネルの存在を検査する。
+        // 展開済みの層に指定のチャンネルがあるかを返す。
         [[nodiscard]] bool HasLayerChannel(Core::Asset::AssetPackageFourCC fourCC, uint8_t channel) const;
         // 未初期化の標本化を失敗として扱う。
         [[nodiscard]] bool IsInitialized() const;
@@ -137,9 +139,10 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] double ResolveScatterMinSpacing(const ScatterSpeciesRule& rule);
 
     // 受理と局所最大は seed・種名・セルだけで決まり、チャンクは所有範囲の切り出しだけを担う。
+    // 種の条件に必要な層を初めて使うときに展開するため、同じ標本器を複数のスレッドから同時に渡せない。
     // 失敗時は out と stats を空にし、成功時は error を空にする。
     [[nodiscard]] bool PlaceScatterChunk(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
-                                         const ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
+                                         ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
                                          Core::Container::VariableArray<ScatterCandidate>& out,
                                          ScatterPlacementStats* stats, Core::Container::AnsiString& error);
 } // namespace NorvesLib::Tools::AssetCook

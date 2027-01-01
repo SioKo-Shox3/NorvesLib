@@ -43,7 +43,7 @@
 2027-01-01 屋外の世界の機能（ユーザーの依頼）: 植生の遷移・踏み跡の道・保護の領域・地形の穴と洞窟・湖と川・水面の描画・川の流れの焼き・物の周りの動く水・煙と液体の流体を、`W0-`〜`W9-` の項目で進める。設計の正本は `Docs/Plans/WorldFeatureRoadmap.md`（GPT の批評を2回反映済み）。どのゲームでも使える機能として作り、特定のゲームの題材を入れない。既存の場面の見た目は変えず、確認用の中身は `W1-SCENE` が足す別の地形の組 `GrasslandWorld` にだけ置く。既定を変えるのは `W0-WR01-FRICTION` の摩擦だけ（滑り続けるのは欠陥なので直す）。新しいダウンロードは要らない。要ると分かったら、名前と大きさを書いて止める。コードが計画書と食い違うときは、実物に合わせて進め、変えた所を PROGRESS.md に書く。
 
 ## W0-WR00-LAYER-IO: NVTRN の 16bit の層を読み書きし、読む側が知らない層を飛ばす
-- status: todo
+- status: done
 - gr: WR00
 - done-when: (1) R16（16bit のまま）の層を NVTRN に書き出し、読み込める。途中で 8bit に落とさない。(2) `ScatterTerrainSampler`・草の場の cook・ナビの cook・実行時の高さ場が、使う層だけを展開し、知らない任意の層があっても失敗しない（今は、R16 の層があると散布の読み込みが失敗する。`Tools/AssetCook/ScatterPlacement.cpp` の層の検査）。使う層の形式が違うときは、今までどおり理由を返して断る。(3) 今ある地形の読み書きの結果は変わらない。(4) `Docs/Architecture/NVTRNv0.md` を直す。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -52,7 +52,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR01-FRICTION: 剛体の接触に摩擦と反発を入れ、接触をまとめて繰り返し解く
-- status: todo
+- status: done
 - gr: WR01
 - done-when: (1) `PhysicsModule::ResolveContacts` が、接触ごとに法線の力積とクーロンの摩擦の接線の力積を解く。摩擦の上限は「係数 × 積算した法線の力積」。(2) 係数と反発は両方のコライダーの表面の `SurfacePhysicalDesc::Friction`・`Restitution` から引き、摩擦は相乗平均、反発は大きい方。表面の名前が無い面は `SurfacePhysicalDesc` の既定値。(3) 1 歩の接触を集めてから、安定した ID の順に決めた回数（既定 8 回。設定で変えられる）繰り返し解く。法線の速さが閾値（既定 0.5 m/s）未満なら反発は 0。(4) Hit の通知は、繰り返しの間の力積を接触ごとに集め、解き終わってから1回だけ出す。トリガーの判定と通知の順番は変えない。(4b) 新しい解き方を既定にし、古い解き方は残さない（滑り続けるのは欠陥。計画書の「守ること」の例外）。(5) `CharacterBodyComponent` の動きは変えない。(6) `SurfaceTypes.h` の「将来の物理用」のコメントを実際の使われ方に直し、`Docs/Architecture/SurfaceContract.md` に合わせ方を書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -60,7 +60,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR02-CANOPY-DENSITY: 聞き手の周りの樹冠の密度を求め、環境音と残響に渡す
-- status: todo
+- status: done
 - gr: WR02
 - done-when: (1) 登録済みの空の遮蔽物のうち樹冠（`SkyOccluderClass::Canopy`）が、聞き手の周り（既定の半径 12 m）を上から覆う面積の割合を 0〜1 で返す問い合わせを足す。毎回全部を数えず、格子の索引から引く。(2) `Game/Gameplay/Audio/AmbienceEnvironmentSource` がその値を `CanopyDensity` に返す。残響の側に既にある滑らかにする処理と二重に掛けない。(3) 樹冠の無い場面では今と同じ 0。(4) `AmbienceEnvironmentSource.h` の「樹冠の密度は未実装」の注記を消す。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -68,7 +68,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR02 と「段をまたぐ決まり」。着手時に、遮蔽物の一覧の持ち主と、GameThread から読める形を確かめる。描画スレッドの写しを読まない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR00-LAYER-REGISTRY: 地形の cook に、層を1ファイルずつ登録する仕組みを作る
-- status: todo
+- status: done
 - after: W0-WR00-LAYER-IO
 - gr: WR00
 - done-when: (1) 層ごとに「記述の節を読む・計算する・FourCC と画素の形式と意味を宣言する・タイルへ切り出す」を1つにまとめて登録する形を `Tools/AssetCook/TerrainLayers/` に作る。(2) 前の段の結果（高さ・湿り・流れの集積・水域など）を渡す共通の格子の構造体と、計画書の「焼く順番」の順に回す処理を持つ。(3) `recipe` の節の無い記述でも、層だけを足せる。(4) 登録が無ければ出力は今と同じ。(5) 既存の層の移し替えは次の項目で行い、ここでは並べて動く形にする。
@@ -80,13 +80,19 @@
 - status: todo
 - after: W0-WR01-FRICTION
 - gr: WR01
-- done-when: (1) 線速度が閾値（既定 0.05 m/s）未満のまま一定時間（既定 0.5 秒）たった動く剛体を休ませ、積分と、休んだ物どうしの接触の計算を飛ばす。(2) `AddImpulse`・`SetLinearVelocity`・種別や重力の倍率の変更・触れた動く物・足場の移動や破棄・コライダーの有効の切り替えで起きる。(3) 休みの間もトリガーの入り・出と、問い合わせ（レイ・重なり・掃引）は今と同じに働く。(4) 設定で休みを切れる。(5) 休みと起きる順番は登録の順番に依らず決定的。
+- done-when: (1) 剛体を休ませる前に、位置の補正を済ませた形で、この歩に休む条件がそろったまとまりの剛体が、この歩の接触の計算に入っていなかった相手に触れたかを調べる。トリガーと、層・マスクが合わない相手は除く。
+  (2) 触れた相手が動く剛体（`Dynamic`）なら、休んでいる相手のまとまりを次の固定歩の始めに起こす。この歩に休むはずだった側のまとまりは休ませず、触れた両側の静止時間を 0 から数え直す。相手も同じ歩に休むはずだった別のまとまりなら、両方とも休ませない。起きた組には、休むときに控えた力積を戻す。
+  (3) 触れた相手が動かない物か `Kinematic` なら、重なりが `AllowedPenetration` を超えるときだけ、そのまとまりをその歩では休ませない。
+  (4) (1) の接触を全部集めてから (2)(3) を反映し、コライダーと剛体を物理へ登録する順番で結果が変わらない。
+  (5) 次の例を手計算とコードの追跡で確かめ、`PROGRESS.md` に書く。半径 0.5 m・等質量・重力倍率 0 の動く球を使い、固定刻みは 1/8 秒、設定は既定値にする。A を X = −1.0005 m で休ませた後、B を X = 0 m に初速 0 で、C を X = 1.019 m に初速 −0.048 m/s で足す。足してから 4 歩目に B と C は休まず、5 歩目の始めに A が起き、5 歩目の接触の計算に A と B の組が入って押し戻される。
+  (6) `PROGRESS.md` の起こす条件の表にこの場合の行を足し、行番号を今のコードに合わせる。Debug の `Game` のビルドが通る。
+  対象外は次の 3 つ。この歩の接触の計算に入っていた組に、繰り返しの回数で収まりきらずに残る重なり。押し戻しで触れて次の歩の移動で離れることを毎歩繰り返す物が休まないこと。登録の順番についてこれまでに対象外と決めたもの（部品を作る順番まで入れ替えたときの箱も速度も同じ物どうしの前後、C++ の値コピーで作った部品、複数のキャラクターを動かす順番、通知の受け手が届いた順に応じて行う操作）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Physics, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。足場が動いた・消えたことを取り逃すと、物が宙に浮いたままになる。起こす条件を表にして、コードのどこで満たすかを PROGRESS.md に書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR00-TERRAIN-LAYERS: 既存の地形の層を、登録の仕組みに移す
-- status: todo
+- status: done
 - after: W0-WR00-LAYER-REGISTRY
 - gr: WR00
 - done-when: (1) 既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）を登録の形に移す。(2) 出力がバイト単位で変わらないことを、草原の記述を移す前と後で焼いてハッシュで確かめる（CPU だけ。入力が手元に無ければ、リポジトリにある最小の記述で確かめ、そのことを書く）。(3) `Docs/Architecture/NVTRNv0.md` に、層の足し方と、計画書が予約する層（`ENV0`・`TRL0`・`PRT0`・`HOL0`・`WDP0`・`WSL0`）の表を書く。
@@ -111,7 +117,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。今は `SetChunk` ごとに場全体の版が進み、GPU の側が場全体の版で常駐を判断する（`GrassFieldGpuWindow.cpp` の常駐の判定）。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR05-VEGETATION-STATE: 植生の割合を持ち、固定の刻みで目標へ近づく状態を足す
-- status: todo
+- status: done
 - after: W1-WR04-HABITAT-MODEL
 - gr: WR05
 - done-when: (1) 世界の時計 `WorldSimulationClock`（名前は着手時に決めてよい）が `Advance(日数)` を受け、固定の刻み（既定 1 日）で登録した段を決めた順番（踏み跡に足す → 踏み跡が戻る → 植生の目標 → 植生が近づく）に回し、端数を残す。10 日を1回でも、1 日を 10 回でも、結果が完全に同じ。(2) `Vegetation::VegetationState`（エンジンの `Vegetation` が持つ）が、チャンク（既定 64 m）× 升目（既定 2 m）で草・低木・木の割合 0〜1 を float で持つ。焼いた密度を「抑えられていないときの最大」とし、割合はそれに掛ける。(3) 目標は、抑える側が名前付きの口で入れる値の積。刻みごとに `今 += (目標 − 今) × (1 − exp(−刻み / 時定数))`。始まりは目標に落ち着いた状態。(4) 変化が閾値より小さくなったチャンクは目標に固定して飛ばす。(5) 出し入れで外れているチャンクは最後に進めた刻みの番号を保存し、戻ったときに追いつく。保護・踏み跡・そのほか目標の入力が変わる前に、影響を受けるチャンクを、変わる直前の刻みまで古い入力で進めておく。今の入力だけで過去を計算し直さない。まとめて飛ばせるのは、入力が一定の区間だけ。(6) 差のあるチャンクの割合・端数・焼いた資産のハッシュを保存・復元できる（版つき）。ハッシュが違えば差を捨てて警告する。(7) チャンクごとの版と、変わったチャンクの一覧を取り出せる。(8) 呼ばれない限り何も進まず、毎フレームの費用が無い。
@@ -139,7 +145,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR07 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR03-ENV-LAYER: 地形から流れ・日当たり・風当たり・土の深さの層 `ENV0` を焼く
-- status: todo
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS
 - gr: WR03
 - done-when: (1) 地形の記述に `environment` の節（緯度、卓越風の向き、各値の基準の大きさ）を足し、`ComputeTerrainMasks` の続きで4つの値を求めて NVTRN の `ENV0`（RGBA8・線形、意味の文字列つき）に書く。R=流れの集積、G=日当たり（平地が 0.5）、B=風当たり、A=土の深さ。(2) 全体の格子で計算し、タイルの共有辺の標本が一致する。スレッド数で結果が変わらない。(3) 節の無い記述の出力は、今とバイト単位で同じ。(4) `CookedTerrainFormat.h` に FourCC と意味の文字列を足し、実行時に `TerrainHeightField` から標本を引ける口を足す（層が無ければ既定値）。(5) `Docs/Architecture/NVTRNv0.md` に層を書く。
@@ -13314,3 +13320,95 @@ TASK にした理由（判断の根拠）:
   - G14-GR127-VIDEO-OVERLAY-P2 は `Library/Modules/Cinematic` だけを変えるので、`TASKS.md` と `PROGRESS.md` のほかに重なるファイルは無い。
   - 5 つのソースは UTF-8 の BOM と CRLF。動画の復号と表示の受け渡しに触るので、評価者を通す。
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
+
+## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
+- status: todo
+- done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR02-CANOPY-DENSITY
+
+## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
+  (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
+  (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
+  (4) NVTRN を使わない地形の区画（荒野の `terrain-tile:<x>,<z>` と `terrain-tile:dem:`）と、textures・worlds・ほかのモデルの印は変えない。荒野の区画を焼き直させない。
+  (5) 場所が変わって古くなった説明を直す。`Get-TerrainPaintStampTexts` の上のコメントにある `ReadSpecPath` の置き場所は `Tools/AssetCook/TerrainLayers/TerrainSpecInput.cpp`。`$NvtrnTerrainStampSourcePaths` の上のコメントと冒頭の「差分クック」の説明には、地形の層のソースも含むことを書く。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。確かめの台本と試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR00-TERRAIN-LAYERS
+- notes: 統合ブランチの c19cd79fa のコードを読んで確かめた不具合。実行はしていない。
+  - 原因: 高さの入力の読み取り（`ReadSpecPath`・`ReadBinary`・`ReadNumber` など）は 9f5c33f38 で `TerrainSpec.cpp` から `TerrainLayers/TerrainSpecInput.cpp` へ移ったが、`$NvtrnTerrainStampSourcePaths`（178〜197 行）は移す前のファイルだけを挙げている。地形の印は exe の内容を含まないので、AssetCook をビルドし直しても印は変わらない。
+  - 影響: 区画のメッシュは `MeshCooker.cpp` の 4912 行付近で `CookTerrainSpecFile` を呼んで作る。高さは `TerrainSpec.cpp` の 577 行で層の格子（`grid.GetHeights()`）から取る。層は `ReplaceHeights` で高さを変えられる。今のままだと、層を直しても古い区画が黙って使われ、エラーも出ない。対象は `Assets/AssetSets/GrasslandTerrain.json` の区画。
+  - `TerrainMasks` を入れる理由: `TerrainLayerGrid.cpp` が `ComputeTerrainFlow` を呼び、その結果を層が使える。区画の `SourceHash` も NVTRN の全バイトから求めている。
+  - この直しの後の最初の実行では、草原の区画が 1 回焼き直しになる。`TerrainSpec.cpp` と `TerrainCooker.cpp` が W0-WR00-TERRAIN-LAYERS で変わっていて印は既に古いので、余分な焼き直しは増えない。
+  - 高さを変える最初の層（W4-WR17-HOLE-COOK・W5-WR26-CARVE）より前に済ませたい。前提のタスクは無いので、すぐ始められる。
+  - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。
+
+## W1-WR05-VEGETATION-STATE-P1: 草の一部が変わったとき、空の遮蔽の下草の層を、変わった区画だけ描画側と GPU へ渡して作り直す
+- status: todo
+- after: W1-WR06-CHUNK-REVISION
+- done-when: (1) 下草の層（`SkyOcclusionUndergrowthTexel` の格子）を、決まった大きさの区画（例: 64×64 点。仮の値で、定数 1 か所で変えられる）に分けて持つ。区画ごとに、書き換えない共有の配列と版を持つ。草の 1 チャンクが変わったときに確保・複製・比較する点は、そのチャンクと補間の縁が掛かる区画の分だけにする。全域の配列を `SetExtensionArray` へ渡す処理は無くす。
+  (2) `SkyOcclusionMapPass` は、最後に GPU へ送った区画の版と今の写しの版を比べて、送る区画を決める。公開した側の「変わった一覧」だけには頼らない。描かれずに飛ばされた公開があっても、変更を取りこぼさない。
+  (3) 配置（原点・1 点の大きさ・幅・高さ）が同じ間は `SkyOcclusion.UndergrowthInput` のテクスチャを作り直さず、変わった区画だけを `CopyBufferToTextureRegion` で送る。
+  (4) 下草の一部だけが変わったフレームでは、遮蔽のマップを全段作り直さない（今は `bUndergrowthChanged` が `bFull` を立てる）。変わった区画の範囲を、線形補間が届く入力の 1 点分だけ広げて写し直し、積分は既存の `AddIntegrationFromSplat` で影響の届く範囲だけやり直す。
+  (5) 次のときは、今と同じに全域を送り、全段を作り直す: 初回、配置が変わったとき、下草の有無が変わったとき、草の場が別の場に替わったとき、前の更新の提出が中止されてテクスチャを捨てたとき。
+  (6) 下草の層の値・シェーダーの式・草の描画・地形の高さと散布の遮蔽物の扱いは変えない。下草が変わらないフレームでは、送信も作り直しもしない。
+  (7) (1)〜(6) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/SkyOcclusion.h, Library/Core/Private/Rendering/SkyOcclusion.cpp, Library/Core/Public/Rendering/SkyOcclusionMapPass.h, Library/Core/Private/Rendering/SkyOcclusionMapPass.cpp, Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Vegetation/GrassField.h, Library/Core/Private/Vegetation/GrassField.cpp, Library/Core/Public/Vegetation/Vegetation.h, Library/Core/Private/Vegetation/Vegetation.cpp, TASKS.md, PROGRESS.md
+- from: W1-WR05-VEGETATION-STATE
+- notes: 統合ブランチの 68224aeae と、`task/W1-WR06-CHUNK-REVISION` の ee7f092d5 のコードを読んで確かめた。実行はしていない。
+  - 根拠: W1-WR06-CHUNK-REVISION の評価で、完了条件 (3) を満たさない点として指摘された（`blocked/W1-WR06-CHUNK-REVISION.md` の 1 番）。受け取る側のファイルは、そのタスクの `paths` の外にある。計画書 `Docs/Plans/WorldFeatureRoadmap.md` の WR06 も、少し変えただけで変わっていない草まで送り直すことを直す対象に挙げている。
+  - 今の費用: `RenderExtensionDataStore::SetBytes` は、値が 1 点でも違うと全要素を複製する（最大 1024×1024 点で 8 MiB）。`SkyOcclusionMapPass.cpp` の 959〜979 行は、テクスチャを作り直して全域を送る。提案に無い費用がもう 1 つある。1032〜1033 行で全段（既定は 3 段 × 256²）の写し込みと積分もやり直しになる。
+  - 渡し方の案: 区画の一覧を `GrassFieldRenderData` に載せる。この写しは `FramePacket::GrassField` から `ViewRenderContext::SnapshotGrassField` へ届いているので、`RenderWorld`・`FramePacket`・`RenderingCoordinator` を変えずに済む。下草用の拡張データの鍵 2 つ（`kSkyOcclusionUndergrowthLayoutKey`・`kSkyOcclusionUndergrowthKey`）は、使う所が `Vegetation.cpp` と `SkyOcclusionMapPass.cpp` だけなので消してよい。汎用の `RenderExtensionData.cpp` は変えない。
+  - 前提のタスクが足す `GrassField::CollectChangedChunks` と `UpdateSkyOcclusionUndergrowth` を使う。前提のタスクの進め方が変わり、この一部がそちらで済んでいたら、差分で確かめて残りだけを直す。
+  - 端のチャンクが消えて配置が変わったときの全域の作り直しは、この項目では残してよい。
+  - W1-WR06-GRASS-APPLY が草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。今は途中で草を差し替える呼び手が無いので、画面に出る不具合はまだ無い。
+  - RenderThread と、フレームをまたいで使うテクスチャに触るので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
+  - 人が後で見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
+
+## W1-WR06-GRASS-APPLY-P1: 草の一部が変わったとき、タイルの選別に使う密度の最大値を、変わったチャンクだけ求め直す
+- status: todo
+- after: W1-WR06-CHUNK-REVISION
+- done-when: (1) `GrassTileSelector::UpdateDensityCache` が、前回求めた最大値をチャンクの座標と版（`GrassFieldChunkRenderData::ContentRevision`）と一緒に持つ。場の番号（`FieldId`）と LayerA の解像度が前回と同じなら、座標と版が一致するチャンクの最大値を使い回し、画素を読むのは追加されたチャンクと版が変わったチャンクだけにする。
+  (2) チャンクの追加や除去で一覧の位置がずれても、最大値が別のチャンクに付かない。除去されたチャンクの値は残さない。
+  (3) 次のときは、今と同じに全チャンクを求め直す: 初回、場の番号が 0 のとき、場の番号が変わったとき、LayerA の解像度が変わったとき。画素が欠けていて 0 としたチャンクの値は、次の写しで使い回さない。
+  (4) 画素の領域の作り直しで番地やバイト位置だけが変わったとき、種の表だけが変わったとき、場全体の版だけが進んだときは、版が同じチャンクの画素を読み直さない。
+  (5) 同じ写しで続けて選別するときは、今と同じに何も求め直さない。選ばれるタイルの集合・順番・値は変えない。`Select` の引数と並列の設定も変えない。
+  (6) (1)〜(5) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: W1-WR06-GRASS-APPLY
+- notes: 統合ブランチの 340331f20 と、`task/W1-WR06-CHUNK-REVISION` の b4b2a0754 のコードを読んで確かめた。実行はしていない。
+  - 根拠: W1-WR06-CHUNK-REVISION の判断役が別タスクに回した（`blocked/W1-WR06-CHUNK-REVISION.md` の「別タスクに回す不具合」の 2 番目）。計画書 `Docs/Plans/WorldFeatureRoadmap.md` の WR06 は、変わったチャンクだけを直す形を求めている。
+  - 今の費用: `UpdateDensityCache`（`GrassTileSelector.cpp` の 137〜175 行）は、写しの番地か場全体の版が変わると全部の最大値を捨て、全チャンクの LayerA を読み直す。32×32 チャンク・64×64 画素なら、1 チャンクの変更でも 1024 × 4096 = 約 419 万画素を読む。前提のタスクの後も、この読み直しは残る。
+  - 使い回してよい理由: 場の番号はプロセスの中で一意で、チャンクの版は画素が変わったときと入れ直したときに進む。場の番号・座標・版が同じなら画素も同じ。
+  - 作り方の案: 一覧は (ChunkZ, ChunkX) の昇順なので、前回の記録と今の一覧を先頭から並べて突き合わせる。一覧は木の形なので、番号で 1 件ずつ引かず反復子で回す。チャンクの数だけの座標と版の比較は残ってよい。`m_ChunkMaxDensities` は、今と同じに一覧の順で並べる。
+  - 前提のタスクが `m_CachedChunks` を場の番号の比較に替えるので、その形の上に足す。
+  - `GrassPathTracingCards.cpp` は毎回新しい `GrassTileSelector` を作るので、常に初回の扱いになる。変えなくてよい。
+  - 今は途中で草を差し替える呼び手が無いので、この費用はまだ表に出ていない。W1-WR06-GRASS-APPLY が入ると、草を差し替えるたびに掛かる。
+  - 描画スレッドで動く処理なので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
+  - 人が後で見るところ: 草原（`--scene=grassland`）で草の出方が前と同じこと。W1-WR06-GRASS-APPLY の後は、密度を 0 から戻したチャンクに草が戻り、隣のチャンクの草が欠けないこと。
+
+## W0-WR01-SLEEP-P1: `CopyEditableProperties` が、部品やエンティティを見分ける番号と、実行中の状態の印を写さないようにする
+- status: todo
+- done-when: (1) `Core::CopyEditableProperties(dst, src)` が、プレハブとシーンの復元と同じ除外の規則を使う。除外するのは、部品の `ComponentId` と `bBegunPlay`、エンティティの `ObjectId` と `bPendingDestroy`、`MeshComponent` の `CurrentLODLevel`。判定は既存の `ShouldSkipPrefabRestoreProperty`(`Object/PrefabAsset.h`)を呼んで行い、同じ名前の一覧を別に作らない。
+  (2) 同じ型の部品を 2 つ作って呼んでも、`dst` の `ComponentId` と `bBegunPlay` は呼ぶ前の値のまま残る。除外した欄は、戻り値の写した数に入れない。
+  (3) 除外しない欄の写し方、型が合わないときに 0 を返すこと、関数の引数は変えない。`ShouldSkipPrefabRestoreProperty` の中身と、プレハブ・シーン・スクリプトの側の動きも変えない。
+  (4) `ObjectPropertyOps.h` の宣言に、写さない欄と戻り値の意味を日本語のコメントで書く。
+  (5) (1)〜(3) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Object/ObjectPropertyOps.cpp, Library/Core/Public/Object/ObjectPropertyOps.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR01-SLEEP
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `ObjectPropertyOps.cpp` 88〜119 行は、`GetAllProperties()` の全部の欄に `CopyValueFrom` を呼び、除外が無い。`ComponentId` と `bBegunPlay` は `Component.h` 311・315 行で `PROPERTY` として登録されているので、そのまま写る。
+  - 影響: `SceneView` は描画の登録を `ComponentId` で引く(`SceneView.h` の `m_MeshProxyIndex` など)ので、番号が重なると 2 つの部品の登録が同じ鍵になる。`bBegunPlay` が写ると、開始していない部品が開始済みの扱いになり、開始の処理が走らない。
+  - 今、リポジトリの中にこの関数を呼ぶ所は無い。公開ヘッダにある関数なので、消さずに正しく動くように直す。
+  - 手本: `World.cpp` 780 行、`SceneSerializer.cpp` 1534 行、`ScriptBindingContext.cpp` 217 行が、同じ除外の関数を使っている。渡すクラスは写す先(`dstClass`)、欄は `dstProperty` にする。

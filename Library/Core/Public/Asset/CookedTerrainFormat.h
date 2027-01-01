@@ -34,6 +34,11 @@ namespace NorvesLib::Core::Asset
         // R8UNorm・線形の埋め込み NVTEX。R は凹み度（0..255 → 0..1）、層が無い古いデータは 0 として読む。
         inline constexpr AssetPackageFourCC PuddleLayerFourCC = MakeAssetPackageFourCC('P', 'D', 'L', '0');
         inline constexpr const char* PuddleSemantic = "terrain.puddle.potential";
+        // RGBA8UNorm・線形の埋め込み NVTEX。各成分は無次元で、0..255 を 0..1 として読む。
+        // R は流れの集積を対数で正規化した値。大きいほど水が集まる。
+        // G は日当たり、B は風当たり、A は土の深さ。いずれも平地を 0.5 とする。
+        inline constexpr AssetPackageFourCC EnvironmentLayerFourCC = MakeAssetPackageFourCC('E', 'N', 'V', '0');
+        inline constexpr const char* EnvironmentSemantic = "terrain.environment.r=flow.g=sun.b=wind.a=soil_depth";
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('T', 'r', 'n', '0');
         inline constexpr const char* ManifestFormat = "nvtrn.v0.height16";
         // 高さは z 行ごとに x 昇順の uint16 リトルエンディアン標本。
@@ -255,6 +260,8 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] const CookedTerrainLayerRange* GetLayerRange(uint32_t tileIndex, uint32_t layerIndex) const noexcept;
         // SourceBlob.TryCreateSubBlob を使う。範囲外なら AssetBlob::Invalid()。
         [[nodiscard]] AssetBlob GetLayerBlob(uint32_t tileIndex, uint32_t layerIndex) const;
+        // 埋め込みの R16UNorm・線形の mip0 を z 行ごとに x 昇順で返す。失敗時は outSamples を空にする。
+        [[nodiscard]] bool ReadLayerR16(uint32_t tileIndex, uint32_t layerIndex, Container::VariableArray<uint16_t>& outSamples) const;
         [[nodiscard]] uint16_t GetHeightSample(uint32_t tileIndex, uint32_t sampleX, uint32_t sampleZ) const noexcept; // 範囲外なら 0。
         // HeightMinM + (HeightMaxM - HeightMinM) * value / 65535。OriginY は加算しない。
         [[nodiscard]] float DecodeHeightM(uint16_t value) const noexcept;
@@ -350,6 +357,11 @@ namespace NorvesLib::Core::Asset
         InvalidOuterRing,
         OuterEdgeMismatch
     };
+
+    // HGT0 と同じ並びの 1 タイル分の標本から、LayerBytes 用の R16UNorm・線形の NVTEX を作る。
+    // samplesPerSide は TileCells + 1。失敗時は outBytes を空にする。
+    [[nodiscard]] bool BuildCookedTerrainLayerR16(Container::Span<const uint16_t> samples, uint32_t samplesPerSide,
+                                                  Container::VariableArray<uint8_t>& outBytes);
 
     // 全入力を検査して座標順に書く。失敗時は outBytes を空にする。
     [[nodiscard]] CookedTerrainWriteStatus WriteCookedTerrain(const CookedTerrainWriteDesc& desc,

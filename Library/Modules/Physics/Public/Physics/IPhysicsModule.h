@@ -42,6 +42,17 @@ namespace NorvesLib::Modules::Physics
         virtual EPhysicsResult UnregisterStaticColliderChunk(StaticColliderChunkKey key) = 0;
 
         /**
+         * @brief 剛体の接触を解く設定を変更する。初期化前から設定でき、Shutdown 後も値を保つ。
+         *
+         * 所有スレッド以外では WrongThread、回数が範囲外か、速さや深さが負または非有限なら
+         * InvalidArgument を返し、設定を変えない。接触を解き始めた後の変更は次の歩から使う。
+         */
+        virtual EPhysicsResult SetContactSolverSettings(const PhysicsContactSolverSettings& settings) = 0;
+
+        /// 接触の設定を返す。所有スレッド以外から呼ぶと初期値を返す。
+        virtual PhysicsContactSolverSettings GetContactSolverSettings() const = 0;
+
+        /**
          * @brief 固定ステップ 1 歩の前半（剛体の前の位置の写し）
          *
          * 通常は Install で World の段 FixedBegin に登録したシステムが呼ぶ。テスト・ツールは直接呼んで 1 歩を進めてよい。
