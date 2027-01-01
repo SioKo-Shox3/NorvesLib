@@ -44,6 +44,25 @@ namespace NorvesLib::Core::Vegetation
         ProtectionSample Sample(float x, float z) const;
 
     private:
+        friend class ProtectionMap;
+
+        // 一括取得の間だけ領域を借りる。並びごとに候補を持つので、同時に読み取っても干渉しない。
+        struct Candidate
+        {
+            const ProtectionRegion* Region;
+            ProtectionBounds Bounds;
+        };
+        using Candidates = Container::VariableArray<Candidate>;
+
+        static ProtectionBounds GetSampleBounds(const ProtectionRegion& region);
+        Candidates CollectCandidates(const ProtectionBounds& bounds) const;
+        static ProtectionSample SampleCandidates(const Candidates& candidates, float x, float z);
+
+        // 地図が検査と書き込みの間に通知できるように分ける。
+        bool CanAdd(const ProtectionRegion& region) const;
+        ProtectionRegionId AddValidated(const ProtectionRegion& region);
+        void UpdateValidated(ProtectionRegionId id, const ProtectionRegion& region);
+
         struct Level
         {
             size_t RegionCount = 0;
