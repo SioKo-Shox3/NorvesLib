@@ -104,13 +104,20 @@ namespace NorvesLib::Core::Rendering
 
         struct DomainResources
         {
-            RHI::TexturePtr Textures[GridSimulationMaxGridsPerDomain][2];
+            RHI::TexturePtr Textures[GridSimulationMaxGridsPerDomain][GridSimulationWorkBuffer + 1u];
+            uint8_t WorkOwner[GridSimulationMaxGridsPerDomain] = {};
             GridPipeline Windows[std::size(GridFormats)];
             Container::VariableArray<GridPipeline> Stages;
 
+            // 共有する作業画像とその状態は、最初の格子の番号で引く。
+            uint8_t TextureGrid(GridSimulationBufferRef ref) const
+            {
+                return ref.Buffer == GridSimulationWorkBuffer ? WorkOwner[ref.Grid] : ref.Grid;
+            }
+
             const RHI::TexturePtr& Texture(GridSimulationBufferRef ref) const
             {
-                return Textures[ref.Grid][ref.Buffer];
+                return Textures[TextureGrid(ref)][ref.Buffer];
             }
         };
 
@@ -416,6 +423,29 @@ namespace NorvesLib::Core::Rendering
                     return false;
                 }
             }
+
+            if (Desc.bWorldWindow)
+            {
+                // 同じ形式と解像度の格子は、書き戻しが済むたびに作業画像を使い回す。
+                uint8_t owner = 0;
+                while (owner < i && (Desc.Grids[owner].Format != Desc.Grids[i].Format ||
+                    Desc.Grids[owner].DownsampleShift != Desc.Grids[i].DownsampleShift))
+                {
+                    ++owner;
+                }
+                Resources.WorkOwner[i] = owner;
+                if (owner == i)
+                {
+                    const Identity workName("GridSimulationWork." + Desc.Name.ToString() + "." + Desc.Grids[i].Name.ToString());
+                    texture.DebugName = workName.GetView().data();
+                    auto& work = Resources.Textures[i][GridSimulationWorkBuffer];
+                    work = device.CreateTexture(texture);
+                    if (!work)
+                    {
+                        return false;
+                    }
+                }
+            }
         }
 
         Resources.Stages.resize(Desc.Stages.size());
@@ -587,7 +617,7 @@ namespace NorvesLib::Core::Rendering
     void GridSimulation::Domain::Prepare(const ViewRenderContext& context, const CameraProxy& camera,
         RHI::IDevice* device, RHI::SamplerPtr& sampler)
     {
-        if (bStopped || (Recorded.Window.bValid && Recorded.LastUpdateTime == context.TotalTime))
+        if (bStopped)
         {
             return;
         }
@@ -639,17 +669,16 @@ namespace NorvesLib::Core::Rendering
         }
         else
         {
-            const uint32_t limit = GetGridSimulationStepLimit(Desc, settings.MaxStepsPerFrame,
-                GridSimulationMaxDispatchesPerFrame);
+            const uint32_t limit = GetGridSimulationStepLimit(Desc, settings.MaxStepsPerFrame);
             Prepared.Clock = AdvanceGridSimulationClock(Recorded.Clock.RemainderSeconds, dt, settings, limit);
         }
 
-        if (!window.bReset && !window.ShiftX && !window.ShiftZ && !Prepared.Clock.StepCount)
+        Prepared.LastUpdateTime = context.TotalTime;
+        Prepared.SimulationSeconds += Prepared.Clock.StepCount * static_cast<double>(Prepared.StepSeconds);
+        if (!window.bReset && !window.ShiftX && !window.ShiftZ && (!Prepared.Clock.StepCount || Desc.Stages.empty()))
         {
-            // GPU に記録する計算がないので、ここで時計を確定し、今回の補間係数を公開する。
-            Recorded.Clock = Prepared.Clock;
-            Recorded.StepSeconds = Prepared.StepSeconds;
-            Recorded.LastUpdateTime = context.TotalTime;
+            // GPU に記録する計算がないので、段がなくても進んだ刻みを含めて時計を確定する。
+            Recorded = Prepared;
             return;
         }
 
@@ -671,14 +700,12 @@ namespace NorvesLib::Core::Rendering
         }
 
         Prepared.Window = window.Origin;
-        Prepared.LastUpdateTime = context.TotalTime;
-        Prepared.SimulationSeconds += Prepared.Clock.StepCount * static_cast<double>(Prepared.StepSeconds);
         for (uint32_t i = 0; i < Grids.size(); ++i)
         {
             Prepared.CurrentBuffer[i] = Plan.CurrentBuffer[i];
             for (uint8_t buffer = 0; buffer < Grids[i].BufferCount; ++buffer)
             {
-                // 窓の移動後も書き直していない画像には、その画像が最後に書かれたときの原点を残す。
+                // 窓の初期化と移動では「今」と「前」の両方を新しい原点にそろえる。
                 if (Plan.bWritten[i][buffer] && Plan.bAtNewOrigin[i][buffer])
                 {
                     Prepared.Origins[i][buffer] = {window.OriginXMeters, window.OriginZMeters, true};
@@ -774,18 +801,23 @@ namespace NorvesLib::Core::Rendering
         }
 
         // グラフが開始時の障壁を張った場合も、直接実行する場合も、現在の状態を起点にする。
-        RHI::ResourceState states[GridSimulationMaxGridsPerDomain][2] = {};
+        RHI::ResourceState states[GridSimulationMaxGridsPerDomain][GridSimulationWorkBuffer + 1u] = {};
         for (uint8_t grid = 0; grid < Grids.size(); ++grid)
         {
             for (uint8_t buffer = 0; buffer < Grids[grid].BufferCount; ++buffer)
             {
                 states[grid][buffer] = GetGridTextureState(commands, Resources.Textures[grid][buffer]);
             }
+            const auto& work = Resources.Textures[grid][GridSimulationWorkBuffer];
+            if (work)
+            {
+                states[grid][GridSimulationWorkBuffer] = GetGridTextureState(commands, work);
+            }
         }
         const auto transition = [&](GridSimulationBufferRef ref, RHI::ResourceState after)
         {
-            auto& before = states[ref.Grid][ref.Buffer];
-            // 同じ画像への連続した書き込みにも実行依存が必要。
+            auto& before = states[Resources.TextureGrid(ref)][ref.Buffer];
+            // 作業画像への書き込み直後の読み取りなど、同じ状態でも障壁が必要。
             if (before != after || after == RHI::ResourceState::UnorderedAccess)
             {
                 commands.TextureBarrier(Resources.Texture(ref), before, after);

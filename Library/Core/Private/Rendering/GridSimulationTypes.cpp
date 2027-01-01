@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <utility>
 
@@ -199,6 +200,23 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
         }
+
+        const uint32_t reset = GetGridSimulationResetDispatches(desc);
+        const uint32_t move = GetGridSimulationMoveDispatches(desc);
+        const uint32_t perStep = GetGridSimulationDispatchesPerStep(desc);
+        // 初期化と、窓を移して 1 刻み進める処理は別のフレームで行う。
+        const uint32_t required = std::max(reset, move + perStep);
+        if (desc.MaxDispatchesPerFrame < required)
+        {
+            char reason[384];
+            std::snprintf(reason, sizeof(reason),
+                "の dispatch の上限は 1 フレーム %u 回ですが、最低 %u 回必要です。"
+                "窓の初期化に %u 回、窓の移動に %u 回、段の実行に 1 刻みあたり %u 回かかります。",
+                desc.MaxDispatchesPerFrame, required, reset, move, perStep);
+            return fail(Container::String(reason) + (desc.MaxDispatchesPerFrame < std::max(reset, move) ?
+                "MaxDispatchesPerFrame を増やしてください。" :
+                "MaxDispatchesPerFrame を増やすか、段の繰り返し回数を減らしてください。"));
+        }
         return true;
     }
 
@@ -228,6 +246,32 @@ namespace NorvesLib::Core::Rendering
             }
         }
         return false;
+    }
+
+    uint32_t GetGridSimulationDispatchesPerStep(const GridSimulationDomainDesc& desc)
+    {
+        uint32_t count = 0;
+        for (const auto& stage : desc.Stages)
+        {
+            count += stage.Iterations;
+        }
+        return count;
+    }
+
+    uint32_t GetGridSimulationMoveDispatches(const GridSimulationDomainDesc& desc)
+    {
+        // 「前」と「今」のそれぞれを作業画像に写してから書き戻す。
+        return desc.bWorldWindow ? static_cast<uint32_t>(desc.Grids.size()) * 4u : 0u;
+    }
+
+    uint32_t GetGridSimulationResetDispatches(const GridSimulationDomainDesc& desc)
+    {
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < desc.Grids.size(); ++i)
+        {
+            count += GridSimulationGridHasTwoBuffers(desc, i) ? 2u : 1u;
+        }
+        return count;
     }
 
     uint32_t GetGridSimulationGridWidth(const GridSimulationDomainDesc& desc, uint32_t gridIndex)

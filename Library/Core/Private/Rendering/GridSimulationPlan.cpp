@@ -6,29 +6,17 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    uint32_t GetGridSimulationDispatchesPerStep(const GridSimulationDomainDesc& desc)
+    uint32_t GetGridSimulationStepLimit(const GridSimulationDomainDesc& desc, uint32_t maxStepsPerFrame)
     {
-        uint32_t count = 0;
-        for (const auto& stage : desc.Stages)
-        {
-            count += stage.Iterations;
-        }
-        return count;
-    }
-
-    uint32_t GetGridSimulationStepLimit(const GridSimulationDomainDesc& desc, uint32_t maxStepsPerFrame,
-        uint32_t dispatchBudget)
-    {
-        const size_t windowBudget = desc.Grids.size() * 2u;
-        if (dispatchBudget < windowBudget)
-        {
-            return 0;
-        }
         const uint32_t limit = std::min(maxStepsPerFrame, GridSimulationMaxStepsPerFrame);
         const uint32_t perStep = GetGridSimulationDispatchesPerStep(desc);
-        // 段がない領域では、刻みを進めても実行回数は増えない。
-        const uint32_t remaining = dispatchBudget - static_cast<uint32_t>(windowBudget);
-        return perStep == 0 ? limit : std::min(limit, remaining / perStep);
+        if (perStep == 0)
+        {
+            return limit;
+        }
+        const uint32_t move = GetGridSimulationMoveDispatches(desc);
+        const uint32_t remaining = desc.MaxDispatchesPerFrame > move ? desc.MaxDispatchesPerFrame - move : 0u;
+        return std::min(limit, remaining / perStep);
     }
 
     namespace
@@ -89,34 +77,38 @@ namespace NorvesLib::Core::Rendering
                 window.Width = GetGridSimulationGridWidth(desc, grid);
                 window.Height = GetGridSimulationGridHeight(desc, grid);
                 window.bWindowReset = input.bReset;
-                const auto append = [&](uint8_t read, uint8_t write)
-                {
-                    window.Reads[0] = {grid, read};
-                    window.Writes[0] = {grid, write};
-                    plan.Dispatches.push_back(window);
-                    RecordWrite(plan, window.Writes[0]);
-                };
 
-                const uint8_t previous = OtherBuffer(current);
-                if (input.bReset)
-                {
-                    // 「今」を最後に初期化し、実行前と同じ画像番号を残す。
-                    if (bTwoBuffers[grid])
-                    {
-                        append(previous, previous);
-                    }
-                    append(current, current);
-                }
-                else
+                GridSimulationDispatch shifted = window;
+                if (bMove)
                 {
                     const int64_t divisor = 1LL << desc.Grids[grid].DownsampleShift;
-                    if (!ConvertShift(input.ShiftX, divisor, window.WindowShift[0]) ||
-                        !ConvertShift(input.ShiftZ, divisor, window.WindowShift[1]))
+                    if (!ConvertShift(input.ShiftX, divisor, shifted.WindowShift[0]) ||
+                        !ConvertShift(input.ShiftZ, divisor, shifted.WindowShift[1]))
                     {
                         return false;
                     }
-                    append(current, previous);
+                    shifted.Writes[0] = {grid, GridSimulationWorkBuffer};
                 }
+
+                // 移動時は各画像をずらして作業画像に写し、移動量 0 で元の番号に書き戻す。
+                const auto append = [&](uint8_t buffer)
+                {
+                    if (bMove)
+                    {
+                        shifted.Reads[0] = {grid, buffer};
+                        plan.Dispatches.push_back(shifted);
+                    }
+                    window.Reads[0] = {grid, bMove ? GridSimulationWorkBuffer : buffer};
+                    window.Writes[0] = {grid, buffer};
+                    plan.Dispatches.push_back(window);
+                    plan.bWritten[grid][buffer] = true;
+                    plan.bAtNewOrigin[grid][buffer] = true;
+                };
+                if (bTwoBuffers[grid])
+                {
+                    append(OtherBuffer(current));
+                }
+                append(current);
             }
             return true;
         }
@@ -201,7 +193,9 @@ namespace NorvesLib::Core::Rendering
         }
 
         bool bTwoBuffers[GridSimulationMaxGridsPerDomain] = {};
-        plan.Dispatches.reserve(desc.Grids.size() * 2u + input.StepCount * GetGridSimulationDispatchesPerStep(desc));
+        const uint32_t windows = input.bReset ? GetGridSimulationResetDispatches(desc) :
+            (input.ShiftX || input.ShiftZ) ? GetGridSimulationMoveDispatches(desc) : 0u;
+        plan.Dispatches.reserve(windows + input.StepCount * GetGridSimulationDispatchesPerStep(desc));
         if (!AppendWindows(input, bTwoBuffers, plan))
         {
             return false;
@@ -212,6 +206,10 @@ namespace NorvesLib::Core::Rendering
             {
                 AppendStage(desc, step, s, grids[s], bTwoBuffers, plan);
             }
+        }
+        if (plan.Dispatches.size() > desc.MaxDispatchesPerFrame)
+        {
+            return false;
         }
         outPlan = std::move(plan);
         return true;

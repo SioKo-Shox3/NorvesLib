@@ -8,16 +8,13 @@ namespace NorvesLib::Core::Rendering
     class RenderGraphBuilder;
     struct ViewRenderContext;
 
-    // 1 領域が 1 フレームに記録できる dispatch の仮の上限。窓の処理も含む。
-    inline constexpr uint32_t GridSimulationMaxDispatchesPerFrame = 1024u;
-
     struct GridSimulationGridState
     {
         RHI::TexturePtr Current;  // 最後に書いた画像
         RHI::TexturePtr Previous; // 直前に書いた画像。1 枚の格子では Current と同じ。
         Identity CurrentName;  // GridSimulation.<領域>.<格子>
         Identity PreviousName; // GridSimulation.<領域>.<格子>.Previous
-        // 画像ごとの窓の最小の角（m）。窓を移した後は、2 枚の原点が異なることがある。
+        // 窓の X と Z が最小になる角の位置（m）。窓を移した後も「今」と「前」の原点は同じ。
         double CurrentOriginXZ[2] = {};
         double PreviousOriginXZ[2] = {};
         float CellSizeMeters = 0.0f;

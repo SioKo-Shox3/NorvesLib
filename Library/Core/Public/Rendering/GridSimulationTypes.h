@@ -87,6 +87,8 @@ namespace NorvesLib::Core::Rendering
         float CellSizeMeters = 0.25f;
         bool bWorldWindow = true; // false なら窓の原点を (0, 0) に固定する。
         uint32_t MaxInputs = 64u;
+        // 窓の処理を含め、この領域が 1 フレームに記録する dispatch の上限。既定値は仮の値。
+        uint32_t MaxDispatchesPerFrame = 1024u;
         GridSimulationSettings DefaultSettings;
         Container::VariableArray<GridSimulationGridDesc> Grids;
         Container::VariableArray<GridSimulationStageDesc> Stages;
@@ -168,6 +170,12 @@ namespace NorvesLib::Core::Rendering
     /** @brief 領域を登録できない場合は最初の理由を outError に返す。 */
     bool ValidateGridSimulationDomain(const GridSimulationDomainDesc& desc, Container::String& outError);
     bool GridSimulationGridHasTwoBuffers(const GridSimulationDomainDesc& desc, uint32_t gridIndex);
+    /** @brief 1 刻みで実行する全段の繰り返し回数の合計を返す。 */
+    uint32_t GetGridSimulationDispatchesPerStep(const GridSimulationDomainDesc& desc);
+    /** @brief 窓を移すときの dispatch 数。固定した窓では 0 を返す。 */
+    uint32_t GetGridSimulationMoveDispatches(const GridSimulationDomainDesc& desc);
+    /** @brief 全格子の画像を初期化するときの dispatch 数。 */
+    uint32_t GetGridSimulationResetDispatches(const GridSimulationDomainDesc& desc);
     uint32_t GetGridSimulationGridWidth(const GridSimulationDomainDesc& desc, uint32_t gridIndex);
     uint32_t GetGridSimulationGridHeight(const GridSimulationDomainDesc& desc, uint32_t gridIndex);
     /** @brief すべての格子で移動量が整数になる、最も細かい升目の最小個数。 */

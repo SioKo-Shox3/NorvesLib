@@ -10,10 +10,12 @@ namespace NorvesLib::Core::Rendering
         Stage
     };
 
+    inline constexpr uint8_t GridSimulationWorkBuffer = 2u;
+
     struct GridSimulationBufferRef
     {
         uint8_t Grid = 0u;
-        uint8_t Buffer = 0u; // 格子内の画像番号（0 または 1）
+        uint8_t Buffer = 0u; // 0 と 1 は格子の画像、2 は窓の移動用の作業画像。
     };
 
     /** @brief 1 回の実行で読み書きする画像と、書き先の解像度。 */
@@ -54,14 +56,10 @@ namespace NorvesLib::Core::Rendering
         bool bWritten[GridSimulationMaxGridsPerDomain][2] = {}; // このフレームに書き込んだ画像
     };
 
-    /** @brief 1 刻みで実行する全段の繰り返し回数の合計を返す。 */
-    uint32_t GetGridSimulationDispatchesPerStep(const GridSimulationDomainDesc& desc);
-
-    /** @brief 格子ごとに窓の処理を 2 回分確保し、残りの予算で実行できる刻み数の上限を返す。
-     *  窓の予算が足りないときも 0 を返す。実際の窓の処理に必要な予算は呼び出し側で確保する。
+    /** @brief 窓が動かないフレームも移動分を確保し、残りの回数で実行できる刻み数の上限を返す。
+     *  初期化のフレームは段を実行しないので、初期化の回数は差し引かない。
      */
-    uint32_t GetGridSimulationStepLimit(const GridSimulationDomainDesc& desc, uint32_t maxStepsPerFrame,
-        uint32_t dispatchBudget);
+    uint32_t GetGridSimulationStepLimit(const GridSimulationDomainDesc& desc, uint32_t maxStepsPerFrame);
 
     /** @brief 窓の処理と各刻みの段を実行順に並べる。入力が不正なら outPlan を空にして false を返す。 */
     bool BuildGridSimulationPlan(const GridSimulationPlanInput& input, GridSimulationPlan& outPlan);

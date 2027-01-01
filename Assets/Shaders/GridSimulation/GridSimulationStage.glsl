@@ -3,8 +3,8 @@
 
 // 各段は set 0 を使う。binding 0 は共通定数、1 は利用者が定義する段の定数（最大 256 バイト）、2 は入力の配列。
 // binding 3 から Reads の順に読む格子（sampler2D）を並べ、続けて Writes の順に書く格子（storage image）を並べる。
-// Previous はその格子にひとつ前に書いた内容。窓が動いたフレームでは、原点が古いままのことがある。
-// その場合、今の格子と同じ世界座標を読むには、今の升目の座標に uGrid.Shift を足して Previous を読む。
+// Previous はその格子にひとつ前に書いた内容。窓が動いたフレームでも原点は Current と同じ。
+// uGrid.Shift はこのフレームの窓の移動量を書き先の格子の升目で示す。読む座標の補正は要らない。
 
 #define GRID_SIMULATION_GROUP_SIZE 8
 #define GRID_SIMULATION_BINDING_HEADER 0
