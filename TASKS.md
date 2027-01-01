@@ -155,13 +155,19 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR03 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR04-HABITAT-COOK: 草の場と散布の cook が、種の適性から種と密度を決める
-- status: blocked
+- status: todo
 - after: W1-WR03-ENV-LAYER, W1-WR04-HABITAT-MODEL
 - gr: WR04
-- done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。(2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。(3) `ENV0` の無い地形では、その条件を 1 とみなして警告を1回出す。(4) 節の無い規則の出力は今と同じ。(5) 道・岩・水の抑え（既存の規則）は適性の後に掛ける。
+- done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。地形の入力は、記述（JSON）と焼いた地形（`.nvtrn`）のどちらも受け付ける。
+  (2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。
+  (3) `ENV0` の無い地形では、JSON と `.nvtrn` のどちらの入力でも、その条件を 1 とみなして警告を1回出す。
+  (4) 節の無い規則の出力は今と同じ。地形を焼いた出力（NVTRN）も今と同じで、層も欄も足さない。
+  (5) 草の場で JSON を入力にするときは、道・岩・湿り・傾斜の抑えと密度のペイントを掛けた密度を、上限の 1 で切る前・8 ビットに丸める前の値で受け取り、適性を掛けてから上限で切り、最後に 1 回だけ丸める。基準密度 `grass_density.base` が 1 を超えてもエラーにしない。
+  (6) 草の場で `.nvtrn` を入力にするときは、保存済みの `GRS0` に適性を掛けて 1 回丸める近似を認める。抑えた密度が 1 を超えない地形では JSON との差が 1/255 以内で、1 を超えて切られた分は戻らないことを `Docs/Architecture/NVGFLDv0.md` に書く。
+  (7) 散布では、適性を掛けた密度に、層の倍率と道・湿りなどの除外が今と同じに効く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Tools/AssetCook/GrassFieldCooker.h, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Assets/Vegetation, Docs/Architecture/NVGFLDv0.md, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/GrassFieldCooker.h, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainLayers/TerrainLayerGrid.h, Tools/AssetCook/TerrainLayers/TerrainLayerGrid.cpp, Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp, Assets/Vegetation, Docs/Architecture/NVGFLDv0.md, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-SCENE: 草原の場面に、別の地形の組を選ぶ引数と、確認用の組 `GrasslandWorld` を足す
