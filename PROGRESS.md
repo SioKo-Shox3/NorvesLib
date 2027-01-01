@@ -25689,3 +25689,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 文書は `Docs/Architecture/NVTRNv0.md` の「実行時の地表の穴」の節に、縁での法線と判定の説明を足した（タスクの `paths` の外）。
 - U1 公開の型・格子の持ち方・初期化と登録: 着地(直し 0 回)
 - U2 壁と遮る物だけの 1 歩(静水の復元・HLL・摩擦・CFL): 着地(直し 0 回)
+- U3 流入と流出の境: 着地(直し 0 回)

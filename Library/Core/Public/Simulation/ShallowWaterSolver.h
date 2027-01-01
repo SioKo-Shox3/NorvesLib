@@ -5,6 +5,7 @@
  * @brief CPU で浅水方程式を解き、格子の水深と流量を更新する。
  */
 
+#include "Container/FixedArray.h"
 #include "Container/Span.h"
 #include "Container/VariableArray.h"
 
@@ -43,8 +44,8 @@ namespace NorvesLib::Core::Simulation
     {
         Wall,
         Inflow,       // 区間全体に流入する流量（m³/s）。0 以上。
-        FreeOutflow,
-        LevelOutflow  // 流出先の水面の高さ（m）。底の高さと同じ基準で測る。
+        FreeOutflow,  // 内側と同じ状態を外に置き、逆流する面だけ壁とする。
+        LevelOutflow  // 流出先の水面の高さ（m）。底と同じ基準で測る。逆流は流入に数える。
     };
 
     /// 辺に沿った升目の範囲 [Begin, End)。X の両端では +Z、Z の両端では +X の順に 0 から数える。
@@ -188,8 +189,20 @@ namespace NorvesLib::Core::Simulation
             double MaxWaveSpeed;
             double MaxDepthChange;
             double Volume;
+            double InflowVolume;
+            double OutflowVolume;
         };
 
+        struct BoundaryFace
+        {
+            ShallowWaterBoundaryType Type = ShallowWaterBoundaryType::Wall;
+            double InflowFlux = 0.0;   // 内向きを正とする単位幅の流量（m²/s）
+            double OutsideDepth = 0.0; // 水位を指定した面の外側の水深（m）
+        };
+
+        using EdgeTable = Container::FixedArray<Container::VariableArray<BoundaryFace>, 4>;
+
+        bool PrepareBoundaries(double& maxWaveSpeed) noexcept;
         bool MeasureWaveSpeeds(size_t zBegin, size_t zEnd) noexcept;
         bool UpdateRows(size_t zBegin, size_t zEnd, double timeStep) noexcept;
 
@@ -202,5 +215,6 @@ namespace NorvesLib::Core::Simulation
         double m_ElapsedTime = 0.0;
         double m_WaterVolume = 0.0;
         Container::VariableArray<ShallowWaterBoundary> m_Boundaries;
+        EdgeTable m_EdgeFaces;
     };
 } // namespace NorvesLib::Core::Simulation

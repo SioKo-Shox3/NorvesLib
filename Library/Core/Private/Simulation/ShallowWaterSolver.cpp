@@ -137,28 +137,6 @@ namespace NorvesLib::Core::Simulation
             return {grid.BedHeight[i], grid.Depth[i], bAxisX ? velocity.X : velocity.Z, bAxisX ? velocity.Z : velocity.X};
         }
 
-        FaceState NeighborState(const ShallowWaterSolver& solver, size_t x, size_t z, bool bAxisX, bool bPositive,
-                                FaceState own, bool& bWall) noexcept
-        {
-            size_t& coordinate = bAxisX ? x : z;
-            const size_t extent = bAxisX ? solver.GetWidth() : solver.GetHeight();
-            const bool bOutside = bPositive ? coordinate + 1 == extent : coordinate == 0;
-            if (!bOutside)
-            {
-                coordinate = bPositive ? coordinate + 1 : coordinate - 1;
-                if (!solver.GetGrid().Obstacles[z * solver.GetWidth() + x])
-                {
-                    bWall = false;
-                    return ReadState(solver, x, z, bAxisX);
-                }
-            }
-
-            // SetBoundaries で指定した流入・流出もここでは壁として扱い、次の単位で流入・流出の条件を適用する。
-            bWall = true;
-            own.Normal = -own.Normal;
-            return own;
-        }
-
         bool HllFlux(const FaceState& left, const FaceState& right, bool bWall,
                      const ShallowWaterConfig& config, FaceFlux& flux) noexcept
         {
@@ -184,8 +162,8 @@ namespace NorvesLib::Core::Simulation
                 // 水面が同じなら h* は浅い側の水深。側ごとに丸めの異なる上限を使うと静水が動いてしまう。
                 hL = hR = std::min(depthL, depthR);
             }
-            // 岸の底が水面以上なら両側の h* が 0。静水では反射面を含めて移流も圧力差もなく、
-            // HLL の左右の流出量が等しい。積の丸め方によらず相殺後の値を直接返す。
+            // 岸の底が水面以上なら両側の h* が 0。静水では壁、自由流出、湖と同じ水位の流出でも
+            // 左右の h* が等しく、移流も圧力差もない。積の丸め方によらず相殺後の 0 を直接返す。
             const bool bStill = hL == hR && left.Normal == 0.0 && right.Normal == 0.0 &&
                                 left.Tangent == 0.0 && right.Tangent == 0.0;
             if ((hL == 0.0 && hR == 0.0) || bStill)
@@ -201,7 +179,8 @@ namespace NorvesLib::Core::Simulation
             const double cL = std::sqrt(ghL);
             const double cR = std::sqrt(ghR);
             // HLL の左右の波速を -b, a とする。乾いた側では u = c = 0、反射では法線速度の符号だけが変わる。
-            // h* ≤ h なので、いずれの面でも a, b は更新前の全升目から求めた λ 以下。
+            // 自由流出は内外で同じ流速と水深を使う。水位指定の外側も λ に含めるので、
+            // h* ≤ h より、どの面でも a, b は各側の |u| + √(g·h) の最大値 λ 以下。
             const double a = std::max({0.0, uL + cL, uR + cR});
             const double b = std::max({0.0, cL - uL, cR - uR});
             const double sum = a + b;
@@ -228,17 +207,25 @@ namespace NorvesLib::Core::Simulation
                    std::isfinite(flux.NormalLeft) && std::isfinite(flux.NormalRight);
         }
 
-        bool ComputeFace(const ShallowWaterSolver& solver, size_t x, size_t z, ShallowWaterEdge edge, FaceFlux& flux) noexcept
+        bool IsXAxis(ShallowWaterEdge edge) noexcept
         {
-            const bool bAxisX = edge == ShallowWaterEdge::MinX || edge == ShallowWaterEdge::MaxX;
-            const bool bPositive = edge == ShallowWaterEdge::MaxX || edge == ShallowWaterEdge::MaxZ;
-            const FaceState own = ReadState(solver, x, z, bAxisX);
-            bool bWall;
-            const FaceState other = NeighborState(solver, x, z, bAxisX, bPositive, own, bWall);
+            return edge == ShallowWaterEdge::MinX || edge == ShallowWaterEdge::MaxX;
+        }
 
-            // どちらの升目からでも座標の小さい側を左にして同じ関数を呼ぶ。同じ質量流束を一方で引き、
-            // もう一方で足す。外周と遮る物の面では厳密に 0 なので、丸めを除いて総水量は変わらない。
-            return HllFlux(bPositive ? own : other, bPositive ? other : own, bWall, solver.GetConfig(), flux);
+        bool IsPositiveEdge(ShallowWaterEdge edge) noexcept
+        {
+            return edge == ShallowWaterEdge::MaxX || edge == ShallowWaterEdge::MaxZ;
+        }
+
+        bool InflowFlux(double inwardFlux, double depth, double dryDepth, bool bPositive, FaceFlux& flux) noexcept
+        {
+            // 最大座標の辺では流入は負の軸方向。流速も同じ向きなので、流束と流速の積は両端とも非負になる。
+            // 壁と同じく自分の圧力は差を取る前に消えている。流量 0 なら全成分が 0 で静水を保つ。
+            const double mass = bPositive ? -inwardFlux : inwardFlux;
+            const double velocity = depth < dryDepth ? 0.0 : mass / depth;
+            const double advection = mass * velocity;
+            flux = {mass, advection, advection, 0.0};
+            return std::isfinite(advection);
         }
 
         bool ApplyFriction(const ShallowWaterConfig& config, double timeStep, double depth, double& qx, double& qz) noexcept
@@ -329,6 +316,7 @@ namespace NorvesLib::Core::Simulation
         m_ElapsedTime = 0.0;
         m_WaterVolume = volume;
         m_Boundaries.clear();
+        m_EdgeFaces = {};
         return ShallowWaterResult::Success;
     }
 
@@ -404,6 +392,96 @@ namespace NorvesLib::Core::Simulation
         return {m_Grid.DischargeX[index] / depth, m_Grid.DischargeZ[index] / depth};
     }
 
+    bool ShallowWaterSolver::PrepareBoundaries(double& maxWaveSpeed) noexcept
+    {
+        // 更新前の格子を使い、帯の分け方にかかわらず辺に沿った昇順で計算する。
+        for (const auto& boundary : m_Boundaries)
+        {
+            const bool bAxisX = IsXAxis(boundary.Edge);
+            const size_t extent = bAxisX ? m_Width : m_Height;
+            const size_t fixed = IsPositiveEdge(boundary.Edge) ? extent - 1 : 0;
+            const auto index = [this, bAxisX, fixed](size_t p)
+            {
+                return bAxisX ? p * m_Width + fixed : fixed * m_Width + p;
+            };
+            auto& faces = m_EdgeFaces[static_cast<size_t>(boundary.Edge)];
+            if (boundary.Type == ShallowWaterBoundaryType::LevelOutflow)
+            {
+                for (size_t p = boundary.Begin; p < boundary.End; ++p)
+                {
+                    const size_t i = index(p);
+                    if (m_Grid.Obstacles[i])
+                    {
+                        continue;
+                    }
+                    const double bed = m_Grid.BedHeight[i];
+                    const double depth = m_Grid.Depth[i];
+                    const double outside = std::max(0.0, boundary.Value - bed);
+                    const auto velocity = GetVelocity(bAxisX ? fixed : p, bAxisX ? p : fixed);
+                    // 静水では η から底を引いて足し直すだけで水面がずれることがある。
+                    // 指定水位と水面が等しければ、HLL の両側に同じ水深を渡す。
+                    const bool bStill = velocity.X == 0.0 && velocity.Z == 0.0 && boundary.Value == bed + depth;
+                    faces[p].OutsideDepth = bStill ? depth : outside;
+
+                    // 内側が乾いていても外から波が来る。λ には内側に加えて指定水位から求めた波速も含める。
+                    const double normal = bAxisX ? velocity.X : velocity.Z;
+                    const double speed = std::abs(normal) + std::sqrt(m_Config.Gravity * outside);
+                    if (!std::isfinite(speed))
+                    {
+                        return false;
+                    }
+                    maxWaveSpeed = std::max(maxWaveSpeed, speed);
+                }
+                continue;
+            }
+            if (boundary.Type != ShallowWaterBoundaryType::Inflow || boundary.Value == 0.0)
+            {
+                continue;
+            }
+
+            // まず各面にマニングの重み h^(5/3) を置き、区間の合計が決まってから流束に置き換える。
+            // 重みの合計が 0 なら、遮る物がない升目に等分する。全て塞がっていれば流入は 0 のまま。
+            double sum = 0.0;
+            size_t openCount = 0;
+            for (size_t p = boundary.Begin; p < boundary.End; ++p)
+            {
+                const size_t i = index(p);
+                faces[p].InflowFlux = 0.0;
+                if (!m_Grid.Obstacles[i])
+                {
+                    ++openCount;
+                    const double depth = m_Grid.Depth[i];
+                    if (depth >= m_Config.DryDepth)
+                    {
+                        faces[p].InflowFlux = std::pow(depth, 5.0 / 3.0);
+                        sum += faces[p].InflowFlux;
+                    }
+                }
+            }
+            if (!std::isfinite(sum))
+            {
+                return false;
+            }
+            if (openCount == 0)
+            {
+                continue;
+            }
+            for (size_t p = boundary.Begin; p < boundary.End; ++p)
+            {
+                if (!m_Grid.Obstacles[index(p)])
+                {
+                    const double share = sum > 0.0 ? faces[p].InflowFlux / sum : 1.0 / static_cast<double>(openCount);
+                    faces[p].InflowFlux = boundary.Value * share / m_Config.CellSize;
+                    if (!std::isfinite(faces[p].InflowFlux))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     bool ShallowWaterSolver::MeasureWaveSpeeds(size_t zBegin, size_t zEnd) noexcept
     {
         for (size_t z = zBegin; z < zEnd; ++z)
@@ -412,7 +490,7 @@ namespace NorvesLib::Core::Simulation
             for (size_t x = 0; x < m_Width; ++x)
             {
                 const double depth = m_Grid.Depth[z * m_Width + x];
-                // 乾いた升目の流速は 0 で、波速もどの濡れた升目より小さい。全て乾いていれば上限を使う。
+                // 乾いた升目は復元水深と流速がともに 0。水位を指定した面の外側は別に調べる。
                 if (depth < m_Config.DryDepth)
                 {
                     continue;
@@ -433,6 +511,62 @@ namespace NorvesLib::Core::Simulation
 
     bool ShallowWaterSolver::UpdateRows(size_t zBegin, size_t zEnd, double timeStep) noexcept
     {
+        const auto computeFace = [this](size_t x, size_t z, ShallowWaterEdge edge, FaceFlux& flux)
+        {
+            const bool bAxisX = IsXAxis(edge);
+            const bool bPositive = IsPositiveEdge(edge);
+            const FaceState own = ReadState(*this, x, z, bAxisX);
+            const auto solve = [&](const FaceState& other, bool bWall)
+            {
+                // 内部の面はどちらの升目からも座標の小さい側を左にする。
+                // 同じ質量流束を一方で足し、もう一方で引くので、丸めを除き内部では水量が変わらない。
+                return HllFlux(bPositive ? own : other, bPositive ? other : own, bWall, m_Config, flux);
+            };
+
+            size_t& coordinate = bAxisX ? x : z;
+            const size_t extent = bAxisX ? m_Width : m_Height;
+            const bool bOutside = bPositive ? coordinate + 1 == extent : coordinate == 0;
+            if (!bOutside)
+            {
+                coordinate = bPositive ? coordinate + 1 : coordinate - 1;
+                if (!m_Grid.Obstacles[z * m_Width + x])
+                {
+                    return solve(ReadState(*this, x, z, bAxisX), false);
+                }
+            }
+            else
+            {
+                const auto& faces = m_EdgeFaces[static_cast<size_t>(edge)];
+                const BoundaryFace face = faces.empty() ? BoundaryFace{} : faces[bAxisX ? z : x];
+                if (face.Type == ShallowWaterBoundaryType::Inflow)
+                {
+                    return InflowFlux(face.InflowFlux, own.Depth, m_Config.DryDepth, bPositive, flux);
+                }
+                if (face.Type == ShallowWaterBoundaryType::LevelOutflow)
+                {
+                    FaceState outside = own;
+                    outside.Depth = face.OutsideDepth;
+                    return solve(outside, false);
+                }
+                if (face.Type == ShallowWaterBoundaryType::FreeOutflow)
+                {
+                    if (!solve(own, false))
+                    {
+                        return false;
+                    }
+                    if (bPositive ? flux.Mass >= 0.0 : flux.Mass <= 0.0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // 壁、遮る物、自由流出での逆流は法線速度だけを反転し、質量流束を厳密に 0 にする。
+            FaceState reflected = own;
+            reflected.Normal = -own.Normal;
+            return solve(reflected, true);
+        };
+
         const double ratio = timeStep / m_Config.CellSize;
         if (!std::isfinite(ratio))
         {
@@ -442,6 +576,20 @@ namespace NorvesLib::Core::Simulation
         {
             double maxChange = 0.0;
             double rowDepth = 0.0;
+            double inflow = 0.0;
+            double outflow = 0.0;
+            const auto addVolume = [&](double inwardFlux)
+            {
+                const double volume = inwardFlux * m_Config.CellSize * timeStep;
+                if (volume > 0.0)
+                {
+                    inflow += volume;
+                }
+                else
+                {
+                    outflow -= volume;
+                }
+            };
             for (size_t x = 0; x < m_Width; ++x)
             {
                 const size_t i = z * m_Width + x;
@@ -454,16 +602,36 @@ namespace NorvesLib::Core::Simulation
 
                 // 4 面とも同じ更新前の格子を読み、この升目の更新後の値だけを書く。
                 FaceFlux minX, maxX, minZ, maxZ;
-                if (!ComputeFace(*this, x, z, ShallowWaterEdge::MinX, minX) ||
-                    !ComputeFace(*this, x, z, ShallowWaterEdge::MaxX, maxX) ||
-                    !ComputeFace(*this, x, z, ShallowWaterEdge::MinZ, minZ) ||
-                    !ComputeFace(*this, x, z, ShallowWaterEdge::MaxZ, maxZ))
+                if (!computeFace(x, z, ShallowWaterEdge::MinX, minX) ||
+                    !computeFace(x, z, ShallowWaterEdge::MaxX, maxX) ||
+                    !computeFace(x, z, ShallowWaterEdge::MinZ, minZ) ||
+                    !computeFace(x, z, ShallowWaterEdge::MaxZ, maxZ))
                 {
                     return false;
                 }
 
-                // 各面の流出の上限は h*·λ ≤ h·λ。4·λ·Δt / CellSize ≤ 4·CflNumber ≤ 1 なので、
-                // 全面から流出しても水深は負にならない。負値は切り上げず、計算の失敗として扱う。
+                // 外周で水深の更新に使う質量流束そのものを内向き正で数える。角では各面を別々に足す。
+                // 流束 × 面の幅 × Δt が出入りした体積で、総水量の変化は流入量から流出量を引いた値になる。
+                if (x == 0)
+                {
+                    addVolume(minX.Mass);
+                }
+                if (x + 1 == m_Width)
+                {
+                    addVolume(-maxX.Mass);
+                }
+                if (z == 0)
+                {
+                    addVolume(minZ.Mass);
+                }
+                if (z + 1 == m_Height)
+                {
+                    addVolume(-maxZ.Mass);
+                }
+
+                // 流入は水を足すだけ。内部の面と 2 種類の流出の面では、外向きの流束は最大でも h*·λ ≤ h·λ。
+                // 4·λ·Δt / CellSize ≤ 4·CflNumber ≤ 1 なので、4 面から出ても水深は負にならない。
+                // 丸めで負になった場合も切り上げず、計算の失敗として扱う。
                 const double depth = m_Grid.Depth[i];
                 next.Depth = depth + ratio * ((minX.Mass - maxX.Mass) + (minZ.Mass - maxZ.Mass));
                 const bool bDry = depth < m_Config.DryDepth;
@@ -482,6 +650,8 @@ namespace NorvesLib::Core::Simulation
             }
             m_Rows[z].MaxDepthChange = maxChange;
             m_Rows[z].Volume = rowDepth * m_Config.CellSize * m_Config.CellSize;
+            m_Rows[z].InflowVolume = inflow;
+            m_Rows[z].OutflowVolume = outflow;
         }
         return true;
     }
@@ -496,12 +666,12 @@ namespace NorvesLib::Core::Simulation
         {
             return {ShallowWaterResult::InvalidTimeStep};
         }
-        if (!MeasureWaveSpeeds(0, m_Height))
+        double lambda = 0.0;
+        if (!PrepareBoundaries(lambda) || !MeasureWaveSpeeds(0, m_Height))
         {
             return {ShallowWaterResult::NumericalFailure};
         }
 
-        double lambda = 0.0;
         for (const auto& row : m_Rows)
         {
             lambda = std::max(lambda, row.MaxWaveSpeed);
@@ -525,13 +695,18 @@ namespace NorvesLib::Core::Simulation
         // 行の区切り方にかかわらず、行内は X の昇順、行の集計は Z の昇順で行う。
         double maxChange = 0.0;
         double volume = 0.0;
+        double inflow = 0.0;
+        double outflow = 0.0;
         for (const auto& row : m_Rows)
         {
             maxChange = std::max(maxChange, row.MaxDepthChange);
             volume += row.Volume;
+            inflow += row.InflowVolume;
+            outflow += row.OutflowVolume;
         }
         const double rate = maxChange / timeStep;
-        if (!std::isfinite(rate) || !std::isfinite(volume))
+        if (!std::isfinite(rate) || !std::isfinite(volume) ||
+            !std::isfinite(inflow) || !std::isfinite(outflow))
         {
             return {ShallowWaterResult::NumericalFailure};
         }
@@ -555,7 +730,7 @@ namespace NorvesLib::Core::Simulation
         }
         m_ElapsedTime = elapsed;
         m_WaterVolume = volume;
-        return {ShallowWaterResult::Success, timeStep, rate, 0.0, 0.0};
+        return {ShallowWaterResult::Success, timeStep, rate, inflow, outflow};
     }
 
     ShallowWaterResult ShallowWaterSolver::SetBoundaries(Container::Span<const ShallowWaterBoundary> boundaries) noexcept
@@ -567,6 +742,7 @@ namespace NorvesLib::Core::Simulation
         if (boundaries.empty())
         {
             m_Boundaries.clear();
+            m_EdgeFaces = {};
             return ShallowWaterResult::Success;
         }
         if (!boundaries.data() || boundaries.size() > m_Boundaries.max_size())
@@ -598,7 +774,22 @@ namespace NorvesLib::Core::Simulation
                     return ShallowWaterResult::OverlappingBoundaries;
                 }
             }
+            // 区間を面ごとの表に展開する。空の辺と区間のすき間は壁のままにする。
+            EdgeTable table;
+            for (const auto& boundary : sorted)
+            {
+                auto& faces = table[static_cast<size_t>(boundary.Edge)];
+                if (faces.empty())
+                {
+                    faces.resize(IsXAxis(boundary.Edge) ? m_Height : m_Width);
+                }
+                for (size_t p = boundary.Begin; p < boundary.End; ++p)
+                {
+                    faces[p].Type = boundary.Type;
+                }
+            }
             m_Boundaries.swap(sorted);
+            m_EdgeFaces = std::move(table);
         }
         catch (const std::bad_alloc&)
         {
