@@ -4,6 +4,7 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
+#include "Vegetation/TrailField.h"
 #include "Vegetation/VegetationState.h"
 
 #include <cstdint>
@@ -23,7 +24,7 @@ namespace NorvesLib::Core::Vegetation
     class GrassField;
 
     /**
-     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計と植生の状態を持つ。
+     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計、植生と踏み跡の状態を持つ。
      * 日数は呼び手が時計の Advance で進める。EnvironmentSystem の時刻とは連動しない。
      */
     class Vegetation
@@ -40,8 +41,10 @@ namespace NorvesLib::Core::Vegetation
         const WorldSimulationClock& GetWorldSimulationClock() const noexcept;
         VegetationState& GetVegetationState() noexcept;
         const VegetationState& GetVegetationState() const noexcept;
+        TrailField& GetTrailField() noexcept;
+        const TrailField& GetTrailField() const noexcept;
 
-        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計と植生を一緒に初期化する。 */
+        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を一緒に初期化する。 */
         bool ResetSimulation() noexcept;
         /** @brief 時計と植生を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
@@ -86,6 +89,7 @@ namespace NorvesLib::Core::Vegetation
         };
 
         VegetationState m_State;
+        TrailField m_TrailField;
         WorldSimulationClock m_Clock;
         DrynessMap m_DrynessMap;
         ProtectionMap m_ProtectionMap;

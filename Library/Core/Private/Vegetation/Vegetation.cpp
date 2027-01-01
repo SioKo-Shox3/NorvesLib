@@ -15,11 +15,13 @@ namespace NorvesLib::Core::Vegetation
     {
         m_State.SetProtectionMap(&m_ProtectionMap);
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
+        m_Clock.RegisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
 
     Vegetation::~Vegetation()
     {
+        m_Clock.UnregisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
 
@@ -43,9 +45,19 @@ namespace NorvesLib::Core::Vegetation
         return m_State;
     }
 
+    TrailField& Vegetation::GetTrailField() noexcept
+    {
+        return m_TrailField;
+    }
+
+    const TrailField& Vegetation::GetTrailField() const noexcept
+    {
+        return m_TrailField;
+    }
+
     bool Vegetation::ResetSimulation() noexcept
     {
-        return m_Clock.Reset() && m_State.Reset(0);
+        return m_Clock.Reset() && m_State.Reset(0) && m_TrailField.Reset(0);
     }
 
     bool Vegetation::SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept

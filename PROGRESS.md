@@ -25221,3 +25221,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 1 日の上限は、通り手と升目の組ごとに数える。通り手ごとの合計で数えると、長く歩いた後の場所に道ができなくなるため。
   - 採った判断: U6 は `paths` の外の `TerrainComponent` に付け外しの呼び出しだけを足す。完了条件 (6) の「`TRL0` があれば起点の値にする」に要るため。今走っているほかのタスクの `paths` とは重ならない。
   - W3-WR14-TRAIL-COOK へ: `Docs/Architecture/NVTRNv0.md` の `TRL0` の行に、上の意味の文字列を書き足す。
+- U3 踏み跡の場の本体（元の値・足す・1 日の上限・戻る・道の印・版）を足し、時計に登録する: 着地(直し 0 回)
