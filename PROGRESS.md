@@ -24757,3 +24757,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 描画の写しのチャンクの一覧を、変わった節だけ複製する木に変える: 着地(直し 0 回)
 - U5 BuildRenderData を const に戻し、草の場をコピーとムーブできるようにする: 着地(直し 0 回)
 - U6 変わったチャンクを場が記録し、下草の公開から全件の照合と走査をなくす: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR06-CHUNK-REVISION（run 20270101-085232 の反復 3、差し戻しの直し、完了）
+- Done（評価の指摘の番号順）:
+  - 指摘 1: 描画の写しが持つチャンクの一覧を、`GrassFieldChunkList`（項目を 64 個ずつの葉に分け、写しどうしで共有する木）に変えた。写しを作るときは木の根を共有するだけで、場を更新したときに、変わったチャンクへ至る節だけを複製する。反復 2 の記録にある「一覧は毎回全件を複製する」は、これで無くなった。
+  - 指摘 2 のうち `paths` の中にある分: 草の場が、変わった・足された・除去されたチャンクの座標を版と一緒に記録し、`CollectChangedChunks` で返す。下草の公開は新旧の一覧を全件照合せず、この記録を使う。下草の層が覆う範囲は、木の根が持つ値を読む。
+  - 指摘 3: `BuildRenderData() const` を元の形に戻し、場の中身を書き換えないようにした。地面の高さ場も載せる版は `BuildRenderDataWithGround`。草の場のコピーとムーブもできる。コピー先は新しい場の番号になり、ムーブ先は番号を引き継ぐ。
+  - 指摘 4: 英語のコメントは、その部分ごと無くなった。
+- 直していないもの: 指摘 2 の最後の部分。下草の層が変わると、点の配列（最大 1024×1024 点、8 MiB）を丸ごと `RenderWorld` へ渡す。受け取る側の `RenderExtensionData.cpp`・`SkyOcclusionMapPass.cpp` が連続した全域の配列を前提にしていて、どちらも `paths` の外にある。このタスクの前からある処理で、草の描画の写し（`GrassFieldRenderData`）を作る費用には入らない。下の `要起票` に分けた。
+- コードを追って確かめたこと:
+  - 1024 チャンクの場で 1 つを変えて公開すると、写す画素は 1 チャンク分、複製する一覧は根から葉までの節だけ。前の写しの件数・順序・値は変わらない。
+  - 空きの区画が足りないときだけ、画素の領域と一覧を作り直す。
+  - 1 つずつ変えて公開し続けても、記録が足りずに下草の全域を計算し直すことはない。公開の間に「チャンク数と 64 の大きい方の 2 倍」を超える変更があると、全域を計算し直す。
+- 証拠: `.harness/runs/20270101-085232/verify-W1-WR06-CHUNK-REVISION-3.txt`（Debug の `Game`）と、同じ場所の `W1-WR06-CHUNK-REVISION-U6-game-assetcook.txt`（`Game` と `AssetCook`）。どちらも終了コード 0。`const GrassField&` からの `BuildRenderData()` と、コピー・ムーブは、コンパイラの構文の確認も通った（`.harness/relay/W1-WR06-CHUNK-REVISION-U5-verify.txt`）。統合ブランチからの `git diff` の行数は、行末の違いを無視してもしなくても一致した。
+- 回していないもの: 試験、アプリの起動、撮影、計測（どれも回さない決まり）。速くなる幅と、動かしたときの見た目は確かめていない。
+- 人が見る場所: 反復 2 の記録と同じ（`--scene=grassland`）。草の密度・丈・色と根元の暗さが前と同じで、草の抜けた四角い区画が残らないこと。
+- Next: W1-WR06-GRASS-APPLY（W1-WR05-VEGETATION-STATE も前提）。
+- Notes:
+  - 要起票: 空の遮蔽の下草の層を、変わった区画だけ `RenderWorld` と GPU へ渡す。今は 1 チャンクの変更でも、`RenderExtensionDataStore::SetBytes` が全域を比べて複製し（`RenderExtensionData.cpp`）、`SkyOcclusionMapPass` の準備の処理が全域のテクスチャを作り直して送る（`SkyOcclusionMapPass.cpp` の `SkyOcclusion.UndergrowthInput`）。W1-WR06-GRASS-APPLY で草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。
+  - 一覧の葉の 64 個、枝の 32 個、記録の上限の倍率は仮の値。
