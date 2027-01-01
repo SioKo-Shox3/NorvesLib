@@ -2,7 +2,9 @@
 
 /**
  * 走った直後に草が倒れて戻る WorldFieldChannelTrail とは別に、保存対象となる踏み跡を持つ。
- * 通り手ごとに各升目へ 1 日に足す量 i の合計を制限する。升目の中心で c = 1 − 道を作らせない強さ、f = 凍結の強さとする。
+ * 同じ通り手が 1 日に足す量 i には、升目ごとの上限と全升目の合計の上限がある。
+ * 線分の途中で合計が上限に達したら、残りの升目には足さない。
+ * 升目の中心で c = 1 − 道を作らせない強さ、f = 凍結の強さとする。
  * G < c なら通るたびに G = min(c, G + i × (1 − G / c) × (1 − f))。刻みの始めに G を上限 c まで切り下げる。
  * 凍結が完全なら上限だけを適用し、加算も回復もしない。ほかは t = min(焼いた強さ G0, c) として
  * G += (t − G) × (1 − exp(−日数 / T)) × (1 − f)。差が固定する差 × (1 − f) 以下なら t にそろえる。
@@ -29,10 +31,11 @@ namespace NorvesLib::Core::Vegetation
         float CellSizeMeters = 1.0f;
         double RecoveryDays = 30.0;           // 仮
         double PersistenceMultiplier = 10.0; // 仮
-        float DailyLimit = 0.1f;              // 仮
+        float DailyCellLimit = 0.1f;          // 通り手ごとの 1 升目の上限（仮）
         float ShowThreshold = 0.35f;          // 仮
         float HideThreshold = 0.25f;          // 仮
         float SettleThreshold = 1.0e-4f;      // 仮
+        double DailyWalkerLimit = 1000.0;     // 通り手ごとに全升目で合計した量の上限（仮）
     };
 
     struct TrailSegment
@@ -92,8 +95,9 @@ namespace NorvesLib::Core::Vegetation
 
         /**
          * @brief TrailDeposit か時計が止まっている間に呼ぶ。その場で足し、停止中の分は次の刻みの始めに足した扱いになる。
-         * 線分を分けると同じ升目に重ねて足すため、通り手ごとの 1 日の上限が効く。
-         * 数えるのは飽和による減少を掛ける前の i。無効な線分は何も変えず false を返す。
+         * 飽和と凍結で減る前の量 i を、通り手ごとに 1 日分ずつ数える。
+         * その升目の上限に達したら次の升目へ進み、全升目の合計が上限に達したら線分の途中でも加算を終える。
+         * 無効な線分は何も変えず false を返す。
          */
         bool AddSegment(TrailWalkerId walker, const TrailSegment& segment) noexcept;
 
@@ -155,13 +159,20 @@ namespace NorvesLib::Core::Vegetation
         struct Chunk
         {
             VegetationChunkCoord Coord;
-            // 加算や上限の適用で変わる升目だけを詰め、チャンク内の升目番号から配列の位置を引く。
+            // 強さや印を記録する升目だけを詰め、チャンク内の升目番号から配列の位置を引く。
             Container::UnorderedMap<uint32_t, size_t> Offsets;
             Container::VariableArray<TrailCell> Cells;
             VegetationPlane Coefficients;
             size_t CoefficientCount = 0;
             ProtectionGrid Protection;
             bool bStopped = false;
+        };
+
+        using CellAmounts = Container::UnorderedMap<uint32_t, float>;
+        struct WalkerAmounts
+        {
+            double Total = 0;
+            Container::UnorderedMap<uint64_t, CellAmounts> Chunks;
         };
 
         struct Revision
@@ -183,11 +194,12 @@ namespace NorvesLib::Core::Vegetation
         void CatchUpBase(const TrailBaseGrid& grid) noexcept;
         void BuildCoverage(Base& base) const noexcept;
         void RefreshBase(const Base& base) noexcept;
+        void TrackVisibleCells(const Base& removed) noexcept;
         bool ChangesUntrackedCell(const Base& base, VegetationChunkCoord coord, const Chunk* chunk) const noexcept;
         TrailCell InitialCell(VegetationChunkCoord coord, uint32_t index, TrailBaseId exclude = 0) const noexcept;
         TrailCell ReadCell(VegetationChunkCoord coord, uint32_t index) const noexcept;
         void SetStrength(TrailCell& cell, float strength) const noexcept;
-        void Deposit(TrailWalkerId walker, Chunk& chunk, uint32_t index, float strength) noexcept;
+        void Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, float strength) noexcept;
         void PrepareCoefficients(Chunk& chunk) const noexcept;
         bool Recover(Chunk& chunk) noexcept;
         void MarkChanged(VegetationChunkCoord coord) noexcept;
@@ -208,8 +220,7 @@ namespace NorvesLib::Core::Vegetation
         Container::UnorderedMap<uint64_t, DetachedChunk> m_Detached;
         Container::UnorderedSet<Chunk*> m_Active;
         // 今日の量と版は、強さが元に戻ってチャンクの記録が消えても残す。
-        using CellAmounts = Container::UnorderedMap<uint32_t, float>;
-        Container::UnorderedMap<TrailWalkerId, Container::UnorderedMap<uint64_t, CellAmounts>> m_Today;
+        Container::UnorderedMap<TrailWalkerId, WalkerAmounts> m_Today;
         uint64_t m_Generation = 1;
         uint64_t m_Revision = 0;
         Container::UnorderedMap<uint64_t, Revision> m_Revisions;

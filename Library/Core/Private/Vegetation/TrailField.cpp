@@ -108,7 +108,8 @@ namespace NorvesLib::Core::Vegetation
             !std::isfinite(config.CellSizeMeters) || config.CellSizeMeters <= 0 ||
             !std::isfinite(config.RecoveryDays) || config.RecoveryDays <= 0 ||
             !std::isfinite(config.PersistenceMultiplier) || config.PersistenceMultiplier < 1 ||
-            !(config.DailyLimit > 0 && config.DailyLimit <= 1) ||
+            !(config.DailyCellLimit > 0 && config.DailyCellLimit <= 1) ||
+            !std::isfinite(config.DailyWalkerLimit) || config.DailyWalkerLimit <= 0 ||
             !(config.HideThreshold >= 0 && config.HideThreshold < config.ShowThreshold && config.ShowThreshold <= 1) ||
             !(config.SettleThreshold >= 0 && config.SettleThreshold < 1))
         {
@@ -275,7 +276,8 @@ namespace NorvesLib::Core::Vegetation
         Write(bytes, static_cast<uint32_t>(m_Today.size()));
         for (auto walker : SortedKeys(m_Today))
         {
-            const auto& amounts = m_Today.at(walker);
+            const auto& today = m_Today.at(walker);
+            const auto& amounts = today.Chunks;
             if (amounts.size() > UINT32_MAX)
             {
                 return false;
@@ -287,6 +289,7 @@ namespace NorvesLib::Core::Vegetation
             }
             std::sort(coords.begin(), coords.end(), CoordLess<VegetationChunkCoord>);
             Write(bytes, walker);
+            Write(bytes, today.Total);
             Write(bytes, static_cast<uint32_t>(coords.size()));
             for (const auto coord : coords)
             {
@@ -325,7 +328,7 @@ namespace NorvesLib::Core::Vegetation
         constexpr size_t chunkBytes = 2 * sizeof(int32_t) + sizeof(uint32_t);
         constexpr size_t trailBytes = chunkBytes + sizeof(uint64_t) + cellBytes + 1;
         constexpr size_t amountBytes = chunkBytes + cellBytes;
-        constexpr size_t walkerBytes = sizeof(TrailWalkerId) + sizeof(uint32_t) + amountBytes;
+        constexpr size_t walkerBytes = sizeof(TrailWalkerId) + sizeof(double) + sizeof(uint32_t) + amountBytes;
         uint64_t step;
         uint32_t count;
         if (!reader.Read(out.ChunkSizeMeters) || !std::isfinite(out.ChunkSizeMeters) || out.ChunkSizeMeters <= 0 ||
@@ -381,21 +384,24 @@ namespace NorvesLib::Core::Vegetation
         for (uint32_t i = 0; i < count; ++i)
         {
             TrailWalkerId walker;
+            double total;
             uint32_t chunks;
-            if (!reader.Read(walker) || (i != 0 && walker <= previous) || !reader.Read(chunks) ||
-                chunks == 0 || chunks > reader.Remaining() / amountBytes)
+            if (!reader.Read(walker) || (i != 0 && walker <= previous) ||
+                !reader.Read(total) || !std::isfinite(total) || total <= 0 ||
+                !reader.Read(chunks) || chunks == 0 || chunks > reader.Remaining() / amountBytes)
             {
                 return Result::InvalidData;
             }
             previous = walker;
-            auto& amounts = out.Today[walker];
+            auto& today = out.Today[walker];
+            today.Total = total;
             for (uint32_t j = 0; j < chunks; ++j)
             {
                 if (!ReadCoord(reader, j, coord))
                 {
                     return Result::InvalidData;
                 }
-                auto& cells = amounts[MakeChunkKey(coord)];
+                auto& cells = today.Chunks[MakeChunkKey(coord)];
                 const auto readAmount = [&](uint32_t index, float amount)
                 {
                     if (amount <= 0)
@@ -740,7 +746,51 @@ namespace NorvesLib::Core::Vegetation
         Base removed = std::move(*it);
         m_Bases.erase(it);
         RefreshBase(removed);
+        if (!m_Bases.empty())
+        {
+            TrackVisibleCells(removed);
+        }
         return true;
+    }
+
+    void TrailField::TrackVisibleCells(const Base& removed) noexcept
+    {
+        // 強さの変化は RefreshBase で版に反映済み。残った格子の値だけでは分からない印を記録する。
+        for (const auto& [key, coord] : removed.Chunks)
+        {
+            const auto it = m_Chunks.find(key);
+            Chunk* chunk = it == m_Chunks.end() ? nullptr : &it->second;
+            const size_t before = chunk ? chunk->Cells.size() : 0;
+            for (uint32_t i = 0; i < m_CellsPerSide * m_CellsPerSide; ++i)
+            {
+                if (chunk && chunk->Offsets.contains(i))
+                {
+                    continue;
+                }
+                const auto sample = SampleGrid(*removed.Grid, coord, i, m_CellsPerSide, m_Config.CellSizeMeters);
+                if (sample.Strength < m_Config.ShowThreshold)
+                {
+                    continue;
+                }
+                TrailCell cell = InitialCell(coord, i);
+                if (cell.Strength <= m_Config.HideThreshold || cell.bVisible)
+                {
+                    continue;
+                }
+                if (!chunk)
+                {
+                    bool inserted;
+                    chunk = &GetOrCreateChunk(coord, inserted);
+                }
+                cell.bVisible = true;
+                chunk->Offsets.emplace(i, chunk->Cells.size());
+                chunk->Cells.push_back(cell);
+            }
+            if (chunk && chunk->Cells.size() != before)
+            {
+                ResumeChunk(*chunk);
+            }
+        }
     }
 
     void TrailField::BuildCoverage(Base& base) const noexcept
@@ -882,14 +932,12 @@ namespace NorvesLib::Core::Vegetation
                 }
                 if (!SameBits(cell.BaseStrength, initial.BaseStrength))
                 {
-                    if (SameBits(cell.Strength, cell.BaseStrength))
+                    const bool bAtBase = SameBits(cell.Strength, cell.BaseStrength);
+                    cell.BaseStrength = initial.BaseStrength;
+                    if (bAtBase)
                     {
-                        cell = initial;
+                        SetStrength(cell, initial.Strength);
                         bChanged = true;
-                    }
-                    else
-                    {
-                        cell.BaseStrength = initial.BaseStrength;
                     }
                     bResume = true;
                 }
@@ -951,6 +999,10 @@ namespace NorvesLib::Core::Vegetation
         {
             return static_cast<int64_t>(std::floor(position / size));
         };
+        // 初めて通るときは、実際に足せた分がある場合だけ当日の記録に残す。
+        WalkerAmounts pending;
+        const auto found = m_Today.find(walker);
+        auto& today = found == m_Today.end() ? pending : found->second;
         Container::VariableArray<uint64_t> newChunks;
         const auto visit = [&](bool bCheckOnly)
         {
@@ -995,7 +1047,11 @@ namespace NorvesLib::Core::Vegetation
                     {
                         newChunks.push_back(MakeChunkKey(coord));
                     }
-                    Deposit(walker, chunk, static_cast<uint32_t>(index), segment.Strength);
+                    Deposit(today, chunk, static_cast<uint32_t>(index), segment.Strength);
+                    if (today.Total >= m_Config.DailyWalkerLimit)
+                    {
+                        return true;
+                    }
                 }
             }
             return true;
@@ -1005,8 +1061,16 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
+        if (today.Total >= m_Config.DailyWalkerLimit)
+        {
+            return true;
+        }
         PrepareStep(false);
         visit(false);
+        if (pending.Total > 0)
+        {
+            m_Today.emplace(walker, std::move(pending));
+        }
         // 線分をたどる間は、全升目で加算を断るチャンクでも保護を一度だけ引く。
         for (uint64_t key : newChunks)
         {
@@ -1025,7 +1089,7 @@ namespace NorvesLib::Core::Vegetation
         cell.bVisible = strength >= m_Config.ShowThreshold || (cell.bVisible && strength > m_Config.HideThreshold);
     }
 
-    void TrailField::Deposit(TrailWalkerId walker, Chunk& chunk, uint32_t index, float strength) noexcept
+    void TrailField::Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, float strength) noexcept
     {
         const float limit = 1.0f - chunk.Protection.NoTrail.Get(index);
         const float freeze = chunk.Protection.Freeze.Get(index);
@@ -1040,16 +1104,24 @@ namespace NorvesLib::Core::Vegetation
         {
             return;
         }
-        const auto key = MakeChunkKey(coord);
-        float& used = m_Today[walker][key][index];
-        const float remaining = m_Config.DailyLimit - used;
-        if (remaining <= 0)
+        const double walkerRemaining = m_Config.DailyWalkerLimit - today.Total;
+        const double available = (std::min)(static_cast<double>(strength), walkerRemaining);
+        // 升目の量に丸めると 0 になる端数には記録を作らない。
+        if (static_cast<float>(available) <= 0)
         {
             return;
         }
-        const float amount = (std::min)(strength, remaining);
+        float& used = today.Chunks[MakeChunkKey(coord)][index];
+        const float cellRemaining = m_Config.DailyCellLimit - used;
+        if (cellRemaining <= 0)
+        {
+            return;
+        }
+        const double deposit = (std::min)(available, static_cast<double>(cellRemaining));
+        const float amount = static_cast<float>(deposit);
         // 残りを使い切ったら、引いて足すときの丸めで端数が復活しないよう上限を直接入れる。
-        used = amount == remaining ? m_Config.DailyLimit : (std::min)(m_Config.DailyLimit, used + amount);
+        used = amount == cellRemaining ? m_Config.DailyCellLimit : (std::min)(m_Config.DailyCellLimit, used + amount);
+        today.Total = deposit == walkerRemaining ? m_Config.DailyWalkerLimit : today.Total + deposit;
         const float next = (std::min)(limit, cell.Strength + amount * (1 - cell.Strength / limit) * (1 - freeze));
         if (SameBits(next, cell.Strength))
         {
