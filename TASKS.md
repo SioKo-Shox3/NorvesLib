@@ -103,7 +103,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR06-CHUNK-REVISION: 草の場に、チャンクごとの版と、まとめて差し替える口を足す
-- status: done
+- status: doing
 - gr: WR06
 - done-when: (1) `GrassField` が、チャンクごとの版と、複数のチャンクを1回の版の更新で差し替える口を持つ。(2) 描画の写しと `GrassFieldGpuWindow` が、チャンクの版で常駐を判断し、変わっていないチャンクを送り直さない。種の表が変わったときは今と同じに全部を作り直す。(3) 写しを作る費用が、変わったチャンクの数に比例する。(4) 既存の呼び手の結果は変わらない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
