@@ -1,4 +1,4 @@
-﻿// 保護領域の形を検査し、外接矩形と境界からの距離を倍精度で求める。
+﻿// 保護領域の配置と形を検査し、外接矩形と境界からの距離を倍精度で求める。
 #include "Vegetation/ProtectionRegion.h"
 
 #include <algorithm>
@@ -134,12 +134,15 @@ namespace NorvesLib::Core::Vegetation
 
     ProtectionRegionValidation ValidateProtectionRegion(const ProtectionRegion& region)
     {
+        if (!std::isfinite(region.CenterX) || !std::isfinite(region.CenterZ) || !std::isfinite(region.Yaw))
+        {
+            return {Error::InvalidPlacement};
+        }
         if (region.Stage != ProtectionStage::Freeze && region.Stage != ProtectionStage::NoTrail)
         {
             return {Error::UnknownStage};
         }
-        if (!std::isfinite(region.CenterX) || !std::isfinite(region.CenterZ) || !std::isfinite(region.Falloff) ||
-            (region.Shape != ProtectionShape::Circle && !std::isfinite(region.Yaw)))
+        if (!std::isfinite(region.Falloff))
         {
             return {Error::NonFinite};
         }
@@ -191,6 +194,7 @@ namespace NorvesLib::Core::Vegetation
         case Error::DuplicatePoint: return "DuplicatePoint";
         case Error::SelfIntersection: return "SelfIntersection";
         case Error::ZeroArea: return "ZeroArea";
+        case Error::InvalidPlacement: return "InvalidPlacement";
         }
         return "Unknown";
     }
@@ -210,6 +214,8 @@ namespace NorvesLib::Core::Vegetation
         case Error::DuplicatePoint: return "隣り合う頂点が同じ位置にあります。";
         case Error::SelfIntersection: return "多角形の辺が交差、接触、または重複しています。";
         case Error::ZeroArea: return "多角形の面積が 0 です。";
+        case Error::InvalidPlacement:
+            return "持ち主の位置か回転が正しくありません。位置の各成分は有限の値に、回転の長さは 0 より大きい有限の値にしてください。";
         }
         return "保護領域に不明な誤りがあります。";
     }

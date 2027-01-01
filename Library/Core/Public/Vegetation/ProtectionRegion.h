@@ -56,7 +56,8 @@ namespace NorvesLib::Core::Vegetation
         TooFewPoints,
         DuplicatePoint,
         SelfIntersection,
-        ZeroArea
+        ZeroArea,
+        InvalidPlacement
     };
 
     struct ProtectionRegionValidation
@@ -70,7 +71,10 @@ namespace NorvesLib::Core::Vegetation
         }
     };
 
-    /** @brief 形に使う欄だけを調べる。多角形の頂点はどちら回りでもよい。 */
+    /**
+     * @brief 円を含むすべての形で中心と向き、保護段階、ぼかし幅を調べる。
+     * 寸法と頂点はその形で使う欄だけを調べる。多角形の頂点はどちら回りでもよい。
+     */
     ProtectionRegionValidation ValidateProtectionRegion(const ProtectionRegion& region);
     const char* GetProtectionRegionErrorName(ProtectionRegionError error);
     const char* GetProtectionRegionErrorDescription(ProtectionRegionError error);

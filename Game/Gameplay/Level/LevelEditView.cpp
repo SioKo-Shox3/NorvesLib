@@ -93,13 +93,13 @@ namespace Game::LevelEdit
             text += "\n";
             text += values;
             const auto validation = Core::Vegetation::ValidateProtectionRegion(region);
+            text += "\n領域の検査: ";
             if (validation.Succeeded())
             {
-                text += "\n形の検査: 問題なし";
+                text += "問題なし";
             }
             else
             {
-                text += "\n形の検査: ";
                 text += Level::DescribeProtectionRegionIssue(validation);
             }
         }

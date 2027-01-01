@@ -156,13 +156,15 @@ namespace NorvesLib::Core::Component
         auto& rotation = transform.rotation;
         const float lengthSquared = rotation.x * rotation.x + rotation.y * rotation.y +
                                     rotation.z * rotation.z + rotation.w * rotation.w;
-        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
-            !std::isfinite(lengthSquared) || lengthSquared <= 0.0f)
+        // 領域には高さの欄がないため、位置の Y を含む配置の誤りを Yaw の NaN で伝える。
+        float yaw = std::numeric_limits<float>::quiet_NaN();
+        if (std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z) &&
+            std::isfinite(lengthSquared) && lengthSquared > 0.0f)
         {
-            return false;
+            const float length = std::sqrt(lengthSquared);
+            rotation = Math::Quaternion(rotation.x / length, rotation.y / length, rotation.z / length, rotation.w / length);
+            yaw = GetOwnerYaw(transform);
         }
-        const float length = std::sqrt(lengthSquared);
-        rotation = Math::Quaternion(rotation.x / length, rotation.y / length, rotation.z / length, rotation.w / length);
 
         changed = out.Shape != GetShape() || out.Stage != GetStage() || out.Priority != GetPriority();
         out.Shape = GetShape();
@@ -176,7 +178,7 @@ namespace NorvesLib::Core::Component
         };
         setFloat(out.CenterX, position.x);
         setFloat(out.CenterZ, position.z);
-        setFloat(out.Yaw, GetOwnerYaw(transform));
+        setFloat(out.Yaw, yaw);
         setFloat(out.Falloff, GetFalloff());
         setFloat(out.Radius, GetRadius());
         setFloat(out.HalfExtentX, GetHalfExtentX());

@@ -38,6 +38,23 @@ namespace NorvesLib::Modules::Gameplay::Level
 
     namespace
     {
+        bool HasLiveProtectionRegion(const Core::Entity& entity)
+        {
+            if (entity.IsPendingDestroy())
+            {
+                return false;
+            }
+            for (const auto* inner : entity.GetInners())
+            {
+                const auto* protection = Core::CastTo<Core::Component::ProtectionRegionComponent>(inner);
+                if (protection && !protection->IsPendingDestroy())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         void ValidateEntity(Core::Entity& entity, Core::Container::VariableArray<Core::Container::String>& keys,
                             Core::Container::Set<Core::Container::String>& restPointIds,
                             Core::Container::Set<Core::Container::String>& poiIds,
@@ -67,9 +84,8 @@ namespace NorvesLib::Modules::Gameplay::Level
             const bool bTypedMarker = bTerritory || entity.GetComponent<RestPointComponent>() != nullptr ||
                 entity.GetComponent<PoiMarkerComponent>() != nullptr ||
                 entity.GetComponent<AnimalSpawnPointComponent>() != nullptr ||
-                entity.GetComponent<ScentTrailComponent>() != nullptr ||
-                entity.GetComponent<Core::Component::ProtectionRegionComponent>() != nullptr;
-            if (bTypedMarker && marker == nullptr)
+                entity.GetComponent<ScentTrailComponent>() != nullptr;
+            if (marker == nullptr && (bTypedMarker || HasLiveProtectionRegion(entity)))
             {
                 outIssues.push_back({ELevelMarkerIssue::MissingLevelMarker, &entity, key});
             }

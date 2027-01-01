@@ -110,7 +110,8 @@ namespace NorvesLib::Core::Component
         }
 
         // 寸法と頂点はメートル単位で、持ち主の拡大率は使わない。
-        // 配置中の形も表示して検査できるように、ここでは形の誤りを判定しない。
+        // 持ち主がいないか、部品か持ち主が破棄予約中のときだけ false を返す。
+        // 位置か回転が不正なときは Yaw を NaN にする。配置と形の誤りは ValidateProtectionRegion で調べる。
         bool BuildRegion(Vegetation::ProtectionRegion& out) const;
 
         Vegetation::ProtectionRegionId GetRegionId() const
