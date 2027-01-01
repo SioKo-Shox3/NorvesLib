@@ -129,6 +129,7 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 | `convex` | 凸包 | `convex` |
 | `compound` | 複数の形状の組み合わせ | `compound` |
 | `per_bone_capsules` | 骨ごとのカプセル。骨格付きのモデル専用 | `perBone` と `capsule`（`radiusPercentile` のみ） |
+| `triangle_mesh` | 三角形メッシュ。静的なモデル専用 | `triangleMesh` |
 
 次の表の既定値は仮の値。使える欄やその中のキーを省くと、該当する既定値を使う。
 
@@ -143,10 +144,17 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 | `compound.minVolumeRatio` | 0 より大きく 1 以下の数 | `0.8` | 形状の体積に対して中身が占める割合がこの値を下回ると、分割の候補になる |
 | `convex.maxVertices` | 4〜256 の整数 | `64` | 凸包の頂点数の上限 |
 | `perBone.minWeight` | 0 以上 1 未満の数 | `0.3` | その骨の重みがこの値を超える頂点を使う |
+| `triangleMesh.maxTrianglesPerChunk` | 1〜65536 の整数 | `65536` | 1 つの塊に入れる三角形の数の上限。超える分は別の塊に分ける |
+| `triangleMesh.maxQuantizationStep` | 0 より大きく 1 以下の数（m） | `0.002` | 頂点の位置を丸める格子の間隔の上限。広い塊は格子の間隔がこの値に収まるまで分ける |
+| `triangleMesh.maxLeafTriangles` | 1〜16 の整数 | `4` | 衝突判定に使う木で、末端の各節に入れる三角形の数の上限 |
+| `triangleMesh.surface` | 空文字列または表面の名前 | `""` | `surfaces` にない材質と、材質のない三角形に使う表面。空なら実行時の既定の表面を使う |
+| `triangleMesh.surfaces` | オブジェクト（最大 1023 件） | `{}` | glTF の材質の名前をキーにして、表面の名前を指定する |
 
-`box.yawOnly` と `box.aabb` を同時に `true` にはできない。`per_bone_capsules` では骨ごとに主軸を求めるので、`capsule.axis` は指定できない。割合と重みは単精度に変換した後も表の範囲に収まる必要がある。
+`box.yawOnly` と `box.aabb` を同時に `true` にはできない。`per_bone_capsules` では骨ごとに主軸を求めるので、`capsule.axis` は指定できない。割合、重み、`maxQuantizationStep` は単精度に変換した後も表の範囲に収まる必要がある。
 
-未知のキーは `UnknownField`、同じキーの重複は `DuplicateField`、型の誤りは `InvalidType` になる。`mode` の指定漏れ、範囲外の値、使えない欄や組み合わせは `InvalidValue` になる。
+表面の名前には ASCII の英数字と `_` だけを使い、長さは 1〜64 バイトとする。`surface` だけは空文字列も使える。`surfaces` のキーには空でない文字列を使う。材質の名前には表面の名前の制限はない。`surfaces` は既定の表面と合わせて 1024 件に収まるように、最大 1023 件とする。
+
+`surfaces` 内の材質名を除き、表にないキーは `UnknownField` になる。同じキーを 2 回書くと、材質名の場合も含めて `DuplicateField` になる。型の誤りは `InvalidType`、`mode` の指定漏れ、範囲外の値、名前の規則に合わない文字列、使えない欄や組み合わせは `InvalidValue` になる。
 
 次の例では骨ごとにカプセルを当てはめる。骨の重みが 0.4 を超える頂点を使い、軸からの距離を小さい順に並べて 95% の位置にある値を半径にする。
 
@@ -157,6 +165,24 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
     "mode": "per_bone_capsules",
     "capsule": {"radiusPercentile": 0.95},
     "perBone": {"minWeight": 0.4}
+  }
+}
+```
+
+次の例では静的なモデルに三角形メッシュを指定する。材質が `Rock` なら表面は `Stone`、`Sand` なら `Sand` になる。それ以外の材質や材質のない三角形には実行時の既定の表面を使う。
+
+```json
+{
+  "version": 1,
+  "collision": {
+    "mode": "triangle_mesh",
+    "triangleMesh": {
+      "maxTrianglesPerChunk": 65536,
+      "maxQuantizationStep": 0.002,
+      "maxLeafTriangles": 4,
+      "surface": "",
+      "surfaces": {"Rock": "Stone", "Sand": "Sand"}
+    }
   }
 }
 ```
@@ -328,6 +354,10 @@ cook algorithm versionと長さ前置きのhash連結は後続の接続層で行
 | `convex` | 4 | `maxVertices`（u32） |
 | `compound` | 5 | `maxParts`（u32）、`minVolumeRatio`（binary64） |
 | `per_bone_capsules` | 6 | `radiusPercentile`（binary64）、`minWeight`（binary64） |
+| `triangle_mesh` | 7 | 組み立て方の版番号（u32、値は 1）、`maxTrianglesPerChunk`（u32）、`maxQuantizationStep`（binary64）、`maxLeafTriangles`（u32）、`surface`（文字列）、`surfaces` の件数（u32）、材質名と表面名の組（各文字列） |
+
+三角形メッシュの組み立て方を変えるときは、この形状の資産だけを作り直せるように、共通の版番号を保ったまま組み立て方の版番号を上げる。
+文字列は UTF-8 のバイト数（u32）に続けて、そのバイト列を終端の 0 なしで書く。`surfaces` は材質名の UTF-8 のバイト順に並べ、各組を材質名、表面名の順に書く。JSON に書いた順だけが違っても、正規化したバイト列は同じになる。
 
 `AppendCollisionImportSettingsHash` は FNV-1a 64 の計算に、列の長さ（u64、リトルエンディアン）と列の本体を順に加える。空の列なら長さも加えず、入力のハッシュをそのまま返す。
 
