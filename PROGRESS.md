@@ -24691,3 +24691,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
   - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
 - U1 散布の標本器が、種の条件で使う層だけを展開する: 着地(直し 0 回)
+- U2 16bit の層を NVTEX に詰める口と、16bit のまま取り出す口を足す: 着地(直し 0 回)
