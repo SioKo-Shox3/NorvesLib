@@ -25272,3 +25272,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。
   - Game が使うコードは変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
   - 人が見るときの見どころは反復 2 の記録と同じ。今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。
+- U1 三角形メッシュの点検と、開いた縁の輪を取り出す関数を足す: 着地(直し 0 回)
