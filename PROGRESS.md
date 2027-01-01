@@ -25234,3 +25234,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W4-WR19-TRIMESH-QUERY で、物理に三角形メッシュの静的な当たりを登録する。それまでは、物理は三角形メッシュの形を「使えない形」として断る。
 - Notes: 長さ 0 の法線を持つモデル（`Assets/Models/Generated/well/well.glb` など）は、衝突形状の前の取り込みで止まる。`repair` の法線の作り直しを付けると焼ける。
 - U6 復元した座標で面積が 0 になる三角形を、読み込みで断り、焼くときに除く: 着地(直し 0 回)
+
+## 2027-01-01 W4-WR19-TRIMESH-FORMAT（run 20270101-130134 の反復 4、評価の差し戻しの直し、完了）
+- Done:
+  - 三角形メッシュの読み込みが、格子の上では面積があっても、座標を単精度に戻すと 3 点が一直線に並ぶ三角形を `TriangleMeshDegenerateTriangle` で断るようにした。指摘の例（原点 (1024, 1024, 0)、間隔 69/262144）は、直す前は読み込めて、直した後は断られる。
+  - 焼くときも、同じ関数で調べて、木と隣を作る前に除く。除いた枚数は、つぶれて除いた数に入る。
+  - 三角形の法線を、格子ではなく、戻した座標の 3 点から求めるようにした。とても細い三角形で、頂点の並びと逆を向いた法線を返すことがあったため。
+  - `Docs/Architecture/NVCOLv0.md` の断る条件・除く条件・法線の求め方を合わせた。三角形メッシュの 4 つのソースの英語の終了コメントを消した。
+- 確かめ（RelWithDebInfo の exe を wine で動かした）: 細い三角形を含む 21,001 枚を焼くと 19,152 枚が残り、座標を戻して初めてつぶれる 83 枚が除かれた。残った全部を分数の厳密な計算で調べ、面積 0 と、法線が逆向きのものは 0 枚。間隔が細かすぎるファイルを断る理由は `TriangleMeshInvalidQuantization` のまま。`Cottage_Clean` の `triangle_mesh`・`convex` と、135,200 枚の格子の `triangle_mesh` は、直す前とバイト単位で一致した。
+- 証拠: `.harness/runs/20270101-130134/` の `W4-WR19-TRIMESH-FORMAT-U6-unit-verify.txt` と、`W4-WR19-TRIMESH-FORMAT-verify-1.txt`・`W4-WR19-TRIMESH-FORMAT-verify-2.txt`（直した後の Debug の `AssetCook` と `Game` のビルド。終了コードは `W4-WR19-TRIMESH-FORMAT-verify-record.json` にあり、どちらも 0）。
+- 人が見るときの見どころ: 画面に出るものは変わらない。
+- Next: W4-WR19-TRIMESH-QUERY。
+- Notes: 座標を戻した後の検査は、座標が有限で間隔が細かすぎないと分かった後に行う。今まで断っていたファイルの理由を変えないため。
