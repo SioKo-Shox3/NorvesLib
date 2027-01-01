@@ -78,9 +78,43 @@ namespace NorvesLib::Core::Asset
             uint64_t TileOffset(uint32_t i) const noexcept { return PayloadOffset + i * Stride; }
         };
 
-        bool TilePrecedes(int32_t x, int32_t z, int32_t nextX, int32_t nextZ) noexcept
+        template<class T>
+        bool TilePrecedes(const T& a, const T& b) noexcept
         {
-            return z < nextZ || (z == nextZ && x < nextX);
+            if (a.Layer != b.Layer)
+            {
+                return a.Layer < b.Layer;
+            }
+            return a.TileZ < b.TileZ || (a.TileZ == b.TileZ && a.TileX < b.TileX);
+        }
+
+        bool IsValidRecordCount(Container::Span<const uint8_t> bytes, uint64_t gridSize, uint32_t records) noexcept
+        {
+            // 格子の広さに層数を掛けると u64 を超え得るので、件数を層数で割って切り上げる。
+            constexpr uint64_t layerCount = uint64_t(UINT16_MAX) + 1;
+            if (gridSize == 0 || records == 0 || (records + layerCount - 1) / layerCount > gridSize)
+            {
+                return false;
+            }
+            if (records <= gridSize)
+            {
+                return true;
+            }
+
+            // 地表だけの件数超過は InvalidGrid とする。正しい並びなら末尾で別の層が見つかる。
+            const uint64_t tableEnd = HeaderSize + uint64_t(records) * TileRecordSize;
+            if (tableEnd > bytes.size())
+            {
+                return false;
+            }
+            for (uint64_t end = tableEnd; end > HeaderSize; end -= TileRecordSize)
+            {
+                if (ReadLe<uint16_t>(bytes.data() + end - TileRecordSize + R::Layer) != 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         bool GetCoordinateIndex(const CookedNavData& nav, int32_t x, int32_t z, uint64_t& index) noexcept
@@ -114,17 +148,31 @@ namespace NorvesLib::Core::Asset
         }
     }
 
-    const CookedNavTile* CookedNavData::FindTile(int32_t tileX, int32_t tileZ, uint32_t* outIndex) const noexcept
+    const CookedNavTile* CookedNavData::FindTile(int32_t tileX, int32_t tileZ, uint32_t* outIndex, uint16_t layer) const noexcept
     {
-        uint64_t coord;
-        if (!GetCoordinateIndex(*this, tileX, tileZ, coord) || coord >= TileIndexByCoord.size())
+        uint32_t index;
+        if (layer == 0)
         {
-            return nullptr;
+            uint64_t coord;
+            if (!GetCoordinateIndex(*this, tileX, tileZ, coord) || coord >= TileIndexByCoord.size())
+            {
+                return nullptr;
+            }
+            index = TileIndexByCoord[static_cast<size_t>(coord)];
+            if (index == UINT32_MAX || index >= Tiles.size())
+            {
+                return nullptr;
+            }
         }
-        const uint32_t index = TileIndexByCoord[static_cast<size_t>(coord)];
-        if (index == UINT32_MAX || index >= Tiles.size())
+        else
         {
-            return nullptr;
+            const CookedNavTile key{.TileX = tileX, .TileZ = tileZ, .Layer = layer};
+            const auto it = std::lower_bound(Tiles.begin(), Tiles.end(), key, TilePrecedes<CookedNavTile>);
+            if (it == Tiles.end() || TilePrecedes(key, *it))
+            {
+                return nullptr;
+            }
+            index = static_cast<uint32_t>(it - Tiles.begin());
         }
         if (outIndex)
         {
@@ -234,7 +282,8 @@ namespace NorvesLib::Core::Asset
         nav.TileCountZ = ReadLe<uint32_t>(data + H::TileCountZ);
         const uint32_t records = ReadLe<uint32_t>(data + H::TileRecordCount);
         const uint64_t gridSize = uint64_t(nav.TileCountX) * nav.TileCountZ;
-        if (!IsValidGrid(nav.OriginX, nav.OriginZ, nav.CellSize, nav.TileCells) || records == 0 || records > gridSize)
+        if (!IsValidGrid(nav.OriginX, nav.OriginZ, nav.CellSize, nav.TileCells) ||
+            !IsValidRecordCount(bytes, gridSize, records))
         {
             return {ParseStatus::InvalidGrid};
         }
@@ -270,14 +319,14 @@ namespace NorvesLib::Core::Asset
             const uint64_t offset = layout.TileOffset(i);
             // 詰め物の長さは表の申告値に依存しない。途中で切れた本体は下の範囲検査で返す。
             const auto paddingEnd = std::min<uint64_t>(offset, bytes.size());
-            if (ReadLe<uint16_t>(record + R::Reserved) != 0 ||
-                std::any_of(data + previousEnd, data + paddingEnd, [](uint8_t b) { return b != 0; }))
+            if (std::any_of(data + previousEnd, data + paddingEnd, [](uint8_t b) { return b != 0; }))
             {
                 return {ParseStatus::ReservedFieldNonZero};
             }
             CookedNavTile tile;
             tile.TileX = ReadLe<int32_t>(record + R::TileX);
             tile.TileZ = ReadLe<int32_t>(record + R::TileZ);
+            tile.Layer = ReadLe<uint16_t>(record + R::Layer);
             tile.DataOffset = ReadLe<uint64_t>(record + R::DataOffset);
             tile.DataSize = ReadLe<uint64_t>(record + R::DataSize);
             tile.RegionBase = ReadLe<uint32_t>(record + R::RegionBase);
@@ -287,7 +336,7 @@ namespace NorvesLib::Core::Asset
             {
                 return {ParseStatus::TileIndexOutOfRange};
             }
-            if (i > 0 && !TilePrecedes(nav.Tiles.back().TileX, nav.Tiles.back().TileZ, tile.TileX, tile.TileZ))
+            if (i > 0 && !TilePrecedes(nav.Tiles.back(), tile))
             {
                 return {ParseStatus::TileOrderMismatch};
             }
@@ -341,6 +390,10 @@ namespace NorvesLib::Core::Asset
         for (uint32_t i = 0; i < records; ++i)
         {
             const auto& tile = nav.Tiles[i];
+            if (tile.Layer != 0)
+            {
+                break;
+            }
             uint64_t coord = 0;
             GetCoordinateIndex(nav, tile.TileX, tile.TileZ, coord);
             nav.TileIndexByCoord[static_cast<size_t>(coord)] = i;
@@ -415,18 +468,21 @@ namespace NorvesLib::Core::Asset
         ordered.reserve(records);
         int32_t minX = desc.Tiles.front().TileX;
         int32_t maxX = minX;
+        int32_t minZ = desc.Tiles.front().TileZ;
+        int32_t maxZ = minZ;
         for (const auto& tile : desc.Tiles)
         {
             ordered.push_back(&tile);
             minX = std::min(minX, tile.TileX);
             maxX = std::max(maxX, tile.TileX);
+            minZ = std::min(minZ, tile.TileZ);
+            maxZ = std::max(maxZ, tile.TileZ);
         }
         std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
-            return TilePrecedes(a->TileX, a->TileZ, b->TileX, b->TileZ);
+            return TilePrecedes(*a, *b);
         });
-        const int32_t minZ = ordered.front()->TileZ;
         const uint64_t width = int64_t(maxX) - minX + 1;
-        const uint64_t depth = int64_t(ordered.back()->TileZ) - minZ + 1;
+        const uint64_t depth = int64_t(maxZ) - minZ + 1;
         if (width > UINT32_MAX || depth > UINT32_MAX || width * depth > Container::VariableArray<uint32_t>().max_size())
         {
             return fail(WriteStatus::IntegerOverflow);
@@ -437,7 +493,7 @@ namespace NorvesLib::Core::Asset
         for (uint32_t i = 0; i < records; ++i)
         {
             const auto& tile = *ordered[i];
-            if (i > 0 && tile.TileX == ordered[i - 1]->TileX && tile.TileZ == ordered[i - 1]->TileZ)
+            if (i > 0 && !TilePrecedes(*ordered[i - 1], tile))
             {
                 return fail(WriteStatus::DuplicateTile);
             }
@@ -508,6 +564,7 @@ namespace NorvesLib::Core::Asset
             WriteLe(record + R::DataSize, layout.DataSize);
             WriteLe(record + R::RegionBase, regionBase);
             WriteLe(record + R::RegionCount, tile.RegionCount);
+            WriteLe(record + R::Layer, tile.Layer);
             regionBase += tile.RegionCount;
 
             auto* body = data + offset;

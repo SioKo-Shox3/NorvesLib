@@ -1,6 +1,6 @@
 ﻿# NVNAV v0 ナビゲーション格子
 
-NVNAV は、地形から焼いた動物のナビゲーション格子をタイル単位で格納する。すべての数値はリトルエンディアン。位置とサイズの単位はバイトで、ファイル内の位置は NVNAV の先頭から数える。
+NVNAV は地形から焼いたナビゲーション格子をタイル単位で格納する。すべての数値はリトルエンディアン。位置とサイズの単位はバイトで、ファイル内の位置は NVNAV の先頭から数える。
 
 ## ヘッダ（128 バイト）
 
@@ -19,11 +19,11 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 | 56 | f64 | OriginZ | 同じ角の世界座標 Z [m]。有限 |
 | 64 | f32 | CellSize | セルの一辺 [m]。有限で正 |
 | 68 | u32 | TileCells | タイルの一辺のセル数。1..1024 |
-| 72 | i32 | TileMinX | タイル範囲の最小 X |
-| 76 | i32 | TileMinZ | タイル範囲の最小 Z |
-| 80 | u32 | TileCountX | X 方向の幅。1 以上 |
-| 84 | u32 | TileCountZ | Z 方向の幅。1 以上 |
-| 88 | u32 | TileRecordCount | 表の件数。1..`TileCountX * TileCountZ`。範囲内の欠けを許す |
+| 72 | i32 | TileMinX | 全層のタイルの最小 X |
+| 76 | i32 | TileMinZ | 全層のタイルの最小 Z |
+| 80 | u32 | TileCountX | 全層を囲む範囲の X 方向の幅。1 以上 |
+| 84 | u32 | TileCountZ | 全層を囲む範囲の Z 方向の幅。1 以上 |
+| 88 | u32 | TileRecordCount | 全層の合計件数。1 以上で、`TileCountX * TileCountZ * 65536` 以下 |
 | 92 | u32 | TileRecordSize | 32 |
 | 96 | f32 | MaxWalkableSlopeDegrees | 歩行できる最大傾斜 [度]。有限で 0 以上 |
 | 100 | f32 | CliffStepHeight | 崖とみなす段差 [m]。有限で 0 以上 |
@@ -36,7 +36,9 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 
 ## タイル表（1 件 32 バイト）
 
-各タイルは両軸とも `[TileMin, TileMin + TileCount)` に入る。書き手は入力タイルの外接範囲を取り、Z の昇順、同じ Z では X の昇順に並べる。座標は重複しない。
+タイルは層の番号、Z、X の順に昇順で並べる。Z と X は符号付き整数として比べる。同じ XZ に異なる層のタイルを置ける。同じ層で XZ が重複すると、書き手は `DuplicateTile` を返す。
+
+書き手は全層のタイルから X と Z の最小値と最大値を求める。各軸の `TileMin` は最小値、`TileCount` は最大値から最小値を引いて 1 を足した値とする。各タイルは両軸とも `[TileMin, TileMin + TileCount)` に入る。どの層でも範囲内にタイルのない座標があってよい。
 
 | 位置 | 型 | 名前 | 内容 |
 |---:|---|---|---|
@@ -46,9 +48,13 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 | 16 | u64 | DataSize | `TileCells * TileCells * 10` |
 | 24 | u32 | RegionBase | このタイルより前の `RegionCount` の総和。先頭は 0 |
 | 28 | u16 | RegionCount | タイル内の連結成分数 |
-| 30 | u16 | Reserved | 予約。0 |
+| 30 | u16 | Layer | 層の番号。0 は地表 |
+
+`RegionBase` は層が変わっても表の順に累積する。層 0 が先頭に並ぶため、層 1 以上のタイルを加えても層 0 の `RegionBase` は変わらない。
 
 表の末尾から最初の本体までと、隣り合う本体の間の詰め物はすべて 0。ファイルは最後の本体の終端で終わる。同じタイルと焼き設定からは、入力順にかかわらず同じバイト列を生成する。
+
+層 0 だけを格納すると、位置 30 の 2 バイトはどちらも 0 になり、ファイル全体がこの欄を予約していたときと同じバイト列になる。版は 0.0 のまま。層に対応していない読み手は層 1 以上のタイルを予約欄の検査で拒否する（`ReservedFieldNonZero`）。ただし、表の件数が `TileCountX * TileCountZ` を超えると、先に件数の検査で `InvalidGrid` を返す。`Scripts/Level/nvnav_reader.py` もこの読み手に当たり、層 0 だけのファイルを読める。
 
 ## セルのチャンネル
 
@@ -70,11 +76,13 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 次の順で検査し、最初に該当する状態を返す。
 
 1. 無効・空の入力を `InvalidBlob`、128 バイト未満を `HeaderTooSmall` とする。続いて識別子、版、エンディアン、ヘッダ長、実ファイル長、ヘッダの予約ビットを確認する。対応する状態は順に `BadMagic`、`UnsupportedVersion`、`EndianMismatch`、`HeaderSizeMismatch`、`FileSizeMismatch`、`ReservedFieldNonZero`。
-2. ファイル全体のハッシュを照合する。不一致は `PayloadHashMismatch`。
-3. 格子の原点・セル寸法・タイル寸法・タイル数・件数を検査する（`InvalidGrid`）。続いて焼き設定（`InvalidBakeSettings`）、表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
-4. 表の順にタイルを検査する。予約欄と直前の詰め物（`ReservedFieldNonZero`）、座標範囲（`TileIndexOutOfRange`）、昇順と重複（`TileOrderMismatch`）、本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）の順に確認する。続いてセルごとに成分番号の上限（`RegionOutOfRange`）、旗と成分番号の整合（`RegionFlagsMismatch`）の順に確認する。書き手も同じ規則で旗と成分番号の食い違いに `RegionFlagsMismatch` を返す。
+2. パッケージで検証済みの入力を除き、ファイル全体のハッシュを照合する。不一致は `PayloadHashMismatch`。
+3. 格子の原点・セル寸法・タイル寸法と件数を調べる（`InvalidGrid`）。`gridSize = TileCountX * TileCountZ` とする。`gridSize` または件数が 0 の場合と、件数が `gridSize * 65536` を超える場合は拒否する。件数が `gridSize` を超えるときだけ、表がファイルに収まり、層 1 以上のタイルが少なくとも 1 件あることもここで確認する。
+4. 焼き設定（`InvalidBakeSettings`）、表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
+5. 表の順に各タイルを調べる。まず本体の直前の詰め物がすべて 0 か（`ReservedFieldNonZero`）、XZ が範囲に入るか（`TileIndexOutOfRange`）、層 → Z → X の昇順で重複がないか（`TileOrderMismatch`）を確認する。この範囲と順序の検査により、各層の件数は `gridSize` 以下になる。
+6. 同じタイルで本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）の順に確認する。続いてセルごとに成分番号の上限（`RegionOutOfRange`）、フラグと成分番号の整合（`RegionFlagsMismatch`）の順に確認し、次のタイルに進む。書き手も同じ規則でフラグと成分番号の食い違いに `RegionFlagsMismatch` を返す。
 
-成功時の状態は `Success`。読み手は入力の `AssetBlob` を保持する。座標から表の添字を引く配列では、欠けたタイルを `0xFFFFFFFF` で表す。
+成功時の状態は `Success`。読み手は入力の `AssetBlob` を保持する。`FindTile` は層を省略すると地表を探す。層 0 は長さ `gridSize` の配列 `TileIndexByCoord` を引き、層 1 以上はタイル表を二分探索する。配列では地表のタイルがない座標を `0xFFFFFFFF` で表す。どの層でも、見つかったときだけ `outIndex` にタイル表全体での添字を返す。
 
 ## パッケージでの運び方
 
@@ -106,7 +114,7 @@ NVNAV は、地形から焼いた動物のナビゲーション格子をタイ�
 
 `version`、`terrain`、`profile` は必須。`profile` は例の全項目を指定する。セル幅は有限の正数、タイルの一辺は 1..1024 セル。草の基準高が 0 以下の場合は草による追加コストが 0 になる。地形は NVTRN または地形 spec を指定でき、水深は地形の `WDP0` 層から読む。`grass` には NVGFLD または草の配置 JSON を指定できる。種別表に見つからない種には既定値を使い、該当する種名を標準エラーへ出す。種別表を省略すると全種に既定値を使う。
 
-`grass`、`statics`、`bounds_xz` は省略できる。範囲の指定があれば、地形との共通部分に面積を持つタイルを丸ごと焼く。省略時は地形全域を覆う。格子は地形の原点を保ち、タイルは Z、X の順に並ぶ。ナビを焼く座標は単精度なので、その精度で地形原点を保持できない場合はエラーを返す。
+`grass`、`statics`、`bounds_xz` は省略できる。範囲の指定があれば、地形との共通部分に面積を持つタイルを丸ごと焼く。省略時は地形全域を覆う。現在の cook は層 0 だけを Z、X の順に書く。格子は地形の原点を保つ。ナビを焼く座標は単精度なので、その精度で地形原点を保持できない場合はエラーを返す。
 
 水深が正のセルだけを浅瀬・深水のしきい値と比較する。`WDP0` がない地形は水深 0 として扱うため、両方のしきい値が 0 でも乾いたセルに水のフラグは付かない。傾斜には、セル中心の高さの中心差分から求めた傾斜と、その地点の地表面の傾斜のうち大きい方を使う。
 
