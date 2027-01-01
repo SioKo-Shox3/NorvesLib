@@ -74,6 +74,12 @@ namespace NorvesLib::Core::Scatter
         return random;
     }
 
+    // 最小間隔の省略時は、最大の拡大率での直径を使う。
+    [[nodiscard]] inline double ResolveScatterMinSpacing(double spacing, double meshRadius, double scaleMax)
+    {
+        return spacing == 0.0 ? 2.0 * meshRadius * scaleMax : spacing;
+    }
+
     [[nodiscard]] inline double ResolveScatterCellSize(double minSpacing)
     {
         constexpr double SqrtTwo = 1.4142135623730950488016887242097;
@@ -128,7 +134,7 @@ namespace NorvesLib::Core::Scatter
     // 位置と Rank が一致するセルがただ一つのときだけ、出力を書き換える。
     [[nodiscard]] inline bool FindScatterCell(const Asset::CookedScatterData& data, uint32_t chunkIndex,
                                               uint32_t speciesIndex, uint32_t localIndex,
-                                              int64_t& outCellX, int64_t& outCellZ)
+                                              int64_t& outCellX, int64_t& outCellZ, double specSpacing = 0.0)
     {
         constexpr size_t RecordSize = Asset::CookedScatterFormatV0::InstanceRecordSize;
         const auto bytes = data.GetInstances(chunkIndex, speciesIndex);
@@ -138,7 +144,8 @@ namespace NorvesLib::Core::Scatter
         }
         const auto& chunk = data.Chunks[chunkIndex];
         const auto& species = data.Species[speciesIndex];
-        const double spacing = species.MinSpacingMeters;
+        // スペックがない呼び出しだけ、種表の丸め誤差を見込んで探す。
+        const double spacing = specSpacing > 0.0 ? specSpacing : species.MinSpacingMeters;
         Asset::InstanceRecord16 record;
         Asset::ScatterInstanceValue value;
         if (chunk.ChunkX >= data.GridCountX || chunk.ChunkZ >= data.GridCountZ ||
@@ -153,8 +160,8 @@ namespace NorvesLib::Core::Scatter
         const double quantum = data.ChunkSizeMeters / 65535.0;
         // float32 の最近値への相対誤差は通常 2^-24 以下。非正規数では半刻みを元の間隔の下限で割る。
         constexpr double HalfStep = 0.5 * std::numeric_limits<float>::denorm_min();
-        const double relativeError = spacing <= (std::numeric_limits<float>::min)()
-            ? HalfStep / (spacing - HalfStep) : 0x1.0p-24;
+        const double relativeError = specSpacing > 0.0 ? 0.0 :
+            (spacing <= (std::numeric_limits<float>::min)() ? HalfStep / (spacing - HalfStep) : 0x1.0p-24);
         ScatterCellDetail::SearchAxis xRange, zRange;
         if (!ScatterCellDetail::ResolveSearchAxis(value.PositionX, data.OriginX, cellSize, quantum, relativeError, xRange) ||
             !ScatterCellDetail::ResolveSearchAxis(value.PositionZ, data.OriginZ, cellSize, quantum, relativeError, zRange))

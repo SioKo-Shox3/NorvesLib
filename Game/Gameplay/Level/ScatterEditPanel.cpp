@@ -503,7 +503,7 @@ namespace Game::LevelEdit
             ImGui::Checkbox("修正の印を描く", &m_bDrawMarks);
             ImGui::SliderFloat("表示する距離 [m]", &m_Distance, 1.0f, 2000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat("探す半径 [m]", &m_Radius, 0.5f, 32.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TextWrapped("画面の中心にある地面の点から、水平距離が最も近い個体を選びます。");
+            ImGui::TextWrapped("画面中央の地面の点を中心に、高さの差も含めて球の中を探します。その中で水平距離が最も短い個体を選びます。");
             if (ImGui::Button("画面の中心の個体を選ぶ"))
             {
                 Enqueue(Action::Pick).Value = m_Radius;

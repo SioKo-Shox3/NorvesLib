@@ -149,6 +149,9 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] bool FindScatterChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
                                         double x, double z, int32_t& chunkX, int32_t& chunkZ);
 
+    // 地形内の移動先・追加先を、書き出す幅で求めたチャンクの範囲に収める。
+    [[nodiscard]] int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount);
+
     // 変更は元の個体に、追加は初期値の個体に当てる。位置を指定したときだけ地形を読み直す。
     [[nodiscard]] bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                                         ScatterTerrainSampler& terrain, const Core::Scatter::ScatterEditRecord& edit,

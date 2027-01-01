@@ -22,7 +22,7 @@ namespace NorvesLib::Core::Scatter
     {
         Container::AnsiString Species;
         uint64_t Seed = 0;
-        float MinSpacingMeters = 0.0f;
+        double MinSpacingMeters = 0.0;
         ScatterEditOperation Operation = ScatterEditOperation::Remove;
 
         // 自動配置は元のセルで、追加はファイル全体で一意な名前で識別する。
@@ -62,6 +62,8 @@ namespace NorvesLib::Core::Scatter
     {
         ScatterEditRecord Record;
         ScatterEditMissReason Reason = ScatterEditMissReason::UnknownSpecies;
+        // 最小間隔が変わった場合だけ、現在の配置に使う値を入れる。
+        double CurrentMinSpacingMeters = 0.0;
     };
 
     /// 理由を日本語で返す。未定義の値には理由が不明な旨を返す。

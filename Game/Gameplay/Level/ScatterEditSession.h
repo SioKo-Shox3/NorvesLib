@@ -95,6 +95,7 @@ namespace Game::LevelEdit
             Cancel
         };
 
+        bool MatchesSettings(const Record& record) const;
         bool Apply(Change change, Text& message, double value = 0.0, double z = 0.0);
         bool CommitEdits(EditSet&& edits, Text& message);
         void SelectId(const Record& id, const ScatterEditInstance* instance);
@@ -104,6 +105,8 @@ namespace Game::LevelEdit
         NorvesLib::Core::Container::TSharedPtr<const NorvesLib::Core::Asset::CookedScatterData> m_Data;
         Text m_ScatterName;
         NorvesLib::Core::Container::VariableArray<Text> m_SpeciesNames;
+        // 種表と同じ順で、スペックから求めた丸め前の間隔を持つ。
+        NorvesLib::Core::Container::VariableArray<double> m_MinSpacings;
         Text m_Path;
         bool m_bFileExisted = false;
         NorvesLib::Core::Container::VariableArray<uint8_t> m_SavedBytes;

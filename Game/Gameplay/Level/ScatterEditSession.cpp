@@ -8,9 +8,12 @@
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Scatter/ScatterCell.h"
 #include "Core/Public/Scatter/ScatterSystem.h"
+#include "Core/Public/Text/JsonDocument.h"
 
 #include <charconv>
 #include <cmath>
+#include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -43,7 +46,121 @@ namespace Game::LevelEdit
             return true;
         }
 
-        bool IsRuleBased(const CookedScatterData& data)
+        bool ReadSpec(const AnsiString& path, Core::JsonDocument& document, AnsiString& message)
+        {
+            constexpr size_t SuffixLength = sizeof(".edits.json") - 1;
+            if (path.size() <= SuffixLength || path.substr(path.size() - SuffixLength) != ".edits.json")
+            {
+                message = "修正ファイルの名前は .edits.json で終わる必要があります。";
+                return false;
+            }
+
+            const auto base = path.substr(0, path.size() - SuffixLength);
+            for (const char* suffix : {".scatter.json", ".json", ""})
+            {
+                const auto specPath = base + suffix;
+                VariableArray<uint8_t> bytes;
+                const auto result = Platform::ReadFileBytes(specPath, bytes);
+                if (result.Kind == Platform::FileErrorKind::NotFound)
+                {
+                    continue;
+                }
+                if (!result.bSuccess)
+                {
+                    message = "散布のスペックを読み込めません。 " + specPath;
+                    return false;
+                }
+                Core::Container::Span<const uint8_t> json = bytes;
+                if (json.size() >= 3 && json[0] == 0xef && json[1] == 0xbb && json[2] == 0xbf)
+                {
+                    json = json.subspan(3);
+                }
+                if (!Core::JsonDocument::TryParseUtf8(json, document))
+                {
+                    message = "散布のスペックを UTF-8 の JSON として読み取れません。 " + specPath;
+                    return false;
+                }
+                return true;
+            }
+            message = "修正ファイルと同じフォルダに散布のスペックがありません。";
+            return false;
+        }
+
+        bool ReadRuleSpacing(Core::JsonValue rule, double& spacing)
+        {
+            const auto minimum = rule.FindMember("min_spacing_m");
+            const double value = minimum.IsValid() ? minimum.AsNumber(-1) : 0.0;
+            const double radius = rule.FindMember("mesh_radius_m").AsNumber(-1);
+            const auto range = rule.FindMember("scale_range");
+            const double lower = range.GetArrayElement(0).AsNumber();
+            const double upper = range.GetArrayElement(1).AsNumber();
+            constexpr double Max = (std::numeric_limits<float>::max)();
+            if (value < 0 || value > Max || radius < 0 || radius > Max || range.GetArraySize() != 2 ||
+                lower < (std::numeric_limits<float>::min)() || upper < lower || upper > Max)
+            {
+                return false;
+            }
+            spacing = Scatter::ResolveScatterMinSpacing(value, radius, upper);
+            return true;
+        }
+
+        bool ReadMinSpacings(const AnsiString& path, const CookedScatterData& data,
+                             VariableArray<double>& spacings, AnsiString& message)
+        {
+            Core::JsonDocument document;
+            if (!ReadSpec(path, document, message))
+            {
+                return false;
+            }
+            const auto root = document.GetRoot();
+            const auto rules = root.FindMember("species");
+            if (root.FindMember("kind").AsString() == "placement")
+            {
+                message = "配置の一覧から焼いた散布です。一覧を直接直してください。";
+                return false;
+            }
+            if (root.FindMember("version").AsNumber(-1) != 0 || !rules.IsArray() ||
+                rules.GetArraySize() > Core::Asset::CookedScatterFormatV0::MaxSpeciesCount)
+            {
+                message = "散布のスペックの version と species を確認してください。";
+                return false;
+            }
+
+            // 種の並び順や、手で拡大して広がった種表の上限に依存しない。
+            for (const auto& species : data.Species)
+            {
+                double spacing = 0.0;
+                bool bFound = false;
+                for (size_t i = 0; i < rules.GetArraySize(); ++i)
+                {
+                    const auto rule = rules.GetArrayElement(i);
+                    if (rule.FindMember("name").AsString() != species.Name)
+                    {
+                        continue;
+                    }
+                    if (bFound)
+                    {
+                        message = "スペックの種「" + species.Name + "」が重複しています。";
+                        return false;
+                    }
+                    if (!ReadRuleSpacing(rule, spacing))
+                    {
+                        message = "スペックの種「" + species.Name + "」の間隔、半径、拡大率を確認してください。";
+                        return false;
+                    }
+                    bFound = true;
+                }
+                if (!bFound || static_cast<float>(spacing) != species.MinSpacingMeters)
+                {
+                    message = "種「" + species.Name + "」がスペックと一致しません。焼き直してから開いてください。";
+                    return false;
+                }
+                spacings.push_back(spacing);
+            }
+            return true;
+        }
+
+        bool IsRuleBased(const CookedScatterData& data, const VariableArray<double>& spacings)
         {
             uint32_t checked = 0;
             for (uint32_t chunk = 0; chunk < data.Chunks.size(); ++chunk)
@@ -59,7 +176,7 @@ namespace Game::LevelEdit
                             continue;
                         }
                         int64_t x, z;
-                        if (Scatter::FindScatterCell(data, chunk, species, static_cast<uint32_t>(local), x, z))
+                        if (Scatter::FindScatterCell(data, chunk, species, static_cast<uint32_t>(local), x, z, spacings[species]))
                         {
                             return true;
                         }
@@ -74,25 +191,13 @@ namespace Game::LevelEdit
             return checked == 0;
         }
 
-        ScatterEditRecord MakeId(const CookedScatterData& data, uint32_t species)
+        ScatterEditRecord MakeId(const CookedScatterData& data, uint32_t species, double spacing)
         {
             ScatterEditRecord id;
             id.Species = data.Species[species].Name;
             id.Seed = data.Seed;
-            id.MinSpacingMeters = data.Species[species].MinSpacingMeters;
+            id.MinSpacingMeters = spacing;
             return id;
-        }
-
-        bool MatchesSettings(const CookedScatterData& data, const ScatterEditRecord& record)
-        {
-            for (const auto& species : data.Species)
-            {
-                if (species.Name == record.Species)
-                {
-                    return data.Seed == record.Seed && species.MinSpacingMeters == record.MinSpacingMeters;
-                }
-            }
-            return false;
         }
 
         struct Candidate
@@ -127,11 +232,11 @@ namespace Game::LevelEdit
             return true;
         }
 
-        bool ResolveId(const CookedScatterData& data, const Candidate& candidate, ScatterEditRecord& id)
+        bool ResolveId(const CookedScatterData& data, const Candidate& candidate, double spacing, ScatterEditRecord& id)
         {
             const uint32_t chunk = candidate.Id.Chunk;
             const auto& range = data.SpeciesRanges[chunk * data.Species.size() + candidate.Species];
-            id = MakeId(data, candidate.Species);
+            id = MakeId(data, candidate.Species, spacing);
             // Offset は個体配列の先頭から数えた個数。移動後の位置から元のセルを推測しない。
             if (const auto* edited = data.FindEditedInstance(range.Offset + candidate.Local))
             {
@@ -147,7 +252,7 @@ namespace Game::LevelEdit
                 }
                 return true;
             }
-            return Scatter::FindScatterCell(data, chunk, candidate.Species, candidate.Local, id.CellX, id.CellZ);
+            return Scatter::FindScatterCell(data, chunk, candidate.Species, candidate.Local, id.CellX, id.CellZ, spacing);
         }
 
         AnsiString NextName(const CookedScatterData& data, const Scatter::ScatterEditSet& edits)
@@ -197,14 +302,18 @@ namespace Game::LevelEdit
             message = "指定した散布が読み込まれていません。";
             return false;
         }
-        if (!IsRuleBased(*next.m_Data))
-        {
-            message = "配置の一覧から焼いた散布です。一覧を直接直してください。";
-            return false;
-        }
         if (path.empty() || Platform::GetAbsolutePath(path, next.m_Path) != 0)
         {
             message = "修正ファイルの場所を確認してください。";
+            return false;
+        }
+        if (!ReadMinSpacings(next.m_Path, *next.m_Data, next.m_MinSpacings, message))
+        {
+            return false;
+        }
+        if (!IsRuleBased(*next.m_Data, next.m_MinSpacings))
+        {
+            message = "配置の一覧から焼いた散布です。一覧を直接直してください。";
             return false;
         }
         if (!ReadEditsFile(next.m_Path, next.m_bFileExisted, next.m_SavedBytes, message) ||
@@ -236,6 +345,18 @@ namespace Game::LevelEdit
         }
         message = "散布は結び付いています。";
         return true;
+    }
+
+    bool ScatterEditSession::MatchesSettings(const Record& record) const
+    {
+        for (size_t i = 0; i < m_SpeciesNames.size(); ++i)
+        {
+            if (m_SpeciesNames[i] == record.Species)
+            {
+                return m_Data->Seed == record.Seed && m_MinSpacings[i] == record.MinSpacingMeters;
+            }
+        }
+        return false;
     }
 
     void ScatterEditSession::SelectId(const Record& id, const ScatterEditInstance* instance)
@@ -300,7 +421,7 @@ namespace Game::LevelEdit
             return false;
         }
         Record id;
-        if (!ResolveId(*m_Data, best, id))
+        if (!ResolveId(*m_Data, best, m_MinSpacings[best.Species], id))
         {
             message = "最も近い個体の元のセルを特定できません。";
             return false;
@@ -310,7 +431,7 @@ namespace Game::LevelEdit
                                            value.YawRadians * (180.0 / std::numbers::pi), value.Scale};
         SelectId(id, &instance);
         const auto* record = Scatter::FindScatterEdit(m_Edits, id);
-        if (record && !MatchesSettings(*m_Data, *record))
+        if (record && !MatchesSettings(*record))
         {
             message = SettingsMismatch;
         }
@@ -334,7 +455,7 @@ namespace Game::LevelEdit
             return false;
         }
         SelectId(*record, nullptr);
-        message = MatchesSettings(*m_Data, *record) ? "記録を選びました。" : SettingsMismatch;
+        message = MatchesSettings(*record) ? "記録を選びました。" : SettingsMismatch;
         return true;
     }
 
@@ -360,7 +481,7 @@ namespace Game::LevelEdit
             out.bHasRecord = true;
             out.Record = *record;
         }
-        out.bMatchesSettings = MatchesSettings(*m_Data, record ? *record : m_SelectedId);
+        out.bMatchesSettings = MatchesSettings(record ? *record : m_SelectedId);
         if (!record && m_SelectedId.Operation == ScatterEditOperation::Add)
         {
             message = RemovedAddition;
@@ -436,7 +557,7 @@ namespace Game::LevelEdit
             message = "取り消す記録がありません。";
             return false;
         }
-        if (current && change != Change::Cancel && !MatchesSettings(*m_Data, *current))
+        if (current && change != Change::Cancel && !MatchesSettings(*current))
         {
             message = SettingsMismatch;
             return false;
@@ -509,7 +630,7 @@ namespace Game::LevelEdit
             return false;
         }
         EditSet next = m_Edits;
-        auto& record = next.Records.emplace_back(MakeId(*m_Data, speciesIndex));
+        auto& record = next.Records.emplace_back(MakeId(*m_Data, speciesIndex, m_MinSpacings[speciesIndex]));
         record.Operation = ScatterEditOperation::Add;
         record.Name = name.empty() ? NextName(*m_Data, m_Edits) : name;
         record.bHasPosition = true;
@@ -530,7 +651,7 @@ namespace Game::LevelEdit
 
     bool ScatterEditSession::TryGetMarkOrigin(const Record& record, NorvesLib::Math::Vector3& out) const
     {
-        if (!Core::Container::IsValid(m_Data) || !MatchesSettings(*m_Data, record))
+        if (!Core::Container::IsValid(m_Data) || !MatchesSettings(record))
         {
             return false;
         }

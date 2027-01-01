@@ -303,14 +303,10 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool FindChunkAxis(double position, double origin, double terrainEnd, double chunkSize, int32_t& index)
+        int32_t FindChunkIndex(double position, double origin, double chunkSize, int64_t last)
         {
-            if (!(position >= origin && position < terrainEnd))
-            {
-                return false;
-            }
-            // 逆算の割り算で境界の左右を取り違えないよう、チャンクと同じ式で上端を探す。
-            int64_t first = 0, last = static_cast<int64_t>(INT32_MAX) + 1;
+            // 境界で割り算が丸まるのを避け、位置以下の最後の始点を探す。
+            int64_t first = 0;
             while (last - first > 1)
             {
                 const int64_t middle = first + (last - first) / 2;
@@ -323,12 +319,22 @@ namespace NorvesLib::Tools::AssetCook
                     first = middle;
                 }
             }
-            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(last));
+            return static_cast<int32_t>(first);
+        }
+
+        bool FindChunkAxis(double position, double origin, double terrainEnd, double chunkSize, int32_t& index)
+        {
+            if (!(position >= origin && position < terrainEnd))
+            {
+                return false;
+            }
+            const int32_t first = FindChunkIndex(position, origin, chunkSize, static_cast<int64_t>(INT32_MAX) + 1);
+            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(first) + 1.0);
             if (!std::isfinite(upper) || position >= upper)
             {
                 return false;
             }
-            index = static_cast<int32_t>(first);
+            index = first;
             return true;
         }
 
@@ -623,8 +629,7 @@ namespace NorvesLib::Tools::AssetCook
 
     double ResolveScatterMinSpacing(const ScatterSpeciesRule& rule)
     {
-        // 個体の最大の直径を既定とし、明示した最小間隔はそのまま使う。
-        return rule.MinSpacingM == 0.0 ? 2.0 * rule.MeshRadiusM * rule.ScaleMax : rule.MinSpacingM;
+        return Core::Scatter::ResolveScatterMinSpacing(rule.MinSpacingM, rule.MeshRadiusM, rule.ScaleMax);
     }
 
     bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b)
@@ -649,6 +654,15 @@ namespace NorvesLib::Tools::AssetCook
     {
         return FindChunkAxis(x, params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, chunkX) &&
                FindChunkAxis(z, params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, chunkZ);
+    }
+
+    int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount)
+    {
+        const int32_t index = FindChunkIndex(position, origin, chunkSize, gridCount);
+        const double lower = ChunkBoundary(origin, chunkSize, index);
+        // 幅が小さく丸まり、地形の端が格子からはみ出す分だけ戻す。
+        position = std::clamp(position, lower, lower + chunkSize);
+        return index;
     }
 
     bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,

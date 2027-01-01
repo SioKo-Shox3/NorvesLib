@@ -3112,7 +3112,15 @@ namespace NorvesLib::Tools::AssetCook
                         c = ' ';
                     }
                 }
-                const auto message = id + " は対象なし。 " + Core::Scatter::DescribeScatterEditMissReason(miss.Reason);
+                auto message = id + " は対象なし。 " + Core::Scatter::DescribeScatterEditMissReason(miss.Reason);
+                if (miss.Reason == Core::Scatter::ScatterEditMissReason::SpacingChanged)
+                {
+                    char digits[32];
+                    const auto result = std::to_chars(digits, digits + sizeof(digits), miss.CurrentMinSpacingMeters);
+                    message += "現在の min_spacing_m は ";
+                    message.append(digits, static_cast<size_t>(result.ptr - digits));
+                    message += " です。";
+                }
                 if (options.bStrictScatterEdits)
                 {
                     if (!error.empty())

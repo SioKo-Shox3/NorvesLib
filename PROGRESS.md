@@ -25115,3 +25115,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見る場所: `--scene=grassland --imgui` の窓「配置の編集」→「散布の個体の修正」。散布 `grassland` を選んで「記録を開く」→ 岩の根元の地面を画面の中心に合わせて「画面の中心の個体を選ぶ」→ 紫の縦線と輪がその岩に付く。動かすと黄の線と十字、消すと赤の ×、足すと青緑の十字が出る。「保存」の後に散布を焼き直して入り直すと、岩がその通りに変わり、もう一度選んでも同じ ID が出る。`grassland_forest` は配置の一覧なので、開くと断られる。
 - 形式と使い方: `Docs/Architecture/NVSCTv0.md` の「手の修正の記録（edits.json）」。
 - Next: W2-WR11-WORLD-VALIDATE（対象の無い記録は `ScatterBakeStats::MissedEdits` で引ける）。
+- U9 散布の手の修正で、double の値と float32 に丸めた値を取り違えている所を直す: 着地(直し 0 回)

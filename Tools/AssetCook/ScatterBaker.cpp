@@ -69,19 +69,12 @@ namespace NorvesLib::Tools::AssetCook
             Core::Container::Map<ChunkSpecies, ChunkEdits> ByChunk;
         };
 
-        bool FindEditChunk(const ScatterPlacementParams& params, const ScatterTerrainSampler& terrain,
-                           const Asset::CookedScatterWriteDesc& output, const ScatterEditRecord& edit,
-                           double x, double z, ChunkSpecies& key, AnsiString& error)
+        bool OutsideTerrain(const ScatterEditRecord& edit, double x, double z, AnsiString& error)
         {
-            if (!FindScatterChunk(params, terrain, x, z, key.X, key.Z) ||
-                static_cast<uint32_t>(key.X) >= output.GridCountX || static_cast<uint32_t>(key.Z) >= output.GridCountZ)
-            {
-                char position[80];
-                std::snprintf(position, sizeof(position), "(%.17g, %.17g)", x, z);
-                error = FormatScatterEditId(edit) + " の位置 " + position + " は地形の範囲外です";
-                return false;
-            }
-            return true;
+            char position[80];
+            std::snprintf(position, sizeof(position), "(%.17g, %.17g)", x, z);
+            error = FormatScatterEditId(edit) + " の位置 " + position + " は地形の範囲外です";
+            return false;
         }
 
         bool ResolveEdits(const ScatterBakeDesc& desc, ScatterTerrainSampler& terrain,
@@ -116,9 +109,10 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const size_t s = static_cast<size_t>(it - desc.Species.begin());
                 auto& species = output.Species[s];
-                if (edit.MinSpacingMeters != species.MinSpacingMeters)
+                const double spacing = ResolveScatterMinSpacing(*it);
+                if (edit.MinSpacingMeters != spacing)
                 {
-                    stats.MissedEdits.push_back({edit, ScatterEditMissReason::SpacingChanged});
+                    stats.MissedEdits.push_back({edit, ScatterEditMissReason::SpacingChanged, spacing});
                     continue;
                 }
 
@@ -136,9 +130,11 @@ namespace NorvesLib::Tools::AssetCook
                         stats.MissedEdits.push_back({edit, ScatterEditMissReason::CellNotPlaced});
                         continue;
                     }
-                    if (!FindEditChunk(desc.Params, terrain, output, edit, candidate.X, candidate.Z, key, error))
+                    // 元の個体は、自動配置と同じ丸め前の幅で探す。
+                    if (!FindScatterChunk(desc.Params, terrain, candidate.X, candidate.Z, key.X, key.Z) ||
+                        static_cast<uint32_t>(key.X) >= output.GridCountX || static_cast<uint32_t>(key.Z) >= output.GridCountZ)
                     {
-                        return false;
+                        return OutsideTerrain(edit, candidate.X, candidate.Z, error);
                     }
                     edits.ByChunk[key].Removed.insert({edit.CellX, edit.CellZ});
                 }
@@ -148,16 +144,22 @@ namespace NorvesLib::Tools::AssetCook
                     continue;
                 }
 
-                // 移動先が先に焼かれる場合や、元のチャンクが選択外の場合もここで振り分ける。
                 if (edit.bHasPosition &&
-                    !FindEditChunk(desc.Params, terrain, output, edit, edit.PositionX, edit.PositionZ, key, error))
+                    (edit.PositionX < terrain.GetMinX() || edit.PositionX >= terrain.GetMaxX() ||
+                     edit.PositionZ < terrain.GetMinZ() || edit.PositionZ >= terrain.GetMaxZ()))
                 {
-                    return false;
+                    return OutsideTerrain(edit, edit.PositionX, edit.PositionZ, error);
                 }
                 if (!ApplyScatterEdit(desc.Params, *it, terrain, edit, candidate, error))
                 {
                     error = FormatScatterEditId(edit) + " " + error;
                     return false;
+                }
+                if (edit.bHasPosition)
+                {
+                    // 記録の位置で地形を読んでから、量子化に使う幅で行き先を決める。
+                    key.X = FitScatterEditAxis(candidate.X, output.OriginX, output.ChunkSizeMeters, output.GridCountX);
+                    key.Z = FitScatterEditAxis(candidate.Z, output.OriginZ, output.ChunkSizeMeters, output.GridCountZ);
                 }
                 if (edit.bHasScale)
                 {

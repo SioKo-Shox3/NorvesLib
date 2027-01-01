@@ -22,7 +22,7 @@ namespace NorvesLib::Core::Scatter
     {
         constexpr int64_t MaxExactInteger = 1LL << 53;
 
-        // 64 ビット整数と float の最短の往復表現はいずれも 32 バイトに収まる。
+        // 64 ビット整数と double の最短の往復表現はいずれも 32 バイトに収まる。
         template<typename T>
         AnsiString Decimal(T value)
         {
@@ -509,7 +509,7 @@ namespace NorvesLib::Core::Scatter
                 error = "種「" + defaults.Species + "」の min_spacing_m は float に変換しても正の有限値になる数で指定してください。";
                 return false;
             }
-            defaults.MinSpacingMeters = static_cast<float>(spacing.AsNumber());
+            defaults.MinSpacingMeters = spacing.AsNumber();
             if (!records.IsArray())
             {
                 error = "種「" + defaults.Species + "」には records の配列が必要です。";
