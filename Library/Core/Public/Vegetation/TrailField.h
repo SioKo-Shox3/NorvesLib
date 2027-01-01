@@ -148,6 +148,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         friend class Vegetation;
+        friend class TrailDepositQueue;
         struct SavedState;
 
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
@@ -191,6 +192,35 @@ namespace NorvesLib::Core::Vegetation
             Container::UnorderedMap<uint64_t, CellAmounts> Chunks;
         };
 
+        using DailyAmounts = Container::UnorderedMap<TrailWalkerId, WalkerAmounts>;
+
+        enum class DepositDay
+        {
+            Start,
+            Intermediate,
+            End
+        };
+
+        // 世界の原点から遠い場所でも、小片の中点を升目に割り当てるまで精度を保つ。
+        struct DepositPoint
+        {
+            double X, Z;
+        };
+
+        struct CellDeposit
+        {
+            VegetationChunkCoord Coord;
+            uint32_t Index;
+            double Amount;
+        };
+
+        enum class VisitResult
+        {
+            Completed,
+            Stopped,
+            Invalid
+        };
+
         struct Revision
         {
             VegetationChunkCoord Coord;
@@ -217,7 +247,17 @@ namespace NorvesLib::Core::Vegetation
         TrailCell InitialCell(VegetationChunkCoord coord, uint32_t index, TrailBaseId exclude = 0) const noexcept;
         TrailCell ReadCell(VegetationChunkCoord coord, uint32_t index) const noexcept;
         void SetStrength(TrailCell& cell, float strength) const noexcept;
-        void Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, float strength) noexcept;
+        // visit が false を返したときは Stopped、範囲外などで線分を受け付けられないときは Invalid を返す。
+        template<typename Visitor>
+        VisitResult VisitCells(DepositPoint start, DepositPoint end, float width, double amount,
+                               bool bCheckOnly, const Visitor& visit) const noexcept;
+        template<typename Source>
+        bool ApplyDeposits(TrailWalkerId walker, DepositDay day, const Source& forEachCell) noexcept;
+        // 出力先がない場合は、線分を受け付けられるかだけを調べる。
+        bool CollectCells(DepositPoint start, DepositPoint end, float width, double amount,
+                          Container::VariableArray<CellDeposit>* outCells) const noexcept;
+        void AddCells(TrailWalkerId walker, DepositDay day, Container::Span<const CellDeposit> cells) noexcept;
+        void Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, double strength) noexcept;
         void PrepareCoefficients(Chunk& chunk) const noexcept;
         bool Recover(Chunk& chunk) noexcept;
         void MarkChanged(VegetationChunkCoord coord) noexcept;
@@ -245,7 +285,9 @@ namespace NorvesLib::Core::Vegetation
         Container::UnorderedMap<uint64_t, DetachedChunk> m_Detached;
         Container::UnorderedSet<Chunk*> m_Active;
         // 今日の量と版は、強さが元に戻ってチャンクの記録が消えても残す。
-        Container::UnorderedMap<TrailWalkerId, WalkerAmounts> m_Today;
+        DailyAmounts m_Today;
+        // 日をまたぐ刻みの途中だけ、終わりの日の分を別に数える。
+        DailyAmounts m_EndDay;
         uint64_t m_Generation = 1;
         uint64_t m_Revision = 0;
         Container::UnorderedMap<uint64_t, Revision> m_Revisions;
