@@ -16,8 +16,6 @@ namespace NorvesLib::Core::Vegetation
 
     namespace
     {
-        constexpr float StrengthLimit = 1.0f;
-
         bool CrossesDay(uint64_t index, double days) noexcept
         {
             if (days >= 1.0)
@@ -100,7 +98,8 @@ namespace NorvesLib::Core::Vegetation
 
     bool TrailField::SetConfig(const TrailFieldConfig& config) noexcept
     {
-        if (!m_Chunks.empty() || !std::isfinite(config.ChunkSizeMeters) || config.ChunkSizeMeters <= 0 ||
+        if (!m_Chunks.empty() || !m_Detached.empty() ||
+            !std::isfinite(config.ChunkSizeMeters) || config.ChunkSizeMeters <= 0 ||
             !std::isfinite(config.CellSizeMeters) || config.CellSizeMeters <= 0 ||
             !std::isfinite(config.RecoveryDays) || config.RecoveryDays <= 0 ||
             !std::isfinite(config.PersistenceMultiplier) || config.PersistenceMultiplier < 1 ||
@@ -134,6 +133,10 @@ namespace NorvesLib::Core::Vegetation
 
     bool TrailField::Reset(uint64_t stepIndex) noexcept
     {
+        m_Protection = {};
+        m_ProtectionRevision = 0;
+        m_bProtectionMapChanged = m_pProtectionMap != nullptr;
+        m_Detached.clear();
         m_Active.clear();
         m_Chunks.clear();
         m_Revisions.clear();
@@ -142,6 +145,181 @@ namespace NorvesLib::Core::Vegetation
         m_StepDays = 0;
         ++m_Generation;
         return true;
+    }
+
+    void TrailField::SetProtectionMap(const ProtectionMap* pMap) noexcept
+    {
+        if (m_pProtectionMap != pMap)
+        {
+            m_pProtectionMap = pMap;
+            m_bProtectionMapChanged = true;
+        }
+    }
+
+    void TrailField::PrepareStep(bool bStepDaysChanged) noexcept
+    {
+        const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
+        const bool bChanged = m_bProtectionMapChanged || revision != m_ProtectionRevision;
+        // 格子は末尾に足し、保護の確認はまとめて済ませる。未確認の格子があれば末尾も未確認。
+        const bool bNewBase = !m_Bases.empty() && m_Bases.back().bCheckProtection;
+        if (!bChanged && !bStepDaysChanged && !bNewBase)
+        {
+            return;
+        }
+
+        ProtectionSnapshot next;
+        Container::VariableArray<ProtectionBounds> ranges;
+        if (bChanged)
+        {
+            if (m_pProtectionMap)
+            {
+                next = m_pProtectionMap->CaptureSnapshot();
+            }
+            ranges = m_Protection.GetChangedBounds(next);
+            for (auto& bounds : ranges)
+            {
+                bounds = Simulation::GetChunkRange(bounds, m_Config.ChunkSizeMeters, m_Config.CellSizeMeters);
+            }
+        }
+
+        if (bStepDaysChanged || !ranges.empty())
+        {
+            // 過去の刻みには、切り替える前の保護と刻み幅を使う。
+            for (auto& [key, detached] : m_Detached)
+            {
+                if (bStepDaysChanged || Simulation::OverlapsChunk(ranges, detached.Coord))
+                {
+                    CatchUp(detached, m_StepIndex);
+                }
+            }
+        }
+        if (bChanged)
+        {
+            m_Protection = std::move(next);
+            m_ProtectionRevision = revision;
+            m_bProtectionMapChanged = false;
+        }
+        if (bStepDaysChanged || !ranges.empty())
+        {
+            for (auto& [key, chunk] : m_Chunks)
+            {
+                const bool bAffected = Simulation::OverlapsChunk(ranges, chunk.Coord);
+                if (bAffected)
+                {
+                    SampleProtection(chunk);
+                }
+                if (bStepDaysChanged)
+                {
+                    chunk.CoefficientCount = 0;
+                }
+                if (bAffected || bStepDaysChanged)
+                {
+                    ResumeChunk(chunk);
+                }
+            }
+        }
+        if (!m_Bases.empty() && (bNewBase || !ranges.empty()))
+        {
+            CheckBaseProtection(ranges);
+        }
+    }
+
+    TrailField::Chunk& TrailField::GetOrCreateChunk(VegetationChunkCoord coord, bool& outInserted) noexcept
+    {
+        const auto [it, inserted] = m_Chunks.try_emplace(MakeChunkKey(coord));
+        Chunk& chunk = it->second;
+        if (inserted)
+        {
+            chunk.Coord = coord;
+            SampleProtection(chunk);
+        }
+        outInserted = inserted;
+        return chunk;
+    }
+
+    void TrailField::SampleProtection(Chunk& chunk) const noexcept
+    {
+        const double size = m_Config.ChunkSizeMeters;
+        m_Protection.SampleGrid(chunk.Coord.X * size, chunk.Coord.Z * size, m_Config.CellSizeMeters,
+                                m_CellsPerSide, m_CellsPerSide, chunk.Protection);
+    }
+
+    void TrailField::CheckBaseProtection(const Container::VariableArray<ProtectionBounds>& changed) noexcept
+    {
+        auto ranges = m_Protection.GetStageBounds(ProtectionStage::NoTrail);
+        for (auto& bounds : ranges)
+        {
+            bounds = Simulation::GetChunkRange(bounds, m_Config.ChunkSizeMeters, m_Config.CellSizeMeters);
+        }
+        Container::UnorderedSet<uint64_t> checked;
+        for (Base& base : m_Bases)
+        {
+            // 新しく付けた格子は、保護が変わっていない所も調べる。
+            const bool bNew = base.bCheckProtection;
+            base.bCheckProtection = false;
+            if (ranges.empty() || (!bNew && changed.empty()))
+            {
+                continue;
+            }
+            for (const auto& [key, coord] : base.Chunks)
+            {
+                if ((bNew || Simulation::OverlapsChunk(changed, coord)) &&
+                    Simulation::OverlapsChunk(ranges, coord) && checked.insert(key).second)
+                {
+                    TrackLimitedCells(coord);
+                }
+            }
+        }
+    }
+
+    void TrailField::TrackLimitedCells(VegetationChunkCoord coord) noexcept
+    {
+        // 保護か格子が変わる前の刻みは、外れたチャンクでも既に終わっている。
+        bool inserted;
+        Chunk& chunk = GetOrCreateChunk(coord, inserted);
+        const auto& limits = chunk.Protection.NoTrail;
+        const size_t before = chunk.Cells.size();
+        const bool bUnlimited = limits.Cells.empty() && limits.Uniform == 0;
+        for (uint32_t i = 0; !bUnlimited && i < m_CellsPerSide * m_CellsPerSide; ++i)
+        {
+            const float limit = 1.0f - limits.Get(i);
+            if (limit >= 1.0f || chunk.Offsets.contains(i))
+            {
+                continue;
+            }
+            const TrailCell initial = InitialCell(coord, i);
+            if (initial.Strength > limit)
+            {
+                // 強さと印を切り替え、版を進めるのは次の回復時。
+                chunk.Offsets.emplace(i, chunk.Cells.size());
+                chunk.Cells.push_back(initial);
+            }
+        }
+        if (inserted && chunk.Cells.empty())
+        {
+            m_Chunks.erase(MakeChunkKey(coord));
+        }
+        else if (before != chunk.Cells.size())
+        {
+            ResumeChunk(chunk);
+        }
+    }
+
+    void TrailField::ResumeChunk(Chunk& chunk) noexcept
+    {
+        chunk.bStopped = false;
+        if (IsAttached(chunk.Coord))
+        {
+            m_Active.insert(&chunk);
+        }
+    }
+
+    void TrailField::CatchUpBase(const TrailBaseGrid& grid) noexcept
+    {
+        // 強さが 0 でも消えにくさが変わるので、格子の端まで含める。
+        const ProtectionBounds bounds{grid.OriginX, grid.OriginZ, grid.OriginX + (grid.Columns - 1) * grid.Spacing,
+                                      grid.OriginZ + (grid.Rows - 1) * grid.Spacing};
+        CatchUpBounds(bounds);
     }
 
     TrailBaseId TrailField::AttachBase(Container::TSharedPtr<const TrailBaseGrid> grid) noexcept
@@ -153,6 +331,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return 0;
         }
+        CatchUpBase(*grid);
         Base& base = m_Bases.emplace_back(Base{m_NextId++, std::move(grid), {}});
         BuildCoverage(base);
         RefreshBase(base);
@@ -169,6 +348,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
+        CatchUpBase(*it->Grid);
         Base removed = std::move(*it);
         m_Bases.erase(it);
         RefreshBase(removed);
@@ -177,6 +357,7 @@ namespace NorvesLib::Core::Vegetation
 
     void TrailField::BuildCoverage(Base& base) const noexcept
     {
+        base.bCheckProtection = true;
         base.Chunks.clear();
         const auto& grid = *base.Grid;
         const auto chunk = [this](double position)
@@ -332,7 +513,7 @@ namespace NorvesLib::Core::Vegetation
             }
             if (bResume)
             {
-                m_Active.insert(&chunk);
+                ResumeChunk(chunk);
             }
         }
     }
@@ -382,6 +563,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return static_cast<int64_t>(std::floor(position / size));
         };
+        Container::VariableArray<uint64_t> newChunks;
         const auto visit = [&](bool bCheckOnly)
         {
             const int64_t side = m_CellsPerSide;
@@ -418,7 +600,14 @@ namespace NorvesLib::Core::Vegetation
                         static_cast<int32_t>(std::floor(static_cast<double>(z) / m_CellsPerSide))
                     };
                     const auto index = (z - coord.Z * side) * side + x - coord.X * side;
-                    Deposit(walker, coord, static_cast<uint32_t>(index), segment.Strength);
+                    CatchUpChunk(coord);
+                    bool inserted;
+                    Chunk& chunk = GetOrCreateChunk(coord, inserted);
+                    if (inserted)
+                    {
+                        newChunks.push_back(MakeChunkKey(coord));
+                    }
+                    Deposit(walker, chunk, static_cast<uint32_t>(index), segment.Strength);
                 }
             }
             return true;
@@ -428,7 +617,18 @@ namespace NorvesLib::Core::Vegetation
         {
             return false;
         }
-        return visit(false);
+        PrepareStep(false);
+        visit(false);
+        // 線分をたどる間は、全升目で加算を断るチャンクでも保護を一度だけ引く。
+        for (uint64_t key : newChunks)
+        {
+            const auto it = m_Chunks.find(key);
+            if (it->second.Cells.empty())
+            {
+                m_Chunks.erase(it);
+            }
+        }
+        return true;
     }
 
     void TrailField::SetStrength(TrailCell& cell, float strength) const noexcept
@@ -437,10 +637,18 @@ namespace NorvesLib::Core::Vegetation
         cell.bVisible = strength >= m_Config.ShowThreshold || (cell.bVisible && strength > m_Config.HideThreshold);
     }
 
-    void TrailField::Deposit(TrailWalkerId walker, VegetationChunkCoord coord, uint32_t index, float strength) noexcept
+    void TrailField::Deposit(TrailWalkerId walker, Chunk& chunk, uint32_t index, float strength) noexcept
     {
-        TrailCell cell = ReadCell(coord, index);
-        if (cell.Strength >= StrengthLimit)
+        const float limit = 1.0f - chunk.Protection.NoTrail.Get(index);
+        const float freeze = chunk.Protection.Freeze.Get(index);
+        if (limit <= 0 || freeze >= 1)
+        {
+            return;
+        }
+        const auto coord = chunk.Coord;
+        const auto entry = chunk.Offsets.find(index);
+        TrailCell cell = entry == chunk.Offsets.end() ? InitialCell(coord, index) : chunk.Cells[entry->second];
+        if (cell.Strength >= limit)
         {
             return;
         }
@@ -454,24 +662,22 @@ namespace NorvesLib::Core::Vegetation
         const float amount = (std::min)(strength, remaining);
         // 残りを使い切ったら、引いて足すときの丸めで端数が復活しないよう上限を直接入れる。
         used = amount == remaining ? m_Config.DailyLimit : (std::min)(m_Config.DailyLimit, used + amount);
-        const float next = (std::min)(StrengthLimit, cell.Strength + amount * (1 - cell.Strength / StrengthLimit));
+        const float next = (std::min)(limit, cell.Strength + amount * (1 - cell.Strength / limit) * (1 - freeze));
         if (SameBits(next, cell.Strength))
         {
             return;
         }
         SetStrength(cell, next);
-        Chunk& chunk = m_Chunks[key];
-        chunk.Coord = coord;
-        const auto [it, inserted] = chunk.Offsets.try_emplace(index, chunk.Cells.size());
-        if (inserted)
+        if (entry == chunk.Offsets.end())
         {
+            chunk.Offsets.emplace(index, chunk.Cells.size());
             chunk.Cells.push_back(cell);
         }
         else
         {
-            chunk.Cells[it->second] = cell;
+            chunk.Cells[entry->second] = cell;
         }
-        m_Active.insert(&chunk);
+        ResumeChunk(chunk);
         MarkChanged(coord);
     }
 
@@ -518,19 +724,28 @@ namespace NorvesLib::Core::Vegetation
     bool TrailField::Recover(Chunk& chunk) noexcept
     {
         bool bChanged = false;
-        for (size_t i = 0; i < chunk.Cells.size(); ++i)
+        for (const auto& [index, offset] : chunk.Offsets)
         {
-            TrailCell& cell = chunk.Cells[i];
-            const float target = (std::min)(cell.BaseStrength, StrengthLimit);
-            const float delta = target - cell.Strength;
-            const float next = std::abs(delta) <= m_Config.SettleThreshold
-                ? target : cell.Strength + delta * chunk.Coefficients.Get(i);
+            TrailCell& cell = chunk.Cells[offset];
+            const float limit = 1.0f - chunk.Protection.NoTrail.Get(index);
+            const float freeze = chunk.Protection.Freeze.Get(index);
+            // 完全に凍っていても上限を優先する。強さが変わらなければ印にも触れない。
+            float next = (std::min)(cell.Strength, limit);
+            if (freeze < 1.0f)
+            {
+                const float target = (std::min)(cell.BaseStrength, limit);
+                const float delta = target - next;
+                const float rate = 1.0f - freeze;
+                next = std::abs(delta) <= m_Config.SettleThreshold * rate
+                    ? target : next + delta * chunk.Coefficients.Get(offset) * rate;
+            }
             if (!SameBits(next, cell.Strength))
             {
                 SetStrength(cell, next);
                 bChanged = true;
             }
         }
+        chunk.bStopped = !bChanged;
         return bChanged;
     }
 
@@ -552,15 +767,8 @@ namespace NorvesLib::Core::Vegetation
         {
             return;
         }
-        if (m_StepDays != step.StepDays)
-        {
-            m_StepDays = step.StepDays;
-            for (auto& [key, chunk] : m_Chunks)
-            {
-                chunk.CoefficientCount = 0;
-                m_Active.insert(&chunk);
-            }
-        }
+        PrepareStep(m_StepDays != step.StepDays);
+        m_StepDays = step.StepDays;
         for (auto it = m_Active.begin(); it != m_Active.end();)
         {
             Chunk& chunk = **it;
@@ -585,6 +793,115 @@ namespace NorvesLib::Core::Vegetation
         {
             m_Today.clear();
         }
+    }
+
+    bool TrailField::DetachChunk(VegetationChunkCoord coord) noexcept
+    {
+        const auto key = MakeChunkKey(coord);
+        m_Detached.try_emplace(key, DetachedChunk{coord, m_StepIndex});
+        const auto it = m_Chunks.find(key);
+        if (it != m_Chunks.end())
+        {
+            m_Active.erase(&it->second);
+        }
+        return true;
+    }
+
+    bool TrailField::AttachChunk(VegetationChunkCoord coord) noexcept
+    {
+        CatchUpChunk(coord);
+        const auto key = MakeChunkKey(coord);
+        m_Detached.erase(key);
+        const auto it = m_Chunks.find(key);
+        if (it != m_Chunks.end() && !it->second.bStopped)
+        {
+            m_Active.insert(&it->second);
+        }
+        return true;
+    }
+
+    bool TrailField::IsAttached(VegetationChunkCoord coord) const noexcept
+    {
+        return !m_Detached.contains(MakeChunkKey(coord));
+    }
+
+    uint64_t TrailField::GetLastStepIndex(VegetationChunkCoord coord) const noexcept
+    {
+        const auto it = m_Detached.find(MakeChunkKey(coord));
+        return it == m_Detached.end() ? m_StepIndex : it->second.LastStep;
+    }
+
+    bool TrailField::CatchUpChunk(VegetationChunkCoord coord) noexcept
+    {
+        return CatchUpChunkTo(coord, m_StepIndex);
+    }
+
+    bool TrailField::CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept
+    {
+        const auto it = m_Detached.find(MakeChunkKey(coord));
+        if (it == m_Detached.end())
+        {
+            return stepIndex == m_StepIndex;
+        }
+        if (stepIndex > m_StepIndex || stepIndex < it->second.LastStep)
+        {
+            return false;
+        }
+        CatchUp(it->second, stepIndex);
+        return true;
+    }
+
+    bool TrailField::CatchUpRange(float minX, float minZ, float maxX, float maxZ) noexcept
+    {
+        if (!std::isfinite(minX) || !std::isfinite(minZ) || !std::isfinite(maxX) || !std::isfinite(maxZ) ||
+            minX > maxX || minZ > maxZ)
+        {
+            return false;
+        }
+        CatchUpBounds({minX, minZ, maxX, maxZ});
+        return true;
+    }
+
+    void TrailField::CatchUpBounds(const ProtectionBounds& bounds) noexcept
+    {
+        const double size = m_Config.ChunkSizeMeters;
+        const double firstX = std::floor(bounds.MinX / size);
+        const double firstZ = std::floor(bounds.MinZ / size);
+        const double lastX = std::floor(bounds.MaxX / size);
+        const double lastZ = std::floor(bounds.MaxZ / size);
+        for (auto& [key, detached] : m_Detached)
+        {
+            const auto coord = detached.Coord;
+            if (firstX <= coord.X && coord.X <= lastX && firstZ <= coord.Z && coord.Z <= lastZ)
+            {
+                CatchUp(detached, m_StepIndex);
+            }
+        }
+    }
+
+    void TrailField::CatchUp(DetachedChunk& detached, uint64_t stepIndex) noexcept
+    {
+        if (detached.LastStep == stepIndex)
+        {
+            return;
+        }
+        const auto it = m_Chunks.find(MakeChunkKey(detached.Coord));
+        if (it != m_Chunks.end() && !it->second.bStopped)
+        {
+            Chunk& chunk = it->second;
+            PrepareCoefficients(chunk);
+            while (detached.LastStep < stepIndex && Recover(chunk))
+            {
+                MarkChanged(chunk.Coord);
+                ++detached.LastStep;
+            }
+            if (chunk.bStopped && !HasDifference(chunk.Coord))
+            {
+                m_Chunks.erase(it);
+            }
+        }
+        // 保護、元の値、刻み幅が同じ間は、一度止まれば残りの刻みでも動かない。
+        detached.LastStep = stepIndex;
     }
 
     TrailCell TrailField::ReadCell(VegetationChunkCoord coord, uint32_t index) const noexcept

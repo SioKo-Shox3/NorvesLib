@@ -88,11 +88,12 @@ namespace NorvesLib::Core::Vegetation
             bool bValid = false;
         };
 
+        // 植生と踏み跡が借りる地図は、両方の破棄が終わるまで保持する。
+        ProtectionMap m_ProtectionMap;
         VegetationState m_State;
         TrailField m_TrailField;
         WorldSimulationClock m_Clock;
         DrynessMap m_DrynessMap;
-        ProtectionMap m_ProtectionMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;

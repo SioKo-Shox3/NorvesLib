@@ -2,10 +2,13 @@
 
 /**
  * 走った直後に草が倒れて戻る WorldFieldChannelTrail とは別に、保存対象となる踏み跡を持つ。
- * 通り手ごとに、各升目へ 1 日に足す量 i の合計を制限する。強さ G の上限を c とすると、
- * 通るたびに G = min(c, G + i × (1 − G / c))、刻みごとに G += (min(G0, c) − G) × (1 − exp(−日数 / T))。
- * G0 は焼いた元の強さ。T = 戻る日数 × (1 + 消えにくさ × (倍率 − 1))。
- * 道の印は出す値以上で付き、消す値以下で消え、その間では直前の状態を保つ。
+ * 通り手ごとに各升目へ 1 日に足す量 i の合計を制限する。升目の中心で c = 1 − 道を作らせない強さ、f = 凍結の強さとする。
+ * G < c なら通るたびに G = min(c, G + i × (1 − G / c) × (1 − f))。刻みの始めに G を上限 c まで切り下げる。
+ * 凍結が完全なら上限だけを適用し、加算も回復もしない。ほかは t = min(焼いた強さ G0, c) として
+ * G += (t − G) × (1 − exp(−日数 / T)) × (1 − f)。差が固定する差 × (1 − f) 以下なら t にそろえる。
+ * T = 戻る日数 × (1 + 消えにくさ × (倍率 − 1))。保護が変わると、加算や回復の前に
+ * 影響を受ける外れたチャンクを古い保護で追いつかせてから写しを替える。
+ * 道の印は出す値以上で付き、消す値以下で消え、その間では直前の状態を保つ。c が 0 なら印も消す。
  */
 
 #include "Container/PointerTypes.h"
@@ -61,11 +64,27 @@ namespace NorvesLib::Core::Vegetation
         TrailField(TrailField&&) = delete;
         TrailField& operator=(TrailField&&) = delete;
 
-        /** @brief チャンクの記録がないときだけ変更できる。升目やチャンクの寸法を変えると当日の加算量も消える。 */
+        /** @brief チャンクの記録も外れた印もないときだけ変更できる。升目やチャンクの寸法を変えると当日の加算量も消える。 */
         bool SetConfig(const TrailFieldConfig& config) noexcept;
-        /** @brief 設定と格子を残し、強さと印を始まりの状態に戻す。 */
+        /** @brief 設定と格子を残し、強さと印を始まりの状態に戻す。保護の写しと外れた印は消す。 */
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
+
+        /** @brief 加算と回復に使う地図を借りる。地図を破棄する前に nullptr で外すか、別の地図を渡す。 */
+        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
+
+        bool DetachChunk(VegetationChunkCoord coord) noexcept;
+        bool AttachChunk(VegetationChunkCoord coord) noexcept;
+        bool CatchUpChunk(VegetationChunkCoord coord) noexcept;
+        /**
+         * @brief 外れたチャンクを指定の刻みの終わりまで進める。進めた分より前や現在より先は指定できない。
+         * 植生を同じチャンクで 1 刻みずつ追いつかせるときに、各刻みの踏み跡を読み取るために使う。
+         */
+        bool CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept;
+        /** @brief 両端を含む世界座標の範囲に掛かる、外れたチャンクを進める。 */
+        bool CatchUpRange(float minX, float minZ, float maxX, float maxZ) noexcept;
+        bool IsAttached(VegetationChunkCoord coord) const noexcept;
+        uint64_t GetLastStepIndex(VegetationChunkCoord coord) const noexcept;
 
         /** @brief 格子は登録中に変更しないこと。登録できなければ 0 を返す。 */
         TrailBaseId AttachBase(Container::TSharedPtr<const TrailBaseGrid> grid) noexcept;
@@ -78,6 +97,7 @@ namespace NorvesLib::Core::Vegetation
          */
         bool AddSegment(TrailWalkerId walker, const TrailSegment& segment) noexcept;
 
+        // 外れたチャンクは最後に進めた時点の値を返し、読み取りでは追いつかない。
         TrailCell Sample(float x, float z) const noexcept;
         /** @brief チャンク全体を行は +Z、行内は +X の順で写す。印は 0 か 1。 */
         bool CopyStrengths(VegetationChunkCoord coord, Container::VariableArray<float>& outCells) const noexcept;
@@ -114,16 +134,25 @@ namespace NorvesLib::Core::Vegetation
             Container::TSharedPtr<const TrailBaseGrid> Grid;
             // この格子だけで升目の中心に正の強さを与えるチャンク。
             Container::UnorderedMap<uint64_t, VegetationChunkCoord> Chunks;
+            bool bCheckProtection = true;
+        };
+
+        struct DetachedChunk
+        {
+            VegetationChunkCoord Coord;
+            uint64_t LastStep;
         };
 
         struct Chunk
         {
             VegetationChunkCoord Coord;
-            // 通った升目だけを詰め、チャンク内の升目番号から配列の位置を引く。
+            // 加算や上限の適用で変わる升目だけを詰め、チャンク内の升目番号から配列の位置を引く。
             Container::UnorderedMap<uint32_t, size_t> Offsets;
             Container::VariableArray<TrailCell> Cells;
             VegetationPlane Coefficients;
             size_t CoefficientCount = 0;
+            ProtectionGrid Protection;
+            bool bStopped = false;
         };
 
         struct Revision
@@ -132,17 +161,31 @@ namespace NorvesLib::Core::Vegetation
             uint64_t Value;
         };
 
+        void PrepareStep(bool bStepDaysChanged) noexcept;
+        Chunk& GetOrCreateChunk(VegetationChunkCoord coord, bool& outInserted) noexcept;
+        void SampleProtection(Chunk& chunk) const noexcept;
+        void CheckBaseProtection(const Container::VariableArray<ProtectionBounds>& changed) noexcept;
+        void TrackLimitedCells(VegetationChunkCoord coord) noexcept;
+        void ResumeChunk(Chunk& chunk) noexcept;
+        void CatchUp(DetachedChunk& detached, uint64_t stepIndex) noexcept;
+        void CatchUpBounds(const ProtectionBounds& bounds) noexcept;
+        void CatchUpBase(const TrailBaseGrid& grid) noexcept;
         void BuildCoverage(Base& base) const noexcept;
         void RefreshBase(const Base& base) noexcept;
         bool ChangesUntrackedCell(const Base& base, VegetationChunkCoord coord, const Chunk* chunk) const noexcept;
         TrailCell InitialCell(VegetationChunkCoord coord, uint32_t index, TrailBaseId exclude = 0) const noexcept;
         TrailCell ReadCell(VegetationChunkCoord coord, uint32_t index) const noexcept;
         void SetStrength(TrailCell& cell, float strength) const noexcept;
-        void Deposit(TrailWalkerId walker, VegetationChunkCoord coord, uint32_t index, float strength) noexcept;
+        void Deposit(TrailWalkerId walker, Chunk& chunk, uint32_t index, float strength) noexcept;
         void PrepareCoefficients(Chunk& chunk) const noexcept;
         bool Recover(Chunk& chunk) noexcept;
         void MarkChanged(VegetationChunkCoord coord) noexcept;
 
+        const ProtectionMap* m_pProtectionMap = nullptr;
+        // 外れたチャンクの未計算の刻みには、どのチャンクでもこの写しを使える。
+        ProtectionSnapshot m_Protection;
+        uint64_t m_ProtectionRevision = 0;
+        bool m_bProtectionMapChanged = false;
         TrailFieldConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;
@@ -151,6 +194,7 @@ namespace NorvesLib::Core::Vegetation
         uint64_t m_BakedAssetHash = 0;
         Container::VariableArray<Base> m_Bases;
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
+        Container::UnorderedMap<uint64_t, DetachedChunk> m_Detached;
         Container::UnorderedSet<Chunk*> m_Active;
         // 今日の量と版は、強さが元に戻ってチャンクの記録が消えても残す。
         using CellAmounts = Container::UnorderedMap<uint32_t, float>;

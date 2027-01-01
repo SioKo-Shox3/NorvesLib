@@ -14,6 +14,7 @@ namespace NorvesLib::Core::Vegetation
     Vegetation::Vegetation() noexcept
     {
         m_State.SetProtectionMap(&m_ProtectionMap);
+        m_TrailField.SetProtectionMap(&m_ProtectionMap);
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
         m_Clock.RegisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
