@@ -15,6 +15,8 @@ namespace NorvesLib::Core::Vegetation
         float ChunkSizeMeters = 32.0f;
         uint32_t LayerAResolution = 64;
         uint32_t LayerBResolution = 32;
+        /** @brief 描画中の区画を残して更新するための予備の区画数。両層のバイト位置が収まる範囲で確保する。 */
+        uint32_t SpareChunkSlots = 64;
     };
 
     struct GrassChunkCoord
@@ -76,7 +78,7 @@ namespace NorvesLib::Core::Vegetation
 
         /**
          * @brief LayerAResolution^2 * 4、LayerBResolution^2 * 4 バイトの画素をコピーする。
-         * 大きさや設定が不正、または連結画素配列が 32bit のバイト位置を超えるなら false。
+         * 大きさや設定が不正、または画素の領域が 32bit のバイト位置を超えるなら false。
          * 種別 ID は 0..63。密度 R がすべて 0 なら既存チャンクを除去する。
          * 行は +Z、行内は +X。画素 (i,j) の中心は原点 + (i+0.5,j+0.5) * 画素幅。
          */
@@ -85,7 +87,7 @@ namespace NorvesLib::Core::Vegetation
 
         /**
          * @brief 全件を検査してからまとめて反映する。同じ座標では最後の指定を採用する。
-         * 画素の条件は SetChunk と同じ。連結後の大きさは反映後のチャンク数で判定する。
+         * 画素の条件は SetChunk と同じ。領域の上限は反映後のチャンク数で判定する。
          * 存在しない座標の除去も成功する。除去後に入れ直すと同じ画素でも新しい版になる。
          * 不正な指定があれば何も変えずに false を返す。空の一覧は何も変えずに成功する。
          */
@@ -139,8 +141,12 @@ namespace NorvesLib::Core::Vegetation
         GrassSurface QuerySurface(float x, float z) const;
         /** @brief カメラの位置で地面から確保する草丈を返す。 */
         float GetCameraClearance(const Math::Vector3& position) const;
-        /** @brief 場の番号と各版を含む描画用の写しを作る。 */
-        Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData() const;
+        /**
+         * @brief 場の番号と各版、地面の高さ場を含む描画用の写しを作る。
+         * 画素は共有する。読み手が連続した配列を使うため、チャンクの一覧（1 件 32 バイト以下）は全件複製する。
+         */
+        Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData(
+            Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField = nullptr);
         /**
          * @brief 保持する全チャンクを覆う下草の層を、テクセル中心の草丈と密度から作る。
          * 不正な幅・解像度、チャンクなし、配置を表せない場合は false を返し、出力を変更しない。
@@ -155,9 +161,35 @@ namespace NorvesLib::Core::Vegetation
         {
             GrassChunkCoord Coord;
             uint64_t ContentRevision = 0;
+            uint32_t Slot = 0;
+            uint64_t WrittenAt = 0;
+        };
+
+        struct PixelStorage
+        {
             Container::VariableArray<uint8_t> LayerA;
             Container::VariableArray<uint8_t> LayerB;
         };
+
+        struct Snapshot
+        {
+            uint64_t Serial;
+            Container::TWeakPtr<const void> Owner;
+        };
+
+        struct RetiredSlot
+        {
+            uint32_t Slot;
+            uint64_t WrittenAt;
+            uint64_t RetiredAt;
+        };
+
+        void PruneSnapshots();
+        void ReclaimSlots();
+        bool IsSlotVisible(const Chunk& chunk) const;
+        void RebuildStorage(uint32_t chunkCount);
+        Rendering::GrassFieldChunkRenderData& FindRenderChunk(GrassChunkCoord coord);
+        void MergeRenderChunks(Container::VariableArray<Rendering::GrassFieldChunkRenderData>& added);
 
         static uint64_t MakeChunkKey(GrassChunkCoord coord);
         bool TryGetChunkCoord(float x, float z, GrassChunkCoord& outCoord) const;
@@ -178,6 +210,12 @@ namespace NorvesLib::Core::Vegetation
 
         GrassFieldDesc m_Desc;
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
+        Container::VariableArray<Rendering::GrassFieldChunkRenderData> m_RenderChunks;
+        Container::TSharedPtr<PixelStorage> m_Pixels;
+        Container::VariableArray<uint32_t> m_FreeSlots;
+        Container::VariableArray<RetiredSlot> m_RetiredSlots;
+        Container::VariableArray<Snapshot> m_Snapshots;
+        uint64_t m_SnapshotSerial = 0;
         GrassSpeciesTable m_SpeciesTable;
         ConstantGroundHeightSource m_DefaultGround;
         const IGroundHeightSource* m_pGroundHeightSource = nullptr;

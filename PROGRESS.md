@@ -24733,3 +24733,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U2、その後に U3。指示書は `.harness/relay/W1-WR06-CHUNK-REVISION-U2.brief.md` と `-U3.brief.md` に書いてあり、そのまま渡せる。
 - Notes:
   - 画素の配列を読む所の多くが `paths` の外にあるので、読み方を変えずに済むよう、`LayerAPixels`・`LayerBPixels` は読み取り専用の範囲（Span）に変える設計にした。
+- U2 描画の写しと画素を共有し、変わったチャンクの分だけ写す: 着地(直し 0 回)

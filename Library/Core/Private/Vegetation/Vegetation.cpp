@@ -103,14 +103,7 @@ namespace NorvesLib::Core::Vegetation
 
         if (m_pGrassField != nullptr)
         {
-            auto built = m_pGrassField->BuildRenderData();
-            if (m_GroundHeightField)
-            {
-                auto withGround = Container::MakeShared<Rendering::GrassFieldRenderData>(*built);
-                withGround->GroundHeightField = m_GroundHeightField;
-                built = std::move(withGround);
-            }
-            renderWorld.SetGrassField(std::move(built));
+            renderWorld.SetGrassField(m_pGrassField->BuildRenderData(m_GroundHeightField));
         }
         else
         {

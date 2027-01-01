@@ -73,7 +73,10 @@ namespace NorvesLib::Core::Rendering
         uint64_t ContentRevision = 0;
     };
 
-    /** @brief 作成後に書き換えず、TSharedPtr<const> で共有する草の場の描画データ */
+    /**
+     * @brief 草の場と画素の領域を共有する描画用の写し。
+     * Chunks が指す区画だけが有効で、写しとその複製がすべて消えるまで書き換わらない。
+     */
     struct GrassFieldRenderData
     {
         /** @brief チャンクの大きさ（m） */
@@ -90,10 +93,14 @@ namespace NorvesLib::Core::Rendering
         uint64_t SpeciesRevision = 0;
         /** @brief チャンクの一覧（ChunkZ、ChunkX の昇順） */
         Container::VariableArray<GrassFieldChunkRenderData> Chunks;
-        /** @brief LayerA の RGBA8 画素（R: 密度、G: 高さ係数、B: 湿りの偏り［128 が中立］、A: 種別 ID 0..63） */
-        Container::VariableArray<uint8_t> LayerAPixels;
-        /** @brief LayerB の RGBA8 画素（RGB: 色味［128 が中立］、A: 基礎の枯れ度（0 = 生、255 = 枯れ）） */
-        Container::VariableArray<uint8_t> LayerBPixels;
+        /** @brief 両層の領域を保持し、複製どうしで区画の寿命を共有する。 */
+        Container::TSharedPtr<const void> PixelOwner;
+        /** @brief LayerA の共有領域全体。各区画は LayerAByteOffset から読む。
+         * RGBA8（R: 密度、G: 高さ係数、B: 湿りの偏り［128 が中立］、A: 種別 ID 0..63） */
+        Container::Span<const uint8_t> LayerAPixels;
+        /** @brief LayerB の共有領域全体。各区画は LayerBByteOffset から読む。
+         * RGBA8（RGB: 色味［128 が中立］、A: 基礎の枯れ度（0 = 生、255 = 枯れ）） */
+        Container::Span<const uint8_t> LayerBPixels;
         /** @brief 種別の一覧（添字が種別 ID） */
         Container::VariableArray<GrassSpeciesGpuData> Species;
         /** @brief 草の根元を置く地形の高さ場。null なら生成設定の GroundHeightMeters の平面に置く。

@@ -65,13 +65,16 @@ namespace NorvesLib::Core::Vegetation
         desc.LayerBResolution = data.LayerBResolution;
         auto field = Container::MakeUnique<GrassField>(desc);
         field->SetSpeciesTable(orderedTable);
+        Container::VariableArray<GrassChunkUpdate> updates;
+        updates.reserve(data.Chunks.size());
         for (uint32_t index = 0; index < data.Chunks.size(); ++index)
         {
             const auto& chunk = data.Chunks[index];
-            if (!field->SetChunk({chunk.X, chunk.Z}, data.GetLayerA(index), data.GetLayerB(index)))
-            {
-                return nullptr;
-            }
+            updates.push_back({{chunk.X, chunk.Z}, data.GetLayerA(index), data.GetLayerB(index)});
+        }
+        if (!field->ApplyChunks({updates.data(), updates.size()}))
+        {
+            return nullptr;
         }
         return field;
     }
