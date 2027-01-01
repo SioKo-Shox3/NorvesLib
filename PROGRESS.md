@@ -25086,3 +25086,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: W1-WR05-VEGETATION-STATE-P1（下草の変わった区画だけを描画側と GPU へ渡す）と W1-WR06-GRASS-APPLY-P1（タイルの選別が密度を変わったチャンクだけ読み直す）。どちらも登録済みで、済むまでは草を差し替えて公開するたびに全域分の費用が掛かる。
 - U1 手の修正の記録の型と、JSON の読み書き・検査を Core に足す: 着地(直し 0 回)
 - U2 セルの乱数を Core と共有し、1 セルだけの評価と位置からのセルの逆算を足す: 着地(直し 0 回)
+- U3 NVSCT に、手を入れた個体の ID の表を任意で持たせる: 着地(直し 0 回)

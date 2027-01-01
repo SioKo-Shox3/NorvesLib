@@ -19,6 +19,7 @@ NVSCT v0 は、地形上に個別に配置する物の種・チャンク・イ�
 | `SpeciesRecordSize` / `ChunkRecordSize` | 96 / 48 バイト |
 | `RangeRecordSize` / `InstanceRecordSize` | 16 / 16 バイト |
 | `CollisionRecordSize` / `VariationSeedRecordSize` | 48 / 4 バイト |
+| `EditedInstanceRecordSize` | 32 バイト |
 | `MaxCollisionShapesPerSpecies` | 16 |
 | `MaxSpeciesCount` / `MaxLodCount` | 64 / 4 |
 | `InstanceAlignment` | 16 バイト |
@@ -27,12 +28,13 @@ NVSCT v0 は、地形上に個別に配置する物の種・チャンク・イ�
 C++ 構造体のメモリ配置をファイルへの変換に使わない。特記しない位置はファイル先頭からのバイト位置。
 
 ```text
-ヘッダ -> 種表 -> チャンク表 -> 範囲表 -> 衝突の形の表 -> 文字列表 -> 0 埋め -> インスタンス配列 -> 個体差の種の配列
+ヘッダ -> 種表 -> チャンク表 -> 範囲表 -> 衝突の形の表 -> 文字列表 -> 0 埋め
+       -> インスタンス配列 -> 個体差の種の配列 -> 手で修正した個体の ID 表
 ```
 
 表はこの順に隙間なく並び、文字列表の終端を 16 バイト境界に切り上げてインスタンス配列を置く。
-0 埋めの各バイトは予約欄。個体差の種の配列はインスタンス配列の直後から始まり、その終端がファイルの終端となる。
-衝突の形の表と個体差の種の配列は省略でき、省略時の長さは 0。
+0 埋めの各バイトは予約欄。衝突の形の表、個体差の種の配列、手で修正した個体の ID 表は省略でき、省略時の長さは 0。
+最後の配列または表の終端がファイルの終端となる。
 `PayloadHash` は名前にかかわらず、ファイル全体のうちオフセット 32..39 の 8 バイトを**除いた**バイト列の FNV-1a64
 （offset basis `14695981039346656037`、prime `1099511628211`）。ハッシュ欄をゼロにして含める方式ではない。
 
@@ -54,7 +56,7 @@ C++ 構造体のメモリ配置をファイルへの変換に使わない。特�
 | 64 | `uint32` | `GridCountZ` | Z 方向の格子数。1 以上 |
 | 68 | `uint32` | `SpeciesCount` | 種の数。1..64 |
 | 72 | `uint32` | `ChunkCount` | チャンクの数。0 可 |
-| 76 | `uint32` | `Reserved1` | 0 |
+| 76 | `uint32` | `EditedInstanceCount` | 手で修正した個体の数。`InstanceSize / 16` 以下。0 なら ID 表なし |
 | 80 | `float64` | `OriginX` | チャンク (0,0) の最小の角の X [m] |
 | 88 | `float64` | `OriginZ` | チャンク (0,0) の最小の角の Z [m] |
 | 96 / 104 | `uint64` × 2 | `SpeciesTableOffset` / `SpeciesTableSize` | 192 / `SpeciesCount * 96` |
@@ -203,6 +205,28 @@ AABB はメッシュ半径を足さない。各値は有限で、各軸の最小
 配列があるときはインスタンスと同数の `uint32` リトルエンディアン値を、インスタンス配列と同じ番号順に格納する。
 値 0 は既定の種を使う意味。配列がないとき `VariationSeedSize` は 0。
 
+## 手で修正した個体の ID 表（1 件 32 バイト）
+
+自動配置した個体を手で移動・変更した場合や、手で個体を追加した場合に限り、その個体を ID 表に記録する。
+散布を焼いた後、開発ビルドのツールで同じ個体を選び直すために使う。描画には使わない。
+
+表の先頭は `InstanceOffset + InstanceSize + VariationSeedSize`、長さは `EditedInstanceCount * 32` バイト。
+個体差の種の配列がなければインスタンス配列の直後に置く。表の前後に詰め物は入れず、各欄をバイト単位で読む。
+
+| オフセット | 型 | 項目 | 意味・規則 |
+| ---: | --- | --- | --- |
+| 0 | `uint64` | `InstanceIndex` | インスタンス配列の先頭を 0 とする通し番号。`InstanceSize / 16` 未満で、重複を許さず昇順に並べる |
+| 8 | `int64` | `CellX` | 自動配置時のセルの X 座標。追加した個体では 0 |
+| 16 | `int64` | `CellZ` | 自動配置時のセルの Z 座標。追加した個体では 0 |
+| 24 / 28 | `uint32` × 2 | `Name` | 文字列表の先頭からの相対バイト位置 / 名前のバイト長。長さが 0 なら位置も 0 |
+
+自動配置した個体は移動後も元のセルを記録し、名前は空にする。手で追加した個体には空でない名前を付ける。
+書き手は種名と LOD パスをすべて書いた後、追加した個体の名前を ID 表の順に同じ文字列表へ追記する。
+名前は種名と同じく終端を含まない UTF-8 バイト列とする。
+
+対象の個体がなければ `EditedInstanceCount` は 0 で、文字列表を含めファイル全体が従来と同じバイト列になる。
+ヘッダの位置 76 を予約欄として扱う古い読み手は、ID 表があるファイルを `ReservedNonZero` で拒否する。
+
 ## 読み込みの拒否と検査の順
 
 先に当たった理由を `CookedScatterParseStatus` で返す。
@@ -210,9 +234,12 @@ AABB はメッシュ半径を足さない。各値は有限で、各軸の最小
 1. 無効な blob は `InvalidBlob`、192 バイト未満は `TruncatedHeader`。
 2. マジック・版・バイト順・ヘッダ長の不一致は `BadMagic`・`UnsupportedVersion`・`BadEndian`・`BadHeaderSize`。
 3. 実際のファイル長と宣言が違えば `FileSizeMismatch`、ハッシュ不一致は `HashMismatch`。
-4. ヘッダ予約欄が 0 以外なら `ReservedNonZero`。チャンク寸法・格子・原点が不正なら `InvalidDimensions`。
+4. ヘッダの `Reserved0` が 0 以外なら `ReservedNonZero`。チャンク寸法・格子・原点が不正なら `InvalidDimensions`。
 5. 種数が範囲外なら `SpeciesOutOfRange`、チャンク数が格子を超えれば `ChunkOutOfRange`。
-6. 衝突の形の表の長さ、表・文字列表・配列の位置、長さ、順序、整列、ファイル終端が不正なら `TableOutOfRange`。個体差の種の配列の長さもここで検査する。隙間が 0 以外なら `ReservedNonZero`。
+6. 個体差の種の配列までの各表・配列の位置、長さ、順序、整列が不正なら `TableOutOfRange`。
+   `EditedInstanceCount` が 0 で末尾に余分なバイトがあれば、同じく `TableOutOfRange`。
+   件数が個体数を超えるか、件数が正で残りのバイト数が `EditedInstanceCount * 32` と違えば `EditedInstanceOutOfRange`。
+   ここまでを配列の確保前に検査する。次に文字列表の後の 0 埋めを調べ、0 以外があれば `ReservedNonZero`。
 7. 各種について、描画経路・LOD 数、名前と LOD の文字列参照、未定義フラグと予約欄、遮蔽物、数値、衝突の形の参照の順に検査する。
    描画経路・LOD 数・数値が不正なら `SpeciesOutOfRange`、文字列参照が空または範囲外なら `StringOutOfRange`。
    未使用 LOD 参照・予約欄・未定義フラグ・遮蔽物の未使用ビットが 0 以外、または形が 0 で 84..95 がすべて 0 でなければ `ReservedNonZero`。
@@ -221,6 +248,8 @@ AABB はメッシュ半径を足さない。各値は有限で、各軸の最小
 8. チャンク座標が範囲外または重複なら `ChunkOutOfRange`、Y 範囲または AABB が不正なら `InvalidChunkBounds`、予約欄が 0 以外なら `ReservedNonZero`。
 9. 範囲表の offset・count がインスタンス配列の外なら `InstanceRangeOutOfRange`。
 10. 各衝突の形について、予約欄が 0 以外なら `ReservedNonZero`、種類または数値が不正なら `CollisionOutOfRange`。
+11. ID 表の通し番号が範囲外、重複または逆順なら `EditedInstanceOutOfRange`。
+    名前の参照が文字列表の外にある場合、長さが 0 で位置が 0 でない場合、名前があってセルの座標が片方でも 0 でない場合も同じ状態を返す。
 
 成功時は `CookedScatterData::Source` が元のバイト列の寿命を保持する。
 `GetInstances(chunkIndex, speciesIndex)` はその範囲の非所有バイトビューを返し、無効な添字・範囲では空を返す。
@@ -229,8 +258,12 @@ AABB はメッシュ半径を足さない。各値は有限で、各軸の最小
 範囲外では空を返す。形のビューの寿命は `CookedScatterData` の配列に従う。
 `ReadScatterInstance` と `ReadScatterVariationSeed` はそれぞれ 16 バイトと 4 バイトを読み取る。
 blob の開始位置自体の整列を前提にしない。
+`FindEditedInstance(instanceIndex)` は `CookedScatterData::EditedInstances` を通し番号で二分探索し、
+該当する要素へのポインタを返す。表がない場合や番号が見つからない場合は `nullptr` を返す。
+
 書き手は同じ制約を検査し、衝突の形やその参照の不正は `InvalidCollision`、個体差の種の本数の不正は
-`InvalidVariationSeeds` とする。失敗時は出力を空にする。
+`InvalidVariationSeeds` とする。ID 表の通し番号や名前とセルの組み合わせが不正なら `InvalidEditedInstances`、
+件数や名前の追記後の文字列表の長さが `uint32` に収まらなければ `TooLarge` を返す。失敗時は出力を空にする。
 
 ## 配置の規則
 
