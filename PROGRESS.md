@@ -25693,3 +25693,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 格子の計算の設定と入力を GameThread から FramePacket 経由で描画へ渡す: 着地(直し 0 回)
 - U7 前の実行枠で仕上がった U5 の差分(GridSimulation と GridSimulationPass)をそのまま当て直す: 着地(直し 0 回)
 - U6 使い方の文書と GPU の並びの一覧を書く: 着地(直し 0 回)
+- U8 計算を記録しないフレームでも時計を進め、止めていた間の時間を後で数え直さないようにする: 着地(直し 0 回)

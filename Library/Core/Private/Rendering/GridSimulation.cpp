@@ -595,6 +595,10 @@ namespace NorvesLib::Core::Rendering
         const auto& settings = input && input->bOverrideSettings ? input->Settings : Desc.DefaultSettings;
         if (!settings.bEnabled)
         {
+            if (Recorded.Window.bValid)
+            {
+                Recorded.LastUpdateTime = context.TotalTime;
+            }
             return;
         }
 
@@ -642,8 +646,10 @@ namespace NorvesLib::Core::Rendering
 
         if (!window.bReset && !window.ShiftX && !window.ShiftZ && !Prepared.Clock.StepCount)
         {
-            // 刻みの途中でも補間係数は公開する。次回の経過時間は最後に記録した時刻から数える。
-            bPrepared = true;
+            // GPU に記録する計算がないので、ここで時計を確定し、今回の補間係数を公開する。
+            Recorded.Clock = Prepared.Clock;
+            Recorded.StepSeconds = Prepared.StepSeconds;
+            Recorded.LastUpdateTime = context.TotalTime;
             return;
         }
 
