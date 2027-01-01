@@ -281,12 +281,6 @@ namespace NorvesLib::Core::Rendering
             return {};
         }
 
-        /** @brief 同一性の確認用に先頭の番地を返す。空なら nullptr。葉をまたぐ項目は連続しない。 */
-        const Entry* data() const
-        {
-            return empty() ? nullptr : &(*this)[0];
-        }
-
         /** @brief 全チャンクを覆う範囲を返す。空なら false を返し、出力は変更しない。 */
         bool GetBounds(Bounds& outBounds) const
         {

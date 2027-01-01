@@ -24776,3 +24776,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 要起票: 空の遮蔽の下草の層を、変わった区画だけ `RenderWorld` と GPU へ渡す。今は 1 チャンクの変更でも、`RenderExtensionDataStore::SetBytes` が全域を比べて複製し（`RenderExtensionData.cpp`）、`SkyOcclusionMapPass` の準備の処理が全域のテクスチャを作り直して送る（`SkyOcclusionMapPass.cpp` の `SkyOcclusion.UndergrowthInput`）。W1-WR06-GRASS-APPLY で草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。
   - 一覧の葉の 64 個、枝の 32 個、記録の上限の倍率は仮の値。
+- U7 草の一覧の data() を消し、タイルの選別は場の番号で同じ写しかを判断する: 着地(直し 0 回)
