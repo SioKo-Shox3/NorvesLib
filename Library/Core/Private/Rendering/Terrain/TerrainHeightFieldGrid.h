@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Asset/AssetBlob.h"
+#include "Asset/CookedTerrainFormat.h"
 #include "Container/VariableArray.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 
@@ -30,6 +31,16 @@ namespace NorvesLib::Core::Rendering::Terrain
         Container::VariableArray<uint8_t> PuddlePotential;
         /// 環境条件は頂点ごとに RGBA の 4 バイト、行優先。ENV0 が無ければ空
         Container::VariableArray<uint8_t> Environment;
+        /// HOL0 は各升目の左上の頂点に 255 か 0 を持つ。右端と下端は 0。層が無ければ空
+        Container::VariableArray<uint8_t> HoleMarks;
+        Container::VariableArray<Asset::CookedTerrainSurfaceHole> SurfaceHoles;
+        /// 地表の穴の区間を、行優先での先頭の添字順に並べる
+        struct HoleSpan
+        {
+            size_t First;
+            uint32_t Id;
+        };
+        Container::VariableArray<HoleSpan> HoleSpans;
         uint32_t TileCells = 0;
         uint32_t TileCountX = 0;
         uint32_t TileCountZ = 0;
@@ -59,6 +70,12 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         /// 格子の範囲内の点に最も近い頂点の、行優先の添字
         size_t NearestVertexIndex(float x, float z) const;
+
+        /// 地表の穴の表から、HOL0 と照合する印と番号を引く区間を作る
+        bool BuildSurfaceHoles(const Asset::CookedTerrainData& terrain, Container::AnsiString& outError);
+        uint32_t CellHoleId(uint32_t column, uint32_t row) const;
+        /// 格子座標に接する升目がすべて地表の穴なら番号を返す。開閉を渡した場合はすべて開いていることも求める
+        uint32_t HoleIdAt(double u, double v, const TerrainHoleStates* requiredOpen) const;
 
         /// 最細の升目が属するタイルの番号
         uint32_t CellTileId(uint32_t column, uint32_t row) const

@@ -35,6 +35,7 @@
 namespace NorvesLib::Core::Asset
 {
     struct CookedTerrainData;
+    struct CookedTerrainSurfaceHole;
 }
 
 namespace NorvesLib::Core::Rendering::Terrain
@@ -67,6 +68,22 @@ namespace NorvesLib::Core::Rendering::Terrain
     private:
         Container::VariableArray<uint64_t> m_NonResidentBits; // ビットが立っている番号が非常駐
         uint32_t m_NonResidentCount = 0;
+    };
+
+    /// 地表の穴が無いときの番号
+    inline constexpr uint32_t kInvalidTerrainHoleId = 0u;
+
+    /// 地表の穴の開閉。開けた番号だけが開いていて、ほかは塞いでいる。
+    class TerrainHoleStates
+    {
+    public:
+        bool IsOpen(uint32_t holeId) const;
+        /// 無効な番号は無視する
+        void SetOpen(uint32_t holeId, bool bOpen);
+        bool IsAllClosed() const;
+
+    private:
+        Container::VariableArray<uint32_t> m_OpenIds; // 昇順
     };
 
     /// 格子の高さ場で範囲の外を引いたときの高さ（NaN。std::isnan で判定する）。法線は 3 成分とも NaN になる
@@ -251,6 +268,24 @@ namespace NorvesLib::Core::Rendering::Terrain
         static Container::TSharedPtr<const TerrainHeightField> CreateFromSamples(const TerrainGridLayout& layout,
             Container::Span<const float> heights, const TerrainSplatSamples* splat, uint32_t tileCells,
             Container::AnsiString& outError);
+
+        /// 地表の穴の層（HOL0）があるか。手続きで作った高さ場には無い
+        bool HasSurfaceHoles() const;
+        /// 高さ場が持つ地表の穴の表。番号の昇順で、層が無ければ空
+        Container::Span<const Asset::CookedTerrainSurfaceHole> GetSurfaceHoles() const;
+        /// 開閉にかかわらず最細の升目の番号を返す。地表の穴が無い場合や範囲外は 0
+        uint32_t GetCellHoleId(uint32_t column, uint32_t row) const;
+        /// 辺や角では、接する升目がすべて地表の穴なら SampleHeight が選ぶ升目の番号、それ以外は 0
+        uint32_t GetHoleIdAt(float x, float z) const;
+        /// 開閉にかかわらず地表の穴の番号があるか
+        bool IsHoleCell(uint32_t column, uint32_t row) const;
+        bool IsHoleAt(float x, float z) const;
+        /// 地表の穴が開いているか。開閉の写しが無ければすべて塞いでいる
+        bool IsOpenHoleCell(uint32_t column, uint32_t row, const TerrainHoleStates* states) const;
+        /// 辺や角では、格子内で接する升目がすべて開いた地表の穴のときだけ true
+        bool IsOpenHoleAt(float x, float z, const TerrainHoleStates* states) const;
+        /// 指定した段のセルが開いた地表の穴を覆うか。段 0 は位置で判定し、段 3 を超えたら段 3 を使う
+        bool HasOpenHoleInLodCell(float x, float z, uint32_t lod, const TerrainHoleStates* states) const;
 
         /// 最近の頂点で重みが最大の層。同点は小さい番号。範囲外・スプラット無しは無効な番号
         uint8_t SampleSurface(float x, float z) const;
