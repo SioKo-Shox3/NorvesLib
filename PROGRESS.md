@@ -25078,3 +25078,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 完了条件の「一覧を地形の資産に添える」に要るため、`paths` の外の `Tools/AssetCook/CMakeLists.txt` と `Scripts/CookAssets.ps1` を変えた。U3 では `Tools/AssetCook/SingleAssetCook.cpp` と `AssetCookOutput.cpp` も変える。
   - まだ回していないもの: タスクの verify、本物の AssetCook を使った `CookAssets.ps1` の通し。Windows PowerShell 5.1 での動作は、この PC では確かめられない。
 - U3 領域の一覧を地形のパッケージと manifest に書く: 着地(直し 0 回)
+- U4 保護の領域の書き方・`PRT0`・一覧・後の段への渡し方を NVTRN の文書に書く: 着地(直し 0 回)
