@@ -40,6 +40,844 @@
 
 それより下はR0〜R8と関連の修正の記録。R8までの完了後に残った `todo` は、起動画面の作業を先に進めるため `backlog`（ループが拾わない）にしてある。再開するときは `todo` へ戻す。
 
+2027-01-01 屋外の世界の機能（ユーザーの依頼）: 植生の遷移・踏み跡の道・保護の領域・地形の穴と洞窟・湖と川・水面の描画・川の流れの焼き・物の周りの動く水・煙と液体の流体を、`W0-`〜`W9-` の項目で進める。設計の正本は `Docs/Plans/WorldFeatureRoadmap.md`（GPT の批評を2回反映済み）。どのゲームでも使える機能として作り、特定のゲームの題材を入れない。既存の場面の見た目は変えず、確認用の中身は `W1-SCENE` が足す別の地形の組 `GrasslandWorld` にだけ置く。既定を変えるのは `W0-WR01-FRICTION` の摩擦だけ（滑り続けるのは欠陥なので直す）。新しいダウンロードは要らない。要ると分かったら、名前と大きさを書いて止める。コードが計画書と食い違うときは、実物に合わせて進め、変えた所を PROGRESS.md に書く。
+
+## W0-WR00-LAYER-IO: NVTRN の 16bit の層を読み書きし、読む側が知らない層を飛ばす
+- status: todo
+- gr: WR00
+- done-when: (1) R16（16bit のまま）の層を NVTRN に書き出し、読み込める。途中で 8bit に落とさない。(2) `ScatterTerrainSampler`・草の場の cook・ナビの cook・実行時の高さ場が、使う層だけを展開し、知らない任意の層があっても失敗しない（今は、R16 の層があると散布の読み込みが失敗する。`Tools/AssetCook/ScatterPlacement.cpp` の層の検査）。使う層の形式が違うときは、今までどおり理由を返して断る。(3) 今ある地形の読み書きの結果は変わらない。(4) `Docs/Architecture/NVTRNv0.md` を直す。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/NavCooker.cpp, Tools/AssetCook/TerrainCooker.cpp, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/Private/Rendering/Terrain, Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W0-WR01-FRICTION: 剛体の接触に摩擦と反発を入れ、接触をまとめて繰り返し解く
+- status: todo
+- gr: WR01
+- done-when: (1) `PhysicsModule::ResolveContacts` が、接触ごとに法線の力積とクーロンの摩擦の接線の力積を解く。摩擦の上限は「係数 × 積算した法線の力積」。(2) 係数と反発は両方のコライダーの表面の `SurfacePhysicalDesc::Friction`・`Restitution` から引き、摩擦は相乗平均、反発は大きい方。表面の名前が無い面は `SurfacePhysicalDesc` の既定値。(3) 1 歩の接触を集めてから、安定した ID の順に決めた回数（既定 8 回。設定で変えられる）繰り返し解く。法線の速さが閾値（既定 0.5 m/s）未満なら反発は 0。(4) Hit の通知は、繰り返しの間の力積を接触ごとに集め、解き終わってから1回だけ出す。トリガーの判定と通知の順番は変えない。(4b) 新しい解き方を既定にし、古い解き方は残さない（滑り続けるのは欠陥。計画書の「守ること」の例外）。(5) `CharacterBodyComponent` の動きは変えない。(6) `SurfaceTypes.h` の「将来の物理用」のコメントを実際の使われ方に直し、`Docs/Architecture/SurfaceContract.md` に合わせ方を書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/Public/Scene/SurfaceTypes.h, Docs/Architecture/SurfaceContract.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W0-WR02-CANOPY-DENSITY: 聞き手の周りの樹冠の密度を求め、環境音と残響に渡す
+- status: todo
+- gr: WR02
+- done-when: (1) 登録済みの空の遮蔽物のうち樹冠（`SkyOccluderClass::Canopy`）が、聞き手の周り（既定の半径 12 m）を上から覆う面積の割合を 0〜1 で返す問い合わせを足す。毎回全部を数えず、格子の索引から引く。(2) `Game/Gameplay/Audio/AmbienceEnvironmentSource` がその値を `CanopyDensity` に返す。残響の側に既にある滑らかにする処理と二重に掛けない。(3) 樹冠の無い場面では今と同じ 0。(4) `AmbienceEnvironmentSource.h` の「樹冠の密度は未実装」の注記を消す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/SkyOcclusion.h, Library/Core/Private/Rendering/SkyOcclusion.cpp, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Audio, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR02 と「段をまたぐ決まり」。着手時に、遮蔽物の一覧の持ち主と、GameThread から読める形を確かめる。描画スレッドの写しを読まない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W0-WR00-LAYER-REGISTRY: 地形の cook に、層を1ファイルずつ登録する仕組みを作る
+- status: todo
+- after: W0-WR00-LAYER-IO
+- gr: WR00
+- done-when: (1) 層ごとに「記述の節を読む・計算する・FourCC と画素の形式と意味を宣言する・タイルへ切り出す」を1つにまとめて登録する形を `Tools/AssetCook/TerrainLayers/` に作る。(2) 前の段の結果（高さ・湿り・流れの集積・水域など）を渡す共通の格子の構造体と、計画書の「焼く順番」の順に回す処理を持つ。(3) `recipe` の節の無い記述でも、層だけを足せる。(4) 登録が無ければ出力は今と同じ。(5) 既存の層の移し替えは次の項目で行い、ここでは並べて動く形にする。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/TerrainLayers, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W0-WR01-SLEEP: ほぼ止まった剛体を休ませ、触れた物が動いたら起こす
+- status: todo
+- after: W0-WR01-FRICTION
+- gr: WR01
+- done-when: (1) 線速度が閾値（既定 0.05 m/s）未満のまま一定時間（既定 0.5 秒）たった動く剛体を休ませ、積分と、休んだ物どうしの接触の計算を飛ばす。(2) `AddImpulse`・`SetLinearVelocity`・種別や重力の倍率の変更・触れた動く物・足場の移動や破棄・コライダーの有効の切り替えで起きる。(3) 休みの間もトリガーの入り・出と、問い合わせ（レイ・重なり・掃引）は今と同じに働く。(4) 設定で休みを切れる。(5) 休みと起きる順番は登録の順番に依らず決定的。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR01 と「段をまたぐ決まり」。足場が動いた・消えたことを取り逃すと、物が宙に浮いたままになる。起こす条件を表にして、コードのどこで満たすかを PROGRESS.md に書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W0-WR00-TERRAIN-LAYERS: 既存の地形の層を、登録の仕組みに移す
+- status: todo
+- after: W0-WR00-LAYER-REGISTRY
+- gr: WR00
+- done-when: (1) 既存の層（`NRM0`・`MSK0`・`SPL0`・`SPL1`・`GRS0`・`PDL0`）を登録の形に移す。(2) 出力がバイト単位で変わらないことを、草原の記述を移す前と後で焼いてハッシュで確かめる（CPU だけ。入力が手元に無ければ、リポジトリにある最小の記述で確かめ、そのことを書く）。(3) `Docs/Architecture/NVTRNv0.md` に、層の足し方と、計画書が予約する層（`ENV0`・`TRL0`・`PRT0`・`HOL0`・`WDP0`・`WSL0`）の表を書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/TerrainLayers, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/CMakeLists.txt, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。この後の W1〜W5 の地形の項目が全部この形を使う。共通のファイルに触るのは登録の数行だけで済むようにする。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR04-HABITAT-MODEL: 種の適性（条件ごとの良い範囲の最小値）の評価器と、種の JSON の `habitat` の節を足す
+- status: todo
+- gr: WR04
+- done-when: (1) `Library/Core/Public/Vegetation/HabitatModel.h` に、条件（湿り・流れ・日当たり・風当たり・土の深さ・傾斜・高さ・水からの距離）の値の組と、条件ごとに「下の端・良い範囲の下・良い範囲の上・上の端」の4点を持つ種の規則と、適性（台形の値の最小値。0〜1）を返す純関数を置く。書かれていない条件は 1 とみなす。(2) 位置で決まる雑音を適性に足す口を持つ（境を崩すため。大きさは規則の値）。(3) 草の種の JSON に `habitat` の節を読む処理を足す。節の無い種は「規則なし」になり、今の動きのまま。4点が昇順でない・有限でない値は、種の名前と欄を添えた誤りにする。(4) cook と実行時が同じ関数を使えるよう、Core のほかの部分に頼らない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/CMakeLists.txt, Assets/Vegetation, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR06-CHUNK-REVISION: 草の場に、チャンクごとの版と、まとめて差し替える口を足す
+- status: todo
+- gr: WR06
+- done-when: (1) `GrassField` が、チャンクごとの版と、複数のチャンクを1回の版の更新で差し替える口を持つ。(2) 描画の写しと `GrassFieldGpuWindow` が、チャンクの版で常駐を判断し、変わっていないチャンクを送り直さない。種の表が変わったときは今と同じに全部を作り直す。(3) 写しを作る費用が、変わったチャンクの数に比例する。(4) 既存の呼び手の結果は変わらない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Rendering/GrassFieldRenderData.h, Library/Core/Public/Rendering/GrassFieldGpuWindow.h, Library/Core/Private/Rendering/GrassFieldGpuWindow.cpp, Library/Core/Private/Rendering/GrassPass.cpp, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。今は `SetChunk` ごとに場全体の版が進み、GPU の側が場全体の版で常駐を判断する（`GrassFieldGpuWindow.cpp` の常駐の判定）。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR05-VEGETATION-STATE: 植生の割合を持ち、固定の刻みで目標へ近づく状態を足す
+- status: todo
+- after: W1-WR04-HABITAT-MODEL
+- gr: WR05
+- done-when: (1) 世界の時計 `WorldSimulationClock`（名前は着手時に決めてよい）が `Advance(日数)` を受け、固定の刻み（既定 1 日）で登録した段を決めた順番（踏み跡に足す → 踏み跡が戻る → 植生の目標 → 植生が近づく）に回し、端数を残す。10 日を1回でも、1 日を 10 回でも、結果が完全に同じ。(2) `Vegetation::VegetationState`（エンジンの `Vegetation` が持つ）が、チャンク（既定 64 m）× 升目（既定 2 m）で草・低木・木の割合 0〜1 を float で持つ。焼いた密度を「抑えられていないときの最大」とし、割合はそれに掛ける。(3) 目標は、抑える側が名前付きの口で入れる値の積。刻みごとに `今 += (目標 − 今) × (1 − exp(−刻み / 時定数))`。始まりは目標に落ち着いた状態。(4) 変化が閾値より小さくなったチャンクは目標に固定して飛ばす。(5) 出し入れで外れているチャンクは最後に進めた刻みの番号を保存し、戻ったときに追いつく。保護・踏み跡・そのほか目標の入力が変わる前に、影響を受けるチャンクを、変わる直前の刻みまで古い入力で進めておく。今の入力だけで過去を計算し直さない。まとめて飛ばせるのは、入力が一定の区間だけ。(6) 差のあるチャンクの割合・端数・焼いた資産のハッシュを保存・復元できる（版つき）。ハッシュが違えば差を捨てて警告する。(7) チャンクごとの版と、変わったチャンクの一覧を取り出せる。(8) 呼ばれない限り何も進まず、毎フレームの費用が無い。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR05 と「段をまたぐ決まり」。計画書の「時間の進め方」に従う。`EnvironmentSystem` の時刻（`SkipTime` など）とは別物で、つなぐのは呼び手の仕事。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR06-GRASS-APPLY: 植生の状態が変わったチャンクだけ、草の密度と丈を差し替える
+- status: todo
+- after: W1-WR05-VEGETATION-STATE, W1-WR06-CHUNK-REVISION
+- gr: WR06
+- done-when: (1) 変わったチャンクについて、焼いた画素に割合を掛けた画素を作り `GrassField::SetChunk` を呼ぶ。焼いた画素は別に持ち、何度変えても劣化しない。(2) 1 フレームに直す数の上限と、見えていないチャンクを先にする設定を持つ。まとめて差し替える口を使う。(3) 割合が 0 のチャンクは消し、戻ったら置き直す。(4) 出し入れされたチャンクにも、状態の割合が当たる。(5) 状態が既定のときは `SetChunk` を呼ばず、今と同じ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Private/Component/GrassFieldComponent.cpp, Library/Core/Public/Component/GrassFieldComponent.h, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR07-SCATTER-APPLY: 植生の状態に合わせて、散布の個体を順位の順に出し入れする
+- status: todo
+- after: W1-WR05-VEGETATION-STATE
+- gr: WR07
+- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR07 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR03-ENV-LAYER: 地形から流れ・日当たり・風当たり・土の深さの層 `ENV0` を焼く
+- status: todo
+- after: W0-WR00-TERRAIN-LAYERS
+- gr: WR03
+- done-when: (1) 地形の記述に `environment` の節（緯度、卓越風の向き、各値の基準の大きさ）を足し、`ComputeTerrainMasks` の続きで4つの値を求めて NVTRN の `ENV0`（RGBA8・線形、意味の文字列つき）に書く。R=流れの集積、G=日当たり（平地が 0.5）、B=風当たり、A=土の深さ。(2) 全体の格子で計算し、タイルの共有辺の標本が一致する。スレッド数で結果が変わらない。(3) 節の無い記述の出力は、今とバイト単位で同じ。(4) `CookedTerrainFormat.h` に FourCC と意味の文字列を足し、実行時に `TerrainHeightField` から標本を引ける口を足す（層が無ければ既定値）。(5) `Docs/Architecture/NVTRNv0.md` に層を書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR03 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-WR04-HABITAT-COOK: 草の場と散布の cook が、種の適性から種と密度を決める
+- status: todo
+- after: W1-WR03-ENV-LAYER, W1-WR04-HABITAT-MODEL
+- gr: WR04
+- done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。(2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。(3) `ENV0` の無い地形では、その条件を 1 とみなして警告を1回出す。(4) 節の無い規則の出力は今と同じ。(5) 道・岩・水の抑え（既存の規則）は適性の後に掛ける。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook/GrassFieldCooker.h, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Assets/Vegetation, Docs/Architecture/NVGFLDv0.md, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W1-SCENE: 草原の場面に、別の地形の組を選ぶ引数と、確認用の組 `GrasslandWorld` を足す
+- status: todo
+- after: W1-WR04-HABITAT-COOK, W1-WR06-GRASS-APPLY, W1-WR07-SCATTER-APPLY
+- done-when: (1) 草原の場面に `--grassland-terrain=<名前>` を足す（開発ビルドだけ）。既定は今の地形で、引数が無ければ見た目も動きも今と同じ。(2) `Assets/TerrainSpecs/GrasslandWorld/` に、谷・斜面・湖になる窪地・川になる谷筋を持つ 512 m 四方の地形の記述を作る（高さは既存の生成のスクリプトの流儀で作る）。`ENV0` と種の `habitat` を使う。(3) cook の一覧と手順（コマンド）を足す。焼いた出力は git に入れない。(4) 開発用の調整の画面に、日数を進めるボタンと、植生の割合・環境の層を地面に色で重ねる表示を足す。(5) 人が見る場所と見どころを `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/AssetSets, Game/GameModes/Grassland, Game/Debug, Game/GameApplicationHandler.cpp, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。後の段の `-SCENE` の項目が、この組に水・洞窟・道を足す。特定の作品の物は置かない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W2-WR08-PROTECTION-MAP: 凍結・道を作らせない、の領域を置いて引ける仕組みを足す
+- status: todo
+- gr: WR08
+- done-when: (1) `Vegetation::ProtectionMap` が、円・箱・多角形の領域（優先度、縁のぼかし幅、段階）を持ち、位置から「凍結の強さ 0〜1」「道を作らせない強さ 0〜1」を返す。重なりは優先度が高い方、同じなら強い方。多数の領域でも全走査しない。(2) `ProtectionRegionComponent` を足し、シーンの保存・読み込み・レベルの配置の道具（マーカーの表示と検査）で扱える。(3) 焼いた層 `PRT0` と、地形の資産に添えた領域の一覧があれば、置いた領域と合わせて強い方を返す（読み口だけ。焼く側は別の項目）。(4) 領域が変わったことを版で知らせる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Component, Library/Core/Private/Component, Library/Modules/Gameplay/Public/Gameplay/Level, Library/Modules/Gameplay/Private/Gameplay/Level, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。保護の対象は植生と踏み跡だけで、行動の制限ではないことをコメントに書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W2-WR09-PROTECTION-APPLY: 植生の状態が、凍結した升目を動かさない
+- status: todo
+- after: W2-WR08-PROTECTION-MAP, W1-WR05-VEGETATION-STATE
+- gr: WR09
+- done-when: (1) 植生の状態の刻みが、升目の変化の量に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない（飛ばす）。(2) 領域が後から変わったら、次の `Advance` から効く。(3) 踏み倒しの一時的な見た目（`WorldFieldPass`）は変えない。(4) 踏み跡の場が同じ問い合わせを使えるよう、升目の並びでまとめて引く口を足す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR09 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W2-WR08-PROTECTION-COOK: 地形の記述の保護の領域を `PRT0` に焼く
+- status: todo
+- after: W0-WR00-TERRAIN-LAYERS, W2-WR08-PROTECTION-MAP
+- gr: WR08
+- done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層を書かず、出力は今と同じ。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W2-WR10-SCATTER-EDITS: 散布の手の修正を差分で持ち、作り直しの後に当て直す
+- status: todo
+- after: W0-WR00-TERRAIN-LAYERS
+- gr: WR10
+- done-when: (1) `<散布の名前>.edits.json` に、消す・動かす・回す・大きさを変える・足す、の記録を書ける。個体の ID は、種の名前・乱数の種・升目の間隔・セルの座標から作り、採用された後の並び順に依らない。足した個体は、記録に書いた名前を ID にする。乱数の種か間隔が変わったら、その種の記録は全部「対象なし」にし、近い個体へ付け替えない。(2) cook が自動の配置の後に記録を当てる。結果は記録の順番に依らない（同じ個体への記録が2つあれば誤り）。(3) 対象の見つからない記録は、捨てずに一覧で出し、`--strict` なら失敗にする。(4) 開発ビルドの配置の道具から、選んだ個体の修正を記録へ書き出せる。(5) 記録が無ければ出力は今と同じ。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.h, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Game/Gameplay/Level, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR10 と「段をまたぐ決まり」。着手時に、今の `ScatterCandidate` の `CellX`・`CellZ`・`SortKey` で ID が安定するかを確かめ、足りなければ NVSCT に欄を足す。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W2-WR11-WORLD-VALIDATE: 焼いた世界を点検して、誤りを JSON と文で出す命令を足す
+- status: todo
+- after: W2-WR10-SCATTER-EDITS, W3-WR14-TRAIL-COOK, W5-WR26-CARVE, W4-WR20-CAVE-MOUTH
+- gr: WR11
+- done-when: (1) `AssetCook --validate-world <記述>` が、次を調べて JSON と人が読む日本語の文で出す: 凍結の升目に踏み跡が焼かれていないか。記述の `anchors`（名前つきの地点と、つながっているべき組）がナビの格子で歩いてつながるか（プロファイルごと）。手の修正のうち対象の無いもの。水域・穴・洞窟の記述の誤り（既にある検査を呼ぶ）。(2) 誤りがあれば終了コードを 1 にする。警告だけなら 0。(3) 各誤りに、種類の番号・位置・関係する名前を付ける。(4) 使い方を `Docs/Architecture/AssetCookWorkflow.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR11 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR13-NAV-GRADE: 経路探索に、進む向きの傾きの上限と費用を入れる
+- status: todo
+- after: W4-WR24-NAV-KEY
+- gr: WR13
+- done-when: (1) 焼く印を「どの向きでも通れない」と「向きしだいで通れる」に分ける。今の `SteepSlope` の上限までは向きしだい、崖と設定の絶対の上限より急な所は通れない。(2) ナビのタイルが升目の高さを持つ（無ければ足す）。`NavAgentProfile` に登り・下りの傾きの上限と費用を足す。既定は「なし」で、そのときは今の印の意味と同じ経路になる。(3) 隣の升目との高さの差から、一歩ごとに通れるかと費用を求める関数を1つ置き、探索・直線の見通し・経路を滑らかにする処理・途中までの経路が全部それを使う。(4) 急な斜面では、斜めに登る経路が求まる。(5) 幅の余裕と斜めの移動の扱いは今と同じ。(6) 古い NVNAV を読める。`Docs/Architecture/NVNAVv0.md` と AI の文書に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/NVNAVv0.md, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR13 と「段をまたぐ決まり」。今は急な斜面と崖が、焼くときに向きに関係なく通れない印になる（`NavGridBaker.cpp`、`NavTypes.h` の `kNavBlockingFlags`）。費用を足すだけでは斜めの経路は出ない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR12-TRAIL-FIELD: 踏み跡の強さを持つ場（足す・戻る・1日の上限・保存）を足す
+- status: todo
+- after: W2-WR09-PROTECTION-APPLY
+- gr: WR12
+- done-when: (1) `Vegetation::TrailField`（エンジンの `Vegetation` が持つ）が、チャンク × 1 m の升目で今の強さ・元の値・消えにくさを持つ。(2) 足す: 線分と幅と強さを渡すと、通った升目に `I × (1 − G / Gmax)` を足す。通り手の ID ごとに、1 日に足せる量の上限がある。(3) 戻る: 世界の時計の刻みごとに `G0 + (G − G0) × exp(−刻み / T)`。時計の段として登録する。T は消えにくさで延びる。(4) 足す量と戻る量の両方に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない。「道を作らせない」の升目では強さの上限を 0 にし、道の印を消す（上限が 0 のときは足す式を評価しない）。完全な凍結と重なったら、道を作らせない方を優先する。(5) 見た目の道として、出す値と消す値の2つの閾値で決まる印を引ける。(6) 焼いた層 `TRL0`（RG8）があれば起点の値にする。(7) 差のあるチャンクの値・通り手ごとの今日の累積・道として出しているかの印・焼いた資産のハッシュを保存・復元できる。(8) 外れているチャンクは、植生の状態と同じ時計・同じ順番で追いつく。外れていた間の保護の変更をまたぐときも、変わる直前まで古い入力で進める。(9) チャンクごとの版を持つ。一時的な痕跡（`WorldFieldChannelTrail`）とは別に持つ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR12 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR13-NAV-STATIC-SOURCES: 焼いたナビで、密度で消える散布と、それ以外の静的な障害物を分けて持つ
+- status: todo
+- after: W1-WR07-SCATTER-APPLY, W3-WR13-NAV-GRADE
+- gr: WR13
+- done-when: (1) ナビの cook が、植生の分類を持つ散布の障害物と、それ以外の静的な障害物（配置・分類の無い散布）を区別して焼く。今は1つの一覧に集めて升目の印にまとめている（`NavCooker.cpp`、`NavGridBaker.cpp`）。(2) 分類を持つ散布は、個体と覆う升目の対応を NVNAV に持つ。(3) 同じ升目に別の障害物が残る場合は、散布が消えても通れないまま。(4) 幅の余裕を、残った障害物から部分的に求め直せる情報を持つ。(5) 対応の無い古い NVNAV は今の動きで読める。(6) `Docs/Architecture/NVNAVv0.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR13 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR14-TRAIL-COOK: 行き先の間の往来から、踏み跡の道の網を `TRL0` に焼く
+- status: todo
+- after: W3-WR13-NAV-GRADE, W2-WR08-PROTECTION-COOK, W3-WR12-TRAIL-FIELD
+- gr: WR14
+- done-when: (1) 地形の記述に `trails` の節（行き先の点か範囲・重み・種類、通り手のプロファイル・数・結ぶ種類、繰り返しの上限、足す強さ・戻る時間・止める閾値、骨格の消えにくさ）を足す。(2) cook が「今の踏み跡で全部の組の経路を求める → まとめて足す → 戻す」を、変化の最大が閾値を下回るか上限の回数まで繰り返し、強さと消えにくさを `TRL0` に書く。(3) 乱数は種から作り、組の並び順とスレッド数で結果が変わらない。(4) 使った回数・最後の変化量・たどり着けなかった組を記録に出す。(5) 草の密度・地面の層・散布・焼いたナビには焼き込まない（実行時に `TrailField` から求める）。(6) 節が無ければ出力は今と同じ。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/CMakeLists.txt, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR14 と「段をまたぐ決まり」。踏み跡を求める間だけ、仮のナビの格子を作って捨てる。割引は cook の中の計算として持つ。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR15-TRAIL-LOOK: 踏み跡で草を薄くし、地面の層を土へ寄せる
+- status: todo
+- after: W3-WR12-TRAIL-FIELD, W1-WR06-GRASS-APPLY
+- gr: WR15
+- done-when: (1) 踏み跡の強さを、植生の状態の目標を抑える値として渡す（草・低木・木で効きを変えられる）。(2) 地形ごとに踏み跡の低い解像度のテクスチャ（1 m）を持ち、`Advance` の後だけ更新する。地形のシェーダーが、指定した層（記述の名前）の重みに強さを足し、縁を雑音で崩す。(3) 地形を描く全部の経路（通常・MegaGeometry・ビジビリティバッファ）で同じ見た目になる。(4) 表面の種類の問い合わせも、踏み跡の上では指定した層の表面を返す。(5) 踏み跡が無ければ今と同じ画素。(6) 新しいシェーダーは `shaders.manifest.json` に足す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders/Common/TerrainLayerBlend.glsl, Assets/Shaders, Library/Core/Private/Rendering, Library/Core/Public/Rendering, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Private/Scene/TerrainSurfaceProvider.cpp, Library/Core/Private/Component/TerrainComponent.cpp, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR15 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR16-TRAIL-DEPOSIT: 動くものが通った線分をためて、踏み跡に足す Component を足す
+- status: todo
+- after: W3-WR12-TRAIL-FIELD
+- gr: WR16
+- done-when: (1) `TrailDepositComponent`（重さ・幅・通り手の ID・有効）が、接地している間の移動を固定歩ごとにためる。(2) 次の `Advance` でまとめて `TrailField` に足す。それまで `TrailField` は変えない。ためる線分の数に上限があり、達したら古い線分から「通り手・対象の日・升目」ごとの未反映の量にまとめる。(3) 瞬間移動・休眠・飛んでいる間の移動は足さない。(4) 線分とまとめた量を保存・復元し、1 日の上限は両方を合わせて当てる。(5) 付けなければ何も起きない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR16 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-WR13-NAV-OVERLAY: 草・散布・踏み跡の変化を、焼いたナビの上に重ねる
+- status: todo
+- after: W3-WR13-NAV-STATIC-SOURCES, W3-WR12-TRAIL-FIELD, W1-WR06-GRASS-APPLY
+- gr: WR13
+- done-when: (1) 草の密度、密度で隠れた散布の障害物、踏み跡の強さを、チャンクの版で変わった所だけ直す層として持つ。焼いた `GrassQ` と静的な障害物は、層に値がある升目では層の値を使う。(2) 散布が隠れた・戻った升目は、焼いた対応から通れるかと幅の余裕を直す。同じ升目の別の障害物は残す。(3) `NavAgentProfile` に踏み跡の割引を足す（既定なし）。割引後に取り得る最小の費用を見積もりに使い、見積もりが過大にならない。(4) 非同期の探索は始めた時点の写しで最後まで求め、終わったときに版が古ければ、その印を結果に付ける。(5) 動く障害物の層と両立する。(6) 変化が無ければ、今と同じ経路と費用。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/AI, Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Scatter, Library/Core/Private/Scatter, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR13 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W3-SCENE: 確認用の地形の組に、行き先・保護の領域・日数を進める操作を足す
+- status: todo
+- after: W1-SCENE, W3-WR14-TRAIL-COOK, W3-WR13-NAV-OVERLAY, W3-WR15-TRAIL-LOOK, W3-WR16-TRAIL-DEPOSIT, W2-WR09-PROTECTION-APPLY
+- done-when: (1) `GrasslandWorld` の地形の記述に、行き先を数か所、保護の領域を1つ足し、`TRL0`・`PRT0` を焼く設定にする。既定の草原は変えない。(2) 開発用の調整の画面に、日数を進めるボタン、植生・踏み跡・保護の強さを地面に色で重ねる表示を足す。(3) 既存の代役の走行体に `TrailDepositComponent` を付ける。(4) 焼き直しの手順と、人が見る場所・見どころを `PROGRESS.md` に書く。特定の作品の物は置かない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Game/GameModes/Grassland, Game/Debug, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR19-TRIMESH-FORMAT: `NVCOL` に三角形メッシュと境界の木を足し、cook で焼く
+- status: todo
+- gr: WR19
+- done-when: (1) `NVCOL` に三角形メッシュの種類を足す。頂点は塊ごとの範囲で 16bit に量子化し、隣の三角形の番号、三角形の組ごとの表面の名前、焼いた境界の木を持つ。1 つの塊は 64 k 三角形までで、超えたら分ける。(2) 読み込みが、範囲外の番号・つぶれた三角形・木の輪・大きさの食い違いを、理由を分けて断る。(3) 取り込みの設定（sidecar）で、静的なモデルの当たりに三角形メッシュを選べる。(4) 既存の形の読み書きとバイト列は変わらない。(5) `Docs/Architecture/NVCOLv0.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVCOLv0.md, Docs/Architecture/ImportSettings.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
+- status: todo
+- gr: WR20
+- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方を `Docs/Architecture/CaveSpec.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR20-CAVE-MESH: 格子の値から等値面のメッシュを作る部品（双対の方法）を作る
+- status: todo
+- gr: WR20
+- done-when: (1) 一様な格子の値と勾配の関数から、角を保ったメッシュを作る部品を Core の Math か AssetCook に置く。洞窟と液体の表面の両方で使う。(2) 出力は、つながりが閉じていて（境の面を除く）、つぶれた三角形と裏返った面が無い。だめな升目の扱いを決める。(3) 帯に分けて計算し、スレッド数で結果が変わらない。(4) 境の面で切れた所の辺を、輪の列として返せる（入口をつなぐため）。(5) 閉じているか・面の向き・つながりの数を調べる関数を一緒に置く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Tools/AssetCook, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR24-NAV-KEY: ナビの升目とタイルの座標に、層の番号を含む形を入れる
+- status: todo
+- gr: WR24
+- done-when: (1) `NavCellCoord`・`NavTileCoord`・そのキー・経路の結果・要求・非同期の写し・動く障害物の層・保存の形が、層の番号（0=地表）を持てる。今のキーは X と Z で 64bit を使い切っているので、層を含むキーの形を決める。(2) 層 0 だけのとき、経路・費用・同じ費用のときの選ぶ順番・NVNAV のバイト列が今と同じ。(3) この項目では層 1 以上を作らない（型と受け渡しだけ）。(4) AI の文書に、キーの形と順番の決まりを書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Game/Gameplay/Scent, Docs/Architecture/NVNAVv0.md, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR24 と「段をまたぐ決まり」。この後に W3-WR13-NAV-GRADE、W3-WR13-NAV-OVERLAY、W4-WR24-NAV-LAYERS が続く。探索の本体を同時に書き換えないよう、この順にする。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR19-TRIMESH-QUERY: 三角形メッシュの静的な当たりを登録し、レイと重なりを通す
+- status: todo
+- after: W4-WR19-TRIMESH-FORMAT
+- gr: WR19
+- done-when: (1) 静的なコライダーに三角形メッシュの形を足す。動く剛体に付けようとしたら、理由を返して断る。(2) レイと、球・箱・カプセルの重なりが、境界の木を使って正しい当たり・法線・表面の名前・三角形の番号を返す。掃引は次の項目。一様でない拡大は断る。(3) 散布の当たりと、セルの出し入れの静的な当たりの荷でも使える。(4) 問い合わせの結果の順番は、木の形に依らず決定的。(5) 既存の形の結果は変わらない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/Public/Scene, Library/Core/Private/Scene, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR20-CAVE-OUTPUT: `--generate cave:<記述>` で、洞窟の描画と当たりのメッシュを焼く
+- status: todo
+- after: W4-WR20-CAVE-SDF, W4-WR20-CAVE-MESH, W4-WR19-TRIMESH-FORMAT
+- gr: WR20
+- done-when: (1) `AssetCook --generate cave:<記述>` が、描画用の LOD の階層つき `NVMESH`（面は洞窟の内側を向く）と、粗くした当たりの三角形メッシュ（`NVCOL`）を出す。(2) UV は向きごとの平面の投影で、縮尺は m で決まる。接線つき。床・壁・天井で材質の番号を分けられる。(3) 入口を除いて閉じていること、面の向き、全部の通路と部屋がつながっていることを調べ、だめなら理由と位置を出して失敗する。(4) 地下の空間の範囲（粗い立体の格子）を出す。(5) cook の一覧（asset-set）から焼け、`Docs/Architecture/CaveSpec.md` と `AssetCookWorkflow.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Docs/Architecture/CaveSpec.md, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR23-SURFACE-LAYERS: 上下に重なる床の場を焼き、位置から足元の床の値を引く
+- status: todo
+- after: W4-WR20-CAVE-OUTPUT
+- gr: WR23
+- done-when: (1) cook が、1 m の柱ごとに洞窟の当たりのメッシュの床を上から下へ全部調べ、上の空きと傾斜の条件を満たすものを一覧にする。床ごとに高さ・湿り・植生の密度・表面の名前を持つ。湿りと植生の値は、洞窟の記述の規則（入口からの道のり・高さ・傾斜）で決める。(2) `SurfaceLayerField::Query(位置)` が、足元に最も近い床の値を返し、床が無ければ地形の2次元の場に落ちる。(3) 表面の種類の供給元として登録する。(4) 出し入れの単位で持てる。(5) 形式を `Docs/Architecture/` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR23 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR22-INTERIOR-CPU: 屋内の度合いの立体の格子を焼き、CPU で引けるようにする
+- status: todo
+- after: W4-WR20-CAVE-OUTPUT
+- gr: WR22
+- done-when: (1) `InteriorVolumeComponent`（箱・縁のぼかし幅・任意の立体の格子の資産）を足し、シーンに保存できる。(2) 洞窟の cook が、入口からの道のりで 0 から 1 へ上がる値を、粗い立体の格子（既定 1 m）に焼く。(3) `QueryInterior(位置)` が、重なる領域の大きい方を返す。多数でも全走査しない。(4) 環境音と残響の屋内度、雨の音、毛の濡れの雨の当たり方、地面の濡れの CPU 側が、この値を使う。既存の `RainShelterVolume` とは、より濡れない方を取る。(5) 領域が無ければ今と同じ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/Public/Environment, Library/Core/Private/Environment, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Game/Gameplay/Audio, Game/Gameplay/Weather, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR19-TRIMESH-SWEEP: 三角形メッシュへの掃引と、`CharacterMover` の移動を通す
+- status: todo
+- after: W4-WR19-TRIMESH-QUERY
+- gr: WR19
+- done-when: (1) 球・カプセル・箱・凸包の掃引が、最も近い当たりの距離・法線・表面の名前・三角形の番号を返す。始点でめり込んでいるときの答えの形は、高さ場や凸包と同じにする。(2) 隣の三角形との境の内側の辺に当たったとき、法線を面の法線へ直す。(3) `CharacterMover` の段差・坂・天井・足場の扱いが、三角形メッシュの上でも高さ場や凸包の上と同じに働く。(4) 四足の足の接地の照会が三角形メッシュを地面として返す。(5) 既存の形の結果は変わらない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Core/Public/Math, Library/Core/Private/Math, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR17-HOLE-COOK: 地形の穴の層 `HOL0` を焼き、タイルのメッシュから穴の升目を抜く
+- status: todo
+- after: W0-WR00-TERRAIN-LAYERS
+- gr: WR17
+- done-when: (1) 地形の記述に `holes` の節（円・箱・多角形・PNG）を足し、升目ごとの印を `HOL0`（R8・線形、0 か 255）に焼く。標本 (x, z) は、それを最小の角に持つ升目の印。(2) `--generate terrain-tile:nvtrn:<x>,<z>` が、穴の升目の三角形を出さない。粗い段でも穴が塞がらず、縁の頂点は簡略化で動かない。(3) 穴の名前・安定した番号・属する升目の範囲・塞ぐ蓋（元の地表と同じ形の小さな描画のメッシュ）の資産の対応を、NVTRN の任意の節か付属の資産に保存する。`HOL0` は二値のまま。同じ升目を複数の穴に割り当てる記述は誤りにする。外周の帯には穴を開けられない（誤りにする）。(4) 節が無ければ、NVTRN もメッシュも今とバイト単位で同じ。(5) `CookedTerrainFormat.h` に FourCC と意味の文字列、`Docs/Architecture/NVTRNv0.md` に層を足す。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Library/Core/Public/Asset/CookedTerrainFormat.h, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR17 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR19-TRIMESH-CONTACT: 動く剛体と三角形メッシュの接触を解く
+- status: todo
+- after: W4-WR19-TRIMESH-SWEEP, W0-WR01-FRICTION
+- gr: WR19
+- done-when: (1) 球・箱・カプセル・凸包の動く剛体と三角形メッシュの接触を求める。1 組から複数の接触を返せる。(2) 隣の三角形との境の内側の辺に当たったとき、接触の法線を面の法線へ直す。(3) 片面の三角形の裏側からめり込んだときは、表へ押し戻す。(4) 速い物が薄い面を抜けないよう、動く剛体の 1 歩の移動が形の大きさを超えるときは掃引で止める（4 種類とも前の項目の掃引を使う。既存の仕組みがあればそれに載せる）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/Public/Math, Library/Core/Private/Math, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR22-INTERIOR-RENDER: 屋内の度合いを GPU へ渡し、空の光・空の遮蔽・体積の霧に掛ける
+- status: todo
+- after: W4-WR22-INTERIOR-CPU
+- gr: WR22
+- done-when: (1) カメラに近い領域を上限の数（既定 8）まで選び、箱と格子を `FramePacket` に載せて GPU へ渡す。(2) 空由来の拡散と鏡面の光、体積の霧の空の光に「1 − 屋内の度合い」を掛ける。空の遮蔽とは掛け合わせる。太陽の直接光は変えない。(3) 通常・MegaGeometry・ビジビリティバッファ・半透明の前向きの描画で同じ結果になる。パストレーサーは実際の形で遮るので掛けない。(4) 領域が無ければ画素が変わらない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR17-HOLE-FIELD: 高さ場の問い合わせと当たりが、穴の升目を地面として扱わない
+- status: todo
+- after: W4-WR17-HOLE-COOK
+- gr: WR17
+- done-when: (1) `TerrainHeightField` が `HOL0` を持ち、位置・升目から穴かどうかを引ける。(2) レイ・重なり・掃引・剛体との接触（`ConvexHeightFieldContact`）が穴の升目を飛ばす。段 1〜3 の問い合わせは、覆う升目に穴があれば最細段で調べる。(3) `GroundSample` に穴の印を足し、`SampleGround` は穴の上で false を返す（高さと印は入れる）。`RaycastGround` は穴を通り抜ける。(4) `SampleHeight` は今と同じ値を返す。(5) 保存された対応から升目の穴の番号を引き、番号ごとに開いている・塞いでいるを切り替えられる。始めは塞いでいる（当たりも問い合わせも地表のまま）。当たりと、対応する蓋のメッシュの表示を同時に切り替える。(6) 層が無ければ結果と費用が今と同じ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Modules/Physics/Private/Physics, Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR17 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR22-INTERIOR-RAIN-GI: 雨・濡れ・RTGI・DDGI・反射が、屋内の度合いで空の影響を切る
+- status: todo
+- after: W4-WR22-INTERIOR-RENDER
+- gr: WR22
+- done-when: (1) 雨の粒・遠景の雨・濡れ・水たまり・雨の波紋が、中で 0 になる。(2) RTGI・DDGI・RT の反射の光線が当たった所の空の光に、同じ値を掛ける。外へ抜けた光線の空はそのまま。(3) SSR が外れたときの空の鏡面にも掛かる。(4) 領域が無ければ画素が変わらない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
+- status: todo
+- after: W4-WR17-HOLE-FIELD
+- gr: WR17
+- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ（今は地表より下の始点で即座に当たる。`TerrainHeightFieldQuery.cpp`）・重なり・掃引・凸包との接触（`ConvexHeightFieldContact.cpp` は頂点を直に読む）・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 全部が同じ1つの判定の関数を使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR17 と「段をまたぐ決まり」。計画書の「地下の空間の扱い」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR18-HOLE-READERS: 草・散布・ナビ・空の遮蔽・水たまりなど、地面を読む側を穴に合わせる
+- status: todo
+- after: W4-WR17-UNDERGROUND
+- gr: WR18
+- done-when: (1) `SampleGround`・`SampleHeight`・`RaycastGround`・高さ場の画素を読む所を全部挙げ、穴の上での動きを表にして `Docs/Architecture/` の地形の文書に書く。(2) 草の生成（GPU と CPU の写しの両方）が穴の上に草を出さない。散布の cook が穴の上に置かない。ナビの地表の層で穴の升目が通れない。(3) 空の遮蔽の地面・真上からの高さのマップ・水たまり・雨の当たり・足の接地の照会・音の遮りが、穴の所で地面を無いものとして扱う。(4) 穴の無い地形の結果が変わらない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/Shaders, Library/Core/Private/Rendering, Library/Core/Public/Rendering, Library/Core/Private/Scene, Library/Core/Private/Vegetation, Library/Core/Private/Component, Library/Modules/AI, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR18 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR20-CAVE-MOUTH: 洞窟の入口と地形の穴をつなぎ、すき間を作らない
+- status: todo
+- after: W4-WR20-CAVE-OUTPUT, W4-WR18-HOLE-READERS, W4-WR19-TRIMESH-SWEEP
+- gr: WR20
+- done-when: (1) 地形の記述に洞窟の一覧（記述の参照と置く位置・向き）を足し、入口の形から穴の升目を自動で決める。(2) 洞窟のメッシュの口を、穴の縁より外へ張り出させて地形の下へ潜らせる。穴の縁の全周で、地形の面と洞窟の面が重なる幅（既定で地形の升目 1 つ分以上）があることを cook で調べ、足りなければ位置を添えて失敗する。(3) 地面から洞窟の床へ、段差が設定の上限（既定 0.3 m）以下でつながることを調べる。(4) 当たりのメッシュにも同じ口を付け、歩いて落ちない。(5) 実行時に、洞窟の資産（描画・当たり・地下の空間）を置く `CaveComponent` を足し、シーンに保存できる。`CaveComponent` は資産の登録と、入口の準備・開閉を別の操作として持つ。登録だけでは入口を開けない。取り外す前に必ず閉じる。シーンに直に置いた洞窟（出し入れを使わない）では、登録が全部済んだ後に1回だけ開ける。(6) 影（CSM・VSM）と RT の影が、穴の開いた地形と洞窟のメッシュの両方を影を落とす形として扱う。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CMakeLists.txt, Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR24-NAV-BAKE: 洞窟の床から層のナビのタイルを焼き、入口で地表とつなぐ門を焼く
+- status: todo
+- after: W4-WR23-SURFACE-LAYERS, W4-WR20-CAVE-MOUTH, W3-WR13-NAV-OVERLAY
+- gr: WR24
+- done-when: (1) 床の一覧から、層 1 以上のナビのタイルを焼く。幅の余裕・傾斜・段差の条件は地表と同じ。(2) 置いた入口の位置で、地表と地下の升目を結ぶ門を焼く。複数の入口を持てる。結べない入口は位置を添えて誤りにする。(3) 層と門を NVNAV に保存・復元できる。層の無い古い NVNAV は今のまま読める。(4) 洞窟の荷として、地表のタイルとは別に読み外しできる形にする。(5) 文書に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR24 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR24-NAV-LAYERS: 経路の探索と周りの処理が、層をまたいで正しく働く
+- status: todo
+- after: W4-WR24-NAV-BAKE
+- gr: WR24
+- done-when: (1) 経路が門を通って層をまたいで求まる。門の費用は距離から決める。(2) 位置から升目を選ぶときは高さで層を決める。(3) 動く障害物・草と散布と踏み跡の重ね・経路を滑らかにする処理・匂いの道の層の扱いが、上下の層を混ぜない。(4) 入口の穴が塞がれている間は、その門を通れない。(5) 非同期の探索の写しが、層と門を含む。(6) 層 0 だけのときは、経路・費用・順番が今と同じ。(7) AI の文書を直す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Modules/AI, Game/Gameplay/Scent, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR24 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-WR21-CAVE-STREAM: 洞窟を地形のセルと一緒に出し入れする
+- status: todo
+- after: W4-WR20-CAVE-MOUTH, W4-WR22-INTERIOR-CPU, W4-WR24-NAV-LAYERS
+- gr: WR21
+- done-when: (1) 洞窟の荷の種類を `IStreamingPayloadHandler` で足し、描画・当たり・地下の空間・屋内の格子・床・ナビの層を一緒に出し入れする。(2) 描画・当たり・地下の空間・屋内の格子・床・ナビの登録が全部成功した後に、`CaveComponent` の開閉の操作で全部の入口をまとめて開ける。解除・休止・取り消しでは最初に閉じる。(3) 注目点が地下の空間の中にある間は、その洞窟を外さない。(4) 読み込みに失敗したら、蓋を閉じたまま警告を出す。(5) スナップの読み込みで洞窟の中に着いたときは、荷がそろうまで完了にしない。(6) 途中で取り消しても資源が残らない。休止と巻き戻しも扱う。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Streaming, Library/Core/Private/Streaming, Library/Core/Private/Component, Library/Core/Public/Component, Library/Modules/Physics, Library/Modules/AI, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR21 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W4-SCENE: 確認用の地形の組に、洞窟を1つ置く
+- status: todo
+- after: W1-SCENE, W4-WR21-CAVE-STREAM, W4-WR22-INTERIOR-RAIN-GI
+- done-when: (1) 斜面に口を開けた、通路と部屋と2つ目の出口を持つ洞窟の記述を1つ作り、`GrasslandWorld` の地形の記述に足す。壁の材質は既にある地形の層の材質を使う。(2) 草原の視点の一覧に、入口の前と部屋の中を足す。(3) 屋内の度合い・床の層・ナビの層を色で見せる開発用の表示を足す。(4) 焼き直しの手順と、人が見る場所・見どころ（入口の継ぎ目、中の暗さ、雨が入らないこと、歩いて出入りできること）を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/AssetSets, Game/GameModes/Grassland, Game/Scenes/SceneCatalog.h, Game/Debug, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W5-WR25-WATER-DESC: 湖と川の記述・検査・焼いた形式 `nvwtr.v0` を足す
+- status: todo
+- gr: WR25
+- done-when: (1) `Library/Core/Public/Water/WaterBodyDesc.h` に、湖（多角形・水面の高さ）、川（点ごとの位置・幅・深さ・水面の高さ・速さ、水源の流入量、出口の種類）、合流、水質（吸収・散乱・濁り・底の材質）の型を置く。(2) `*.water.json`（版つき）を読み、次を誤りにして位置と名前を添える: 出口の無い川、下流で高くなる水面、自分や別の川と交わる曲線、閉じていない・自分と交わる多角形、合流の輪、有限でない値。(3) `AssetKind::World` の形式 `nvwtr.v0` に焼き（`AssetCook` の world の振り分け・パッケージ・一覧・読み込みまで）、壊れたデータを理由を分けて断る読み込みを足す。流れや泡の格子は「無くてもよい節」として場所だけ決める。(4) どの水域も水面と底の高さを持つ。位置から水域の番号・岸までの距離・水面の高さ・曲線上の位置を返す純関数を置く。(5) 形式を `Docs/Architecture/NVWTRv0.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR25 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W5-WR26-CARVE: 水域に合わせて焼く地形を彫り、水深と水面の高さの層を書く
+- status: todo
+- after: W0-WR00-TERRAIN-LAYERS, W5-WR25-WATER-DESC, W2-WR08-PROTECTION-COOK, W4-WR17-HOLE-COOK
+- gr: WR26
+- done-when: (1) 地形の記述に水域の記述の参照を足す。元の高さのファイルは書き換えず、焼く高さだけを彫る。川底は中央が深い曲線、岸は指定の幅で元の地形へ滑らかに戻す。湖は岸から深くなる。(2) 水深を `WDP0`（R16・線形、1.0 が 8 m。既にあるナビの読み口の約束どおり）、水面の高さを `WSL0` に書く。(3) 岸からの距離で湿りを足す。水の中の草・散布・水たまりを 0 にする。(4) 水域と岸の帯を、保護の凍結に入れる。(5) 岸の標本より水面が高い所、穴と水域の重なりは誤りにする。(6) 焼いたナビの浅い水・深い水の印が付くことをコードで確かめる（深い水は通れない。浅い水の割増はプロファイルの値で、既定は 0）。(6b) 8 m より深い所は `WDP0` が 8 m に張り付くことを文書に書く。物理はこの層を使わない。(7) 参照が無ければ出力は今と同じ。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterPlacement.cpp, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/Public/Water, Library/Core/Private/Water, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR26 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W5-WR27-WATER-SYSTEM: 水面の高さ・水深・流れを位置から引く `WaterSystem` を足す
+- status: todo
+- after: W5-WR25-WATER-DESC, W4-WR17-UNDERGROUND
+- gr: WR27
+- done-when: (1) エンジンが持つ `WaterSystem` に、`WaterBodyComponent`（焼いた資産の論理パス。シーンに保存できる）が登録・解除する。(2) `SampleWater(位置)` が、その位置の上下で当てはまる水域の、水面の高さ・底の高さ・水深・流れの速度・水域の番号を返す。地下の空間の登録を必ず問い合わせ、登録された地下の空間の中と、水域の底より下は、真上に水域があっても水の外とする（登録が 0 件なら判定を省く）。水平の位置だけで一番上の水域を引く口、まとめて引く口、水面へのレイを持つ。重なった水域は水面が高い方、合流の範囲では混ぜる。多数の水域でも全走査しない。(3) 流れは、焼いた流れの節があればそれ、無ければ川の曲線と速さと断面から作る。(4) 水深は水面と地形の高さから求め、地形が無ければ記述の深さを使う。(5) 表面の種類の供給元として登録し、浅瀬と深い所の名前を返す。足の水しぶきと足音が、既存の仕組みのまま水で鳴る・跳ねる。(6) 水域の版を持ち、変わったことが分かる。(7) 実行時のナビの水深（`EngineNavTerrainSource::SampleWaterDepth`。今は常に 0）も同じ値を返す。(8) 出し入れのセルに合わせて登録・解除できる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/Public/Engine, Library/Core/Private/Engine, Library/Core/Private/Scene, Library/Core/Public/Scene, Library/Core/CMakeLists.txt, Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp, Library/Modules/AI/Public/AI/Navigation/NavTerrainSources.h, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR27 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W5-WR28-BUOYANCY: 剛体に浮力と水の抵抗を掛ける
+- status: todo
+- after: W5-WR27-WATER-SYSTEM, W0-WR01-SLEEP
+- gr: WR28
+- done-when: (1) `BuoyancyComponent`（密度・抵抗・標本点の数）を付けた動く剛体に、水面の下の体積に応じた浮力と、流れとの速さの差による抵抗を、固定歩で掛ける。(2) 球・箱・カプセル・凸包の標本点は形から自動で作る。(3) 水面で上下に震え続けない減衰を持つ。(4) 流れの中では休ませない。静かな水では休む。(5) 水の中に入った・出たを知らせる。(6) 水域が無ければ費用がほぼ無い。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR28 と「段をまたぐ決まり」。水面の細かな波には合わせない（波は GPU だけにある）。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W5-WR28-CHARACTER-WADE: キャラクターの体が、水深で歩く・浅瀬で遅くなる・泳ぐを切り替え、流れに押される
+- status: todo
+- after: W5-WR27-WATER-SYSTEM
+- gr: WR28
+- done-when: (1) `CharacterBodyComponent` が、水深を体の高さの割合で見て、歩く・浅瀬・泳ぐを切り替える。境は2つの閾値で、行き来して揺れない。(2) 浅瀬では深さに応じて速さが落ちる。泳ぐ間は水面に高さを合わせ、水平に動ける。岸へ上がれる。(3) 流れの速度が設定の割合で足される。(4) 状態と水深を読める口と、変わったときの通知を持つ。アニメーションの駆動の信号に水深と泳ぎの印を足す。(5) 四足と二足の移動の部品が、追加の設定なしで動く。(6) 水が無い所の動きは今と同じ。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics, Library/Core/Public/Locomotion, Library/Core/Private/Locomotion, Library/Core/Public/Animation, Game/Gameplay/Locomotion, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR28 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR29-WATER-MESH: 湖と川の水面のメッシュを焼き、水域の Component が描画へ渡す
+- status: todo
+- after: W5-WR27-WATER-SYSTEM
+- gr: WR29
+- done-when: (1) cook が、湖は多角形の中の三角形、川は曲線に沿った帯を作り、`nvwtr` に入れる。岸の近くは細かく（既定 1 m）、中ほどは粗く（既定 8 m）する。頂点は位置・流れに沿った座標・岸からの距離・水域の番号を持つ。(2) 縁を地形の下へ少し潜らせ、すき間を作らない。川と湖の合流で段差や重なりのちらつきが出ない形にする。(3) 距離で2段以上の粗さを切り替える。(4) `WaterBodyComponent` が、描画の代理（メッシュ・水質・流れの情報）を `FramePacket` に載せる。水域が無ければ何も載せない。(5) `nvwtr` の版と文書を直す。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR29 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR30-PASS-CORE: 水面のパスの骨組み（色と深度の写し・水面の色と深度の書き込み）を足す
+- status: todo
+- after: W6-WR29-WATER-MESH
+- gr: WR30
+- done-when: (1) `WaterPass` を、SSR の後・雲と体積の霧の前に足す。SSR が無効のときも正しく並ぶ。(2) 水面が画面にあるときだけ、その時点の色と深度の写しを作る。(3) 水面を、写しの色に一様な水の色を混ぜた仮の見た目で描き、色と深度を書く。体積の霧が水面の深度で掛かることを、読む側のコードで確かめる。(4) 後ろのパス（半透明・歪み・被写界深度・動きぼけ）が水面の深度で正しく働く。(5) 水域が無い場面では、パスも写しも宣言しない。(6) 計画書の「描画の項目に共通の完了条件」を満たす（影は落とさない、と決める）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR30 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR30-PASS-MOTION: 水面が、動きのベクトルと反応のマスクを書く
+- status: todo
+- after: W6-WR30-PASS-CORE
+- gr: WR30
+- done-when: (1) `VelocityContract` に従い、今と前のフレームの頂点の位置とカメラから速度を書く。止まった水面でもカメラの動きが入る。(2) `SceneReactive` に水面の反応の強さを書けるようにし、先に書かれた値との大きい方を残す。水面が新しく現れたときと、履歴が無効なときの値を決める（流れる法線と泡の分は後の項目が入れる）。(3) カメラが飛んだとき、前のフレームに水面が無かったとき、水域が出し入れされたときも正しい値になる。(4) 動きのベクトルを読むパス（TAA・動きぼけ・RTGI の履歴）での扱いを確かめて書く。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR30 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR30-PASS-SHADING: 水面の屈折・水の色・反射・太陽の鏡面を入れる
+- status: todo
+- after: W6-WR30-PASS-CORE
+- gr: WR30
+- done-when: (1) 屈折: 法線で画面の座標をずらして色の写しを引く。ずらした先の深度が水面より手前なら、ずらさない。画面の外は端で弱める。(2) 水の色: 水の中を進む距離で、水域の係数による吸収と散乱を掛ける（ベールの法則）。散乱の光は空由来の光と太陽から。(3) 反射: 空由来の鏡面に空の遮蔽と「1 − 屋内の度合い」（あれば）を掛けたものと、画面の中の光線。屈折率 1.33 のフレネル。(4) 太陽の鏡面: 既存の光の式と影。点光源は既存の半透明の描画と同じ扱い。(5) 単位と露出は既存の物理の単位に合わせる。(6) 品質の低い段では画面の中の光線を切る。(7) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR30 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR31-FLOW-WAVES: 流れに沿って進む波と、雨の波紋を水面の法線に入れる
+- status: todo
+- after: W6-WR30-PASS-SHADING, W6-WR30-PASS-MOTION
+- gr: WR31
+- done-when: (1) 流れの向きと速さ（`WaterSystem` と同じ元の値。川は曲線の速さ、焼いた流れがあればそれ）で、法線の模様を流す。2つの位相を半周期ずらして混ぜ、位置で変わるずらしを足して、全体の脈打ちを消す。(2) 大小2つの細かさを持ち、強さは流速と風（`WindParameters`）で変わる。湖は風だけ。法線の模様は手続きで作り、テクスチャを要らなくする。(3) 雨の波紋は `Common/Puddle.glsl` の式を使い回す。(4) 遠くでは波の細かさを粗さに移し、ちらつきを抑える。(5) 時刻は既存の約束（ポーズで止まる時間）に従う。(6) 流れる法線の変化を、反応の強さに反映する。(7) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR31 と「段をまたぐ決まり」。焼いた泡と流れの格子は W7 でつなぐ。この項目は無くても成り立つようにする。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR33-UNDERWATER: カメラが水の中にあるときの見えを入れる
+- status: todo
+- after: W6-WR30-PASS-SHADING
+- gr: WR33
+- done-when: (1) カメラが水の中かを `SampleWater(位置)` と同じ規則で GameThread が決め、`FramePacket` に載せる。地下の空間では水の中にならない。(2) 水の中では、距離で水の色の霧を掛け、水面を下から描く。臨界角の外では水の中の色を返す。(3) 水面が画面を横切るときは、画素ごとに上下を判定する。(4) 体積の霧・遠景の雨・雲との重なりを二重に掛けない。(5) 水の外では画素も費用も変わらない。(6) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Library/Core/Public/Water, Library/Core/Private/Water, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR33 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR34-WATER-RT: レイトレーシングと参照用のレンダラーに、水面を入れる
+- status: todo
+- after: W6-WR30-PASS-SHADING
+- gr: WR34
+- done-when: (1) 水面を別のマスクで加速構造に入れる。影・遮蔽の光線は通す。反射と GI の光線は、空の光と水の色を混ぜた簡単な面として返す。(2) 全部のマスクを対象にしている光線を洗い出し、それぞれの扱いを決めて書く。(3) パストレーサーは、水面を屈折率 1.33 の誘電体とし、水の中は通った距離の吸収だけを掛ける。(4) 水域が無ければ、加速構造も結果も今と同じ。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR34 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-WR32-SHORE: 岸と物の縁の泡、柔らかい境、水際の濡れを入れる
+- status: todo
+- after: W6-WR31-FLOW-WAVES
+- gr: WR32
+- done-when: (1) 水面と地面・物の境を、深度の差で柔らかくする。(2) 岸からの距離で寄せる泡の帯と、物の周りの細い泡を、流れの位相で動かして出す。(3) 水際の地面と物を、水位から一定の高さまで濡らす。`ApplyWetSurface` を使い、水域の描画の代理から範囲を渡す。(4) 泡の所の粗さ・不透明度と反応の強さを合わせ、既にある反応の値を消さない。(5) 通常・MegaGeometry・ビジビリティバッファの地面で同じ濡れになる。(6) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR32 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W6-SCENE: 確認用の地形の組に、湖と川を置く
+- status: todo
+- after: W1-SCENE, W5-WR26-CARVE, W5-WR28-CHARACTER-WADE, W5-WR28-BUOYANCY, W6-WR32-SHORE, W6-WR33-UNDERWATER, W6-WR34-WATER-RT
+- done-when: (1) `GrasslandWorld` に、湖1つ、湖へ流れ込む川1本と支流1本の記述を足し、地形を彫って焼く設定にする。(2) 視点に、岸・川の中ほど・水の中を足す。(3) 開発用の表示に、水深・流れの向き・水域の境を足す。浮く箱をいくつか置く。(4) 焼き直しの手順と、人が見る場所・見どころ（岸の境、流れの向き、カメラを動かしたときの残像、霧との重なり、浅瀬と泳ぎの切り替え）を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/AssetSets, Game/GameModes/Grassland, Game/Scenes/SceneCatalog.h, Game/Debug, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR35-SWE-SOLVER: 浅水方程式を CPU で解く部品を足す
+- status: todo
+- gr: WR35
+- done-when: (1) `Library/Core/Public/Simulation/ShallowWaterSolver.h` に、底の高さ・水深・流れの格子を持ち、1歩進める部品を置く。有限体積で、静水の復元（Audusse ら 2004）と HLL の流束を使い、底の摩擦はマニングの式を陰的に解く。(2) 式の作りとして、水深が負にならない、静止した湖が動かない、流入・流出を除いて水の量が保たれる。それぞれが成り立つ理由をコードのコメントに書く。(3) 境は、壁・流入（流量）・流出（自由・水位の指定）を升目の列で指定できる。遮る物の升目を持てる。(4) 時間の刻みは CFL の条件から決める。(5) 帯に分けて並列に解き、スレッド数で結果が変わらない。(6) 描画・地形・AssetCook に頼らない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Simulation, Library/Core/Private/Simulation, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR35 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR36-RIVER-BAKE: 川の流れを落ち着くまで計算し、`nvwtr` に焼く
+- status: todo
+- after: W7-WR35-SWE-SOLVER, W5-WR26-CARVE
+- gr: WR36
+- done-when: (1) 川ごとに、曲線を囲む範囲を格子（既定 0.5 m）にし、彫った川底と、遮る物（記述に書いた岩などの円・箱と、指定した散布の当たり）を入れて、水源から流す。(2) 水面の変化の速さの最大が閾値を下回る状態が続き、流入と流出の差が決めた割合（既定 1%）以内になったら、落ち着いたとする。決めた時間で落ち着かなければ、理由と途中の値を添えて失敗する。(3) 支流から順に焼き、出口の流量を本流の流入に足す。(4) 流れの速度（2つの16bit 浮動小数）と、作者の水面からの高さの差（描画だけに使う）を `nvwtr` の節に書く。判定の記録も残す。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR36 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR36-FLOW-APPLY: 焼いた流れを、水の問い合わせと水面の描画につなぐ
+- status: todo
+- after: W7-WR36-RIVER-BAKE, W6-WR31-FLOW-WAVES
+- gr: WR36
+- done-when: (1) `WaterSystem` の流れが、焼いた流れの節があればそれを返し、無ければ今のまま川の曲線から作る。(2) 水面の描画の流れる波も、焼いた流れの格子を使う。(3) 焼いた水面の高さの差は描画だけに使い、物理に渡す水面の高さは作者の値のまま。(4) 水域の境・合流・節の無い川との境で、流れが途切れない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Water, Library/Core/Private/Water, Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR36 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR37-FOAM: 焼いた流れから泡の分布を求め、水面につなぐ
+- status: todo
+- after: W7-WR36-FLOW-APPLY, W6-WR32-SHORE
+- gr: WR37
+- done-when: (1) フルード数が 1 を超えて戻る所、水面の勾配が急な所、流れが集まる所の泡の湧きを求め、流れに沿って運んで減らした定常の分布を焼く。(2) 水面の描画が、焼いた泡を2つの位相で流して出す。焼いた泡が無ければ今のまま（浅さだけ）。(3) 湧きの式の係数は川の記述で変えられる。(4) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Water, Library/Core/Private/Water, Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR37 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR39-OVERRIDE: 焼いた流れと泡に、曲線と塗りの上書きを当てる
+- status: todo
+- after: W7-WR36-FLOW-APPLY, W7-WR37-FOAM
+- gr: WR39
+- done-when: (1) `*.water-override.json`（版つき）に、流れの曲線（向き・速さ・効く幅・混ぜる強さ）と、PNG の塗り（速さの倍率・泡の足し引き）を書ける。(2) 焼いた流れと泡の節は変えず、当てた後の流れと泡を別の節に書く。(3) 当てた後の流れを物理と描画に、当てた後の泡を描画に使う。ナビの水深と通れるかの判定は変えない。(4) 範囲が水の外に出たら警告し、対象の川が無ければ誤りにする。(5) 焼き直しても上書きのファイルは変わらない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR39 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-WR38-REBUILD-KEY: 川の焼き直しを、内容のハッシュで自動で決める
+- status: todo
+- after: W7-WR39-OVERRIDE
+- gr: WR38
+- done-when: (1) 川ごとの鍵を、川の記述・彫った後の川底・遮る物・支流から受け取る流量・計算の版・設定から作る。(2) 鍵が同じ川は計算し直さず、前の結果を使う。1本を変えたら、その川と下流だけを計算し直す。(3) 手の上書き・泡の係数だけの変更では、流れを計算し直さない。(4) 既存の cook の管理（依存の写し・保存先）に載せ、手での消去が要らない。(5) 何を焼き、何を使い回したかを記録に出す。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Docs/Architecture/AssetCookWorkflow.md, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR38 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W7-SCENE: 確認用の川を、焼いた流れと上書きで見られるようにする
+- status: todo
+- after: W6-SCENE, W7-WR38-REBUILD-KEY
+- done-when: (1) `GrasslandWorld` の川に、岩などの遮る物と、急な所、上書きの曲線を1本足し、焼く設定にする。(2) 開発用の表示に、焼いた流れ・泡・判定の記録を足す。(3) 焼き直しの手順と、人が見る場所・見どころ（岩の周りの流れ、急な所の泡、合流）を `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/AssetSets, Game/GameModes/Grassland, Game/Debug, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR40-GRID-CORE: 名前付きの格子と計算の段を RenderGraph で回す土台（2次元）を足す
+- status: todo
+- gr: WR40
+- done-when: (1) `GridSimulation` に、格子（名前・形式・解像度・今と前）と、計算の段（シェーダー・読む格子・書く格子・繰り返しの回数・定数）を登録し、RenderGraph の上で順番に走らせる。(2) 固定の刻みで 0〜上限の回数を回し、余りを描画の補間に使う。(3) 世界に固定した窓を持ち、升目の単位で移す。出てきた升目は境の値で埋める。窓が飛んだときは初期化する。(4) 資源は既存のフレームの持ち主と RenderGraph に任せ、使う側がフレームの番号を扱わない。(5) GameThread は設定と入力の一覧だけを `FramePacket` に載せる。(6) 計算を非同期のキューに載せるかは、既存の他の計算のパスと同じ扱いにする。(7) 登録が無ければ何も宣言しない。`WorldFieldPass` は載せ替えない。(8) 使い方を `Docs/Architecture/GridSimulation.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/GridSimulation.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR40 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR40-GRID-3D: 格子の土台に3次元の格子を足す
+- status: todo
+- after: W8-WR40-GRID-CORE
+- gr: WR40
+- done-when: (1) 3次元のテクスチャの格子（形式・解像度の上限・今と前）を、2次元と同じ登録の形で使える。(2) RHI に足りない機能（3次元のストレージの画像・初期化・障壁）があれば、RHI の境界の決まりに従って足す。(3) メモリの上限を設定で持ち、超えるときは古いものから外すか断る。(4) 文書を直す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Library/Core/Public/RHI, Library/Core/Private/RHI, Docs/Architecture/GridSimulation.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR40 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR41-SWE-WINDOW: 注目点の周りの浅水の窓を GPU で解く
+- status: todo
+- after: W8-WR40-GRID-CORE, W7-WR36-FLOW-APPLY
+- gr: WR41
+- done-when: (1) 注目点の周り（既定 64 m、256²）で、背景の水位と流れからの差を解く。背景は `WaterSystem` と同じ資産の値を、窓の格子に写して使う。(2) 窓の縁では背景へ吸い込ませ、跳ね返りを消す。乾いた所と浅い所で発散しない。(3) 動くものは `WorldFieldInteractor` のカプセルで水を押しのけ、流れを引きずる。(4) 出力は、水面の差・流れの差・泡。(5) 窓の中に水域が無ければ走らせない。品質の低い段では解像度を下げるか切る。(6) 値が有限でない・大きすぎる升目は背景に戻す。(7) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR41 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR41-WINDOW-RENDER: 浅水の窓の結果を、水面の形・法線・泡・動きに入れる
+- status: todo
+- after: W8-WR41-SWE-WINDOW, W6-WR32-SHORE
+- gr: WR41
+- done-when: (1) 水面の頂点が、窓の中では水面の差の分だけ上下する。窓の近くでは水面のメッシュを細かくする（足りなければ窓専用の格子のメッシュを重ねる）。(2) 差の勾配を法線に、泡を泡に足す。(3) 前のフレームの差から、動きのベクトルを正しく出す。(4) 窓の縁で見た目が途切れない。(5) 物理と問い合わせの水面の高さは変えない。(6) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR41 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR42-SPLASH: 水に入る・出る・速く動くときと、砕ける波のしぶきを出す
+- status: todo
+- after: W8-WR41-SWE-WINDOW
+- gr: WR42
+- done-when: (1) 浅水の窓で、水面の持ち上がりの速さと勾配が閾値を超えた升目を GPU で集め、GPU の粒の発生に渡す。1 フレームの上限を持つ。(2) CPU の側では、`WaterSystem` の判定と速さから、入った・出た・速く動いた、の合図を出し、既存の足の水しぶきと同じ流れで VFX と音の名前を表面の種類から選ぶ。(3) 効果の定義（VFX の JSON）を2つ（しぶき・水滴の輪）、一般の素材として足す。(4) 水域が無ければ何も走らない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Library/Core/Public/Particle, Library/Core/Private/Particle, Library/Core/Public/Component, Library/Core/Private/Component, Assets/Particles, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR42 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR43-FALL-COOK: 川の落差を読み、区間を分けて、落ちる帯のメッシュを焼く
+- status: todo
+- after: W7-WR37-FOAM
+- gr: WR43
+- done-when: (1) 川の記述に落差（位置・高さ・幅の変化）を書け、検査（下流で高くなる・落差の区間が短すぎる）がある。(2) 浅水の計算はそこで区間を分け、上の区間の流出を下の区間の流入にする。(3) 落ちる帯のメッシュ（流れに沿った座標・厚み・落ちる速さ）と、着水の位置・幅・流量を `nvwtr` に焼く。(4) 焼き直しの鍵に落差を含める。(5) 落差の無い川の出力は今と同じ。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR43 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR43-FALL-RENDER: 落ちる水の帯を描き、近くの物の下で途切れさせる
+- status: todo
+- after: W8-WR43-FALL-COOK, W6-WR31-FLOW-WAVES
+- gr: WR43
+- done-when: (1) 帯の描画は、落ちる速さに沿った模様・下ほど増える泡・厚みの不透明度を持ち、動きのベクトルと反応の強さを書く。(2) 帯の正面から近くの物の深度を描き、物の下で帯を途切れさせる（同時の数・距離・解像度の上限を持つ）。(3) 上の水面・下の水面との境で途切れない。(4) 見える帯が無ければ何も宣言しない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component, Library/Core/Private/Component, Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR43 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-WR43-WATERFALL: 滝の着水から、粒・霧・泡・環境音へ渡す
+- status: todo
+- after: W8-WR43-FALL-RENDER
+- gr: WR43
+- done-when: (1) 焼いた着水の位置・幅・流量から、しぶきの粒・局所の霧・下の水面の泡の源・環境音の大きさを求め、既存の VFX・局所の霧・環境音の仕組みに渡す。(2) 遠いものは止め、数の上限を持つ。(3) 一般の素材の VFX を1つ足す。(4) 落差の無い水域では何も登録しない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Component, Library/Core/Private/Component, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Assets/Particles, Game/Gameplay/Audio, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR43 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W8-SCENE: 確認用の川と湖で、動く水と滝を見られるようにする
+- status: todo
+- after: W7-SCENE, W8-WR41-WINDOW-RENDER, W8-WR42-SPLASH, W8-WR43-WATERFALL
+- done-when: (1) 草原の代役の走行体が水域に入ると、窓・しぶきが働く設定にする。(2) `GrasslandWorld` の川に落差を1か所足す。(3) 開発用の表示に、窓の範囲と水面の差を足す。(4) 人が見る場所・見どころを `PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/AssetSets, Game/GameModes/Grassland, Game/Debug, Scripts, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR47-FLIPBOOK-DRAW: 粒が、連番の絵のテクスチャを読んで描けるようにする
+- status: todo
+- gr: WR47
+- done-when: (1) GPU と CPU の粒の描画が、VFX の定義のフリップブック（テクスチャ・格子・再生）を実際に読む。(2) コマの間は、動きのベクトルのテクスチャがあればそれで補い、無ければ混ぜる。(3) 絵の種類（色と不透明度、または密度・温度）を定義で選べ、密度・温度は光と色の表で色にする。(4) フリップブックの無い定義の見た目は変わらない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Particle, Library/Core/Private/Particle, Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。今の GPU の粒のシェーダー（`Assets/Shaders/Particles/ParticleDraw.frag`）は模様を位相から計算していて、テクスチャを読まない。着手時に CPU の側（板）も確かめる。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR50-NVVAT-FORMAT: 形の変わるメッシュの列の形式 `nvvat.v0` を足す
+- status: todo
+- gr: WR50
+- done-when: (1) フレームごとの頂点数と三角形数、量子化した位置・法線・速さ、全体と各フレームの範囲、コマの速さ、材質の種類、速さの有無の印を持つ形式と、書き出し・読み込みを足す。フレームは別々に読める位置に置く。(2) 壊れたデータを理由を分けて断る。(3) `AssetKind` は World か新しい番号のどちらにするかを、既存の割り振りを調べて決める。(4) 形式を `Docs/Architecture/NVVATv0.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVVATv0.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR50 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR48-APIC: 焼き付け用の液体の計算（APIC）を CPU で作る
+- status: todo
+- gr: WR48
+- done-when: (1) `Library/Core/Public/Simulation/LiquidSolver.h` に、粒と格子を組み合わせた液体の計算（APIC）を置く。源（形・向き・速さ・時間）、遮る物（符号付き距離の関数）、重力、開いた境を持つ。(2) 圧力は、前処理つきの共役勾配法で解く。(3) 粒の数の偏りを直す処理を持つ。(4) 決定的で、スレッド数で結果が変わらない（足し合わせの順番を固定する）。(5) 1 歩の刻みを速さから決める。(6) 描画・AssetCook に頼らない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Simulation, Library/Core/Private/Simulation, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR48 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR44-GAS-2D: 2次元の煙の計算を格子の土台の上に作る
+- status: todo
+- after: W8-WR40-GRID-CORE
+- gr: WR44
+- done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。(4) 値が有限でなくなったら、その領域を初期化する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR47-FLIPBOOK-BAKE: 2次元の煙を CPU で計算し、連番の絵に焼く
+- status: todo
+- after: W9-WR47-FLIPBOOK-DRAW
+- gr: WR47
+- done-when: (1) `AssetCook --generate fluid-flipbook:<記述>` が、2次元の煙を計算し、密度・温度・動きのベクトルを、格子に並べた絵に焼く。(2) 記述（版つき）に、源・浮力・渦・消え方・長さ・コマ数・解像度・乱数の種を書く。(3) 終わりと始まりを混ぜて、繰り返しの継ぎ目を消せる。(4) 決定的で、スレッド数で結果が変わらない。(5) 一般の素材の例を1つ（煙の塊）足し、書き方を文書に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Simulation, Library/Core/Private/Simulation, Library/Core/CMakeLists.txt, Assets/Particles, Docs/Architecture, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR51-GLTF-SEQUENCE: 連番の glTF から `nvvat` を焼く
+- status: todo
+- after: W9-WR50-NVVAT-FORMAT
+- gr: WR51
+- done-when: (1) `AssetCook` が、番号付きの glTF/GLB の列を読み、`nvvat` に焼く。位置・法線・（あれば）速さの属性を使い、速さが無ければ 0 にして警告する。(2) 座標系と縮尺は、既存の取り込みの設定に従う。(3) 欠けた番号・大きさの上限を超えたフレームは、番号を添えて誤りにする。(4) 手順を文書に書く（ほかの道具で流体を計算して書き出すときの条件を含む）。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Docs/Architecture, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR51 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR49-LIQUID-BAKE: 液体を計算し、表面をメッシュの列にして `nvvat` に焼く
+- status: todo
+- after: W9-WR48-APIC, W9-WR50-NVVAT-FORMAT, W4-WR20-CAVE-MESH
+- gr: WR49
+- done-when: (1) `AssetCook --generate fluid-liquid:<記述>` が、記述（版つき。源・遮る物・大きさ・解像度・長さ・コマの速さ）から液体を計算する。(2) 粒から距離の格子を作って滑らかにし、等値面の部品でフレームごとのメッシュにする。(3) 三角形の上限に合わせて簡略化し、面の速さを頂点に移す。(4) `nvvat` に書き、フレームごとの三角形の数と全体の大きさを記録に出す。(5) 決定的。例の記述を1つ（段を落ちる水）足し、文書に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook, Library/Core/Public/Simulation, Library/Core/Private/Simulation, Assets/TerrainSpecs/GrasslandWorld, Docs/Architecture, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR49 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR44-GAS-3D: 3次元の煙の計算を足す
+- status: todo
+- after: W9-WR44-GAS-2D, W8-WR40-GRID-3D
+- gr: WR44
+- done-when: (1) 2次元と同じ段を3次元で動かす（既定 64³、上限 128³）。(2) 遮る物は球・箱・カプセル。(3) 圧力の繰り返しの回数を品質の段で変える。(4) 領域ごとのメモリを記録に出し、合計の上限を守る。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR44-GAS-MULTIGRID: 圧力の解きに、粗い格子を併用する方法を足す
+- status: todo
+- after: W9-WR44-GAS-3D
+- gr: WR44
+- done-when: (1) 2次元と3次元の圧力の解きで、粗い格子の補正を併用する方法を選べる。遮る物と開いた境を、粗い格子でも正しく扱う。(2) 既定は Jacobi のまま。(3) 格子の段の数と繰り返しの回数を設定で持つ。(4) 格子の大きさが2のべきでないときの扱いを決める。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR45-GAS-RENDER: 煙の領域を描く
+- status: todo
+- after: W9-WR44-GAS-3D
+- gr: WR45
+- done-when: (1) 3次元の密度を画面の半分の解像度で光線に沿って積分し、深度に合わせて拡大して合成する。2次元は板として描く。(2) 太陽の影（既存の影の地図）と、煙の中の自分の影の近似、空由来の光（屋内の度合いがあれば掛ける）を入れる。(3) 霧の向こうの煙には霧が掛かり、煙の中の物は煙に隠れる。水面・半透明・雲との順番を決めて書く。(4) 反応のマスクを書く。(5) 品質の段で歩幅と解像度を変える。(6) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- weight: heavy
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR45 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR46-VFX-FLUID: VFX の定義に、格子の流体のエミッタのモジュールを足す
+- status: todo
+- after: W9-WR45-GAS-RENDER
+- gr: WR46
+- done-when: (1) `VfxEffectAsset` に、領域（2次元か3次元・大きさ・解像度・向き）、源（エミッタの位置・速度・発生量から）、浮力・渦・消え方・風、色（温度と密度から）のモジュールを足す。(2) スキーマ・取り込み・検査・書き出し・Bridge の資産の編集に、ほかのモジュールと同じ形で乗せる。(3) 効果が終わったら、煙が消えるまで領域を残してから返す。(4) GPU で描けない経路では描かず、警告を1回だけ出す。(5) 一般の素材の効果を2つ（立ちのぼる煙・地を這う塵）足す。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Particle, Library/Core/Private/Particle, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Assets/Particles, Game/Bridge, Docs, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR46 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-WR50-VAT-PLAYBACK: `nvvat` を再生して描く
+- status: todo
+- after: W9-WR50-NVVAT-FORMAT, W6-WR30-PASS-SHADING, W6-WR30-PASS-MOTION
+- gr: WR50
+- done-when: (1) `FluidMeshSequenceComponent`（資産・速さ・繰り返し・始まりの時刻・材質。シーンに保存できる）が再生する。(2) GPU に置く再生用のメッシュは今のフレームだけ。次のフレームは CPU で先読みできる。フレームは切り替え、間は速さがある場合だけ頂点を動かす。(3) 速さがあれば動きのベクトルを求める。速さが無い場合・繰り返しの境・時間の飛びでは履歴を無効にし、反応のマスクに入れる。(4) 材質は、不透明・半透明・水面と同じ屈折を選べる。(5) 範囲の外・遠くでは止める。(6) 計画書の「描画の項目に共通の完了条件」を満たす。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component, Library/Core/Private/Component, Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR50 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
+## W9-SCENE: 確認用の地形の組に、煙と、焼いた液体の再生を置く
+- status: todo
+- after: W8-SCENE, W4-SCENE, W3-SCENE, W9-WR46-VFX-FLUID, W9-WR47-FLIPBOOK-BAKE, W9-WR50-VAT-PLAYBACK, W9-WR49-LIQUID-BAKE
+- done-when: (1) `GrasslandWorld` に、立ちのぼる煙・地を這う塵・連番の絵の煙・焼いた液体の再生を1つずつ置く（開発ビルドだけ）。(2) 開発用の表示に、動いている領域の数・解像度・メモリを足す。(3) 人が見る場所・見どころを `PROGRESS.md` に書く。(4) この計画の全部の機能について、場面の入り方と見る場所の一覧を `Docs/Architecture/WorldFeatures.md` にまとめる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Assets/Particles, Game/GameModes/Grassland, Game/Debug, Scripts, Docs/Architecture/WorldFeatures.md, TASKS.md, PROGRESS.md
+- notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
+
 ## TEST-REMOVE-1114: 試験をすべて消す(このライブラリでは試験を作らない・回さない)
 - status: done
 - weight: standard
