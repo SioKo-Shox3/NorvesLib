@@ -25690,3 +25690,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 公開の型・格子の持ち方・初期化と登録: 着地(直し 0 回)
 - U2 壁と遮る物だけの 1 歩(静水の復元・HLL・摩擦・CFL): 着地(直し 0 回)
 - U3 流入と流出の境: 着地(直し 0 回)
+- U4 帯に分けた並列と仕上げのビルド: 着地(直し 0 回)

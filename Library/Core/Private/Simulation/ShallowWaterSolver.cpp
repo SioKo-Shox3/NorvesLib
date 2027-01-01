@@ -4,6 +4,7 @@
  */
 
 #include "Simulation/ShallowWaterSolver.h"
+#include "Thread/JobSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -266,10 +267,11 @@ namespace NorvesLib::Core::Simulation
         {
             return ShallowWaterResult::InvalidDimensions;
         }
-        // 更新前後の格子と行ごとの集計を合わせたバイト数が size_t に収まることを確かめる。
+        // 1 行を 1 帯にした場合でも、格子、行の集計、帯の成否の合計バイト数が size_t に収まるようにする。
         constexpr size_t BytesPerCell = 4 * sizeof(double) + sizeof(uint8_t) + sizeof(Cell);
-        if (width > (SIZE_MAX - sizeof(RowStats)) / BytesPerCell ||
-            height > SIZE_MAX / (width * BytesPerCell + sizeof(RowStats)))
+        constexpr size_t MaxRowOverhead = sizeof(RowStats) + sizeof(uint8_t);
+        if (width > (SIZE_MAX - MaxRowOverhead) / BytesPerCell ||
+            height > SIZE_MAX / (width * BytesPerCell + MaxRowOverhead))
         {
             return ShallowWaterResult::CellCountOverflow;
         }
@@ -301,10 +303,13 @@ namespace NorvesLib::Core::Simulation
             next.Obstacles.resize(count);
             Container::VariableArray<Cell> scratch(count);
             Container::VariableArray<RowStats> rows(height);
+            const size_t bandCount = 1 + (height - 1) / static_cast<size_t>(config.RowsPerBand);
+            Container::VariableArray<uint8_t> bandSucceeded(bandCount);
             next.Apply(initial);
             m_Grid = std::move(next);
             m_Next.swap(scratch);
             m_Rows.swap(rows);
+            m_BandSucceeded.swap(bandSucceeded);
         }
         catch (const std::bad_alloc&)
         {
@@ -656,6 +661,28 @@ namespace NorvesLib::Core::Simulation
         return true;
     }
 
+    void ShallowWaterSolver::SwapRows(size_t zBegin, size_t zEnd) noexcept
+    {
+        // 貸し出した配列のアドレスを保ち、元の値を作業配列に残す。等しい値は触らず、0 の符号も保つ。
+        const size_t end = zEnd * m_Width;
+        for (size_t i = zBegin * m_Width; i < end; ++i)
+        {
+            Cell& next = m_Next[i];
+            if (next.Depth != m_Grid.Depth[i])
+            {
+                std::swap(m_Grid.Depth[i], next.Depth);
+            }
+            if (next.DischargeX != m_Grid.DischargeX[i])
+            {
+                std::swap(m_Grid.DischargeX[i], next.DischargeX);
+            }
+            if (next.DischargeZ != m_Grid.DischargeZ[i])
+            {
+                std::swap(m_Grid.DischargeZ[i], next.DischargeZ);
+            }
+        }
+    }
+
     ShallowWaterStepResult ShallowWaterSolver::Step(double maxTimeStep) noexcept
     {
         if (m_Grid.Depth.empty())
@@ -667,9 +694,65 @@ namespace NorvesLib::Core::Simulation
             return {ShallowWaterResult::InvalidTimeStep};
         }
         double lambda = 0.0;
-        if (!PrepareBoundaries(lambda) || !MeasureWaveSpeeds(0, m_Height))
+        if (!PrepareBoundaries(lambda))
         {
             return {ShallowWaterResult::NumericalFailure};
+        }
+
+        // 各升目は更新前の格子だけから決まり、共有する面の流束は両側で同じ関数に同じ順で引数を渡して求める。
+        // 集計は帯をまたいで行の昇順に固定するので、スレッド数や帯の行数が変わっても丸めの順は変わらない。
+        const auto runBand = [this](size_t band, const auto& processRows) noexcept
+        {
+            const size_t rows = static_cast<size_t>(m_Config.RowsPerBand);
+            const size_t begin = band * rows;
+            return processRows(begin, begin + std::min(rows, m_Height - begin));
+        };
+        const auto forBands = [&](const auto& processRows) noexcept
+        {
+            const size_t bandCount = m_BandSucceeded.size();
+            const auto run = [&](size_t band) noexcept
+            {
+                m_BandSucceeded[band] = runBand(band, processRows);
+            };
+            if (m_Config.Jobs)
+            {
+                try
+                {
+                    m_Config.Jobs->ParallelFor(bandCount, 1, run);
+                }
+                catch (const std::bad_alloc&)
+                {
+                    return ShallowWaterResult::AllocationFailed;
+                }
+                catch (...)
+                {
+                    return ShallowWaterResult::NumericalFailure;
+                }
+            }
+            else
+            {
+                for (size_t band = 0; band < bandCount; ++band)
+                {
+                    run(band);
+                }
+            }
+            for (uint8_t bSucceeded : m_BandSucceeded)
+            {
+                if (!bSucceeded)
+                {
+                    return ShallowWaterResult::NumericalFailure;
+                }
+            }
+            return ShallowWaterResult::Success;
+        };
+
+        auto result = forBands([this](size_t begin, size_t end) noexcept
+        {
+            return MeasureWaveSpeeds(begin, end);
+        });
+        if (result != ShallowWaterResult::Success)
+        {
+            return {result};
         }
 
         for (const auto& row : m_Rows)
@@ -687,9 +770,17 @@ namespace NorvesLib::Core::Simulation
             timeStep = std::min(timeStep, cflStep);
         }
         const double elapsed = m_ElapsedTime + timeStep;
-        if (!std::isfinite(elapsed) || !UpdateRows(0, m_Height, timeStep))
+        if (!std::isfinite(elapsed))
         {
             return {ShallowWaterResult::NumericalFailure};
+        }
+        result = forBands([this, timeStep](size_t begin, size_t end) noexcept
+        {
+            return UpdateRows(begin, end, timeStep);
+        });
+        if (result != ShallowWaterResult::Success)
+        {
+            return {result};
         }
 
         // 行の区切り方にかかわらず、行内は X の昇順、行の集計は Z の昇順で行う。
@@ -711,22 +802,24 @@ namespace NorvesLib::Core::Simulation
             return {ShallowWaterResult::NumericalFailure};
         }
 
-        // 全行の成功後に、貸し出した配列のアドレスを保って反映する。静水では 0 の符号も残す。
-        for (size_t i = 0; i < m_Next.size(); ++i)
+        // ジョブの登録中に先の帯が反映を終えることがある。今回反映した帯だけを元に戻せるようにする。
+        std::fill(m_BandSucceeded.begin(), m_BandSucceeded.end(), 0);
+        const auto swapRows = [this](size_t begin, size_t end) noexcept
         {
-            const Cell& next = m_Next[i];
-            if (next.Depth != m_Grid.Depth[i])
+            SwapRows(begin, end);
+            return true;
+        };
+        result = forBands(swapRows);
+        if (result != ShallowWaterResult::Success)
+        {
+            for (size_t band = 0; band < m_BandSucceeded.size(); ++band)
             {
-                m_Grid.Depth[i] = next.Depth;
+                if (m_BandSucceeded[band])
+                {
+                    runBand(band, swapRows);
+                }
             }
-            if (next.DischargeX != m_Grid.DischargeX[i])
-            {
-                m_Grid.DischargeX[i] = next.DischargeX;
-            }
-            if (next.DischargeZ != m_Grid.DischargeZ[i])
-            {
-                m_Grid.DischargeZ[i] = next.DischargeZ;
-            }
+            return {result};
         }
         m_ElapsedTime = elapsed;
         m_WaterVolume = volume;

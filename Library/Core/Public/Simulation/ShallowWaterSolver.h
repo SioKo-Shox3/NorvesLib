@@ -123,7 +123,7 @@ namespace NorvesLib::Core::Simulation
         /// 全区間を置き換える。同じ辺での重なりは認めず、指定のない範囲は壁とする。
         [[nodiscard]] ShallowWaterResult SetBoundaries(Container::Span<const ShallowWaterBoundary> boundaries) noexcept;
 
-        /// 有限で正の上限（秒）を指定して 1 歩進める。失敗時は格子と経過時間を変えない。
+        /// 有限で正の上限（秒）を指定して 1 歩進める。失敗時は格子、経過時間、水の量を変えない。
         [[nodiscard]] ShallowWaterStepResult Step(double maxTimeStep) noexcept;
 
         /// 初期化に成功してから進めた時間の合計（秒）。
@@ -205,6 +205,7 @@ namespace NorvesLib::Core::Simulation
         bool PrepareBoundaries(double& maxWaveSpeed) noexcept;
         bool MeasureWaveSpeeds(size_t zBegin, size_t zEnd) noexcept;
         bool UpdateRows(size_t zBegin, size_t zEnd, double timeStep) noexcept;
+        void SwapRows(size_t zBegin, size_t zEnd) noexcept;
 
         size_t m_Width = 0;
         size_t m_Height = 0;
@@ -212,6 +213,7 @@ namespace NorvesLib::Core::Simulation
         Grid m_Grid;
         Container::VariableArray<Cell> m_Next;
         Container::VariableArray<RowStats> m_Rows;
+        Container::VariableArray<uint8_t> m_BandSucceeded; // 帯ごとに別のバイトに書く。
         double m_ElapsedTime = 0.0;
         double m_WaterVolume = 0.0;
         Container::VariableArray<ShallowWaterBoundary> m_Boundaries;
