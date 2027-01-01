@@ -6232,8 +6232,12 @@ namespace NorvesLib::Core::Rendering
         packet.WorldFieldPuddleSources.clear();
         packet.WorldFieldPuddleSources.insert(packet.WorldFieldPuddleSources.end(),
                                               m_WorldFieldPuddleSources.begin(), m_WorldFieldPuddleSources.end());
+        packet.GridSimulationInputs.clear();
+        packet.GridSimulationInputs.insert(packet.GridSimulationInputs.end(),
+                                           m_GridSimulationInputs.begin(), m_GridSimulationInputs.end());
         // このフレームの入力を写し終えたら、容量を保ったまま空にする。
         m_WorldFieldInteractors.clear();
+        m_GridSimulationInputs.clear();
         packet.Scene.RibbonTrails = m_RibbonTrails;
         // 帯はこのパケットだけで使い、配列の容量は次のフレームにも再利用する。
         m_RibbonTrails.Clear();
@@ -6886,6 +6890,7 @@ namespace NorvesLib::Core::Rendering
             // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
             m_RibbonTrails.Clear();
             m_WorldFieldInteractors.clear();
+            m_GridSimulationInputs.clear();
         }
 
         // 書き込み完了をマーク（Writing→Ready）
@@ -8019,6 +8024,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
         viewContext.SnapshotWorldFieldDrynessSources = &packet->WorldFieldDrynessSources;
         viewContext.SnapshotWorldFieldPuddleSources = &packet->WorldFieldPuddleSources;
+        viewContext.SnapshotGridSimulationInputs = &packet->GridSimulationInputs;
         viewContext.SnapshotRibbonTrails = &packet->Scene.RibbonTrails;
         viewContext.SnapshotDecals = &packet->Scene.Decals;
         viewContext.SnapshotDistortions = &packet->Scene.Distortions;
@@ -9216,6 +9222,11 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources)
     {
         SanitizeWorldFieldPuddleSources(sources, m_WorldFieldPuddleSources);
+    }
+
+    void RenderingCoordinator::SetGridSimulationInputs(Container::Span<const GridSimulationFrameInput> inputs)
+    {
+        SanitizeGridSimulationFrameInputs(inputs, m_GridSimulationInputs);
     }
 
     void RenderingCoordinator::SetRibbonTrails(const RibbonTrailScene& trails)

@@ -434,10 +434,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
-- status: todo
+- status: blocked
 - after: W4-WR17-HOLE-FIELD
 - gr: WR17
-- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ（今は地表より下の始点で即座に当たる。`TerrainHeightFieldQuery.cpp`）・重なり・掃引・凸包との接触（`ConvexHeightFieldContact.cpp` は頂点を直に読む）・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 全部が同じ1つの判定の関数を使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
+- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ・重なり・掃引・凸包との接触・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。形の表裏は、球・箱・凸包は中心、カプセルは三角形に最も近い軸上の点（軸が三角形に触れるか貫くときは軸の中点）を基準点にして決める。基準点が真上・真下の実際の地表より下にあれば、隣の三角形の面を延長した平面の表側にあっても、どの三角形とも当たりにしない。基準点の真上・真下が開いた穴・読み込んでいないタイル・格子の外のときは、三角形の面の表裏だけで決める。掃引は接触時の基準点をこの規則で調べ、始点の基準点が地表より上にあれば、始点が面の裏側にあることを理由に除外しない。高さ場の座標は今と同じ単精度で扱い、その座標へ移すときの丸め（標高 8,849 m で最大 0.49 mm）より地表に近い位置の表裏は問わない。基準点が地表の裏まで進んだ形を押し戻さないことと、この丸めは、判定の限界として文書に書く。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 範囲の判定と、形の基準点が地表より下かの判定は、それぞれ 1 つの関数にまとめ、全部の問い合わせが同じものを使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -504,7 +504,10 @@
 ## W5-WR25-WATER-DESC: 湖と川の記述・検査・焼いた形式 `nvwtr.v0` を足す
 - status: todo
 - gr: WR25
-- done-when: (1) `Library/Core/Public/Water/WaterBodyDesc.h` に、湖（多角形・水面の高さ）、川（点ごとの位置・幅・深さ・水面の高さ・速さ、水源の流入量、出口の種類）、合流、水質（吸収・散乱・濁り・底の材質）の型を置く。(2) `*.water.json`（版つき）を読み、次を誤りにして位置と名前を添える: 出口の無い川、下流で高くなる水面、自分や別の川と交わる曲線、閉じていない・自分と交わる多角形、合流の輪、有限でない値、絶対値が 1,000,000 m を超える X・Z・幅・深さ・水面の高さ・底の高さ（上限は定数 1 か所）。上限と水面の上りは、単精度に直した値を単精度で計算して比べればよく、単精度への丸めで消える差（上限の付近で 0.0625 m 未満）は断っても通してもよい。曲線は、焼く折れ線の点が上限を超えたときに同じ誤りにし、折れ線に残らない曲線上の点は問わない。(3) `AssetKind::World` の形式 `nvwtr.v0` に焼き（`AssetCook` の world の振り分け・パッケージ・一覧・読み込みまで）、壊れたデータと上限を超える値を、理由を分けて断る読み込みを足す（上限の比べ方は (2) と同じ。深さは、焼いた水面と底の差を単精度で求めた値で比べる）。流れや泡の格子は「無くてもよい節」として場所だけ決める。(4) どの水域も水面と底の高さを持つ。位置から水域の番号・岸までの距離・水面の高さ・曲線上の位置を返す純関数を置く。X・Z が上限の外の問い合わせは無効な結果を返す。岸までの距離は、湖では多角形の辺までの符号付きの距離、川では `max_s(h(s) − |p − c(s)|)`（c は焼いた折れ線の点、h はその位置の半幅、p は問い合わせの点）と定義する。川の値は、岸で 0、外側で実際の距離に負号を付けた値になり、内側では実際の岸までの距離より小さくてもよい。精度を求めるのは上限の中だけで、この定義の値に対する誤差を 1 mm 以下とする。返す曲線上の位置は、`SampleWaterBody` では上の式の値が最大から 1 mm 以内の点、`SampleRiverCenterline` では中心線までの距離が最小から 1 mm 以内の点ならどれでもよく、水面の高さは返した位置の値と 1 mm 以内で合う。(5) 形式、値の上限とその比べ方、岸までの距離の定義（川の内側で実際の岸までの距離より小さくなることを含む）、上限の中での精度を `Docs/Architecture/NVWTRv0.md` に書く。
+- done-when: (1) 同じ湖か同じ川に流れ込む 2 本の川の中心線は、2 本の終点がちょうど同じ位置にあり、その点で触れるときだけ許す。それ以外の交差・接触・重なりは、終点までの距離や `join_tolerance_m` の値によらず `RiverIntersection` にし、位置と両方の川の名前を添える。支流と流入先の川の中心線の交点は今のままとし、交点から支流の終点までが支流に沿って `join_tolerance_m` 以内なら、何か所でも合流とみなして許す。
+  (2) 流入先の水面が川の終点の水面より高ければ、差の大きさや `join_tolerance_m` の値によらず `RisingSurface` にし、同じか低ければ通す。比べるのは、湖では湖の水面、川では `SampleRiverCenterline` が返す水面を単精度に直した値と、焼いた終点の単精度の水面とする。`join_tolerance_m` は平面の距離だけに使い、終点から流入先の岸までの距離・支流と流入先の中心線の交点・川の全長の下限の 3 つの使い方は変えない。
+  (3) `Docs/Architecture/NVWTRv0.md`・`WaterBodyDesc.h` のコメント・誤りの文が (1)(2) と合う。`NVWTRv0.md` の「2 つの値の和や差では、ずれは 0.0625 m 未満」を「0.1 m 未満」に直す。
+  (4) Debug の `AssetCook` と `Game` のビルドが通る。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Water, Library/Core/Private/Water, Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/CMakeLists.txt, Tools/AssetCook, Docs/Architecture/NVWTRv0.md, TASKS.md, PROGRESS.md
@@ -697,7 +700,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W8-WR40-GRID-CORE: 名前付きの格子と計算の段を RenderGraph で回す土台（2次元）を足す
-- status: todo
+- status: done
 - gr: WR40
 - done-when: (1) `GridSimulation` に、格子（名前・形式・解像度・今と前）と、計算の段（シェーダー・読む格子・書く格子・繰り返しの回数・定数）を登録し、RenderGraph の上で順番に走らせる。(2) 固定の刻みで 0〜上限の回数を回し、余りを描画の補間に使う。(3) 世界に固定した窓を持ち、升目の単位で移す。出てきた升目は境の値で埋める。窓が飛んだときは初期化する。(4) 資源は既存のフレームの持ち主と RenderGraph に任せ、使う側がフレームの番号を扱わない。(5) GameThread は設定と入力の一覧だけを `FramePacket` に載せる。(6) 計算を非同期のキューに載せるかは、既存の他の計算のパスと同じ扱いにする。(7) 登録が無ければ何も宣言しない。`WorldFieldPass` は載せ替えない。(8) 使い方を `Docs/Architecture/GridSimulation.md` に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -789,7 +792,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。今の GPU の粒のシェーダー（`Assets/Shaders/Particles/ParticleDraw.frag`）は模様を位相から計算していて、テクスチャを読まない。着手時に CPU の側（板）も確かめる。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR50-NVVAT-FORMAT: 形の変わるメッシュの列の形式 `nvvat.v0` を足す
-- status: todo
+- status: done
 - gr: WR50
 - done-when: (1) フレームごとの頂点数と三角形数、量子化した位置・法線・速さ、全体と各フレームの範囲、コマの速さ、材質の種類、速さの有無の印を持つ形式と、書き出し・読み込みを足す。フレームは別々に読める位置に置く。(2) 壊れたデータを理由を分けて断る。(3) `AssetKind` は World か新しい番号のどちらにするかを、既存の割り振りを調べて決める。(4) 形式を `Docs/Architecture/NVVATv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -13539,3 +13542,12 @@ TASK にした理由（判断の根拠）:
 - paths: Assets/Shaders/RTGI/DiffuseIndirectMain.glsl, Assets/Shaders/Common/TerrainLayerBlend.glsl, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/TerrainBlendShading.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/FramePacket.h, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/TerrainTrail.md, TASKS.md, PROGRESS.md
 - from: W3-WR16-TRAIL-DEPOSIT
 - notes: 統合ブランチのコードを読んで確かめた不具合で、実行はしていない。`AppendMegaInstance` は `bValid` も `bSplatValid` も立っていないときだけ `snapshot.Splat` に写すので、2 つ目以降の地形の値は捨てられる。シェーダーは、地形の印（`rayProxy.y`）が立つ全部の当たりで、その 1 組を読む。再現の条件は、`LayerTablePath` か塗りの違う `TerrainComponent` を 2 つ置き、RTGI を有効にすること。今の Game の場面にはスプラットの地形を 2 つ置くものが無いので、既存の場面の見た目は変わらない見込み。RenderThread と描画の記述子に触るので、絶対規則 6 の危険地帯に当たる。
+
+## W5-WR25-WATER-DESC-P1: 散布などの単発の cook が、`--out` や `--manifest` に入力と同じファイルを指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) `--kind world --format nvsct.v0.inst16` の単発の cook が、最初の書き出しより前に `--out` と `--manifest` の両方を、その cook が読んだファイル全部と比べる。1 つでも同じファイルなら、どのファイルも作らず、変えず、0 以外で終わる。比べるファイルは、`--input` の JSON（散布の規則と、手で置く配置の一覧の両方）、読み込んだ修正の記録（`.edits.json`）、参照する地形（`.nvtrn`、または地形スペックとその `TerrainSpecCookResult::InputFiles` の全部）とする。(2) 同じ確認が無いほかの単発の cook（`--kind raw`・`--kind texture`・`--kind audio`・草の場 `nvgfld.v0`・ナビ `nvnav.v0`）も、少なくとも `--input` のファイルを `--out`・`--manifest` と比べ、同じなら何も書かずに失敗する。texture で `--input` の代わりにチャンネルごとの画像を渡すときは、その画像の全部と比べる。(3) 同じファイルかどうかは既存の判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）を使い、新しい判定を作らない。(4) エラー文は日本語で、重なった入力のパスを示し、`--out` と `--manifest` のどちらに別のパスを指定すればよいかを書く。散布や草の場の入力を「地形の入力」と呼ばない。(5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・元データのハッシュは今と同じで、`CookerRevisions.h` の版は上げない。(6) `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、入力と同じファイルを出力先にすると何も書かずに止まることと、種類ごとに比べる入力を書く。(7) (1)〜(5) を差分とコードを読んで確かめ、種類ごとに、比べる入力・比較の場所・最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: W5-WR25-WATER-DESC
+- notes: 2 つの提案は同じ不具合。統合ブランチ 8b4c71dc0 のコードを読んで確かめた。実行はしていない。原因: `CookScatterAsset`（`SingleAssetCook.cpp:3075`）は `CookScatterSpecFile` で入力を読んだ後、出力先と比べずに `WriteSkeletalBinaryFile(packagePath, …)` を呼ぶ。手前の `ValidateSingleCookOutputs`（同 3423）は `--out` と `--manifest` どうしを比べるだけで、入力は見ない。P2 の `--manifest` については、散布の JSON を指定した場合、書き出しの前に既存のマニフェストとしての解析（`version` が 1 で `assets` の配列が要る）で失敗するので、今も上書きされない。ただし理由が分かりにくいので、同じ確認で止める。raw と texture は既存のマニフェストを読まずに書くので（`WriteRawOrTextureAsset`、同 239）、`--manifest` でも入力が上書きされる。ナビ（`NavCooker.cpp:812` 付近）は生成元の記録とだけ比べている。直し方の案: `ScatterSpecCookResult` に `InputFiles` を足し、`ScatterSpec.cpp` の `Cook` と `ScatterPlacementList.cpp` の両方で埋めて、既存の `GuardGeneratedOutputs`（同 882）に渡す。`--input` の比較は `CookSingleAsset` の `ValidateSingleCookOutputs` の直後（同 4225 付近）に 1 つ置けば、ナビ以外をまとめて守れる。ナビは生成元の記録との比較に `inputPath` を足す。`W5-WR25-WATER-DESC` のブランチは、草の場の `--input` の比較を `CookWorldSpecAsset` に入れ、`AssetKind::World` の文言を「出力先が入力ファイル「」「入力パスを正規化できません。」に変えている。先に統合されていればそれを使い、まだなら同じ文言にして統合の衝突を避ける。範囲の外: 草の場とナビが参照する別ファイル（種別表・地形・散布など）との比較、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。

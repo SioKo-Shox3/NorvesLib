@@ -34,6 +34,9 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedEnvironmentLoader.cpp
     Private/Asset/CookedMeshLoader.cpp
     Private/Asset/CookedMeshWireValidation.cpp
+    Private/Asset/CookedMeshSequenceLoader.cpp
+    Private/Asset/CookedMeshSequenceWriter.cpp
+    Private/Asset/CookedMeshSequenceReader.cpp
     Private/Asset/CookedSkeletalLoader.cpp
     Private/Asset/CookedSkeletalWireValidation.h
     Private/Asset/CookedSkeletalWireValidation.cpp
@@ -403,6 +406,10 @@ set(PRIVATE_SOURCES
     Private/Rendering/GrassBladeMesh.cpp
     Private/Rendering/WorldFieldPass.cpp
     Private/Rendering/WorldFieldTypes.cpp
+    Private/Rendering/GridSimulationTypes.cpp
+    Private/Rendering/GridSimulationPlan.cpp
+    Private/Rendering/GridSimulation.cpp
+    Private/Rendering/GridSimulationPass.cpp
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
@@ -784,6 +791,9 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedVideoFormat.h
     Public/Asset/CookedEnvironmentFormat.h
     Public/Asset/CookedMeshFormat.h
+    Public/Asset/CookedMeshSequenceFormat.h
+    Public/Asset/CookedMeshSequenceWriter.h
+    Public/Asset/CookedMeshSequenceReader.h
     Public/Asset/CookedSkeletalFormat.h
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
@@ -1115,6 +1125,10 @@ set(PUBLIC_HEADERS
     Public/Rendering/GrassPass.h
     Public/Rendering/WorldFieldPass.h
     Public/Rendering/WorldFieldTypes.h
+    Public/Rendering/GridSimulationTypes.h
+    Public/Rendering/GridSimulationPlan.h
+    Public/Rendering/GridSimulation.h
+    Public/Rendering/GridSimulationPass.h
     Public/Rendering/GrassGenerateReference.h
     Public/Rendering/GrassFieldGpuWindow.h
     Public/Rendering/GrassTileSelector.h

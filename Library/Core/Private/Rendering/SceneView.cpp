@@ -15,6 +15,7 @@
 #include "Rendering/ImpostorGBufferPass.h"
 #include "Rendering/GrassPass.h"
 #include "Rendering/WorldFieldPass.h"
+#include "Rendering/GridSimulationPass.h"
 #include "Rendering/SkyAtmospherePass.h"
 #include "Rendering/SkyOcclusionMapPass.h"
 #include "Rendering/OverheadHeightMapPass.h"
@@ -1499,6 +1500,9 @@ namespace NorvesLib::Core::Rendering
 
         // カメラに追従する世界フィールドを、ジオメトリの描画より先に更新する。
         AddPass(MakeUnique<WorldFieldPass>());
+
+        // 登録された領域の格子を更新して、後続の描画パスに公開する。
+        AddPass(MakeUnique<GridSimulationPass>());
 
         // GBufferPass: ジオメトリ→GBuffer MRT
         GBufferPassSettings gbufferSettings;
