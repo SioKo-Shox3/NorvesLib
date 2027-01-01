@@ -103,6 +103,8 @@ set(PRIVATE_SOURCES
     Private/Vegetation/ProtectionRegion.cpp
     Private/Vegetation/ProtectionRegionSet.cpp
     Private/Vegetation/ProtectionTerrainData.cpp
+    Private/Vegetation/TerrainLayerSamples.h
+    Private/Vegetation/TrailBaseGrid.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
@@ -890,6 +892,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionRegion.h
     Public/Vegetation/ProtectionRegionSet.h
     Public/Vegetation/ProtectionTerrainData.h
+    Public/Vegetation/TrailBaseGrid.h
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Rendering/GrassFieldRenderData.h

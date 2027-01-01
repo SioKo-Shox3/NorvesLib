@@ -25207,3 +25207,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 水からの距離は、焼いた地形にまだ値が無い。`waterDistanceMeters` を書いても適性 1 とみなし、警告に名前が出る。
 - Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
+- U1 焼いた層 `TRL0` の決まりと、地形から踏み跡の元の値の格子を作る関数を足す: 着地(直し 0 回)
