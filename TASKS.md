@@ -135,13 +135,15 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR06 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR07-SCATTER-APPLY: 植生の状態に合わせて、散布の個体を順位の順に出し入れする
-- status: blocked
+- status: todo
 - after: W1-WR05-VEGETATION-STATE
 - gr: WR07
-- done-when: (1) 散布の種ごとに、植生の分類（なし・草・低木・木）を NVSCT か種の表で持ち、分類があるものだけ対象にする。(2) `(Rank + 0.5) / 256 < 割合` の個体だけを出す（割合 1 で全部、0 で無し）。隠した個体は描画・当たり・空の遮蔽から外れ、戻すと同じ個体が戻る。ナビへ反映するための「隠れている個体の一覧とチャンクの版」を引ける（反映は W3-WR13-NAV-OVERLAY）。(3) 手で隠した印と、密度で隠した印を別に持つ。片方を解除しても、もう片方は残る。(4) 見えている個体の切り替えを遅らせる設定と、1 フレームに変える数の上限を持つ。(5) 手で隠した個体の保存に、密度で隠した個体を混ぜない。(6) 分類の無い散布の動きは今と同じ。
+- done-when: (1) 同じセルに `static-colliders` の項目が二つ以上あり、別々の項目が植生の分類のある散布 A と B を参照しているとき、A を外した後に、そのセルと重なるチャンクで B の印が変わったら、B の項目に加えて A の項目の分類のある種の当たり（鍵 0x03）も作り直し、A の当たりを除く。同じ名前の A が入れ直されていれば、新しい A の隠れていない個体の当たりを登録する。対象は登録済み（休眠中を含む）の項目で、休眠中なら保存してある当たりだけを差し替える。分類の無い散布の当たりと、セルの記述に直接書いた当たり（鍵 0x01）は登録し直さない。A を外しただけで、同じセルの分類のある散布の印がまだ変わっていない間は、A の当たりが残ってよい。
+  (2) 手の印か密度の印のどちらかが変わったチャンクは、隠れた個体の集合が変わらなくても `OnScatterHiddenChanged` で受け手に知らせる。一つの項目が分類のある A と B を参照し、B を手で隠してから A を外し、B に密度の印が付いたときに、A の当たりが外れる。描画・空の遮蔽・散布チャンクの当たり（鍵 0x02 と 0x04）は、今と同じく隠れた個体の集合が変わったときだけ更新する。印だけが変わったときに、セルの分類のある種の当たりをまとめて登録し直すのは認める。
+  (3) Debug の `Game` と `AssetCook` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Scatter, Library/Core/Private/Scatter, Library/Core/Public/Asset/CookedScatterFormat.h, Library/Core/Private/Asset, Library/Core/Private/Engine/Engine.cpp, Library/Core/CMakeLists.txt, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/ScatterBaker.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR07 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR03-ENV-LAYER: 地形から流れ・日当たり・風当たり・土の深さの層 `ENV0` を焼く
@@ -155,13 +157,19 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR03 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR04-HABITAT-COOK: 草の場と散布の cook が、種の適性から種と密度を決める
-- status: todo
+- status: done
 - after: W1-WR03-ENV-LAYER, W1-WR04-HABITAT-MODEL
 - gr: WR04
-- done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。(2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。(3) `ENV0` の無い地形では、その条件を 1 とみなして警告を1回出す。(4) 節の無い規則の出力は今と同じ。(5) 道・岩・水の抑え（既存の規則）は適性の後に掛ける。
+- done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。地形の入力は、記述（JSON）と焼いた地形（`.nvtrn`）のどちらも受け付ける。
+  (2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。
+  (3) `ENV0` の無い地形では、JSON と `.nvtrn` のどちらの入力でも、その条件を 1 とみなして警告を1回出す。
+  (4) 節の無い規則の出力は今と同じ。地形を焼いた出力（NVTRN）も今と同じで、層も欄も足さない。
+  (5) 草の場で JSON を入力にするときは、道・岩・湿り・傾斜の抑えと密度のペイントを掛けた密度を、上限の 1 で切る前・8 ビットに丸める前の値で受け取り、適性を掛けてから上限で切り、最後に 1 回だけ丸める。基準密度 `grass_density.base` が 1 を超えてもエラーにしない。
+  (6) 草の場で `.nvtrn` を入力にするときは、保存済みの `GRS0` に適性を掛けて 1 回丸める近似を認める。抑えた密度が 1 を超えない地形では JSON との差が 1/255 以内で、1 を超えて切られた分は戻らないことを `Docs/Architecture/NVGFLDv0.md` に書く。
+  (7) 散布では、適性を掛けた密度に、層の倍率と道・湿りなどの除外が今と同じに効く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Tools/AssetCook/GrassFieldCooker.h, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Assets/Vegetation, Docs/Architecture/NVGFLDv0.md, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/GrassFieldCooker.h, Tools/AssetCook/GrassFieldCooker.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/TerrainMasks.h, Tools/AssetCook/TerrainMasks.cpp, Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainLayers/TerrainLayerGrid.h, Tools/AssetCook/TerrainLayers/TerrainLayerGrid.cpp, Tools/AssetCook/TerrainLayers/TerrainRecipeLayer.cpp, Assets/Vegetation, Docs/Architecture/NVGFLDv0.md, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR04 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-SCENE: 草原の場面に、別の地形の組を選ぶ引数と、確認用の組 `GrasslandWorld` を足す
@@ -182,7 +190,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。保護の対象は植生と踏み跡だけで、行動の制限ではないことをコメントに書く。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR09-PROTECTION-APPLY: 植生の状態が、凍結した升目を動かさない
-- status: todo
+- status: done
 - after: W2-WR08-PROTECTION-MAP, W1-WR05-VEGETATION-STATE
 - gr: WR09
 - done-when: (1) 植生の状態の刻みが、升目の変化の量に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない（飛ばす）。(2) 領域が後から変わったら、次の `Advance` から効く。(3) 踏み倒しの一時的な見た目（`WorldFieldPass`）は変えない。(4) 踏み跡の場が同じ問い合わせを使えるよう、升目の並びでまとめて引く口を足す。
@@ -191,12 +199,12 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR09 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR08-PROTECTION-COOK: 地形の記述の保護の領域を `PRT0` に焼く
-- status: todo
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS, W2-WR08-PROTECTION-MAP
 - gr: WR08
-- done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層を書かず、出力は今と同じ。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
+- done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層も一覧も書かず、地形のパッケージと manifest の地形の行は今と同じ。manifest から消すのは、前に地形と一緒に焼いた一覧の行（既存の地形の行が `nvtrn.v0.height16`・`Trn0` で、一覧の行が `raw.v0`、項目名が「地形の項目名 + `.protection.json`」、パッケージと `source_hash` が地形の行と同じ）だけにする。それ以外の行は残し、残る行のパッケージと出力先が重なるときは今までどおり止める。モデルの衝突形状など、地形以外の焼き込みの競合の検査は変えない。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
-- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainCooker.h, Tools/AssetCook/TerrainCooker.cpp, Docs/Architecture/NVTRNv0.md, Tools/AssetCook/TerrainLayers, TASKS.md, PROGRESS.md
+- paths: Tools/AssetCook/TerrainSpec.h, Tools/AssetCook/TerrainSpec.cpp, Tools/AssetCook/TerrainLayers, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/CMakeLists.txt, Scripts/CookAssets.ps1, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR08 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR10-SCATTER-EDITS: 散布の手の修正を差分で持ち、作り直しの後に当て直す
@@ -295,7 +303,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-FORMAT: `NVCOL` に三角形メッシュと境界の木を足し、cook で焼く
-- status: todo
+- status: done
 - gr: WR19
 - done-when: (1) `NVCOL` に三角形メッシュの種類を足す。頂点は塊ごとの範囲で 16bit に量子化し、隣の三角形の番号、三角形の組ごとの表面の名前、焼いた境界の木を持つ。1 つの塊は 64 k 三角形までで、超えたら分ける。(2) 読み込みが、範囲外の番号・つぶれた三角形・木の輪・大きさの食い違いを、理由を分けて断る。(3) 取り込みの設定（sidecar）で、静的なモデルの当たりに三角形メッシュを選べる。(4) 既存の形の読み書きとバイト列は変わらない。(5) `Docs/Architecture/NVCOLv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -13412,3 +13420,39 @@ TASK にした理由（判断の根拠）:
   - 影響: `SceneView` は描画の登録を `ComponentId` で引く(`SceneView.h` の `m_MeshProxyIndex` など)ので、番号が重なると 2 つの部品の登録が同じ鍵になる。`bBegunPlay` が写ると、開始していない部品が開始済みの扱いになり、開始の処理が走らない。
   - 今、リポジトリの中にこの関数を呼ぶ所は無い。公開ヘッダにある関数なので、消さずに正しく動くように直す。
   - 手本: `World.cpp` 780 行、`SceneSerializer.cpp` 1534 行、`ScriptBindingContext.cpp` 217 行が、同じ除外の関数を使っている。渡すクラスは写す先(`dstClass`)、欄は `dstProperty` にする。
+
+## W1-WR07-SCATTER-APPLY-P1: 散布やセルの当たりを登録し直しても、変わっていない当たりの重なりに `OverlapEnd` と `OverlapBegin` を出さない
+- status: todo
+- after: W1-WR07-SCATTER-APPLY
+- done-when: (1) 登録済みの鍵の静的な当たりを新しい一覧へ差し替えるとき、形・ワールドでの位置と向きと寸法・レイヤー・マスク・`UserData`・表面の指定が前と同じ当たりは、同じ `ColliderHandle`（番号と世代）を引き継ぐ。同じ内容の当たりが複数あるときは 1 対 1 で対応させ、1 つのハンドルを 2 つの当たりに使わない。一覧から消えた当たりのハンドルは今と同じく世代を進めて無効にし、増えた当たりには新しいハンドルを割り当てる。
+  (2) 次の 3 つの登録し直しが (1) の差し替えを通る。`ScatterSystem::SetInstanceHidden` などで個体を隠す・戻すとき（`RefreshColliderChunk`）。チャンクの中で当たりを持つ種の組が変わったとき（`ReconcileColliderChunk`）。セルの記述の散布から作る当たりを作り直すとき（`StaticColliderPayloadHandler` の作り直し）。
+  (3) 当たりのある種を 2 本置いたチャンクで、トリガーを片方だけに重ね、もう片方を隠して固定ステップを 1 回進めても、重なりが続く側に `OverlapEnd` と `OverlapBegin` が出ない。もう片方を戻したときも同じ。トリガーが重なっている個体そのものを隠したときは `OverlapEnd` が 1 回、戻したときは `OverlapBegin` が 1 回出る。
+  (4) 固定ステップ・可変キャラクター処理・入力収集の最中に頼まれた差し替えは、今と同じく次のステップの入口で頼まれた順に反映し、そのときも (1) を満たす。同じ鍵の登録・解除・差し替えが続けて保留されても、最後の状態が頼まれた順の結果と一致する。
+  (5) 差し替える一覧に不正な当たりがあれば、前の登録を残したまま失敗を返す。登録していない鍵の扱い、同じ鍵の二重登録を断る動き、チャンクを外す・散布を外す・受け手を替えるときの解除の動きは変えない。
+  (6) 差し替えの約束（引き継ぐ条件と、ハンドルが無効になる条件）を、宣言のコメントと `Docs/Architecture/PhysicsQueries.md` に日本語で書く。
+  (7) (1)〜(5) をコードの追跡で確かめ、(3) の例の 1 歩ごとの組とハンドルを `PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics/Public/Physics/IPhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Core/Public/Scatter/ScatterSystem.h, Library/Core/Private/Scatter/ScatterSystem.cpp, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
+- from: W1-WR07-SCATTER-APPLY
+- notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+
+## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
+- status: todo
+- after: W2-WR10-SCATTER-EDITS
+- done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
+  (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。
+  (3) 手の修正で元の個体のチャンクを探す処理（`FindScatterChunk` と、1 つのセルだけを評価する処理）も、(1)・(2) と同じ境目を使う。自動の配置が置いた個体は、境目の隙間や地形の端にあっても、消す・変える記録の対象として見つかる。境目の計算は 1 か所にまとめる。
+  (4) 手で置く配置の一覧（`ScatterPlacementList.cpp`）も、`floor((位置 - 原点) / chunk_size_m)` ではなく同じ境目でチャンクを決める。`chunk_size_m` が 3.2 で位置が 3.2 の個体を焼ける。格子の外の位置を拒む条件は今と同じ。
+  (5) 幅を `float32` でぴったり表せる入力（32 m など）の出力は、バイト単位で今と変わらない。NVSCT の形式と、`EncodeScatterInstance`・`DecodeScatterInstance` の範囲の検査は変えない。
+  (6) `Docs/Architecture/NVSCTv0.md` の、チャンクが所有する範囲の説明と、配置の一覧のチャンクの求め方の説明を、実装に合わせる。
+  (7) notes の再現条件が失敗しなくなることと (1)〜(5) を、差分とコードと式を追って確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: W2-WR10-SCATTER-EDITS
+- notes: 統合ブランチの fd19d9870 のコードを読み、式を計算して確かめた。cook は実行していない。
+  原因: `PlaceScatterChunk` は `double` の `ChunkSizeM` で境目を決めるが、`ScatterBaker.cpp` は `float32` に丸めた `ChunkSizeMeters` を `EncodeScatterInstance` に渡し、そこで範囲の外と判定されて cook 全体が失敗する。
+  再現条件: 原点 0、タイル幅 32 m、`chunk_size_m=3.2`、種の名前 `type_a`、`seed` 12345、`min_spacing_m` 2.104531031743875、除外条件なし、密度は受理確率が 1 になる値。セル (2,1) の X は 3.2000000199999996 で、間引きの後も残る。自動の配置はチャンク 1 に入れるが、書き出し側のチャンク 1 の下端は 3.200000047683716 なので失敗する。
+  配置の一覧でも同じ取り違えがある。幅 3.2 m では、位置が 3.2・6.4・12.8・16.0 などの切りのよい値のときに「個体を NVSCT のレコードへ量子化できません」になる計算になる。
+  今ある `Assets/Scatter` の 2 つの入力は幅 32 m なので、この失敗は起きない。
+  W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。

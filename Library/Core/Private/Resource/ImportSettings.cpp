@@ -2,6 +2,7 @@
 #include "Resource/AudioImportSettings.h"
 #include "Resource/ClipImportSettings.h"
 #include "Asset/AssetPackageFormat.h"
+#include "Scene/SurfaceRegistry.h"
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -16,12 +17,49 @@ namespace NorvesLib::Core::AssetImport
                 static_cast<float>(value) > 0.0f && static_cast<float>(value) <= 1.0f;
         }
 
+        bool IsSurfaceNameValid(const Container::AnsiString& name) noexcept
+        {
+            if (name.empty() || name.size() > Scene::SurfaceRegistry::MaximumNameBytes)
+            {
+                return false;
+            }
+            for (const char ch : name)
+            {
+                if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') || ch == '_'))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool IsTriangleMeshValid(const TriangleMeshImportSettings& mesh) noexcept
+        {
+            if (mesh.MaxTrianglesPerChunk < 1 || mesh.MaxTrianglesPerChunk > 65536 ||
+                !IsCollisionRatioValid(mesh.MaxQuantizationStep) ||
+                mesh.MaxLeafTriangles < 1 || mesh.MaxLeafTriangles > 16 ||
+                (!mesh.Surface.empty() && !IsSurfaceNameValid(mesh.Surface)) ||
+                mesh.Surfaces.size() > TriangleMeshImportSettings::MaxSurfaceMappings)
+            {
+                return false;
+            }
+            for (const auto& [material, surface] : mesh.Surfaces)
+            {
+                if (material.empty() || !IsSurfaceNameValid(surface))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         bool IsCollisionValid(const CollisionImportSettings& settings) noexcept
         {
             using Mode = CollisionImportMode;
             const auto mode = settings.Mode;
             const double weight = settings.PerBoneMinWeight;
-            if (mode > Mode::PerBoneCapsules || settings.CapsuleAxis > CollisionImportCapsuleAxis::Pca ||
+            if (mode > Mode::TriangleMesh || settings.CapsuleAxis > CollisionImportCapsuleAxis::Pca ||
                 (settings.bBoxYawOnly && settings.bBoxAabb) ||
                 !IsCollisionRatioValid(settings.CapsuleRadiusPercentile) ||
                 !IsCollisionRatioValid(settings.CompoundMinVolumeRatio) ||
@@ -34,7 +72,7 @@ namespace NorvesLib::Core::AssetImport
             }
 
             // 骨ごとのカプセルでは capsule 欄のうち半径の割合だけを使う。
-            constexpr CollisionImportSettings defaults;
+            const CollisionImportSettings defaults;
             return (mode == Mode::Box || (!settings.bBoxYawOnly && !settings.bBoxAabb)) &&
                 (mode == Mode::Capsule || settings.CapsuleAxis == defaults.CapsuleAxis) &&
                 (mode == Mode::Capsule || mode == Mode::PerBoneCapsules ||
@@ -42,7 +80,9 @@ namespace NorvesLib::Core::AssetImport
                 (mode == Mode::Compound || (settings.CompoundMaxParts == defaults.CompoundMaxParts &&
                     settings.CompoundMinVolumeRatio == defaults.CompoundMinVolumeRatio)) &&
                 (mode == Mode::Convex || settings.ConvexMaxVertices == defaults.ConvexMaxVertices) &&
-                (mode == Mode::PerBoneCapsules || settings.PerBoneMinWeight == defaults.PerBoneMinWeight);
+                (mode == Mode::PerBoneCapsules || settings.PerBoneMinWeight == defaults.PerBoneMinWeight) &&
+                (mode == Mode::TriangleMesh ? IsTriangleMeshValid(settings.TriangleMesh) :
+                    settings.TriangleMesh == defaults.TriangleMesh);
         }
     }
 
@@ -255,6 +295,29 @@ namespace NorvesLib::Core::AssetImport
             writer.AppendDouble(settings.CapsuleRadiusPercentile);
             writer.AppendDouble(settings.PerBoneMinWeight);
             break;
+        case CollisionImportMode::TriangleMesh:
+        {
+            const auto& mesh = settings.TriangleMesh;
+            writer.Append(TriangleMeshBuildVersion, 4);
+            writer.Append(mesh.MaxTrianglesPerChunk, 4);
+            writer.AppendDouble(mesh.MaxQuantizationStep);
+            writer.Append(mesh.MaxLeafTriangles, 4);
+            writer.AppendString(mesh.Surface);
+            writer.Append(mesh.Surfaces.size(), 4);
+            Container::AnsiString name;
+            for (const auto& [material, surface] : mesh.Surfaces)
+            {
+                name.clear();
+                name.reserve(material.size());
+                for (const uint8_t byte : material)
+                {
+                    name.push_back(static_cast<char>(byte));
+                }
+                writer.AppendString(name);
+                writer.AppendString(surface);
+            }
+            break;
+        }
         case CollisionImportMode::Sphere:
         case CollisionImportMode::None:
             break;

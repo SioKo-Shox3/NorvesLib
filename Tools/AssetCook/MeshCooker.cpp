@@ -2746,6 +2746,8 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool CookMeshCollision(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
+                               const JsonValue& root, Core::Container::Span<const PrimitiveInfo> primitives,
+                               Core::Container::Span<const MeshRepairGroup> ranges,
                                uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
                                AnsiStringView logicalPath, bool bCollisionOnly, CollisionCookResult& out, AnsiString& error)
         {
@@ -2773,9 +2775,115 @@ namespace NorvesLib::Tools::AssetCook
             CollisionFitInput input;
             input.Positions = positions;
             input.Indices = indices;
-            if (!CookCollisionShapes(input, settings.Collision, logicalPath, out, error))
+            VariableArray<uint32_t> collisionIndices;
+            size_t compared = 0, reversed = 0;
+            VariableArray<uint16_t> surfaces;
+            VariableArray<String> names;
+            if (settings.Collision.Mode == AssetImport::CollisionImportMode::TriangleMesh)
+            {
+                const auto& mesh = settings.Collision.TriangleMesh;
+                AssetImport::SourceMaterialCatalog catalog;
+                if (AssetImport::ReadSourceMaterialCatalog(root, catalog) != AssetImport::SettingsResult::Success)
+                {
+                    error = "衝突形状の材質名を読み取れません。glTF の materials を確認してください。";
+                    return false;
+                }
+                for (const auto& mapping : mesh.Surfaces)
+                {
+                    const auto& key = mapping.first;
+                    if (std::none_of(catalog.begin(), catalog.end(), [&](const auto& material) { return material.Name == key; }))
+                    {
+                        error = "collision.triangleMesh.surfaces のキー「";
+                        for (uint8_t byte : key)
+                        {
+                            if (byte == 0)
+                            {
+                                error += "\\u0000";
+                            }
+                            else
+                            {
+                                error += static_cast<char>(byte);
+                            }
+                        }
+                        error += "」に一致する材質がありません。glTF の materials にある名前に直すか、キーを削除してください。";
+                        return false;
+                    }
+                }
+
+                // 修復で空になった範囲も元の primitive と同じ番号で参照する。
+                surfaces.resize(indices.size() / 3);
+                for (size_t i = 0; i < primitives.size(); ++i)
+                {
+                    const auto& primitive = primitives[i];
+                    const AnsiString* name = &mesh.Surface;
+                    if (primitive.bHasMaterial)
+                    {
+                        if (primitive.MaterialIndex >= catalog.size())
+                        {
+                            error = "glTF の primitive の material が materials の範囲外です。";
+                            return false;
+                        }
+                        const auto found = mesh.Surfaces.find(catalog[primitive.MaterialIndex].Name);
+                        if (found != mesh.Surfaces.end())
+                        {
+                            name = &found->second;
+                        }
+                    }
+                    const auto found = std::find(names.begin(), names.end(), *name);
+                    const auto surface = static_cast<uint16_t>(found - names.begin());
+                    if (found == names.end())
+                    {
+                        names.push_back(*name);
+                    }
+                    const size_t first = ranges.empty() ? 0 : ranges[i].IndexStart / 3;
+                    const size_t count = ranges.empty() ? surfaces.size() : ranges[i].IndexCount / 3;
+                    std::fill_n(surfaces.begin() + first, count, surface);
+                }
+
+                // 描画では索引順の外積と逆の側が表になる。衝突用は全ての面で外積を表に向ける。
+                collisionIndices = indices;
+                for (size_t i = 0; i < collisionIndices.size(); i += 3)
+                {
+                    std::swap(collisionIndices[i + 1], collisionIndices[i + 2]);
+
+                    // 頂点法線は滑らかに見せるために面の向きとずれるので、モデル全体の警告にだけ使う。
+                    const auto& a = vertices[collisionIndices[i]];
+                    const auto& b = vertices[collisionIndices[i + 1]];
+                    const auto& c = vertices[collisionIndices[i + 2]];
+                    double ab[3], ac[3], normal[3];
+                    for (size_t axis = 0; axis < 3; ++axis)
+                    {
+                        ab[axis] = static_cast<double>(b.Position[axis]) - a.Position[axis];
+                        ac[axis] = static_cast<double>(c.Position[axis]) - a.Position[axis];
+                        normal[axis] = static_cast<double>(a.Normal[axis]) + b.Normal[axis] + c.Normal[axis];
+                    }
+                    const double x = ab[1] * ac[2] - ab[2] * ac[1];
+                    const double y = ab[2] * ac[0] - ab[0] * ac[2];
+                    const double z = ab[0] * ac[1] - ab[1] * ac[0];
+                    if ((normal[0] == 0.0 && normal[1] == 0.0 && normal[2] == 0.0) ||
+                        (x == 0.0 && y == 0.0 && z == 0.0))
+                    {
+                        continue;
+                    }
+                    ++compared;
+                    if (x * normal[0] + y * normal[1] + z * normal[2] < 0.0)
+                    {
+                        ++reversed;
+                    }
+                }
+                input.Indices = collisionIndices;
+            }
+            if (!CookCollisionShapes(input, settings.Collision, logicalPath, out, error, {surfaces, names}))
             {
                 return false;
+            }
+            if (reversed > compared / 2)
+            {
+                std::fprintf(stderr,
+                             "AssetCook warning: asset=%.*s 比較できた三角形の過半数で、面の向きが頂点法線の和と逆です。"
+                             "描画でも裏返って見えるはずです。mesh.winding を見直してください。"
+                             "axes.mirrorX で左右を反転する場合は auto を指定してください。\n",
+                             static_cast<int>(logicalPath.size()), logicalPath.data());
             }
             out.SourceHash = sourceHash;
             return true;
@@ -2936,7 +3044,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            if (!CookMeshCollision(vertices, indices, gltfSourceHash, materials.Import.Settings.Geometry, logicalPath,
+            if (!CookMeshCollision(vertices, indices, root, primitives, ranges, gltfSourceHash,
+                                   materials.Import.Settings.Geometry, logicalPath,
                                    bCollisionOnly, result.Collision, error))
             {
                 return false;
@@ -3569,7 +3678,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            if (!CookMeshCollision(vertices, indices, gltfSourceHash, loadedImport.Settings, logicalPath,
+            if (!CookMeshCollision(vertices, indices, root, {&primitive, 1}, {}, gltfSourceHash,
+                                   loadedImport.Settings, logicalPath,
                                    bCollisionOnly, result.Collision, error))
             {
                 return false;

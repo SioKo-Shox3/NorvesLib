@@ -300,7 +300,15 @@ state = Mix(state ^ uint64(CellZ))
 
 地形外、標高の帯外、傾斜の帯外、道の値が閾値以上、湿りの帯外の候補を除外する。
 帯の両端は含む。層の標本は地形のセル角を双一次補間した 0..1 の値。
-密度は `ρ = base_density_per_m2 * densityFactor` とし、倍率は定数か指定した層のチャンネル。
+除外は密度に 0 を掛けるのと同じなので、適性を求める前に判定する。
+
+残った候補の密度は `ρ = (base_density_per_m2 * 適性) * densityFactor`。
+`densityFactor` は定数か指定した層のチャンネルの値である。
+`habitat` があれば、候補のワールド座標 X/Z で `EvaluateHabitatAt` を呼んで適性を求める。
+雑音の seed は `Mix(Mix(seed + 0x9e3779b97f4a7c15) ^ SpeciesKey(name))`。
+種名ごとに異なる模様になり、セルの乱数を引く順序も回数も変わらない。
+`habitat` を省略した種は適性が 1 で、従来の出力とバイト単位で一致する。
+
 `ρ <= 0` は受理しない。`A = πr²` として Matérn II の逆変換を用い、
 `ρA < 1` なら `λ = -log1p(-ρA) / A`、受理確率 `p = min(1, λa²)`。
 `ρA >= 1` なら逆変換が有限でないため `p = 1` とし、種の飽和フラグを立てる。
@@ -353,6 +361,12 @@ JSON は UTF-8（先頭 BOM 可）。全オブジェクトで未知の鍵・重�
     "mesh_radius_m": 0.6, "min_spacing_m": 0,
     "density": { "source": "constant", "value": 1.0 },
     "base_density_per_m2": 0.01,
+    "habitat": {
+      "sunlight": [0.3, 0.45, 0.7, 0.9],
+      "soilDepth": [0, 0, 0.3, 0.6],
+      "slopeDegrees": [0, 10, 25, 35],
+      "noiseAmplitude": 0.15, "noiseScaleMeters": 8
+    },
     "height_band_m": [0, 200], "slope_band_deg": [0, 35],
     "exclude": { "road_threshold": 0.5, "wetness": [0.0, 0.8] },
     "scale_range": [0.7, 1.4], "slope_follow": 0.8,
@@ -383,6 +397,7 @@ JSON は UTF-8（先頭 BOM 可）。全オブジェクトで未知の鍵・重�
 | `density.layer` | layer で必須 | 4文字の層 FourCC（例: GRS0） |
 | `density.channel` | layer で必須 | r/g/b/a。layer の鍵は source・layer・channel だけ。層とチャンネルの存在を焼く前に検査 |
 | `base_density_per_m2` | 必須 | 有限で非負の基準密度 [本/m²] |
+| `habitat` | 適性 1 | 生育条件と雑音を指定するオブジェクト。空の `{}` も適性 1 |
 | `height_band_m` | 無効 | `[min,max]`、有限で min <= max。既定の内部値は [0,0] |
 | `slope_band_deg` | 無効 | `[min,max]`、0..90。既定の内部値は [0,90] |
 | `exclude` | 各除外は無効 | 道・湿りの設定オブジェクト。空のオブジェクトも可 |
@@ -405,7 +420,34 @@ JSON は UTF-8（先頭 BOM 可）。全オブジェクトで未知の鍵・重�
 
 density の layer 形式は `{"source":"layer","layer":"GRS0","channel":"r"}`。
 寸法・半径・間隔・拡大・基準密度・標高・風の硬さは有限の float の最大値以下とする。
-必要な MSK0 や指定密度層が無ければ失敗する。
+除外や枯れ度に必要な MSK0、または `density` で指定した層がなければ失敗する。
+
+### 生育条件 `habitat`
+
+種ごとに必要な条件だけを書く。各条件には有限の数を 4 個、昇順で指定する。同じ値を並べてもよい。
+`[a, b, c, d]` のうち、b から c までは両端を含めて適性 1、a 未満と d 超は 0 になる。
+a から b までは 0 から 1 に、c から d までは 1 から 0 に直線的に変化する。
+a と b、または c と d が等しい側では、その点を含めて適性 1 になる。
+
+| 欄 | 条件と単位 | 値の出どころ |
+| --- | --- | --- |
+| `wetness` | 湿り（0〜1） | MSK0 の R |
+| `flow` | 流れ（0〜1） | ENV0 の R |
+| `sunlight` | 日当たり（0〜1） | ENV0 の G |
+| `windExposure` | 風当たり（0〜1） | ENV0 の B |
+| `soilDepth` | 土の深さ（0〜1） | ENV0 の A |
+| `slopeDegrees` | 傾斜（度） | HGT0 の三角形の面法線。`slope_band_deg` と同じ式 |
+| `heightMeters` | ワールド座標の高さ（m） | HGT0 から `SampleHeight` と同じ方法で求めた Y |
+| `waterDistanceMeters` | 水からの距離（m） | 焼いた地形にはまだ値がない |
+
+条件ごとの適性の最小値を使う。条件がなければ 1 とする。
+地形に値がない条件は適性を 1 とみなす。該当する欄と欠けている層を全種まとめて、
+1 回の cook につき 1 行だけ、`警告:` で始まる文を標準エラーに出す。
+層があっても形式が不正で読み取れない場合はエラーになる。
+
+`noiseAmplitude` は雑音の振幅（0〜1、既定 0）、`noiseScaleMeters` は雑音の格子間隔（正の値、既定 8 m）。
+適性を s とすると、最終的な適性は `clamp(s + min(noiseAmplitude, s) * 雑音, 0, 1)`。
+雑音は −1〜1 の範囲で滑らかに変化し、適性 0 の場所には影響しない。
 
 ### 地形ハッシュの照合と source_hash
 
@@ -434,7 +476,7 @@ payload_hash は NVSCT 内部ハッシュ。散布 manifest の cooked_hash は 
 ### grassland の散布 spec
 
 `Assets/Scatter/grassland.scatter.json` は 128 m の地形タイルを一辺 32 m のチャンクに分け、
-固定 seed `89021090` と地形の cooked_hash `1d620f39881e0053` を使う。密度・間隔・帯は企画未定の仮値。
+固定 seed `89021090` と地形の cooked_hash `3455d60b54f23a5c` を使う。密度・間隔・帯は企画未定の仮値。
 岩は `MSK0.a`（岩）の密度と急斜面、倒木は緩斜面、低木と草以外の草本の株は湿りの帯を使い、
 いずれも道を除外する。植物は `MSK0.g` を枯れ度に使う。草の密な配置は草の場が受け持つ。
 現在の地形 spec は道の塗りを指定していないため `MSK0.b` は全域 0 で、道の除外は配置に影響しない。

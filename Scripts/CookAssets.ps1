@@ -21,6 +21,7 @@
 # 一覧の "worlds"（省略可）の各項目は logical_path・source_path・package_name・entry_name と、
 # format（省略時は nvtrn.v0.height16）・variant（省略時は一覧の default_variant）を持つ。
 # nvtrn.v0.height16 は地形を NVTRN へ焼き、地形のスペックと height_source.path の高さ入力を変更の検出に含める。
+# 地形に保護領域があるときは、マニフェストの地形の行に続けて保護領域の一覧（<論理パス>.protection.json）を 1 行載せる。
 # nvgfld.v0 は草の配置を NVGFLD へ焼き、配置・種別表と、地形スペック・高さ入力か配置用の PNG 群を変更の検出に含める。
 # nvsct.v0.inst16 は散布を NVSCT へ焼き、散布・地形のスペックと高さ入力を変更の検出に含める。
 # 地形スペックを読む 3 つとも、スペックの recipe.paint[].path が指すペイントの PNG も印の元の後ろへ recipe.paint の順に足して
@@ -767,6 +768,15 @@ function Invoke-CookEntry {
         # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
         $seenCollision = $false
         foreach ($embedded in $embeddedAssets) {
+            if (($embeddedAssets.Count -eq 1) -and (Test-OrdinalEqual $Kind "world") -and
+                (Test-OrdinalEqual $asset.format "nvtrn.v0.height16") -and
+                (Test-OrdinalEqual $embedded.kind "raw") -and
+                (Test-OrdinalEqual $embedded.format "raw.v0") -and
+                (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.protection.json") -and
+                (Test-OrdinalEqual $embedded.cooked_package $CookedPackage) -and
+                (Test-OrdinalEqual $embedded.variant $Variant)) {
+                continue
+            }
             # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
             $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
                 (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")

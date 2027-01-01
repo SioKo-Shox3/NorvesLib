@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <limits>
 #include <utility>
 
@@ -12,6 +13,66 @@ namespace NorvesLib::Tools::AssetCook
     using Core::Container::AnsiString;
     using Core::Container::VariableArray;
     namespace Asset = Core::Asset;
+    namespace TerrainFormat = Asset::CookedTerrainFormatV0;
+    using Core::Vegetation::HabitatCondition;
+    using Core::Vegetation::HabitatSample;
+
+    const HabitatField HabitatFields[] =
+    {
+        {"wetness", HabitatCondition::Wetness, TerrainMaskLayerFourCC, 0},
+        {"flow", HabitatCondition::Flow, TerrainFormat::EnvironmentLayerFourCC, 0},
+        {"sunlight", HabitatCondition::Sunlight, TerrainFormat::EnvironmentLayerFourCC, 1},
+        {"windExposure", HabitatCondition::WindExposure, TerrainFormat::EnvironmentLayerFourCC, 2},
+        {"soilDepth", HabitatCondition::SoilDepth, TerrainFormat::EnvironmentLayerFourCC, 3},
+        {"slopeDegrees", HabitatCondition::Slope, TerrainFormat::HeightLayerFourCC},
+        {"heightMeters", HabitatCondition::Height, TerrainFormat::HeightLayerFourCC},
+        {"waterDistanceMeters", HabitatCondition::WaterDistance}
+    };
+
+    uint32_t AvailableHabitatConditions(const Asset::CookedTerrainData& terrain)
+    {
+        uint32_t mask = 0;
+        for (const auto& field : HabitatFields)
+        {
+            if (field.Layer == TerrainFormat::HeightLayerFourCC ||
+                (field.Layer != 0 && terrain.FindLayer(field.Layer) >= 0))
+            {
+                mask |= field.Bit();
+            }
+        }
+        return mask;
+    }
+
+    void WarnMissingHabitatConditions(uint32_t usedMask, uint32_t availableMask)
+    {
+        const uint32_t missing = usedMask & ~availableMask;
+        if (missing == 0)
+        {
+            return;
+        }
+        AnsiString fields;
+        for (const auto& field : HabitatFields)
+        {
+            if ((missing & field.Bit()) == 0)
+            {
+                continue;
+            }
+            if (!fields.empty())
+            {
+                fields += "、";
+            }
+            fields += field.Name;
+            if (field.Layer == 0)
+            {
+                fields += "（水からの距離を記録する層は未対応）";
+            }
+            else
+            {
+                fields += field.Layer == TerrainMaskLayerFourCC ? "（MSK0 なし）" : "（ENV0 なし）";
+            }
+        }
+        std::cerr << "警告: 地形に値がないため、" << fields.c_str() << " の適性を 1 とみなします。\n";
+    }
 
     namespace
     {
@@ -32,6 +93,12 @@ namespace NorvesLib::Tools::AssetCook
             return std::isfinite(value) && value >= 0.0 && value <= 1.0;
         }
 
+        double SlopeDegrees(const float (&normal)[3])
+        {
+            return std::atan2(std::hypot(static_cast<double>(normal[0]), static_cast<double>(normal[2])),
+                              static_cast<double>(normal[1])) * (180.0 / Pi);
+        }
+
         uint8_t Byte(double value)
         {
             // 色と枯れ度の量子化は、範囲を確定してから最近整数に丸める。
@@ -50,6 +117,7 @@ namespace NorvesLib::Tools::AssetCook
             const ScatterSpeciesRule& Rule;
             ScatterTerrainSampler& Terrain;
             uint64_t Species = 0;
+            uint64_t SpeciesSeed = 0;
             double CellSize = 0.0;
             double DiskArea = 0.0;
             double SpacingSquared = 0.0;
@@ -88,19 +156,18 @@ namespace NorvesLib::Tools::AssetCook
             candidate.X = Core::Scatter::ScatterCellPosition(context.Params.OriginX, x, random.JitterX, context.CellSize);
             candidate.Z = Core::Scatter::ScatterCellPosition(context.Params.OriginZ, z, random.JitterZ, context.CellSize);
             const auto& rule = context.Rule;
-            if (!context.Terrain.SampleHeight(candidate.X, candidate.Z, candidate.Y) ||
-                !context.Terrain.SampleNormal(candidate.X, candidate.Z, candidate.Normal))
+            if (!context.Terrain.SampleSurface(candidate.X, candidate.Z, candidate.Y, candidate.Normal))
             {
                 return false;
             }
+            // 標高・傾斜・道・湿りでの除外は、適性を掛けた後で密度に 0 を掛けるのと同じ。
             if (rule.bHeightBandEnabled && (candidate.Y < rule.HeightMinM || candidate.Y > rule.HeightMaxM))
             {
                 return false;
             }
             if (rule.bSlopeBandEnabled)
             {
-                const double slope = std::atan2(std::hypot(static_cast<double>(candidate.Normal[0]), static_cast<double>(candidate.Normal[2])),
-                                                static_cast<double>(candidate.Normal[1])) * (180.0 / Pi);
+                const double slope = SlopeDegrees(candidate.Normal);
                 if (slope < rule.SlopeMinDeg || slope > rule.SlopeMaxDeg)
                 {
                     return false;
@@ -129,7 +196,13 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 densityFactor = value;
             }
-            const double density = rule.BaseDensityPerM2 * densityFactor;
+            double baseDensity = rule.BaseDensityPerM2;
+            if (rule.bHasHabitat)
+            {
+                const auto sample = context.Terrain.SampleHabitat(candidate.X, candidate.Z, rule.Habitat.RangeMask);
+                baseDensity *= Core::Vegetation::EvaluateHabitatAt(rule.Habitat, sample, candidate.X, candidate.Z, context.SpeciesSeed);
+            }
+            const double density = baseDensity * densityFactor;
             if (density <= 0.0)
             {
                 return false;
@@ -236,6 +309,33 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "散布の標高・傾斜・道・湿りの条件が不正です");
             }
+            if (rule.bHasHabitat)
+            {
+                const auto& habitat = rule.Habitat;
+                for (const auto& field : HabitatFields)
+                {
+                    if ((habitat.RangeMask & field.Bit()) != 0 &&
+                        !Core::Vegetation::IsValidHabitatRange(habitat.Ranges[static_cast<uint32_t>(field.Condition)]))
+                    {
+                        error = "種 " + rule.Name + " の habitat." + field.Name + " は有限の 4 個の数を昇順に並べてください";
+                        return false;
+                    }
+                }
+                if (!IsUnit(habitat.NoiseAmplitude))
+                {
+                    error = "種 " + rule.Name + " の habitat.noiseAmplitude は 0 以上 1 以下の数で指定してください";
+                    return false;
+                }
+                if (!std::isfinite(habitat.NoiseScaleMeters) || habitat.NoiseScaleMeters <= 0.0f)
+                {
+                    error = "種 " + rule.Name + " の habitat.noiseScaleMeters は有限の正の数で指定してください";
+                    return false;
+                }
+                if (!terrain.LoadHabitatLayers(habitat.RangeMask, error))
+                {
+                    return false;
+                }
+            }
             if (rule.DensitySource.bUseLayer)
             {
                 if (!terrain.LoadLayerIfPresent(rule.DensitySource.FourCC, error))
@@ -279,6 +379,8 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "散布の最小間隔の面積が数値の範囲外です");
             }
             context.Species = ScatterSpeciesKey(context.Rule.Name);
+            // セル座標を混ぜる直前の値を、種ごとの雑音にも使う。セルの乱数は消費しない。
+            context.SpeciesSeed = MixScatterSeed(MixScatterSeed(context.Params.Seed + 0x9e3779b97f4a7c15ull) ^ context.Species);
             context.SpacingSquared = spacing * spacing;
             return true;
         }
@@ -459,6 +561,62 @@ namespace NorvesLib::Tools::AssetCook
         }
         m_Layers.push_back(std::move(layer));
         return true;
+    }
+
+    bool ScatterTerrainSampler::LoadHabitatLayers(uint32_t mask, AnsiString& error)
+    {
+        if (!m_bInitialized)
+        {
+            return Fail(error, "生育条件を調べる地形が初期化されていません");
+        }
+        for (const auto& field : HabitatFields)
+        {
+            if ((mask & field.Bit()) == 0 || field.Layer == 0 || field.Layer == TerrainFormat::HeightLayerFourCC)
+            {
+                continue;
+            }
+            if (!LoadLayerIfPresent(field.Layer, error))
+            {
+                return false;
+            }
+            if (m_Terrain.FindLayer(field.Layer) >= 0 && !HasLayerChannel(field.Layer, field.Channel))
+            {
+                error = AnsiString("地形の層に habitat.") + field.Name + " に必要なチャンネルがありません";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    HabitatSample ScatterTerrainSampler::SampleHabitat(double x, double z, uint32_t mask) const
+    {
+        HabitatSample sample;
+        double height = 0.0;
+        float normal[3];
+        bool bHasSurface = false;
+        for (const auto& field : HabitatFields)
+        {
+            if ((mask & field.Bit()) == 0 || field.Layer == 0)
+            {
+                continue;
+            }
+            float value = 0.0f;
+            if (field.Layer == TerrainFormat::HeightLayerFourCC)
+            {
+                if (!bHasSurface && !SampleSurface(x, z, height, normal))
+                {
+                    return {};
+                }
+                bHasSurface = true;
+                value = static_cast<float>(field.Condition == HabitatCondition::Slope ? SlopeDegrees(normal) : height);
+            }
+            else if (!SampleLayerChannel(field.Layer, field.Channel, x, z, value))
+            {
+                continue;
+            }
+            sample.Set(field.Condition, value);
+        }
+        return sample;
     }
 
     bool ScatterTerrainSampler::Locate(double x, double z, uint32_t& tileIndex,

@@ -235,6 +235,19 @@ namespace NorvesLib::Tools::AssetCook
                 dimensions += kind + "(" + values + ")";
             }
             json += "]";
+            if (collision.Mode == Core::AssetImport::CollisionImportMode::TriangleMesh)
+            {
+                const auto& mesh = collision.TriangleMesh;
+                json += ",\"triangle_mesh\":{\"input_triangles\":" + Number(mesh.InputTriangleCount) +
+                        ",\"triangles\":" + Number(mesh.TriangleCount) + ",\"vertices\":" + Number(mesh.VertexCount) +
+                        ",\"chunks\":" + Number(mesh.ChunkCount) + ",\"nodes\":" + Number(mesh.NodeCount) +
+                        ",\"max_tree_depth\":" + Number(mesh.MaxTreeDepth) + ",\"step\":" + Real(mesh.Step) +
+                        ",\"degenerate_triangles\":" + Number(mesh.DegenerateTriangleCount) +
+                        ",\"duplicate_triangles\":" + Number(mesh.DuplicateTriangleCount) +
+                        ",\"boundary_edges\":" + Number(mesh.BoundaryEdgeCount) +
+                        ",\"ambiguous_edges\":" + Number(mesh.AmbiguousEdgeCount) +
+                        ",\"surfaces\":" + Number(collision.SurfaceCount) + "}";
+            }
             AppendMeshField(json, md, "solid_volume", Real(collision.SolidVolume));
             AppendMeshField(json, md, "shape_volume", Real(collision.ShapeVolume));
             AppendMeshField(json, md, "volume_ratio", Real(collision.VolumeRatio));

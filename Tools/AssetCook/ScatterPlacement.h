@@ -8,11 +8,33 @@
 #include "Container/VariableArray.h"
 #include "Scatter/ScatterCell.h"
 #include "Scatter/ScatterEdits.h"
+#include "Vegetation/HabitatModel.h"
 
 #include <cstdint>
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 散布と草の場で、JSON の欄と地形のチャンネルの対応を共有する。
+    struct HabitatField
+    {
+        const char* Name;
+        Core::Vegetation::HabitatCondition Condition;
+        Core::Asset::AssetPackageFourCC Layer = 0;
+        uint8_t Channel = 0;
+
+        constexpr uint32_t Bit() const
+        {
+            return 1u << static_cast<uint32_t>(Condition);
+        }
+    };
+
+    extern const HabitatField HabitatFields[Core::Vegetation::HabitatConditionCount];
+
+    // 層を展開せずに、地形から値を取得できる条件を調べる。
+    [[nodiscard]] uint32_t AvailableHabitatConditions(const Core::Asset::CookedTerrainData& terrain);
+    // 全種が使う条件のうち、地形に値がないものをまとめて 1 行で知らせる。
+    void WarnMissingHabitatConditions(uint32_t usedMask, uint32_t availableMask);
+
     struct ScatterDensitySource
     {
         bool bUseLayer = false;
@@ -30,6 +52,8 @@ namespace NorvesLib::Tools::AssetCook
         double MinSpacingM = 0.0;
         ScatterDensitySource DensitySource;
         double BaseDensityPerM2 = 1.0;
+        bool bHasHabitat = false;
+        Core::Vegetation::HabitatRule Habitat;
         bool bHeightBandEnabled = false;
         double HeightMinM = 0.0;
         double HeightMaxM = 0.0;
@@ -101,6 +125,12 @@ namespace NorvesLib::Tools::AssetCook
                                       Core::Container::AnsiString& error);
         // 指定の層があれば一度だけ展開する。層がない場合も true を返し、存在は HasLayerChannel で判定する。
         [[nodiscard]] bool LoadLayerIfPresent(Core::Asset::AssetPackageFourCC fourCC, Core::Container::AnsiString& error);
+        // 指定した生育条件に使う層だけを展開する。地形にない層は読み飛ばす。
+        [[nodiscard]] bool LoadHabitatLayers(uint32_t mask, Core::Container::AnsiString& error);
+        // LoadHabitatLayers の後に呼ぶ。値が得られた条件だけにビットを立てる。
+        [[nodiscard]] Core::Vegetation::HabitatSample SampleHabitat(double x, double z, uint32_t mask) const;
+        // 同じ三角形の高さと面法線を一度に求める。
+        [[nodiscard]] bool SampleSurface(double x, double z, double& y, float (&normal)[3]) const;
         // 全体格子の対角線を使い、メッシュと同じ世界座標の三角形上の高さを返す。
         [[nodiscard]] bool SampleHeight(double x, double z, double& y) const;
         // SampleHeight と同じ三角形の上向きの単位面法線を返す。
@@ -128,7 +158,6 @@ namespace NorvesLib::Tools::AssetCook
 
         [[nodiscard]] bool Locate(double x, double z, uint32_t& tileIndex,
                                   uint32_t& column, uint32_t& row, double& fu, double& fv) const;
-        [[nodiscard]] bool SampleSurface(double x, double z, double& y, float (&normal)[3]) const;
 
         Core::Asset::CookedTerrainData m_Terrain;
         Core::Container::VariableArray<Layer> m_Layers;
