@@ -101,6 +101,9 @@ namespace NorvesLib::Core::Vegetation
         bool RemoveChunk(GrassChunkCoord coord);
         /** @brief 指定した座標にチャンクがあるかを返す。 */
         bool HasChunk(GrassChunkCoord coord) const;
+        /** @brief 両層の画素を次に場を変更するまで借用できる。チャンクがなければ出力を変えずに false を返す。 */
+        bool GetChunkPixels(GrassChunkCoord coord, Container::Span<const uint8_t>& outLayerA,
+                            Container::Span<const uint8_t>& outLayerB) const;
         /** @brief 場が保持するチャンク数を返す。 */
         uint32_t GetChunkCount() const;
         /** @brief 種の表を差し替える。チャンクの画素の版は変えない。 */
