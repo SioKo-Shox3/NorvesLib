@@ -25463,3 +25463,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - タスクの `paths` の外で変えたもの: `CookedTerrainWriter.cpp`・`CookedTerrainLoader.cpp`・`Scripts/CookAssets.ps1`・`SingleAssetCook.cpp`・`Main.cpp`・`Tools/AssetCook/CMakeLists.txt`・`CookMeshDag.h`・`CookMeshDag.cpp`。どれも完了条件に要る分だけ。
   - 要起票: 穴が掛からない地形の区画では、簡略化で裏返った三角形が残る（この変更より前から）。草原の地形を `terrain-tile:nvtrn:3,1` と `3,3` で焼くと、段 2 と段 5・6 に裏返った三角形が 1 枚ずつあり、地面が小さく重なる。`BakeMeshLodDag` の `bRejectTopViewFolds` を穴の無い区画にも渡せば防げるが、焼いた結果が変わるので、このタスクでは「穴が無ければバイト単位で同じ」を優先した。
 - U6 形の境界に中心が乗る升目を丸め誤差で落とさず、生成できない蓋の論理パスを断る: 着地(直し 0 回)
+## 2027-01-01 W4-WR17-HOLE-COOK（run 20270101-145108 の反復 4、完了）
+- Done: 評価で差し戻された 2 点を直した（`Tools/AssetCook/TerrainLayers/TerrainHoleLayer.cpp`）。
+  - 升目の中心が穴の形の境界に乗るとき、丸め誤差で升目を落とさない。境界からのずれが升目の一辺の 1/1000 未満なら境界の上とみなす。90 度回した箱のほか、0.1 m のような升目で回していない箱・円・多角形でも同じことが起きていたので、まとめて直した。穴どうしの重なりも、この升目で見つかる。
+  - 蓋の論理パスは、蓋のメッシュを焼くときと同じ検査（`ValidateMeshLogicalPath`）を記述の読み取りでも使う。`Terrain/lid:1.generated` のように `:` を含むパスは、`holes.items[<番号>].lid` の誤りになる。
+  - 確かめ: 分数で誤差なしに求めた升目と、地形 32 個・穴 85 個の焼いた結果が全部一致。90 度の正方形の例は 16 升になり、升目 (5, 5) の重なりも断る。不正な論理パス 6 件は断り、ファイルを書かない。前からの入力 6 件（穴のある地形 3・穴の無い地形 2・区画 1）は直す前とバイト単位で同じ（`.harness/relay/W4-WR17-HOLE-COOK-U6-verify.txt`）。`verify` の AssetCook（Debug）は終了コード 0（`.harness/relay/W4-WR17-HOLE-COOK.verify/verify-1.txt`）。変えたのは AssetCook の中だけなので、Game はこの反復ではビルドしていない。
+- Next: `W4-WR17-HOLE-FIELD`（高さの問い合わせと当たり判定で、穴を地面として扱わない）。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころは反復 3 に書いたとおり。
+  - 要起票: 保護の領域（`protection.regions`）でも、90 度回した箱の境界に乗る標本が外と判定される。中心 `[4,4]`・`half_extents_m` `[2,2]`・`yaw_degrees` 90・ぼかし 0 の箱で、標本 (6,6) を箱の向きに直すと 2.0000000874 になり、`NVTRNv0.md` の「内側と境界では強さが 1」と違って 0 になる（`EvaluateProtectionCoverage` の式を Python で計算して確かめた。地形は焼いていない）。直すと `PRT0` の焼いた結果と実行時の判定が変わるので、このタスクでは触っていない。
