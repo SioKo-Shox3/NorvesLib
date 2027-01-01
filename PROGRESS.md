@@ -24863,3 +24863,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 置いた領域をシーンに保存し、再生中だけ地図へ登録する `ProtectionRegionComponent` を足す: 着地(直し 0 回)
 - U3 焼いた層 `PRT0` と地形に添えた領域の一覧を、地形を読むときに地図へつなぐ: 着地(直し 0 回)
 - U4 レベルの配置の道具で保護の領域を置く・描く・検査する: 着地(直し 0 回)
+
+## 2027-01-01 W2-WR08-PROTECTION-MAP（run 20270101-094704 の反復 2、完了）
+- Done: シーンに置いて保存できる `ProtectionRegionComponent`（U2）、地形の `PRT0` と領域の一覧を読んで `ProtectionMap` へ付ける処理（U3）、配置の道具で置く・描く・検査する処理（U4）。verify の Game の Debug のビルドが終了コード 0（`.harness/relay/W2-WR08-PROTECTION-MAP.verify/verify-1.txt`）。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）、W2-WR08-PROTECTION-COOK（`PRT0` と一覧を焼く）。
+- Notes:
+  - 引き方は `GEngine` の `GetVegetation().GetProtectionMap().Sample(x, z)`。変化は `GetRevision()` で分かる。今は引く側がまだ無いので、領域を置いても植生の見た目は変わらない。
+  - 焼く側への約束: `PRT0` は R8・線形、意味の文字列は `ProtectionSemantic`、標本は高さと同じ格子。領域の一覧は地形の論理パスに `ProtectionRegionListSuffix`（`.protection.json`）を付けた資産に置き、読み取りは `ParseProtectionRegionList` を使う。
+  - 採った判断: 選択中の領域の段階・優先度・形の検査の結果を窓「配置の編集」に出した。`ValidateLevelMarkers` を呼ぶ画面が無く、置いた人が誤りに気づけないため。`Game/Gameplay/Level/` は `paths` の外だが、マーカーの表示と画面がここにしか無い。
+  - 採った判断: 一時停止の間も領域の編集を地図へ反映する。部品か持ち主を無効にすると保護は外れ、有効に戻すと付け直す。
+  - 既定の半径 10 m・ぼかし幅 2 m・箱の半分の寸法 10 m は仮の値で、部品ごとに変えられる。
+  - 人が見るときの見どころ（起動での確かめは回していない）: `--scene=sandbox --imgui` で窓「配置の編集」を開き、種類「保護の領域」を「画面の中心に置く」→ 地面の高さに青緑の十字と二重の円（内側が領域、外側がぼかしの端）が出る。保存したファイルの `Stage` を 1 にして読み込むと赤の × になる。`Shape` を 2、`Points` を 2 点にして読み込むと「形の検査」に誤りの説明が出る。線は水平なので、起伏のある所では地面に隠れることがある。
