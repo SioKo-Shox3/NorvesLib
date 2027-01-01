@@ -5,7 +5,9 @@
 #include "Resource/GltfNativePath.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <system_error>
 #include <utility>
@@ -37,6 +39,46 @@ namespace NorvesLib::Tools::AssetCook
             error += "」: ";
             error += detail;
             return false;
+        }
+
+        // JSON の解析位置は BOM を除いた先頭からのバイト数。行と文字は 1 から数える。
+        AnsiString DescribeJsonError(Span<const uint8_t> bytes, const AnsiString& detail)
+        {
+            constexpr char Marker[] = " at position ";
+            constexpr auto Fallback = "内容を UTF-8 の JSON として読めません。構文と文字コードを修正してください。";
+            const size_t marker = detail.find(Marker);
+            if (marker == AnsiString::npos)
+            {
+                return Fallback;
+            }
+            size_t position = 0;
+            const auto parsed = std::from_chars(detail.data() + marker + (sizeof(Marker) - 1), detail.end(), position);
+            if (parsed.ec != std::errc{} || parsed.ptr != detail.end() || position > bytes.size())
+            {
+                return Fallback;
+            }
+
+            size_t line = 1, column = 1;
+            for (size_t i = 0; i < position; ++i)
+            {
+                if (bytes[i] == '\r' || bytes[i] == '\n')
+                {
+                    if (bytes[i] == '\r' && i + 1 < position && bytes[i + 1] == '\n')
+                    {
+                        ++i;
+                    }
+                    ++line;
+                    column = 1;
+                }
+                else if ((bytes[i] & 0xc0) != 0x80)
+                {
+                    ++column;
+                }
+            }
+            char location[80];
+            std::snprintf(location, sizeof(location), "%zu 行 %zu 文字目", line, column);
+            return AnsiString(location) + "の付近を JSON として読めません。構文を修正し、数は有限の値にしてください（" +
+                   detail.substr(0, marker) + "）。";
         }
 
         bool RejectPresent(const JsonValue& object, const char* key, const std::filesystem::path& path,
@@ -279,11 +321,10 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         Core::JsonDocument document;
-        if (!Core::JsonDocument::TryParseUtf8(specBytes, document))
+        Core::Container::String detail;
+        if (!Core::JsonDocument::TryParseUtf8(specBytes, document, &detail))
         {
-            outError = "地形スペック「";
-            outError += DescribePath(absoluteSpec);
-            outError += "」の $ = <解析できない入力>。UTF-8 の JSON として構文と文字コードを修正してください。";
+            outError = "地形スペック「" + DescribePath(absoluteSpec) + "」の " + DescribeJsonError(specBytes, detail);
             return false;
         }
         const JsonValue root = document.GetRoot();
@@ -569,7 +610,8 @@ namespace NorvesLib::Tools::AssetCook
         settings.Layers = candidate.Spec.Layers;
         TerrainLayerInputReader inputs(candidate.SourceHash, candidate.InputFiles);
         const auto seed = static_cast<uint32_t>(candidate.Spec.Seed);
-        TerrainLayerComputeContext context{grid, seed, candidate.Spec.Import.bFlipZ, inputs, candidate.Warnings};
+        TerrainLayerComputeContext context{grid, seed, candidate.Spec.Import.bFlipZ, inputs, candidate.Warnings,
+                                           candidate.ProtectionRegionList};
         if (!RunTerrainLayerStages(settings.Layers, context, detail))
         {
             return FailStage("層の計算", absoluteSpec, detail, outError);

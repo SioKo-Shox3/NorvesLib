@@ -20,7 +20,7 @@ namespace NorvesLib::Tools::AssetCook
         constexpr const char* FieldNames[] =
         {
             "FilledHeightM", "FlowAccumulation", "Wetness", "DryGrass", "Road", "Rock", "WaterSurfaceM",
-            "WaterDepthM", "WaterDistanceM", "Hole", "SunExposure", "WindExposure", "SoilDepth", "Protection"
+            "WaterDepthM", "WaterDistanceM", "Hole", "SunExposure", "WindExposure", "SoilDepth", "Protection", "NoTrail"
         };
         static_assert(sizeof(FieldNames) / sizeof(FieldNames[0]) == static_cast<size_t>(TerrainGridField::Count));
 

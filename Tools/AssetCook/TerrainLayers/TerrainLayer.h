@@ -38,6 +38,8 @@ namespace NorvesLib::Tools::AssetCook
         bool bFlipZ;
         TerrainLayerInputReader& Inputs;
         Core::Container::VariableArray<Core::Container::AnsiString>& Warnings;
+        // 地形の資産に添えて実行時に読む保護領域の一覧（protection_regions.v0、UTF-8 の JSON）。
+        Core::Container::VariableArray<uint8_t>& ProtectionRegionList;
     };
 
     // 色空間はすべて線形。形式は R8・RG8・RGBA8・R16 の UNorm に限る。
