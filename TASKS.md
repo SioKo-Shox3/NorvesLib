@@ -13365,3 +13365,27 @@ TASK にした理由（判断の根拠）:
   - W1-WR06-GRASS-APPLY が草を少しずつ差し替え始めると、この費用が公開のたびに掛かる。今は途中で草を差し替える呼び手が無いので、画面に出る不具合はまだ無い。
   - RenderThread と、フレームをまたいで使うテクスチャに触るので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
   - 人が後で見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
+
+## W1-WR06-GRASS-APPLY-P1: 草の一部が変わったとき、タイルの選別に使う密度の最大値を、変わったチャンクだけ求め直す
+- status: todo
+- after: W1-WR06-CHUNK-REVISION
+- done-when: (1) `GrassTileSelector::UpdateDensityCache` が、前回求めた最大値をチャンクの座標と版（`GrassFieldChunkRenderData::ContentRevision`）と一緒に持つ。場の番号（`FieldId`）と LayerA の解像度が前回と同じなら、座標と版が一致するチャンクの最大値を使い回し、画素を読むのは追加されたチャンクと版が変わったチャンクだけにする。
+  (2) チャンクの追加や除去で一覧の位置がずれても、最大値が別のチャンクに付かない。除去されたチャンクの値は残さない。
+  (3) 次のときは、今と同じに全チャンクを求め直す: 初回、場の番号が 0 のとき、場の番号が変わったとき、LayerA の解像度が変わったとき。画素が欠けていて 0 としたチャンクの値は、次の写しで使い回さない。
+  (4) 画素の領域の作り直しで番地やバイト位置だけが変わったとき、種の表だけが変わったとき、場全体の版だけが進んだときは、版が同じチャンクの画素を読み直さない。
+  (5) 同じ写しで続けて選別するときは、今と同じに何も求め直さない。選ばれるタイルの集合・順番・値は変えない。`Select` の引数と並列の設定も変えない。
+  (6) (1)〜(5) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/GrassTileSelector.h, Library/Core/Private/Rendering/GrassTileSelector.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: W1-WR06-GRASS-APPLY
+- notes: 統合ブランチの 340331f20 と、`task/W1-WR06-CHUNK-REVISION` の b4b2a0754 のコードを読んで確かめた。実行はしていない。
+  - 根拠: W1-WR06-CHUNK-REVISION の判断役が別タスクに回した（`blocked/W1-WR06-CHUNK-REVISION.md` の「別タスクに回す不具合」の 2 番目）。計画書 `Docs/Plans/WorldFeatureRoadmap.md` の WR06 は、変わったチャンクだけを直す形を求めている。
+  - 今の費用: `UpdateDensityCache`（`GrassTileSelector.cpp` の 137〜175 行）は、写しの番地か場全体の版が変わると全部の最大値を捨て、全チャンクの LayerA を読み直す。32×32 チャンク・64×64 画素なら、1 チャンクの変更でも 1024 × 4096 = 約 419 万画素を読む。前提のタスクの後も、この読み直しは残る。
+  - 使い回してよい理由: 場の番号はプロセスの中で一意で、チャンクの版は画素が変わったときと入れ直したときに進む。場の番号・座標・版が同じなら画素も同じ。
+  - 作り方の案: 一覧は (ChunkZ, ChunkX) の昇順なので、前回の記録と今の一覧を先頭から並べて突き合わせる。一覧は木の形なので、番号で 1 件ずつ引かず反復子で回す。チャンクの数だけの座標と版の比較は残ってよい。`m_ChunkMaxDensities` は、今と同じに一覧の順で並べる。
+  - 前提のタスクが `m_CachedChunks` を場の番号の比較に替えるので、その形の上に足す。
+  - `GrassPathTracingCards.cpp` は毎回新しい `GrassTileSelector` を作るので、常に初回の扱いになる。変えなくてよい。
+  - 今は途中で草を差し替える呼び手が無いので、この費用はまだ表に出ていない。W1-WR06-GRASS-APPLY が入ると、草を差し替えるたびに掛かる。
+  - 描画スレッドで動く処理なので、評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
+  - 人が後で見るところ: 草原（`--scene=grassland`）で草の出方が前と同じこと。W1-WR06-GRASS-APPLY の後は、密度を 0 から戻したチャンクに草が戻り、隣のチャンクの草が欠けないこと。
