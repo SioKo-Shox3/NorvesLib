@@ -15,8 +15,8 @@ namespace NorvesLib::Core::Vegetation
 {
     Vegetation::Vegetation() noexcept
     {
-        m_State.SetProtectionMap(&m_ProtectionMap);
-        m_TrailField.SetProtectionMap(&m_ProtectionMap);
+        m_State.m_pProtectionMap = &m_ProtectionMap;
+        m_TrailField.m_pProtectionMap = &m_ProtectionMap;
         m_TrailField.m_pVegetationState = &m_State;
         m_TrailField.m_pClockAdvancing = &m_Clock.m_bAdvancing;
         m_Clock.m_pReadingInput = &m_State.m_bInSource;

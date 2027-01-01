@@ -53,6 +53,7 @@ namespace NorvesLib::Core::Vegetation
          * 入力の持ち主を先に復元し、焼いた踏み跡の格子を AttachBase で付けておくこと。
          * 保存時の格子がないとハッシュが合わず、踏み跡の差と今日の量を捨てる。
          * 遅れた分には保存した保護を使い、続きは次の刻みか AddSegment の始めにある地図に従う。
+         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
          * 両方の差を戻せたら Restored、差を捨てたらその理由を返す。両方なら植生の理由を優先する。
          * どちらの差を捨てたかはログに残す。データが不正なときや時計の進行中、入力の問い合わせ中は何も変えない。
          */
@@ -72,7 +73,12 @@ namespace NorvesLib::Core::Vegetation
         DrynessMap& GetDrynessMap();
         /** @brief 読み取り専用の枯れ度マップを取得する。 */
         const DrynessMap& GetDrynessMap() const;
-        /** @brief 植生と踏み跡の保護を管理する地図を取得する。 */
+        /**
+         * @brief 植生と踏み跡が使う唯一の保護の地図を返す。
+         * 保護を変えるには、地図の領域を追加・変更・削除する。
+         * 刻みの途中で変えた分は、植生にも踏み跡にも次の刻みから効く。
+         * 時計が止まっている間に踏み跡を足すときは、その時点の地図を使う。
+         */
         ProtectionMap& GetProtectionMap();
         const ProtectionMap& GetProtectionMap() const;
         /** @brief World のチャンネルの dt（ポーズとヒットストップに従う）で進める。 */

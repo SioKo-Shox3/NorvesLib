@@ -76,7 +76,7 @@ namespace NorvesLib::Core::Vegetation
     /**
      * @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。
      * 問い合わせ中は植生の状態の変更を受け付けず、SetInput などは false を返す。
-     * 問い合わせ中に保護地図を変更したり借り替えたりした分は、植生にも踏み跡にも次の刻みから効く。
+     * 問い合わせ中に保護の地図の領域を変えた分は、植生にも踏み跡にも次の刻みから効く。
      * 踏み跡に対して行えるのは、値の読み取りと CatchUpChunkTo の呼び出しだけ。
      */
     class IVegetationInputSource
@@ -102,6 +102,8 @@ namespace NorvesLib::Core::Vegetation
     /**
      * @brief GameThread 専用。持ち主が時計の TrailDeposit と VegetationApproach に登録し、破棄前に解除する。
      * TrailDeposit で保護を写す。この段に登録しないときは VegetationApproach の始めに写す。
+     * 植生と踏み跡が使う保護の地図は、Vegetation が持つ 1 つだけ。
+     * 保護を変えるには、Vegetation::GetProtectionMap() が返す地図の領域を変える。
      */
     class VegetationState final : public IWorldSimulationStage
     {
@@ -117,13 +119,6 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 入力の登録、設定と資産のハッシュを残し、チャンクの記録と外れた印を消す。 */
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
-
-        /**
-         * @brief 保護地図を借りる。nullptr は保護なし。刻みの途中で借り替えた地図は次の刻みから使う。
-         * 地図を破棄する前に、別の地図に借り替えるか nullptr で外すこと。
-         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
-         */
-        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
 
         /** @brief 呼び手が焼いた資産のハッシュを設定してから始まりの値を渡す。変更時は控えも消す。 */
         bool SetBakedAssetHash(uint64_t hash) noexcept;
@@ -283,7 +278,7 @@ namespace NorvesLib::Core::Vegetation
         bool m_bHasNextProtection = false;
         bool m_bCapturedAtDeposit = false;
         uint64_t m_ProtectionRevision = 0;
-        bool m_bProtectionMapChanged = false;
+        bool m_bNeedsProtectionCapture = false;
         VegetationStateConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;

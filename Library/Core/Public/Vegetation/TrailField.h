@@ -61,6 +61,8 @@ namespace NorvesLib::Core::Vegetation
      * @brief GameThread 専用。持ち主が時計の TrailDeposit と TrailRecovery に登録し、破棄前に解除する。
      * TrailDeposit で保護を写し、TrailRecovery で元の強さへ戻す。単独で使うときは回復の終わりまで写しを使う。
      * TrailDeposit に登録しないときは、加算や回復の始めに保護を写す。
+     * 植生と踏み跡が使う保護の地図は、Vegetation が持つ 1 つだけ。
+     * 保護を変えるには、Vegetation::GetProtectionMap() が返す地図の領域を変える。
      */
     class TrailField final : public IWorldSimulationStage
     {
@@ -79,12 +81,6 @@ namespace NorvesLib::Core::Vegetation
          */
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
-
-        /**
-         * @brief 加算と回復に使う地図を借りる。刻みの途中で借り替えた地図は次の刻みから使う。
-         * 時計の外で加算するときはその時点の地図を使う。地図を破棄する前に nullptr で外すか、別の地図を渡す。
-         */
-        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
 
         /**
          * @brief 植生の入力元が踏み跡を読む場合は、両方のチャンクの一辺をそろえる。
@@ -236,7 +232,7 @@ namespace NorvesLib::Core::Vegetation
         bool m_bHasNextProtection = false;
         bool m_bCapturedAtDeposit = false;
         uint64_t m_ProtectionRevision = 0;
-        bool m_bProtectionMapChanged = false;
+        bool m_bNeedsProtectionCapture = false;
         bool m_bRestoring = false;
         TrailFieldConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);

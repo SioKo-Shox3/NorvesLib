@@ -144,7 +144,7 @@ namespace NorvesLib::Core::Vegetation
         m_bHasNextProtection = false;
         m_bCapturedAtDeposit = false;
         m_ProtectionRevision = 0;
-        m_bProtectionMapChanged = true;
+        m_bNeedsProtectionCapture = true;
     }
 
     bool TrailField::Reset(uint64_t stepIndex) noexcept
@@ -552,19 +552,10 @@ namespace NorvesLib::Core::Vegetation
         m_bRestoring = false;
     }
 
-    void TrailField::SetProtectionMap(const ProtectionMap* pMap) noexcept
-    {
-        if (m_pProtectionMap != pMap)
-        {
-            m_pProtectionMap = pMap;
-            m_bProtectionMapChanged = true;
-        }
-    }
-
     void TrailField::CaptureProtection() noexcept
     {
         const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
-        if (!m_bProtectionMapChanged && revision == m_ProtectionRevision)
+        if (!m_bNeedsProtectionCapture && revision == m_ProtectionRevision)
         {
             return;
         }
@@ -572,7 +563,7 @@ namespace NorvesLib::Core::Vegetation
         m_NextProtection = m_pProtectionMap ? m_pProtectionMap->CaptureSnapshot() : ProtectionSnapshot{};
         m_bHasNextProtection = true;
         m_ProtectionRevision = revision;
-        m_bProtectionMapChanged = false;
+        m_bNeedsProtectionCapture = false;
     }
 
     void TrailField::PrepareStep(bool bStepDaysChanged) noexcept

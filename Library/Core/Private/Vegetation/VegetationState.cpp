@@ -169,17 +169,10 @@ namespace NorvesLib::Core::Vegetation
         return false;
     }
 
-    void VegetationState::SetProtectionMap(const ProtectionMap* pMap) noexcept
-    {
-        // 同じアドレスに同じ版の別の地図が作られることもある。
-        m_pProtectionMap = pMap;
-        m_bProtectionMapChanged = true;
-    }
-
     void VegetationState::CaptureProtection() noexcept
     {
         const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
-        if (!m_bProtectionMapChanged && revision == m_ProtectionRevision)
+        if (!m_bNeedsProtectionCapture && revision == m_ProtectionRevision)
         {
             return;
         }
@@ -187,7 +180,7 @@ namespace NorvesLib::Core::Vegetation
         m_NextProtection = m_pProtectionMap ? m_pProtectionMap->CaptureSnapshot() : ProtectionSnapshot{};
         m_bHasNextProtection = true;
         m_ProtectionRevision = revision;
-        m_bProtectionMapChanged = false;
+        m_bNeedsProtectionCapture = false;
     }
 
     void VegetationState::PrepareStep(bool bStepDaysChanged) noexcept
@@ -308,7 +301,7 @@ namespace NorvesLib::Core::Vegetation
         m_bHasNextProtection = false;
         m_bCapturedAtDeposit = false;
         m_ProtectionRevision = 0;
-        m_bProtectionMapChanged = true;
+        m_bNeedsProtectionCapture = true;
         m_Chunks.clear();
         m_Revisions.clear();
         m_CoefficientDays = 0.0;
