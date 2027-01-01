@@ -3,8 +3,12 @@
 
 #pragma once
 
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Gameplay/Level/LevelEditOperations.h"
 #include "Gameplay/Level/LevelMarkerDebugDraw.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Gameplay/Level/ScatterEditPanel.h"
+#endif
 #include "ImGuiModule/IImGuiView.h"
 
 namespace NorvesLib::Core::GameMode
@@ -88,6 +92,10 @@ namespace Game::LevelEdit
         char m_Path[512] = {}; ///< 構築時に資産のルートの Levels/Sample/Gameplay.scene.json を入れる(収まらなければ空)
         bool m_bDrawMarkers = true;
         LevelMarkerDebugDrawSettings m_DrawSettings;
+
+#if NORVES_BUILD_DEVELOPMENT
+        ScatterEditPanel m_ScatterPanel;
+#endif
 
         int m_PaintLayerIndex = 0;
         int m_PaintOperationIndex = 0;

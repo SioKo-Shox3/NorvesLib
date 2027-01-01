@@ -70,7 +70,11 @@ namespace Game::LevelEdit
         /// 名前が空なら空いている名前を付け、成功時は追加した記録を選ぶ。
         bool Add(uint32_t speciesIndex, const Text& name, double x, double z, double yawDegrees,
                  double scale, Text& message);
+        /// 散布が外れていても、開いたときのファイルに保存する。
         bool Save(Text& message);
+
+        /// 自動配置では元のセルの位置、追加では記録の位置を返す。設定が合わないときは false。
+        bool TryGetMarkOrigin(const Record& record, NorvesLib::Math::Vector3& out) const;
 
         /// 以下は手元の控え。散布が外れても未保存の内容を参照できる。
         bool HasUnsavedChanges() const;

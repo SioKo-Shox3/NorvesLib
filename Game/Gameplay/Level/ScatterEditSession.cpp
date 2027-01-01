@@ -528,10 +528,31 @@ namespace Game::LevelEdit
         return true;
     }
 
+    bool ScatterEditSession::TryGetMarkOrigin(const Record& record, NorvesLib::Math::Vector3& out) const
+    {
+        if (!Core::Container::IsValid(m_Data) || !MatchesSettings(*m_Data, record))
+        {
+            return false;
+        }
+        if (record.Operation == ScatterEditOperation::Add)
+        {
+            out = NorvesLib::Math::Vector3(static_cast<float>(record.PositionX), 0.0f, static_cast<float>(record.PositionZ));
+            return true;
+        }
+        const auto random = Scatter::EvaluateScatterCellRandom(record.Seed, Scatter::ScatterSpeciesKey(record.Species),
+                                                               record.CellX, record.CellZ);
+        const double size = Scatter::ResolveScatterCellSize(record.MinSpacingMeters);
+        const double x = Scatter::ScatterCellPosition(m_Data->OriginX, record.CellX, random.JitterX, size);
+        const double z = Scatter::ScatterCellPosition(m_Data->OriginZ, record.CellZ, random.JitterZ, size);
+        out = NorvesLib::Math::Vector3(static_cast<float>(x), 0.0f, static_cast<float>(z));
+        return true;
+    }
+
     bool ScatterEditSession::Save(Text& message)
     {
-        if (!CheckBinding(message))
+        if (m_Path.empty())
         {
+            message = "記録を開いてから保存してください。";
             return false;
         }
         if (!Platform::DirectoryExists(Platform::GetParentPath(m_Path)))
