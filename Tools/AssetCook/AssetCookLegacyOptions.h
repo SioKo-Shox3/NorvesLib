@@ -33,6 +33,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         Core::Container::VariableArray<MaterialTextureInput> MaterialTextures;
         NorvesLib::Core::AssetImport::ImportSettingsFileOptions ImportSettings;
         bool bSkipIfUnchanged = false;
+        bool bStrictScatterEdits = false;
         NorvesLib::Tools::AssetCook::SkeletalCliOptions SkeletalImport;
         ClipOptimizeCookOptions ClipOptimize;
         VideoCookSettings Video;

@@ -1139,6 +1139,7 @@ foreach ($specFile in $specFiles) {
         $sourcePath = Resolve-RepoPath $sourceText
         $sourceTexts = @($sourceText)
         $paintTexts = @()
+        $editTexts = @()
         if ($format -eq "nvtrn.v0.height16") {
             $entryType = "Trn0"
             try {
@@ -1256,6 +1257,13 @@ foreach ($specFile in $specFiles) {
                 $absolutePath = [System.IO.Path]::GetFullPath($PathText)
                 [System.Uri]::UnescapeDataString($repoUri.MakeRelativeUri([System.Uri]::new($absolutePath)).ToString())
             }
+            # 配置の一覧でも、隣に修正ファイルを置いたら再度焼いてエラーを知らせる。
+            $isPlacement = (Test-PropertyExists -Object $scatterSpec -Name "kind") -and $scatterSpec.kind -ceq "placement"
+            $suffix = if ($isPlacement) { '(\.placement)?\.json$' } else { '(\.scatter)?\.json$' }
+            $editPath = ($sourcePath -creplace $suffix, '') + '.edits.json'
+            if (Test-Path -LiteralPath $editPath -ErrorAction Stop) {
+                $editTexts += & $resolveScatterSource $sourcePath $editPath
+            }
             $terrainText = Get-StringField -Object $scatterSpec.terrain -Name "path" -Context "$context の散布の terrain"
             $terrainText = & $resolveScatterSource $sourcePath $terrainText
             $sourceTexts += $terrainText
@@ -1286,9 +1294,9 @@ foreach ($specFile in $specFiles) {
         else {
             throw "$context の worlds の format は nvtrn.v0.height16、nvgfld.v0 または nvsct.v0.inst16 にしてください: $format"
         }
-        # ペイントは印の元（-StampTexts）だけに、今の並びの後ろへ足す（無ければ印の元は -SourceTexts と同じ並び）。
+        # ペイントと散布の修正は変更の検出にだけ使う。
         # ペイントのファイルが無ければ、Invoke-CookEntry が変更の検出に使うファイルが無いとして止める。
-        $stampTexts = @($sourceTexts) + $paintTexts
+        $stampTexts = @($sourceTexts) + $paintTexts + $editTexts
         $cookArguments = @(
             "--input", $sourcePath,
             "--entry-type", $entryType,
