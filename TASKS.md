@@ -280,7 +280,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR15 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W3-WR16-TRAIL-DEPOSIT: 動くものが通った線分をためて、踏み跡に足す Component を足す
-- status: done
+- status: blocked
 - after: W3-WR12-TRAIL-FIELD
 - gr: WR16
 - done-when: (1) `TrailDepositComponent`（重さ・幅・通り手の ID・有効）が、接地している間の移動を固定歩ごとにためる。(2) 次の `Advance` でまとめて `TrailField` に足す。それまで `TrailField` は変えない。ためる線分の数に上限があり、達したら古い線分から「通り手・対象の日・升目」ごとの未反映の量にまとめる。(3) 瞬間移動・休眠・飛んでいる間の移動は足さない。(4) 線分とまとめた量を保存・復元し、1 日の上限は両方を合わせて当てる。(5) 付けなければ何も起きない。
