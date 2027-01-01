@@ -24852,3 +24852,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 穴の段までの層が `Wetness` など `recipe` も出す値を載せると、`recipe` のある記述では「公開済み」として止まる。岸の湿りのような追加の値は、別の値（`WaterDistanceM` など）で渡す。
 - U1 `recipe` から作る 5 つの層を、登録の形に移す: 着地(直し 0 回)
 - U2 法線の層 `NRM0` を、登録の形に移す: 着地(直し 0 回)
+- U3 層の足し方と、予約している層の表を文書に書く: 着地(直し 0 回)
