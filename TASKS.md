@@ -697,7 +697,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W8-WR40-GRID-CORE: 名前付きの格子と計算の段を RenderGraph で回す土台（2次元）を足す
-- status: done
+- status: doing
 - gr: WR40
 - done-when: (1) `GridSimulation` に、格子（名前・形式・解像度・今と前）と、計算の段（シェーダー・読む格子・書く格子・繰り返しの回数・定数）を登録し、RenderGraph の上で順番に走らせる。(2) 固定の刻みで 0〜上限の回数を回し、余りを描画の補間に使う。(3) 世界に固定した窓を持ち、升目の単位で移す。出てきた升目は境の値で埋める。窓が飛んだときは初期化する。(4) 資源は既存のフレームの持ち主と RenderGraph に任せ、使う側がフレームの番号を扱わない。(5) GameThread は設定と入力の一覧だけを `FramePacket` に載せる。(6) 計算を非同期のキューに載せるかは、既存の他の計算のパスと同じ扱いにする。(7) 登録が無ければ何も宣言しない。`WorldFieldPass` は載せ替えない。(8) 使い方を `Docs/Architecture/GridSimulation.md` に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
