@@ -1,6 +1,6 @@
 ﻿# AI モジュールと地上動物の移動
 
-地上の移動経路は、地形に沿う均一な XZ 格子をタイル単位で保持し、整数コストの重み付き A* で求める。1 セルに地面の高さを一つだけ持つ 2.5D の表現である。障害物までの余裕を格子に記録し、照会する動物の半径と地形別コストを変えることで、同じタイルを複数の動物が使える。ベイク・距離変換・探索に外部のナビゲーションライブラリは使わない。
+地上の移動経路は、地形に沿う均一な XZ 格子をタイル単位で保持し、整数コストの重み付き A* で求める。各層のセルごとに地面の高さを一つだけ持つ 2.5D の表現である。障害物までの余裕を格子に記録し、照会する動物の半径と地形別コストを変えることで、同じタイルを複数の動物が使える。ベイク・距離変換・探索に外部のナビゲーションライブラリは使わない。
 
 ## 構成と所有権
 
@@ -13,7 +13,7 @@
 | `Install` | Engine の参照を借りる。Engine の所有権は呼び出し側にある。 |
 | `Initialize` | 組み込みプロファイルで開始し、論理パス `AI/NavProfiles.json` を読む。ファイルが無い場合や検証に失敗した場合は組み込み値を使う。 |
 | 実行中 | `PathHandle` は 32 ビットの `(Index, Generation)` で経路枠を指す値型。世代 0 は無効。`IsValid()` が調べるのは世代が非ゼロかだけで、現在の枠との一致はサービスが照合する。 |
-| `Shutdown` | 全要求・経路枠・タイルを破棄する。借用したサービス、点列、タイル参照の利用を終了する。 |
+| `Shutdown` | 全要求・経路枠・タイルを破棄する。借用したサービス、点列、層番号の列、タイル参照の利用を終了する。 |
 
 操舵側で独立に経路を保持する型は Core の [Math/PolylinePath.h](../../Library/Core/Public/Math/PolylinePath.h) にある。`Math::PolylinePath` は点列をコピーし、3 次元の累積弧長を持つ。前回の弧長と許す移動幅を `FindClosest` に渡せば、折れ線が交差する場所でも最寄り点の探索区間を絞れる。`GetLookAhead` は先読み点、`GetRemainingLength` はその弧長位置からの残り距離を返す。
 
@@ -44,7 +44,20 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
 
 有限の正の半径 `r` の通行しきい値は `ceil(8 * r / CellSize)` で求める。これが 255 を超えると、しきい値は 256（`kNavClearanceThresholdUnreachable`）になる。どのセルもこの値を満たせないため、A* 探索・通行判定・最寄り点検索・視線判定・コスト照会のすべてで通行不能となる。読み込み済みセルに対する `IsNavCellPassable` は、遮蔽フラグがすべて 0 で、かつ `ClearanceQ >= thresholdQ` のとき真になる。例えば既定のセル幅で半径 0.5 m なら、必要な `ClearanceQ` は 4。未読み込みのセルは通れない。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
 
-局所の `Region` は半径によらず遮蔽フラグだけで決まる。角を切らない斜め移動は縦横の二歩でも到達できるため、4 連結とその 8 近傍の到達範囲は一致する。タイルの読み込み・置換・解放時には、境界の辺を共有する非ゼロの成分同士を併合し、格子全体で番号を振り直す。`GetConnectivityRegion` の 0 は未読み込みまたは遮蔽を表す。異なるタイルの局所番号を直接比較してはいけない。また、全体番号が同じでも、大きな半径では途中の狭い通路を通れないことがある。
+局所の `Region` は半径によらず遮蔽フラグだけで決まる。角を切らない斜め移動は縦横の二歩でも到達できるため、4 連結とその 8 近傍の到達範囲は一致する。タイルの読み込み・置換・解放時には、同じ層で境界の辺を共有する非ゼロの成分同士を併合し、格子全体で番号を振り直す。`GetConnectivityRegion` の 0 は未読み込みまたは遮蔽を表す。異なるタイルの局所番号を直接比較してはいけない。また、全体番号が同じでも、大きな半径では途中の狭い通路を通れないことがある。
+
+### 座標のキーと順番
+
+セル座標 `NavCellCoord` とタイル座標 `NavTileCoord` は、符号付き 32 ビットの X と Z、符号なし 16 ビットの層番号 `Layer` を持つ。`{X, Z}` だけで作ると地表（層 0）になる。位置をセルに変換する `WorldToCell` も、層を省くと地表を選ぶ。
+
+`NavCoordKey` の `ZX` は上位 32 ビットに Z、下位 32 ビットに X を収める。両軸で 64 ビットを使い切るため、層番号は別の欄 `Layer` に持つ。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
+
+| 順番 | 比べ方 | 使う場所 |
+|---|---|---|
+| キーの大小（`NavCoordKey`） | 層 → Z → X の順に符号なしのビット列として比べる。各軸で負の値は 0 以上の値より後になる。 | A* で f と h が同じ候補、部分経路の終点で距離と累積コストが同じ候補。タイルごとの探索ページの表もこのキーで引く。 |
+| 座標の並び（`NavCoordLess`） | 層 → Z → X の順に比べる。Z と X は符号付きなので、負の値が 0 以上の値より先になる。 | タイル一覧、格子全体の連結成分に番号を振る順、押印するセル、最寄り点が同距離のときの選択。NVNAV のタイル表もこの順に並ぶ。 |
+
+どちらも層を最初に比べるので、層 0 のタイルは先頭にまとまる。層 1 以上のタイルを加えても層 0 同士の順番は変わらない。経路探索と連結成分の計算では同じ層の隣接セルだけを結ぶため、層をまたぐ経路は求まらない。`AssetCook` が焼くのは地表のタイルだけである。[NavGrid.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGrid.cpp)・[NavCooker.cpp](../../Tools/AssetCook/NavCooker.cpp)
 
 ## 静的タイルのベイク
 
@@ -66,7 +79,8 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
   最初のセルのタイルは読み込んだ全体から復元する。範囲読みできる場合は、論理パスごとに見出し・タイル表・読み出し先（個別ファイルの絶対パス、またはパッケージの読み出し要求と基点）を控え、全体のバイト列を手放す。
   `m_IndexBuildMutex` は控えの確認から初回の構築・公開までを直列化する。以後は錠を解いてから、セルに入るタイルだけを `ReadRange` で基点とタイル表の位置・長さに従って読み、`ReadNavTileFromCookedNav` で復元する。範囲読みの場所を特定できないエントリは控えを作らず、セルごとに全体を読み直す。
   `SetAssetSystem` で資産システムの参照が変わったときと、`SetAssetRoot` で個別ファイル用の資産システムを作り直したときに、すべての控えを捨てる。[NavTilePayloadHandler.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavTilePayloadHandler.cpp)
-  各軸のタイル中心は `Origin + (TileCoord + 0.5) * TileCells * CellSize`。中心の X と Z がともにセル境界の半開区間 `[Min, Max)` に入るセルが受け持つ。
+  各軸のタイル中心は `Origin + (TileCoord + 0.5) * TileCells * CellSize`。中心の X と Z がともにセル境界の半開区間 `[Min, Max)` に入るストリーミングセルが受け持つ。同じ XZ のタイルは層が違っても同じセルに入る。
+  NVNAV のタイル表と `NavTile` の間では X・Z と層番号を一緒に写す。全体を読む場合も範囲を指定して読む場合も、層番号を含む座標で登録・解放する。[NavCookedTiles.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavCookedTiles.cpp)
 - 草原の NVNAV が未ベイクで個別ファイルが見つからない場合（`LooseReadFailed` かつ `FileNotFound`）、論理パスごとに一度だけ警告し、タイル 0 枚で準備を終える。控えは作らず、次のセルでも同じ論理パスの解決から試す。セルの他のペイロードは読み込める。
   それ以外の資産解決エラー、NVNAV の検証失敗、対象タイルの復元失敗は `Failed` になる。
 - GameThread の `CommitStep` は 1 歩に 1 タイルを `LoadTile` で登録し、座標・登録後の世代・バイト数を控える。0 枚ならその歩で完了する。
@@ -78,9 +92,9 @@ Kinematic の速度は物理の一歩の中で `(現在位置 − 歩の開始�
 
 ## 整数コストの経路探索
 
-`NavPathfinder::Begin` は格子の版を控え、始点と目標を調べる。始点を通れない場合、または両端とも通れるのに格子全体の連結成分が違う場合は、展開数 0 で状態が `Failed` になる。通れる始点と目標が同じなら 1 点で成功する。目標が遮蔽されている場合や未読み込みの場合は探索を続ける。
+`NavPathfinder::Begin` は格子の版を控え、始点と目標をそれぞれ指定の層で調べる。この判定には動く障害物を含めない。始点を通れない場合、または両端とも通れるのに格子全体の連結成分が違う場合は、展開数 0 で状態が `Failed` になる。始点と目標が同じ層の同じ通行可能なセルなら 1 点で成功する。目標が遮蔽されている場合や未読み込みの場合は探索を続ける。
 
-探索は 8 近傍を使い、斜めには両脇の縦横セルがどちらも同じ半径で通れる場合だけ進む。次のセルに入る一歩のコストを以下の整数演算で求める。除算はその都度切り捨てる。
+探索は 8 近傍を使い、斜めには両脇の縦横セルがどちらも同じ半径で通れる場合だけ進む。動く障害物による割増がない場合、次のセルに入る一歩のコストを以下の整数演算で求める。除算はその都度切り捨てる。
 
 ```text
 base  = diagonal ? 181 : 128
@@ -89,27 +103,28 @@ extra = water + (GrassQ * GrassExtraPer128) / 255
 step  = base + (base * extra) / 128
 ```
 
-目標までの各軸のセル差の絶対値を `dx, dz`、小さい方を `d` とすると、オクタイル距離は `181*d + 128*(max(dx,dz)-d)`。重み ε は 1～4 に収め、`round(256 * ε)` で Q8 整数にする。既定の 1.2 は 307、非有限値も 307 になる。ヒープの比較順は `(f, h, セルの鍵)` の昇順で、`h = (octile * epsilonQ8) >> 8`、`f = 始点からの累積コスト + h`。鍵の上位 32 ビットが Z、下位 32 ビットが X のビット列である。
+目標までの各軸のセル差の絶対値を `dx, dz`、小さい方を `d` とすると、オクタイル距離は `181*d + 128*(max(dx,dz)-d)`。重み ε は 1～4 に収め、`round(256 * ε)` で Q8 整数にする。既定の 1.2 は 307、非有限値も 307 になる。ヒープの比較順は `(f, h, セルのキー)` の昇順で、`h = (octile * epsilonQ8) >> 8`、`f = 始点からの累積コスト + h`。f と h がともに等しければ、上の表の `NavCoordKey` が小さい方を先に展開する。[NavBinaryHeap.h](../../Library/Modules/AI/Private/AI/Navigation/NavBinaryHeap.h)
 
-`Step(n)` は最大 n 個を展開し、予算切れならヒープ・親・累積コストを保持して次回に続ける。探索全体の `MaxExpansions`（0 は無制限）に達した場合、または候補を使い切った場合は `Partial` となる。終点には展開済み節点のうち重みなしのオクタイル距離が最小のものを採り、同距離なら累積コスト、さらに同じなら鍵の小さい方を採る。始点だけの部分経路もあり得る。格子と入力が同一なら二度の探索は同じセル列を返し、展開を複数の `Step` に分けても一括実行とビット単位で一致する。[NavPathfinder.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathfinder.cpp)
+`Step(n)` は最大 n 個を展開し、予算切れならヒープ・親・累積コストを保持して次回に続ける。探索全体の `MaxExpansions`（0 は無制限）に達した場合、または候補を使い切った場合は `Partial` となる。終点には展開済み節点のうち重みなしのオクタイル距離が最小のものを採り、同距離なら累積コスト、さらに同じなら `NavCoordKey` の小さい方を採る。始点だけの部分経路もあり得る。格子と入力が同一なら二度の探索は同じセル列を返し、展開を複数の `Step` に分けても一括実行とビット単位で一致する。[NavPathfinder.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathfinder.cpp)
 
 ## サービスの公開契約
 
 | `INavigationService` の操作 | 呼び出し側が得る結果 |
 |---|---|
 | `LoadTile` / `UnloadTile` / `GetGrid` | 格子が空なら最初に読み込むタイルの格子設定を採用する。タイルがある間は、原点・セル幅・一辺のセル数のいずれかが異なる読み込みや置換を `Mismatch` で拒む。座標で解放し、格子は読み取り専用で借りる。置換・解放したタイルへの参照は失効する。[NavGrid.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGrid.cpp) |
-| `RequestPath` | 始点・終点・プロファイル・ε を渡し、要求を識別する `PathHandle` を受け取る。始点を通れないときは 2 m 以内の通行可能な中心に寄せる。候補がなければ有効な枠の状態が `Failed` になる。 |
+| `RequestPath` | 始点・終点・プロファイル・ε を渡し、要求を識別する `PathHandle` を受け取る。`NavPathRequestOptions` の `StartLayer` と `GoalLayer` で両端の層を指定する。既定はどちらも地表。始点の通行判定と補正では動く障害物を無視する。始点が通れなければ、同じ層の 2 m 以内で通れる最寄りのセル中心に寄せる。候補がなければ有効な枠の状態が `Failed` になる。 |
 | `GetPathStatus` | `Pending`、`Succeeded`、`Partial`、`Failed`、`Cancelled` を区別する。無効または解放済みの枠は `Invalid`。 |
-| `GetPath` / `BuildPathPolyline` | 成功または部分到達の平滑化済み点列を借りる。他の状態では点列は空。折れ線を手元に保持する場合は `BuildPathPolyline` でコピーする。 |
-| `CancelPath` / `ReleasePath` | 前者は `Pending` を中止して `Cancelled` にする。後者は状態を問わず枠を返す。解放後はハンドルのコピーも借りた点列も使えない。 |
-| `IsPathStale` | 経路のセル列に加え、返す折れ線の各線分で `Raycast` が通行を調べたセル（角の両脇や格子線の両側を含む）について、タイルの座標・世代・動的な版（`DynamicVersion`）を記録する。1 点の経路でもその点で照会する。記録したタイルが解放されたか、世代または動的な版が変われば真となる。探索中に通過タイルの動的な版が変わった経路は、完成時点ですでに古い。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp) |
-| `FindNearestWalkable` / `IsWalkable` | 指定の探索半径内で XZ 距離が最小の通行可能セル中心を地面高で返す（同距離なら Z、X の昇順）。後者は指定位置のセルを通れるか返す。どちらもエージェントの半径を使う。 |
-| `NavRaycast` / `SampleCost` | 線分が最初に当たるセル・位置・進行割合を返す。XZ の変位がゼロでも、始点が格子線上なら両側のセルが判定対象になる（格子点では 4 セル）。後者は指定セルに直進で入るコストを返し、通行不能なら `kNavCostImpassable` を返す。[NavGridQueries.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGridQueries.cpp) |
+| `GetPath` / `GetPathLayers` | `Succeeded`・`Partial` では平滑化後の点列と各点の層番号を借りる。両方の要素数は等しく、同じ添字が同じ点を指す。全点が始点の層にある。それ以外の状態では両方とも空。 |
+| `BuildPathPolyline` | 点列だけを折れ線にコピーする。点がなければ `false` を返す。 |
+| `CancelPath` / `ReleasePath` | 前者は `Pending` を中止して `Cancelled` にする。後者は状態を問わず枠を返す。解放後はハンドルのコピーも借りた点列も層番号の列も使えない。 |
+| `IsPathStale` | 経路のセル列に加え、返す折れ線の各線分で `Raycast` が通行を調べたセル（角の両脇や格子線の両側を含む）について、層番号を含むタイルの座標・世代・動的な版（`DynamicVersion`）を記録する。1 点の経路でもその点で照会する。記録したタイルが解放されたか、世代または動的な版が変われば真となる。探索中に通過タイルの動的な版が変わった経路は、完成時点ですでに古い。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp) |
+| `FindNearestWalkable` / `IsWalkable` | どちらも地表を調べる。前者は指定の探索半径内で XZ 距離が最小の通行可能セル中心を地面高で返す（同距離なら Z、X の昇順）。後者は指定位置のセルを通れるか返す。どちらもエージェントの半径を使う。 |
+| `NavRaycast` / `SampleCost` | どちらも地表を調べる。前者は線分が最初に当たるセル・位置・進行割合を返す。XZ の変位がゼロでも、始点が格子線上なら両側のセルが判定対象になる（格子点では 4 セル）。後者は指定セルに直進で入るコストを返し、通行不能なら `kNavCostImpassable` を返す。[NavGridQueries.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavGridQueries.cpp) |
 | `FindProfile` / `SetExpansionBudget` / `GetExpansionBudget` | 名前でプロファイルを引く。予算は固定ステップ 1 歩で展開できる節点の合計として設定・取得する。 |
 
-**探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは新しい版で `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代と動的な版を使う。
+**探索中の版管理。** `PreFixedTick` では最も古い要求から 1 本ずつ進める。1 本が終われば残った展開数を次の要求に渡し、予算を使い切れば次の歩に持ち越す。既定の **1500 展開は未計測の仮値**。処理中に格子の版が変わった場合、サービスは両端の層を保ち、新しい格子でセル座標を求めてから `Begin` し直す。`NavPathfinder::Step` 自体は版の不一致で追加展開せず `Failed` になる。完成後の `IsPathStale` では格子全体の版より細かい、通過タイルごとの世代と動的な版を使う。
 
-**平滑化。** `SmoothNavPath` は地面高のセル中心を順に調べ、現在の点から最初に見通しが遮られる直前の中心までを 1 線分にする。成功時は各線分が探索と同じ半径で `NavRaycast` 相当の `NavGridQueries::Raycast` を通る。角や格子線では両側のセルも調べる。1 セルなら 1 点を返す。これは通行可能性の保証で、草や浅瀬のコストは平滑化では再評価しない。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)
+**平滑化。** `SmoothNavPath` は同じ層のセル列を受け取り、地面高のセル中心を順に調べる。線分が通れる範囲で、動く障害物による割増が増えないように点を間引く。平滑化、端点の調整、通過タイルの記録にはいずれも経路と同じ層、探索と同じ半径で `NavGridQueries::Raycast` を使う。角や格子線では両側のセルも調べる。1 セルならその中心を 1 点だけ返す。平滑化では草や浅瀬のコストを再評価しない。[NavPathSmoothing.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavPathSmoothing.cpp)
 
 ### 経路が終点に届かなかった理由
 
@@ -124,13 +139,15 @@ step  = base + (base * extra) / 128
 | `GoalUnreachable` | 終点タイルはあるが部分到達に終わった場合、または探索が失敗し、上記の始点の理由にも該当しない場合。 |
 | `NoPath` | 成功・部分到達のセル列を平滑化できず経路を確定できない場合。予算探索は失敗時に押印の通し番号が変わっていれば先に探し直す。非同期ジョブの失敗や未確定の結果にもこの理由を使う。 |
 
+始点と終点の層が違い、両端が静的に通れる場合は連結成分が異なるため `Failed`（`GoalUnreachable`）になる。始点が通れて終点が静的に通れない場合は、始点の層で探索を続ける。部分経路を確定できれば状態は `Partial` で、理由は終点の層に該当タイルがあれば `GoalUnreachable`、なければ `GoalTileNotLoaded` になる。
+
 ### RequestPath の実行方式
 
 - `NavPathRequestOptions::Execution` の既定は `ENavPathExecution::Budgeted`。オプションを省いた呼び出しも、固定歩ごとの展開予算を到着順に使う。`Async` は World のワーカーに投入する。`Owner` に Component を指定するとその Component が持ち主になり、`Owner == nullptr` はサービス所有となる。[NavTypes.h](../../Library/Modules/AI/Public/AI/Navigation/NavTypes.h)
-- 非同期要求は格子と動的オーバーレイの読み取り専用の写しを使う。格子の版・押印の通し番号・オーバーレイの世代がすべて同じ要求は写しを共有する。ジョブは始点・終点・探索条件を値で保持する。
+- 非同期要求は全層の格子と動的オーバーレイの読み取り専用の写しを使う。格子の版・押印の通し番号・オーバーレイの世代がすべて同じ要求は写しを共有する。ジョブは両端の位置と探索条件 `NavPathQuery` を値で保持する。探索条件には層番号を含む両端のセル座標が入る。
   `LoadTile`・`UnloadTile`・`SetGridDesc` が成功して格子の版が変わると、サービスは共有の写しを手放す。格子から外したタイルの本体は、実行中または配送待ちのジョブがその写しを持つ間だけ残る。[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
-- ワーカーは専用の `NavPathfinder` で `Begin` し、`Step(4096)` を完了まで繰り返す。予算実行と同じ整数コスト・同順位の選択順で探索し、同じ `FinishNavPath` で平滑化・端点調整・理由の確定を行う。同じ格子・押印・入力が探索中も保たれれば、展開の区切りによらずセル列と経路点はビット単位で一致する。[NavAsyncPathJob.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavAsyncPathJob.cpp)
-- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合する。格子の版が違えば、同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。Component 所有の要求は回数に上限を設けず、非同期のまま出し直す。サービス所有の要求は初回とは別に最大 4 回出し直し、それでも版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
+- ワーカーは専用の `NavPathfinder` で `Begin` し、`Step(4096)` を完了まで繰り返す。予算実行と同じ整数コスト・同順位の選択順で探索し、同じ `FinishNavPath` で平滑化・端点調整・理由の確定を行う。同じ格子・押印・入力が探索中も保たれれば、展開の区切りによらずセル列、経路点、各点の層番号はビット単位で一致する。[NavAsyncPathJob.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavAsyncPathJob.cpp)
+- 完了通知は World の `Tick.DeliverFrameAsync` で GameThread に届く。サービスはハンドルの世代、`Pending`、実行方式、投入ごとの通し番号を照合する。格子の版が違えば、同じハンドル・持ち主のキー・優先度で最新の写しに出し直す。再投入時も予算実行に移ったときも、要求の枠に残した両端の層番号でセル座標を求め直す。Component 所有の要求は回数に上限を設けず、非同期のまま出し直す。サービス所有の要求は初回とは別に最大 4 回出し直し、それでも版が違えば予算実行に移る。押印だけの変化では出し直さず、通過タイルの動的な版のずれは `IsPathStale` で分かる。
 - Component が破棄されると、World は持ち主のキーで配送を取り消す。破棄通知が `Cancelled` または `Stale` なら枠は `Cancelled` になる。`CancelPath` は待機中のジョブの通し番号を更新して World に取消を要求するため、遅れて届いた結果が枠を上書きすることはない。
 - 要求時に World が未設定なら、Component 所有の非同期要求は `Cancelled` のハンドルを返し、サービス所有の要求は予算実行に入る。受付拒否（`Rejected`）と World の終了通知（`Shutdown`）でも、Component 所有なら `Cancelled` になり、サービス所有なら `Pending` のまま予算実行に移る。`SetAsyncWorld` で World が変わると、旧 World の待機中の非同期要求を取り消し、同じ扱いを適用する。
 - モジュールは `Initialize` で `SetAsyncWorld` に Engine の World を渡し、`Shutdown` では `Reset` 後に World の参照を外す。`Reset` は待機中のジョブを取り消し、古い配送の受け口を切り離す。共有していた写しを手放し、要求列・枠・格子・押印を消去して使用中だったハンドルを世代で失効させる。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)・[NavigationService.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavigationService.cpp)
@@ -147,7 +164,7 @@ step  = base + (base * extra) / 128
 | `MinHeight`・`MaxHeight` | 所有 Entity の Y 座標を基準に足跡の下端と上端を指定する。 |
 | `Mode`・`CostMultiplier` | `Block` はセルを塞ぐ。`Cost` はセルを通行可能なまま、倍率に応じて進入コストを加算する。 |
 
-**押印と解除。** オーバーレイはセルごとに塞いでいる足跡の数とコストの加算量を持つ。`Apply` は押したセルと寄与を記録し、`Revoke` はその記録分だけ引く。足跡が重なっても他の障害物の分は残る。カウンタの上限を超える押印は全体を取り消す。格子の取り替えや `NavigationService::Reset` で全消去すると世代が進み、以前の世代の押印記録は解除時に捨てる。次の固定歩で登録中の障害物を再評価し、移動条件を満たしていなければ前回の押印の位置・向きで塗り直す。[NavDynamicOverlay.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavDynamicOverlay.cpp)
+**押印と解除。** `NavDynamicFootprint::Layer` が押印する層を決める。`NavObstacleComponent` から作る足跡は既定の地表に押す。オーバーレイは層ごとにセルを区別し、セルごとに塞いでいる足跡の数とコストの加算量を持つ。`Apply` は押したセルと寄与を記録し、`Revoke` はその記録分だけ引く。足跡が重なっても他の障害物の分は残る。カウンタの上限を超える押印は全体を取り消す。格子の取り替えや `NavigationService::Reset` で全消去すると世代が進み、以前の世代の押印記録は解除時に捨てる。次の固定歩で登録中の障害物を再評価し、移動条件を満たしていなければ前回の押印の位置・向きで塗り直す。[NavDynamicOverlay.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavDynamicOverlay.cpp)
 
 **押し直し。** `NavObstacleSystem::Step` は固定歩の `dt` を積算し、`Entity::GetTransformVersion()` で変換の変化を検出する。通常の移動では、前の押印から `MinRestampIntervalSeconds`（0.25 s）以上経ち、かつ `MinRestampDistanceCells`（0.5 セル）以上動いたときに押し直す。移動量には、上下を含む前の押印位置からの移動距離と、向きの変化を外接半径で弧長に換算した値の大きい方を使う。移動量だけ先に満たした場合は、間隔が満ちた歩で再判定する。前回の観測からの速さも上下を含む移動距離で求める。速さが `MaxStampSpeed`（3 m/s）を超える間は押印を外し、しきい値以下に戻った歩で再開する。タイルの読み込み・置換・解放で格子の版が変わったとき、オーバーレイの全消去で世代が変わったとき、または設定が変わったときは、登録中の全障害物を再評価する。公開の参照アクセサで押印のプロパティを直接書き換えた場合も、次の固定歩で前回評価した値との差を検出し、その障害物を再評価する。再評価でも、押印を今の位置・向きに移すには間隔と移動量の両方を満たす必要がある。条件がそろうまでは前回の押印の位置・向きで足跡を作り直し、押印の時刻・位置・向きは更新しない。同じ世代でセル集合・モード・コストの加算量が一致すれば押印を保ち、動的な版も進めない。初回、速すぎて押印を外した後、塗るセルが無かった後など、押印が無い障害物だけは移動条件を待たずに今の位置で塗る。足跡を `AgentPadding`（0.5 m）だけ広げ、セルの地面から `HeightBand`（2 m）までの帯が障害物の高さの範囲と重なるセルに押す。これらの設定は `IAIModule::SetNavObstacleSettings` と `GetNavObstacleSettings` で設定・取得する。[NavObstacleSystem.cpp](../../Library/Modules/AI/Private/AI/Navigation/NavObstacleSystem.cpp)・[NavObstacleSettings.h](../../Library/Modules/AI/Public/AI/Navigation/NavObstacleSettings.h)
 
@@ -309,7 +326,7 @@ AI は固定歩ごとに飛行用の probe を Engine の `SceneQuery` に結ぶ
 
 読み込み側は UTF-8 JSON の構文、入れ子の深さ（最大 16）、キーの重複・未知のキー、各値の型と配列長を検査する。数値は float の範囲に収まる有限値で、座標以外は非負とする。省略欄を既定値で補った上で `minAltitude < maxAltitude`、`minAltitude ≤ cruiseAltitude ≤ maxAltitude`、`0 < maxBankAngle < π/2`、正の `maxSpeed`・`bodyRadius`・`perchArriveRadius` を求める。違反が一つでもあれば設定全体を退ける。配布するカラスの高度帯 4～40 m、巡航高度 12 m、群れの重み 1.5・0.6・0.4 を含む値は仮の調整値である。[SteeringArchetype.cpp](../../Library/Modules/AI/Private/AI/Archetype/SteeringArchetype.cpp)・[Crow.json](../../Assets/AI/Archetypes/Crow.json)
 
-飛行は地形高と局所の障害物照会で進める。3 次元の経路探索、多層ナビゲーション、翼のアニメーションは対象外である。飛行する親子を同じ固定歩で子、親の順に動かす場合も対象外である。子の操舵速度を確定した後で親の移動が子のワールド変位に加わり、子の操舵速度と物理が求める速度が一致しない。
+飛行は地形高と局所の障害物照会で進める。3 次元の経路探索、層をまたぐ経路探索、翼のアニメーションは対象外である。飛行する親子を同じ固定歩で子、親の順に動かす場合も対象外である。子の操舵速度を確定した後で親の移動が子のワールド変位に加わり、子の操舵速度と物理が求める速度が一致しない。
 
 ## 知覚のモデル
 
@@ -718,7 +735,7 @@ AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所
 
 ## デバッグ描画と対象範囲
 
-格子の印はカメラ位置を中心とする XZ 円内だけを `DebugDrawQueue` に送る。既定半径は 24 m、地面からの高さは 0.05 m、1 回の上限は 4096 セル。複数のフラグがあれば表の上から最初に一致した色を使う。
+格子の印は地表に限り、カメラ位置を中心とする XZ 円内の分だけを `DebugDrawQueue` に送る。既定半径は 24 m、地面からの高さは 0.05 m、1 回の上限は 4096 セル。複数のフラグがあれば表の上から最初に一致した色を使う。
 
 | 印 | 意味 |
 |---|---|
@@ -732,4 +749,4 @@ AI モジュールが `ScentTrailService` と登録された `ScentTrail` を所
 
 `IAIModule::SetSteeringDebugDrawEnabled` はナビの描画とは独立したスイッチで、既定は無効。`LateTick` でカメラから XZ 半径 60 m 以内の有効な個体に、上限適用後の操舵速度を緑、適用前の希望速度を黄で描く。目標は水色の球と個体からの線、`KeepDistance` の上下限は目標を中心とする 2 本の円、`MoveTo` の準備済み経路は青い折れ線で示す。要求の版が変わった直後は古い目標・帯・経路を描かない。Release ではスイッチは無効で `IsSteeringDebugDrawEnabled()` は常に `false`。[SteeringDebugDraw.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringDebugDraw.cpp)
 
-静的な XZ 足跡は格子にベイクし、動く障害物の足跡はオーバーレイで更新する。格子ベイク用の地形ポートと実地形データの接続、ベイク済みナビ資産の生成・読み込みは対象外。HPA* による階層探索は実測で必要性が示された場合に限る。同じ XZ に複数の歩行面を持つ橋の上下や建物内部の階層は、この単層表現の対象外である。
+静的な XZ 足跡は格子にベイクし、動く障害物の足跡はオーバーレイで更新する。`AssetCook` は地形データから地表のタイルを焼き、NVNAV に書き出す。読み込んだタイルは同じ XZ でも層番号で区別する。高さから層を自動で選ぶ処理や、異なる層をつなぐ移動は対象外である。HPA* による階層探索は実測で必要性が示された場合に限る。

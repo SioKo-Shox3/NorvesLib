@@ -49,6 +49,10 @@ namespace NorvesLib::Core::Asset
         inline constexpr const char* ProtectionSemantic = "terrain.protection.freeze";
         // 地形の論理パスの末尾に付けて、保護領域の一覧を探す。
         inline constexpr const char* ProtectionRegionListSuffix = ".protection.json";
+        // TRL0 は線形の RG8UNorm を埋め込んだ NVTEX。R は踏み跡の強さ、G は消えにくさを表す。
+        // どちらも 0～255 を 0～1 として読む。層が無ければ踏み跡の起点は両方とも 0。
+        inline constexpr AssetPackageFourCC TrailLayerFourCC = MakeAssetPackageFourCC('T', 'R', 'L', '0');
+        inline constexpr const char* TrailSemantic = "terrain.trail.r=strength.g=persistence";
         // RGBA8UNorm・線形の埋め込み NVTEX。各成分は無次元で、0..255 を 0..1 として読む。
         // R は流れの集積を対数で正規化した値。大きいほど水が集まる。
         // G は日当たり、B は風当たり、A は土の深さ。いずれも平地を 0.5 とする。

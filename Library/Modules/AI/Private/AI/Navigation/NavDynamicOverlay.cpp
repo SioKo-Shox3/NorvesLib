@@ -142,7 +142,7 @@ namespace NorvesLib::Modules::AI
                 {
                     continue;
                 }
-                const NavCellCoord cell{static_cast<int32_t>(x), static_cast<int32_t>(z)};
+                const NavCellCoord cell{static_cast<int32_t>(x), static_cast<int32_t>(z), footprint.Layer};
                 const NavCellRef ref = grid.FindCell(cell);
                 if (ref)
                 {
@@ -172,11 +172,7 @@ namespace NorvesLib::Modules::AI
 
     size_t NavDynamicOverlay::FindTileIndex(NavTileCoord coord) const
     {
-        const auto position = std::lower_bound(m_Tiles.begin(), m_Tiles.end(), coord,
-            [](const TileEntry& tile, NavTileCoord key)
-            {
-                return tile.Coord.Z < key.Z || (tile.Coord.Z == key.Z && tile.Coord.X < key.X);
-            });
+        const auto position = std::ranges::lower_bound(m_Tiles, coord, NavCoordLess{}, &TileEntry::Coord);
         return static_cast<size_t>(position - m_Tiles.begin());
     }
 
@@ -204,13 +200,9 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        const auto cellLess = [](NavCellCoord a, NavCellCoord b)
+        if (!std::is_sorted(stamp.Cells.begin(), stamp.Cells.end(), NavCoordLess{}))
         {
-            return a.Z < b.Z || (a.Z == b.Z && a.X < b.X);
-        };
-        if (!std::is_sorted(stamp.Cells.begin(), stamp.Cells.end(), cellLess))
-        {
-            std::sort(stamp.Cells.begin(), stamp.Cells.end(), cellLess);
+            std::sort(stamp.Cells.begin(), stamp.Cells.end(), NavCoordLess{});
         }
         stamp.Cells.erase(std::unique(stamp.Cells.begin(), stamp.Cells.end()), stamp.Cells.end());
 

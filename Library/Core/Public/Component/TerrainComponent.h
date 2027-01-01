@@ -12,6 +12,7 @@
 #include "Rendering/Terrain/TerrainSystem.h"
 #include "Streaming/ITerrainTileSite.h"
 #include "Vegetation/ProtectionMap.h"
+#include "Vegetation/TrailField.h"
 
 namespace NorvesLib::Core::Component
 {
@@ -132,7 +133,7 @@ namespace NorvesLib::Core::Component
 
         void SetDefaults();
         bool LoadTerrain();
-        void DetachProtection();
+        void DetachProtectionAndTrailBase();
         void LoadSplatMaterial(const Rendering::Terrain::TerrainHeightField& heightField, bool bNeedsOuterMaterial);
         void ReleaseSplatTextures();
         void ReleaseOuterTerrains();
@@ -149,6 +150,8 @@ namespace NorvesLib::Core::Component
         Rendering::Terrain::TerrainHandle m_TerrainHandle;
         Vegetation::ProtectionMap* m_ProtectionMap = nullptr;
         Vegetation::ProtectionTerrainId m_ProtectionId = Vegetation::InvalidProtectionTerrainId;
+        Vegetation::TrailField* m_TrailField = nullptr;
+        Vegetation::TrailBaseId m_TrailBaseId = 0;
         Container::VariableArray<OuterTerrainRegistration> m_OuterTerrains;
         Rendering::Terrain::TerrainSystem* m_TerrainSystem = nullptr;
         Rendering::RenderResources* m_RenderResources = nullptr;

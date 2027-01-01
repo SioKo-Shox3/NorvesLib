@@ -4,6 +4,7 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
+#include "Vegetation/TrailField.h"
 #include "Vegetation/VegetationState.h"
 
 #include <cstdint>
@@ -23,7 +24,7 @@ namespace NorvesLib::Core::Vegetation
     class GrassField;
 
     /**
-     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計と植生の状態を持つ。
+     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計、植生と踏み跡の状態を持つ。
      * 日数は呼び手が時計の Advance で進める。EnvironmentSystem の時刻とは連動しない。
      */
     class Vegetation
@@ -40,16 +41,21 @@ namespace NorvesLib::Core::Vegetation
         const WorldSimulationClock& GetWorldSimulationClock() const noexcept;
         VegetationState& GetVegetationState() noexcept;
         const VegetationState& GetVegetationState() const noexcept;
+        TrailField& GetTrailField() noexcept;
+        const TrailField& GetTrailField() const noexcept;
 
-        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計と植生を一緒に初期化する。 */
+        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を一緒に初期化する。 */
         bool ResetSimulation() noexcept;
-        /** @brief 時計と植生を進めずに保存する。失敗時は出力を変えない。 */
+        /** @brief 時計、植生、踏み跡を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
         /**
-         * @brief 時計と植生を復元し、外れているチャンクも含めて保存時の刻みまで進める。
-         * 遅れていた刻みの入力を問い合わせるため、入力の持ち主は先に復元しておくこと。
-         * 遅れた分には保存した凍結の強さを使い、続きは次の刻みの始めにある地図に従う。
-         * Advance 中や入力の問い合わせ中は断る。
+         * @brief 時計、植生、踏み跡を復元し、外れたチャンクも含めて復元後の時計に追いつかせる。
+         * 入力の持ち主を先に復元し、焼いた踏み跡の格子を AttachBase で付けておくこと。
+         * 保存時の格子がないとハッシュが合わず、踏み跡の差と今日の量を捨てる。
+         * 遅れた分には保存した保護を使い、続きは次の刻みか AddSegment の始めにある地図に従う。
+         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
+         * 両方の差を戻せたら Restored、差を捨てたらその理由を返す。両方なら植生の理由を優先する。
+         * どちらの差を捨てたかはログに残す。データが不正なときや時計の進行中、入力の問い合わせ中は何も変えない。
          */
         VegetationRestoreResult RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept;
 
@@ -67,7 +73,12 @@ namespace NorvesLib::Core::Vegetation
         DrynessMap& GetDrynessMap();
         /** @brief 読み取り専用の枯れ度マップを取得する。 */
         const DrynessMap& GetDrynessMap() const;
-        /** @brief 植生と踏み跡の保護を管理する地図を取得する。 */
+        /**
+         * @brief 植生と踏み跡が使う唯一の保護の地図を返す。
+         * 保護を変えるには、地図の領域を追加・変更・削除する。
+         * 刻みの途中で変えた分は、植生にも踏み跡にも次の刻みから効く。
+         * 時計が止まっている間に踏み跡を足すときは、その時点の地図を使う。
+         */
         ProtectionMap& GetProtectionMap();
         const ProtectionMap& GetProtectionMap() const;
         /** @brief World のチャンネルの dt（ポーズとヒットストップに従う）で進める。 */
@@ -85,10 +96,12 @@ namespace NorvesLib::Core::Vegetation
             bool bValid = false;
         };
 
+        // 植生と踏み跡が借りる地図は、両方の破棄が終わるまで保持する。
+        ProtectionMap m_ProtectionMap;
         VegetationState m_State;
+        TrailField m_TrailField;
         WorldSimulationClock m_Clock;
         DrynessMap m_DrynessMap;
-        ProtectionMap m_ProtectionMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;

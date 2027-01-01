@@ -14,6 +14,7 @@ namespace NorvesLib::Modules::AI
             return false;
         }
 
+        const uint16_t layer = cells[0].Layer;
         const bool bCheckCost = overlay && !overlay->IsEmpty();
         size_t anchor = 0;
         outPoints.push_back(grid.GetCellCenter(cells[anchor]));
@@ -33,8 +34,8 @@ namespace NorvesLib::Modules::AI
                 // 隣接辺は元の経路に含まれる。折れ点を飛ばすときだけ、角に触れるセルも含めて比べる。
                 uint64_t shortcutExtra = 0;
                 const auto ray = bCheckCost && j > anchor + 1
-                    ? NavGridQueries::Raycast(grid, start, end, radius, *overlay, shortcutExtra)
-                    : NavGridQueries::Raycast(grid, start, end, radius, overlay);
+                    ? NavGridQueries::Raycast(grid, start, end, radius, *overlay, shortcutExtra, layer)
+                    : NavGridQueries::Raycast(grid, start, end, radius, overlay, layer);
                 if (ray.bHit || shortcutExtra > pathExtra)
                 {
                     break;

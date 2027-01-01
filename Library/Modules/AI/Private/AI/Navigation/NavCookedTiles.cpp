@@ -89,6 +89,7 @@ namespace NorvesLib::Modules::AI
             desc.Tiles.push_back({
                 .TileX = tile.Coord.X,
                 .TileZ = tile.Coord.Z,
+                .Layer = tile.Coord.Layer,
                 .RegionCount = tile.RegionCount,
                 .Height = tile.Height,
                 .Flags = tile.Flags,
@@ -116,7 +117,7 @@ namespace NorvesLib::Modules::AI
 
         const auto& record = nav.Tiles[tileIndex];
         NavTile tile;
-        tile.Reset({record.TileX, record.TileZ}, grid);
+        tile.Reset({record.TileX, record.TileZ, record.Layer}, grid);
         using Channel = Core::Asset::CookedNavChannel;
         if (!CopyChannel(nav, tileIndex, Channel::Height, tile.Height) ||
             !CopyChannel(nav, tileIndex, Channel::Flags, tile.Flags) ||

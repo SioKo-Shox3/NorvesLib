@@ -52,7 +52,7 @@ namespace NorvesLib::Modules::AI
             {
                 return false;
             }
-            neighbor = {static_cast<int32_t>(x), static_cast<int32_t>(z)};
+            neighbor = {static_cast<int32_t>(x), static_cast<int32_t>(z), from.Layer};
             return true;
         }
     } // namespace
@@ -79,7 +79,7 @@ namespace NorvesLib::Modules::AI
         ENavSearchState State = ENavSearchState::Idle;
         uint32_t ExpansionCount = 0;
         uint32_t Stamp = 0;
-        Core::Container::UnorderedMap<uint64_t, Page> Pages;
+        Core::Container::UnorderedMap<NavCoordKey, Page, NavCoordKeyHash> Pages;
         NavTileCoord CachedCoord;
         Page* CachedPage = nullptr;
         NavBinaryHeap Open;

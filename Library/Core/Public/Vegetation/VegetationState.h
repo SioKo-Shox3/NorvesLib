@@ -5,7 +5,7 @@
  * 始まりの割合は入力の積（目標）に等しく、入力がなければ 1。
  * 毎刻み、割合 += (目標 − 割合) × (1 − exp(−刻み日数 / 時定数)) × (1 − 凍結の強さ) とする。
  * 凍結の強さは升目の中心で決め、強さが 1 の升目は目標に固定するときも書き換えない。
- * 刻みの始めに保護を写し、保護が変わる範囲の外れたチャンクを前の写しで追いつかせる。
+ * 刻みの始めに踏み跡と同時に保護を写す。保護が変わる範囲では、外れたチャンクを前の写しで追いつかせる。
  * 追いつくときは各刻みの入力を先に反映し、全種別の割合も入力も変わらない区間はまとめて進める。
  */
 
@@ -76,7 +76,8 @@ namespace NorvesLib::Core::Vegetation
     /**
      * @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。
      * 問い合わせ中は植生の状態の変更を受け付けず、SetInput などは false を返す。
-     * 保護地図の変更や借り替えはできる。
+     * 問い合わせ中に保護の地図の領域を変えた分は、植生にも踏み跡にも次の刻みから効く。
+     * 踏み跡に対して行えるのは、値の読み取りと CatchUpChunkTo の呼び出しだけ。
      */
     class IVegetationInputSource
     {
@@ -98,7 +99,12 @@ namespace NorvesLib::Core::Vegetation
         VegetationKind Kind = VegetationKind::Count;
     };
 
-    /** @brief GameThread 専用。持ち主が時計の VegetationApproach に登録し、破棄前に解除する。 */
+    /**
+     * @brief GameThread 専用。持ち主が時計の TrailDeposit と VegetationApproach に登録し、破棄前に解除する。
+     * TrailDeposit で保護を写す。この段に登録しないときは VegetationApproach の始めに写す。
+     * 植生と踏み跡が使う保護の地図は、Vegetation が持つ 1 つだけ。
+     * 保護を変えるには、Vegetation::GetProtectionMap() が返す地図の領域を変える。
+     */
     class VegetationState final : public IWorldSimulationStage
     {
     public:
@@ -114,13 +120,6 @@ namespace NorvesLib::Core::Vegetation
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
 
-        /**
-         * @brief 次の刻みで使う地図を借りる。nullptr は保護なし。
-         * 地図を破棄する前に、別の地図に借り替えるか nullptr で外すこと。
-         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
-         */
-        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
-
         /** @brief 呼び手が焼いた資産のハッシュを設定してから始まりの値を渡す。変更時は控えも消す。 */
         bool SetBakedAssetHash(uint64_t hash) noexcept;
         uint64_t GetBakedAssetHash() const noexcept
@@ -131,7 +130,12 @@ namespace NorvesLib::Core::Vegetation
         /** @brief 同名なら以前の ID を返す。空の名前、途中に終端文字を含む名前、再入の場合は 0。 */
         VegetationInputId RegisterInput(const Container::AnsiString& name) noexcept;
         bool UnregisterInput(VegetationInputId id) noexcept;
-        /** @brief 交換前に古い入力で追いつく。借用先の破棄前に nullptr を渡して解除すること。 */
+        /**
+         * @brief 交換前に古い入力で追いつく。借用先の破棄前に nullptr を渡して解除すること。
+         * 入力元が踏み跡を読む場合は、植生と踏み跡のチャンクの一辺をそろえる。
+         * 同じ座標のチャンクを両方から続けて外し、付けるときも続けて付ける。
+         * どちらを先に付けてもよい。片方だけが外れている間は時計を進めないこと。
+         */
         bool SetInputSource(VegetationInputId id, IVegetationInputSource* pSource) noexcept;
         /** @brief 今の刻みまで進めてから目標を変更する。割合が動くのは次の刻みから。 */
         bool SetInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) noexcept;
@@ -187,6 +191,7 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         friend class Vegetation;
+        friend class TrailField;
 
         struct Channel
         {
@@ -240,9 +245,13 @@ namespace NorvesLib::Core::Vegetation
             uint64_t LastStep;
         };
 
+        struct SavedState;
+
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept;
+        VegetationRestoreResult ReadSave(Container::Span<const uint8_t> bytes, SavedState& out) const noexcept;
+        VegetationRestoreResult ApplySave(SavedState&& saved, bool bStepChanged, const WorldSimulationClock& clock) noexcept;
         uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
+        void CaptureProtection() noexcept;
         void PrepareStep(bool bStepDaysChanged) noexcept;
         void ResumeChunk(Chunk& chunk) noexcept;
         ProtectionPlane SampleFreeze(VegetationChunkCoord coord) const noexcept;
@@ -257,14 +266,19 @@ namespace NorvesLib::Core::Vegetation
         void RebuildTargets(Chunk& chunk, bool bStartSettled = false, bool bPending = false) noexcept;
         void MarkChanged(VegetationChunkCoord coord, uint32_t kind) noexcept;
         void Approach(Chunk& chunk, const ProtectionPlane& freeze) noexcept;
-        void CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
+        void CatchUpChunkTo(VegetationChunkCoord coord, uint64_t stepIndex) noexcept;
+        void CatchUp(DetachedChunk& detached, uint64_t stepIndex, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
         void CatchUpAllDetached() noexcept;
 
         const ProtectionMap* m_pProtectionMap = nullptr;
         // どの外れたチャンクでも、まだ計算していない過去の刻みにはこの写しを使える。
         ProtectionSnapshot m_Protection;
+        // 刻みの始めに写した変更は、前の保護で追いつくまで別に持つ。
+        ProtectionSnapshot m_NextProtection;
+        bool m_bHasNextProtection = false;
+        bool m_bCapturedAtDeposit = false;
         uint64_t m_ProtectionRevision = 0;
-        bool m_bProtectionMapChanged = false;
+        bool m_bNeedsProtectionCapture = false;
         VegetationStateConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;

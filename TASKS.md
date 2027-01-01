@@ -237,12 +237,17 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR13 と「段をまたぐ決まり」。今は急な斜面と崖が、焼くときに向きに関係なく通れない印になる（`NavGridBaker.cpp`、`NavTypes.h` の `kNavBlockingFlags`）。費用を足すだけでは斜めの経路は出ない。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W3-WR12-TRAIL-FIELD: 踏み跡の強さを持つ場（足す・戻る・1日の上限・保存）を足す
-- status: blocked
+- status: done
 - after: W2-WR09-PROTECTION-APPLY
 - gr: WR12
-- done-when: (1) `Vegetation::TrailField`（エンジンの `Vegetation` が持つ）が、チャンク × 1 m の升目で今の強さ・元の値・消えにくさを持つ。(2) 足す: 線分と幅と強さを渡すと、通った升目に `I × (1 − G / Gmax)` を足す。通り手の ID ごとに、1 日に足せる量の上限がある。(3) 戻る: 世界の時計の刻みごとに `G0 + (G − G0) × exp(−刻み / T)`。時計の段として登録する。T は消えにくさで延びる。(4) 足す量と戻る量の両方に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない。「道を作らせない」の升目では強さの上限を 0 にし、道の印を消す（上限が 0 のときは足す式を評価しない）。完全な凍結と重なったら、道を作らせない方を優先する。(5) 見た目の道として、出す値と消す値の2つの閾値で決まる印を引ける。(6) 焼いた層 `TRL0`（RG8）があれば起点の値にする。(7) 差のあるチャンクの値・通り手ごとの今日の累積・道として出しているかの印・焼いた資産のハッシュを保存・復元できる。(8) 外れているチャンクは、植生の状態と同じ時計・同じ順番で追いつく。外れていた間の保護の変更をまたぐときも、変わる直前まで古い入力で進める。(9) チャンクごとの版を持つ。一時的な痕跡（`WorldFieldChannelTrail`）とは別に持つ。
+- done-when: (1) `Vegetation::TrailField`（エンジンの `Vegetation` が持つ）が、チャンク × 1 m の升目で今の強さ・元の値・消えにくさを持つ。(2) 足す: 線分と幅と強さを渡すと、通った升目に `I × (1 − G / Gmax)` を足す。通り手の ID ごとに、1 日に足せる量の上限がある。(3) 戻る: 世界の時計の刻みごとに `G0 + (G − G0) × exp(−刻み / T)`。時計の段として登録する。T は消えにくさで延びる。(4) 足す量と戻る量の両方に「1 − 凍結の強さ」を掛ける。凍結が 1 の升目は書き換えない。「道を作らせない」の升目では強さの上限を 0 にし、道の印を消す（上限が 0 のときは足す式を評価しない）。完全な凍結と重なったら、道を作らせない方を優先する。(5) 見た目の道として、出す値と消す値の2つの閾値で決まる印を引ける。(6) 焼いた層 `TRL0`（RG8）があれば起点の値にする。(7) 差のあるチャンクの値・通り手ごとの今日の累積・道として出しているかの印・焼いた資産のハッシュを保存・復元できる。
+  (8) 外れているチャンクは、植生の状態と同じ時計・同じ順番で追いつく。外れていた間の保護の変更をまたぐときも、変わる直前まで古い入力で進める。
+  (8a) 外れているチャンクで、踏み跡の加算・焼いた格子の付け外し・チャンクの付け直し・保護の切り替えをする前に、同じ座標の外れた植生（入力元があるもの）を、変わる前の踏み跡で植生の今の刻みまで進める。踏み跡が先に同じ刻みに達していても同じ。
+  (8b) 植生と踏み跡が使う保護の地図は、`Vegetation` が持つ 1 つだけとする。別の地図へ借り替える関数（`VegetationState::SetProtectionMap`・`TrailField::SetProtectionMap`）は無くし、保護の変更は `Vegetation::GetProtectionMap()` の領域の変更だけで行う。1 つの刻みの中では、踏み跡の加算と戻り、植生の近づきが、刻みの始め（`TrailDeposit` の段の最初。入力元に問い合わせる前）に写した同じ保護を使う。刻みの途中や入力元への問い合わせの最中に地図の領域を変えた分は、踏み跡にも植生にも次の刻みから効く。時計の外で足すときは、足し始めた時点の地図を使う。
+  (8c) 入力元が問い合わせの最中に踏み跡へ呼べるのは、値の読み取りと `CatchUpChunkTo` だけとし、ヘッダに書く。それ以外の踏み跡の変更を問い合わせの最中に呼んだときの結果と、刻みの途中で植生か踏み跡の片方だけを `Reset` したときの結果は、条件に含めない。
+  (9) チャンクごとの版を持つ。一時的な痕跡（`WorldFieldChannelTrail`）とは別に持つ。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Vegetation, Library/Core/Private/Vegetation, Library/Core/Public/Asset/CookedTerrainFormat.h, Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, Library/Core/CMakeLists.txt, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR12 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W3-WR13-NAV-STATIC-SOURCES: 焼いたナビで、密度で消える散布と、それ以外の静的な障害物を分けて持つ
@@ -314,7 +319,7 @@
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
 - status: todo
 - gr: WR20
-- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方を `Docs/Architecture/CaveSpec.md` に書く。
+- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。柱と入口の端が岩や空洞に届くかは、勾配を選ぶために点をずらす前の値で判定し、柱の端が岩の面に触れていれば（1e-6 m 以内の差を含む）岩に届いたとみなす。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。勾配は、値を決める面が一つに決まる点ではその面の勾配にする。複数の面の値の差が「1e-6 m と、通路の区間の長さの 1e-9 倍の大きい方」以下の点では、並ぶ面のどれかの勾配か、その間の勾配でよい。ただし、区間の端で最小値が決まる点では、区間の長さによる幅を使わず、丸め誤差の範囲だけを並ぶとみなす。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方と、(1)(2) の判定の幅を `Docs/Architecture/CaveSpec.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
@@ -328,7 +333,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR24-NAV-KEY: ナビの升目とタイルの座標に、層の番号を含む形を入れる
-- status: todo
+- status: done
 - gr: WR24
 - done-when: (1) `NavCellCoord`・`NavTileCoord`・そのキー・経路の結果・要求・非同期の写し・動く障害物の層・保存の形が、層の番号（0=地表）を持てる。今のキーは X と Z で 64bit を使い切っているので、層を含むキーの形を決める。(2) 層 0 だけのとき、経路・費用・同じ費用のときの選ぶ順番・NVNAV のバイト列が今と同じ。(3) この項目では層 1 以上を作らない（型と受け渡しだけ）。(4) AI の文書に、キーの形と順番の決まりを書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -13456,3 +13461,32 @@ TASK にした理由（判断の根拠）:
   配置の一覧でも同じ取り違えがある。幅 3.2 m では、位置が 3.2・6.4・12.8・16.0 などの切りのよい値のときに「個体を NVSCT のレコードへ量子化できません」になる計算になる。
   今ある `Assets/Scatter` の 2 つの入力は幅 32 m なので、この失敗は起きない。
   W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。
+
+## W4-WR17-HOLE-FIELD-P1: 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない
+- status: todo
+- after: W4-WR17-HOLE-COOK
+- done-when: (1) `Tools/AssetCook/MeshCooker.cpp` の NVTRN の区画を焼く処理が、穴の有無に関わらず `CookLodGraphMesh` の `bRejectTopViewFolds` に真を渡す。対象は近景の区画（`terrain-tile:nvtrn:<x>,<z>`）、外周の区画、穴の蓋。穴の有無を見るためだけの変数（`bHasHoles`）は、ほかで使っていなければ消す。
+  (2) 最細段の三角形が、真上から見てすべて同じ向きであることを、近景と外周の区画を組み立てるコードで確かめる。そのうえで、簡略化した段に採られる候補がどの経路（通常・再試行・非多様体の辺を許す場合）でも `HasTopViewFold` を通ることを確かめる。
+  (3) 荒野の区画（`terrain-tile:<x>,<z>` と `terrain-tile:dem:`）、球、glTF などほかのモデルには渡さず、出力を変えない。荒野の崖には張り出しがあり、真上から見た向きがそろう前提が成り立たない。
+  (4) 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 つ上げる。`--asset-set` からは地形の区画を焼けないので、`CookerRevisions::Model` は変えない。
+  (5) `Docs/Architecture/NVTRNv0.md` の、裏返る候補を採らない対象の説明（今は「穴が掛かる区画と蓋」）を、近景と外周の全区画と蓋に直す。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。草原の地形の区画を焼き直す必要があることも書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/MeshCooker.cpp, Docs/Architecture/NVTRNv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W4-WR17-HOLE-FIELD
+- notes: `bRejectTopViewFolds` と `HasTopViewFold` は、W4-WR17-HOLE-COOK のブランチにだけある（`CookMeshDag.cpp`）。そのタスクが統合されてから始める。不具合の記録は同じタスクの U5 の確かめにある。穴の掛からない 9 区画のうち草原の (3,1) と (3,3) の 2 区画で、升目の中の標本が延べ 45 点重なっていた。穴の掛かる 15 区画は、裏返る候補を断る処理を通したので重なりが 0 点だった。
+
+## W4-WR17-HOLE-COOK-P1: 90 度単位で回した保護の領域で、境界の上の点を内側と判定する
+- status: todo
+- done-when: (1) `Library/Core/Private/Vegetation/ProtectionRegion.cpp` で、`Yaw` から cos と sin を求める処理を 1 か所にまとめ、`EvaluateProtectionCoverage` と `GetProtectionBounds` の両方が使う。
+  (2) `Yaw` が 90 度の整数倍を `float` に丸めた値とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 1 か所に置き、理由をコメントに書く。幅は、記述の `yaw_degrees` を `float` のラジアンにした誤差と、`ProtectionRegionComponent` が持ち主の回転から `atan2` で求めた誤差（1e-7 ラジアン程度）を吸収できる大きさにする。360 度を超える角度では、`float` の刻みが粗くなる分も見込む。
+  (3) 中心 `[4,4]`・`half_extents_m` `[2,2]`・`falloff_m` 0 の箱で、`yaw_degrees` が 90・180・270・-90 のどれでも、境界の上の点 (6,6)・(2,2)・(2,6)・(6,2) の強さが 1 になる。多角形も、90 度単位で回したときに、辺と頂点の上の点が回さないときと同じく 1 になる。
+  (4) 外接矩形と内外の判定が同じ cos と sin を使い、境界の上の点が `ProtectionRegionSet` の升目の索引から漏れない。
+  (5) 円と、90 度の整数倍とみなさない角度の結果は、ビット単位で今と同じ。中心や寸法の 10 進数を `float` に直したときの差は、このタスクでは扱わない。
+  (6) (1)〜(5) を差分と式を追って確かめ、`PROGRESS.md` に書く。Debug の `Game` と `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験と確かめの台本は作らない。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Vegetation/ProtectionRegion.cpp, Library/Core/Public/Vegetation/ProtectionRegion.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: W4-WR17-HOLE-COOK
+- notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。

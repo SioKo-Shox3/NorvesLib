@@ -66,12 +66,12 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t DataSize = 16;
             inline constexpr size_t RegionBase = 24;
             inline constexpr size_t RegionCount = 28;
-            inline constexpr size_t Reserved = 30;
+            inline constexpr size_t Layer = 30;
         }
 
         static_assert(MagicSize == HeaderOffset::HeaderSize);
         static_assert(HeaderOffset::PayloadOffset + sizeof(uint64_t) == HeaderSize);
-        static_assert(TileRecordOffset::Reserved + sizeof(uint16_t) == TileRecordSize);
+        static_assert(TileRecordOffset::Layer + sizeof(uint16_t) == TileRecordSize);
     }
 
     enum class CookedNavChannel : uint8_t
@@ -148,6 +148,7 @@ namespace NorvesLib::Core::Asset
     {
         int32_t TileX = 0;
         int32_t TileZ = 0;
+        uint16_t Layer = 0;
         uint64_t DataOffset = 0;
         uint64_t DataSize = 0;
         uint32_t RegionBase = 0;
@@ -169,11 +170,13 @@ namespace NorvesLib::Core::Asset
         uint32_t TileCountZ = 0;
         CookedNavBakeSettings Bake;
         Container::VariableArray<CookedNavTile> Tiles;
-        // 範囲内の座標から表の添字を引く。欠けたタイルは UINT32_MAX。
+        // 層 0（地表）の座標から表の添字を引く。欠けたタイルは UINT32_MAX。
         Container::VariableArray<uint32_t> TileIndexByCoord;
 
         [[nodiscard]] uint32_t GetCellCount() const noexcept { return TileCells * TileCells; }
-        [[nodiscard]] const CookedNavTile* FindTile(int32_t tileX, int32_t tileZ, uint32_t* outIndex = nullptr) const noexcept;
+        // 見つかったときだけ、全層を通した表の添字を outIndex に返す。
+        [[nodiscard]] const CookedNavTile* FindTile(int32_t tileX, int32_t tileZ, uint32_t* outIndex = nullptr,
+                                                   uint16_t layer = 0) const noexcept;
         // ビューの寿命は SourceBlob のバイト列に従う。
         [[nodiscard]] Container::Span<const uint8_t> GetChannelBytes(uint32_t tileIndex, CookedNavChannel channel) const noexcept;
         [[nodiscard]] float ReadHeight(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
@@ -214,6 +217,7 @@ namespace NorvesLib::Core::Asset
     {
         int32_t TileX = 0;
         int32_t TileZ = 0;
+        uint16_t Layer = 0;
         uint16_t RegionCount = 0;
         Container::Span<const float> Height;
         Container::Span<const uint8_t> Flags, SlopeQ, ClearanceQ, GrassQ;
@@ -237,6 +241,6 @@ namespace NorvesLib::Core::Asset
         InvalidCellData, RegionOutOfRange, IntegerOverflow, RegionFlagsMismatch
     };
 
-    // (TileZ, TileX) の昇順に書き出す。失敗時は outBytes を空にする。
+    // (Layer, TileZ, TileX) の昇順に書き出す。失敗時は outBytes を空にする。
     [[nodiscard]] CookedNavWriteStatus WriteCookedNav(const CookedNavWriteDesc& desc, Container::VariableArray<uint8_t>& outBytes);
 }

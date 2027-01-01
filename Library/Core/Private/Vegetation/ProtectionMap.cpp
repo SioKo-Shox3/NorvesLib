@@ -134,6 +134,27 @@ namespace NorvesLib::Core::Vegetation
         return m_Current;
     }
 
+    Container::VariableArray<ProtectionBounds> ProtectionSnapshot::GetStageBounds(ProtectionStage stage) const
+    {
+        Container::VariableArray<ProtectionBounds> bounds;
+        const auto append = [stage, &bounds](const ProtectionRegionSet& regions)
+        {
+            for (const auto& [id, region] : regions.m_Regions)
+            {
+                if (region.Stage == stage)
+                {
+                    bounds.push_back(ProtectionRegionSet::GetSampleBounds(region));
+                }
+            }
+        };
+        append(m_Placed);
+        for (const auto& entry : m_Terrains)
+        {
+            append(entry.second->Regions);
+        }
+        return bounds;
+    }
+
     Container::VariableArray<ProtectionBounds> ProtectionSnapshot::GetChangedBounds(const ProtectionSnapshot& next) const
     {
         if (m_Terrains != next.m_Terrains)

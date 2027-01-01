@@ -3,7 +3,10 @@
 #include "Container/String.h"
 
 #include <cmath>
+#include <compare>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 
 namespace NorvesLib::Core::Component
 {
@@ -27,19 +30,46 @@ namespace NorvesLib::Modules::AI
         }
     };
 
-    /// 格子上のタイル座標。タイルは Z、X の順に昇順で並ぶ。
+    /// 地表の層番号。
+    inline constexpr uint16_t kNavSurfaceLayer = 0;
+
+    /// 経路探索で費用が同じときの選択と、タイルごとの探索ページの表に使うキー。
+    /// 層、ZX の順に符号なしで比べる。各軸では負の座標が 0 以上の座標より後になる。
+    struct NavCoordKey
+    {
+        uint16_t Layer = kNavSurfaceLayer;
+        uint64_t ZX = 0;
+
+        auto operator<=>(const NavCoordKey&) const = default;
+
+        /// Z を上位 32 ビット、X を下位 32 ビットに格納する。
+        static constexpr NavCoordKey FromXZ(int32_t x, int32_t z, uint16_t layer)
+        {
+            return {layer, (static_cast<uint64_t>(static_cast<uint32_t>(z)) << 32) | static_cast<uint32_t>(x)};
+        }
+    };
+
+    struct NavCoordKeyHash
+    {
+        size_t operator()(const NavCoordKey& key) const noexcept
+        {
+            // 同じ XZ でも層ごとに異なる値になるよう、層番号に奇数を掛けて混ぜる。
+            return std::hash<uint64_t>{}(key.ZX) ^ static_cast<size_t>(key.Layer * 0x9E3779B97F4A7C15ULL);
+        }
+    };
+
+    /// 格子上のタイル座標。
     struct NavTileCoord
     {
         int32_t X = 0;
         int32_t Z = 0;
+        uint16_t Layer = kNavSurfaceLayer;
 
-        /// X と Z がともに等しければ同じタイル座標とする。
         bool operator==(const NavTileCoord&) const = default;
 
-        /// Z を上位 32 ビット、X を下位 32 ビットに格納する。
-        uint64_t ToKey() const
+        constexpr NavCoordKey ToKey() const
         {
-            return (static_cast<uint64_t>(static_cast<uint32_t>(Z)) << 32) | static_cast<uint32_t>(X);
+            return NavCoordKey::FromXZ(X, Z, Layer);
         }
     };
 
@@ -48,14 +78,28 @@ namespace NorvesLib::Modules::AI
     {
         int32_t X = 0;
         int32_t Z = 0;
+        uint16_t Layer = kNavSurfaceLayer;
 
-        /// X と Z がともに等しければ同じセル座標とする。
         bool operator==(const NavCellCoord&) const = default;
 
-        /// Z を上位 32 ビット、X を下位 32 ビットに格納する。
-        uint64_t ToKey() const
+        constexpr NavCoordKey ToKey() const
         {
-            return (static_cast<uint64_t>(static_cast<uint32_t>(Z)) << 32) | static_cast<uint32_t>(X);
+            return NavCoordKey::FromXZ(X, Z, Layer);
+        }
+    };
+
+    /// タイルの一覧、押印するセル、同じ距離の候補を層、Z、X の昇順に並べる。
+    /// Z と X は符号付きで比べるので、負の座標が 0 以上の座標より先になる。
+    struct NavCoordLess
+    {
+        template <typename Coord>
+        constexpr bool operator()(const Coord& left, const Coord& right) const
+        {
+            if (left.Layer != right.Layer)
+            {
+                return left.Layer < right.Layer;
+            }
+            return left.Z < right.Z || (left.Z == right.Z && left.X < right.X);
         }
     };
 
@@ -191,6 +235,8 @@ namespace NorvesLib::Modules::AI
         // null はサービス所有で、これらの場合は予算実行へ移る。
         Core::Component::Component* Owner = nullptr;
         int32_t Priority = 0; // Async の優先度。大きいほど先に実行する。
+        uint16_t StartLayer = kNavSurfaceLayer;
+        uint16_t GoalLayer = kNavSurfaceLayer;
     };
 
     /// 経路を添字と世代番号で識別するハンドル。

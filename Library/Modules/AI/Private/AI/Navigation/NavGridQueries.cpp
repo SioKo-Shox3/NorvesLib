@@ -101,14 +101,15 @@ namespace NorvesLib::Modules::AI::NavGridQueries
     }
 
     bool IsWalkable(const NavGrid& grid, const Math::Vector3& position, float radius,
-                    const NavDynamicOverlay* overlay)
+                    const NavDynamicOverlay* overlay, uint16_t layer)
     {
-        return IsCellPassable(grid, grid.WorldToCell(position.x, position.z),
+        return IsCellPassable(grid, grid.WorldToCell(position.x, position.z, layer),
                               NavClearanceThresholdQ(radius, grid.GetDesc().CellSize), overlay);
     }
 
     bool FindNearestWalkable(const NavGrid& grid, const Math::Vector3& position, float radius,
-                             float searchRadius, Math::Vector3& outPosition, const NavDynamicOverlay* overlay)
+                             float searchRadius, Math::Vector3& outPosition,
+                             const NavDynamicOverlay* overlay, uint16_t layer)
     {
         if (grid.GetLoadedTileCount() == 0 || !std::isfinite(position.x) || !std::isfinite(position.z))
         {
@@ -122,12 +123,12 @@ namespace NorvesLib::Modules::AI::NavGridQueries
         }
         const double limit = std::isfinite(searchRadius) && searchRadius > 0.0f ? searchRadius : 0.0;
         double bestSquared = limit * limit;
-        const NavCellCoord center = grid.WorldToCell(position.x, position.z);
+        const NavCellCoord center = grid.WorldToCell(position.x, position.z, layer);
         NavCellCoord bestCell;
         bool bFound = false;
         const auto visit = [&](int64_t x, int64_t z)
         {
-            const NavCellCoord cell{static_cast<int32_t>(x), static_cast<int32_t>(z)};
+            const NavCellCoord cell{static_cast<int32_t>(x), static_cast<int32_t>(z), layer};
             if (!IsCellPassable(grid, cell, threshold, overlay))
             {
                 return;
@@ -136,8 +137,7 @@ namespace NorvesLib::Modules::AI::NavGridQueries
             const double dx = static_cast<double>(point.x) - position.x;
             const double dz = static_cast<double>(point.z) - position.z;
             const double squared = dx * dx + dz * dz;
-            if (squared < bestSquared || (squared == bestSquared &&
-                (!bFound || cell.Z < bestCell.Z || (cell.Z == bestCell.Z && cell.X < bestCell.X))))
+            if (squared < bestSquared || (squared == bestSquared && (!bFound || NavCoordLess{}(cell, bestCell))))
             {
                 bFound = true;
                 bestSquared = squared;
@@ -169,6 +169,10 @@ namespace NorvesLib::Modules::AI::NavGridQueries
             for (uint32_t i = 0; i < grid.GetLoadedTileCount(); ++i)
             {
                 const NavTileCoord coord = grid.GetLoadedTile(i)->Coord;
+                if (coord.Layer != layer)
+                {
+                    continue;
+                }
                 const int64_t x = coord.X * width;
                 const int64_t z = coord.Z * width;
                 const int64_t minX = (std::max)(x, kMinCell);
@@ -201,9 +205,9 @@ namespace NorvesLib::Modules::AI::NavGridQueries
 
     static NavRaycastResult RaycastImpl(const NavGrid& grid, const Math::Vector3& from, const Math::Vector3& to,
                                        float radius, Core::Container::VariableArray<NavTileCoord>* outTestedTiles,
-                                       const NavDynamicOverlay* overlay, uint64_t* outCostExtraPer128 = nullptr)
+                                       const NavDynamicOverlay* overlay, uint16_t layer, uint64_t* outCostExtraPer128 = nullptr)
     {
-        const NavCellCoord startCell = grid.WorldToCell(from.x, from.z);
+        const NavCellCoord startCell = grid.WorldToCell(from.x, from.z, layer);
         NavCellCoord cell = startCell;
         const NavGridDesc& desc = grid.GetDesc();
         if (!IsFinite(from) || !IsFinite(to) || !std::isfinite(radius) ||
@@ -217,7 +221,7 @@ namespace NorvesLib::Modules::AI::NavGridQueries
         {
             return {true, 0.0f, cell, from};
         }
-        NavRaycastResult result{false, 1.0f, grid.WorldToCell(to.x, to.z), to};
+        NavRaycastResult result{false, 1.0f, grid.WorldToCell(to.x, to.z, layer), to};
         const double startX = static_cast<double>(from.x) - desc.OriginX;
         const double startZ = static_cast<double>(from.z) - desc.OriginZ;
         const double endX = static_cast<double>(to.x) - desc.OriginX;
@@ -225,7 +229,7 @@ namespace NorvesLib::Modules::AI::NavGridQueries
         const bool bOnX = cell.X > kMinCell && startX == static_cast<double>(cell.X) * desc.CellSize;
         const bool bOnZ = cell.Z > kMinCell && startZ == static_cast<double>(cell.Z) * desc.CellSize;
         // 始点が格子線や角にある場合、最初に調べるセルはこの矩形に収まる。
-        const NavCellCoord startMin{startCell.X - bOnX, startCell.Z - bOnZ};
+        const NavCellCoord startMin{startCell.X - bOnX, startCell.Z - bOnZ, layer};
         bool bCheckingStart = true;
         uint32_t visited = 0;
         const auto hit = [&](NavCellCoord candidate, double t)
@@ -263,9 +267,9 @@ namespace NorvesLib::Modules::AI::NavGridQueries
         {
             return result;
         }
-        if ((bOnX && hit({cell.X - 1, cell.Z}, 0.0)) ||
-            (bOnZ && hit({cell.X, cell.Z - 1}, 0.0)) ||
-            (bOnX && bOnZ && hit({cell.X - 1, cell.Z - 1}, 0.0)))
+        if ((bOnX && hit({cell.X - 1, cell.Z, layer}, 0.0)) ||
+            (bOnZ && hit({cell.X, cell.Z - 1, layer}, 0.0)) ||
+            (bOnX && bOnZ && hit({cell.X - 1, cell.Z - 1, layer}, 0.0)))
         {
             return result;
         }
@@ -289,7 +293,7 @@ namespace NorvesLib::Modules::AI::NavGridQueries
             }
             if (tMaxX == tMaxZ)
             {
-                if (hit({cell.X + stepX, cell.Z}, t) || hit({cell.X, cell.Z + stepZ}, t))
+                if (hit({cell.X + stepX, cell.Z, layer}, t) || hit({cell.X, cell.Z + stepZ, layer}, t))
                 {
                     return result;
                 }
@@ -303,8 +307,8 @@ namespace NorvesLib::Modules::AI::NavGridQueries
                 cell.Z += stepZ;
             }
             // 格子線に沿う線分は、進むたびに反対側の列または行にも触れる。
-            if (hit(cell, t) || (stepX == 0 && bOnX && hit({cell.X - 1, cell.Z}, t)) ||
-                (stepZ == 0 && bOnZ && hit({cell.X, cell.Z - 1}, t)))
+            if (hit(cell, t) || (stepX == 0 && bOnX && hit({cell.X - 1, cell.Z, layer}, t)) ||
+                (stepZ == 0 && bOnZ && hit({cell.X, cell.Z - 1, layer}, t)))
             {
                 return result;
             }
@@ -312,28 +316,29 @@ namespace NorvesLib::Modules::AI::NavGridQueries
     }
 
     NavRaycastResult Raycast(const NavGrid& grid, const Math::Vector3& from, const Math::Vector3& to, float radius,
-                             const NavDynamicOverlay* overlay)
+                             const NavDynamicOverlay* overlay, uint16_t layer)
     {
-        return RaycastImpl(grid, from, to, radius, nullptr, overlay);
+        return RaycastImpl(grid, from, to, radius, nullptr, overlay, layer);
     }
 
     NavRaycastResult Raycast(const NavGrid& grid, const Math::Vector3& from, const Math::Vector3& to, float radius,
-                             Core::Container::VariableArray<NavTileCoord>& outTestedTiles, const NavDynamicOverlay* overlay)
+                             Core::Container::VariableArray<NavTileCoord>& outTestedTiles,
+                             const NavDynamicOverlay* overlay, uint16_t layer)
     {
-        return RaycastImpl(grid, from, to, radius, &outTestedTiles, overlay);
+        return RaycastImpl(grid, from, to, radius, &outTestedTiles, overlay, layer);
     }
 
     NavRaycastResult Raycast(const NavGrid& grid, const Math::Vector3& from, const Math::Vector3& to, float radius,
-                             const NavDynamicOverlay& overlay, uint64_t& outCostExtraPer128)
+                             const NavDynamicOverlay& overlay, uint64_t& outCostExtraPer128, uint16_t layer)
     {
         outCostExtraPer128 = 0;
-        return RaycastImpl(grid, from, to, radius, nullptr, &overlay, &outCostExtraPer128);
+        return RaycastImpl(grid, from, to, radius, nullptr, &overlay, layer, &outCostExtraPer128);
     }
 
     uint32_t SampleCost(const NavGrid& grid, const Math::Vector3& position, const NavAgentProfile& profile,
-                        const NavDynamicOverlay* overlay)
+                        const NavDynamicOverlay* overlay, uint16_t layer)
     {
-        const NavCellCoord cell = grid.WorldToCell(position.x, position.z);
+        const NavCellCoord cell = grid.WorldToCell(position.x, position.z, layer);
         const NavCellRef ref = grid.FindCell(cell);
         if (!IsPassable(ref, cell, NavClearanceThresholdQ(profile.Radius, grid.GetDesc().CellSize), overlay))
         {
