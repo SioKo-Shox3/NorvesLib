@@ -24791,3 +24791,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - リポジトリの外に草の一覧の `Chunks.data()` を使うコードがあれば、ビルドが通らなくなる。添字か範囲 for に替える。
   - `GrassTileSelector` は、場の版が進むたびに全チャンクの密度を読み直す。このタスクの前からある処理で、判断の記録で別タスクに回すと決まっている。
+- U8 下草の計算し直しを、変わったチャンクの範囲の重なりをまとめた分だけにする: 着地(直し 0 回)

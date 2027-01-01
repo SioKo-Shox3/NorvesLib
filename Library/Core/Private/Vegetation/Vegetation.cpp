@@ -116,7 +116,7 @@ namespace NorvesLib::Core::Vegetation
             const bool bCanUpdate = m_bPublishedOnce && m_PublishedData && m_Undergrowth.bValid &&
                 m_PublishedData->FieldId == data->FieldId && m_PublishedData->SpeciesRevision == data->SpeciesRevision &&
                 m_pGrassField->CollectChangedChunks(m_PublishedData->ContentRevision, changedChunks);
-            if (!bCanUpdate || changedChunks.size() >= data->Chunks.size())
+            if (!bCanUpdate)
             {
                 m_Undergrowth.bValid = m_pGrassField->BuildSkyOcclusionUndergrowth(
                     m_Undergrowth.Layout, m_Undergrowth.Texels);

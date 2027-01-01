@@ -1,5 +1,6 @@
 ﻿#include "Vegetation/GrassField.h"
 
+#include "Container/Set.h"
 #include "Rendering/GrassGenerateReference.h"
 #include "Vegetation/DrynessMap.h"
 
@@ -222,7 +223,7 @@ namespace NorvesLib::Core::Rendering
         }
         return true;
     }
-} // namespace NorvesLib::Core::Rendering
+} // 名前空間 NorvesLib::Core::Rendering
 
 namespace NorvesLib::Core::Vegetation
 {
@@ -1134,23 +1135,81 @@ namespace NorvesLib::Core::Vegetation
         };
 
         Container::VariableArray<UndergrowthRect> rects;
-        size_t pointCount = 0;
+        rects.reserve(changedChunks.size());
         for (const GrassChunkCoord coord : changedChunks)
         {
             UndergrowthRect rect;
             getRange(coord.X, layout.OriginX, layout.Width, rect.BeginX, rect.EndX);
             getRange(coord.Z, layout.OriginZ, layout.Height, rect.BeginZ, rect.EndZ);
-            pointCount += static_cast<size_t>(rect.EndX - rect.BeginX) * (rect.EndZ - rect.BeginZ);
-            if (pointCount >= count)
+            if (rect.BeginX < rect.EndX && rect.BeginZ < rect.EndZ)
             {
-                FillUndergrowth(layout, inOutTexels, {0, 0, layout.Width, layout.Height});
-                return true;
+                rects.push_back(rect);
             }
-            rects.push_back(rect);
         }
-        for (const UndergrowthRect& rect : rects)
+
+        // 矩形の番号順が X の開始順になるように、最初に一度だけ並べる。
+        std::sort(rects.begin(), rects.end(), [](const UndergrowthRect& left, const UndergrowthRect& right)
         {
-            FillUndergrowth(layout, inOutTexels, rect);
+            return left.BeginX < right.BeginX;
+        });
+        struct Boundary
+        {
+            uint32_t Z;
+            size_t RectIndex;
+        };
+        Container::VariableArray<Boundary> boundaries;
+        boundaries.reserve(2 * rects.size());
+        for (size_t i = 0; i < rects.size(); ++i)
+        {
+            boundaries.push_back({rects[i].BeginZ, i});
+            boundaries.push_back({rects[i].EndZ, i});
+        }
+        std::sort(boundaries.begin(), boundaries.end(), [](const Boundary& left, const Boundary& right)
+        {
+            return left.Z < right.Z;
+        });
+
+        // 同じ Z で始まる矩形と終わる矩形をまとめて反映し、次の帯に掛かるものだけを残す。
+        Container::Set<size_t> active;
+        size_t next = 0;
+        while (next < boundaries.size())
+        {
+            const uint32_t beginZ = boundaries[next].Z;
+            while (next < boundaries.size() && boundaries[next].Z == beginZ)
+            {
+                const size_t index = boundaries[next++].RectIndex;
+                if (rects[index].BeginZ == beginZ)
+                {
+                    active.insert(index);
+                }
+                else
+                {
+                    active.erase(index);
+                }
+            }
+            if (next == boundaries.size() || active.empty())
+            {
+                continue;
+            }
+
+            const uint32_t endZ = boundaries[next].Z;
+            auto it = active.begin();
+            const UndergrowthRect& first = rects[*it];
+            UndergrowthRect merged{first.BeginX, beginZ, first.EndX, endZ};
+            for (++it; it != active.end(); ++it)
+            {
+                const UndergrowthRect& rect = rects[*it];
+                if (rect.BeginX <= merged.EndX)
+                {
+                    merged.EndX = std::max(merged.EndX, rect.EndX);
+                }
+                else
+                {
+                    FillUndergrowth(layout, inOutTexels, merged);
+                    merged = {rect.BeginX, beginZ, rect.EndX, endZ};
+                }
+            }
+            FillUndergrowth(layout, inOutTexels, merged);
         }
         return true;
     }
