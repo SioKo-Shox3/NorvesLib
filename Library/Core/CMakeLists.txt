@@ -92,6 +92,7 @@ set(PRIVATE_SOURCES
     Private/Streaming/WorldPayloadHandlers.cpp
     Private/Vegetation/GrassSpecies.cpp
     Private/Vegetation/HabitatModel.cpp
+    Private/Vegetation/WorldSimulationClock.cpp
     Private/Vegetation/GrassField.cpp
     Private/Vegetation/GrassFieldAsset.cpp
     Private/Vegetation/TerrainGroundHeightSource.cpp
@@ -871,6 +872,7 @@ set(PUBLIC_HEADERS
     Public/Streaming/WorldPayloadHandlers.h
     Public/Vegetation/GrassSpecies.h
     Public/Vegetation/HabitatModel.h
+    Public/Vegetation/WorldSimulationClock.h
     Public/Vegetation/GrassField.h
     Public/Vegetation/GrassFieldAsset.h
     Public/Vegetation/TerrainGroundHeightSource.h
