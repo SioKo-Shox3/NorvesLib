@@ -24880,3 +24880,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 `ENV0` の識別子と、実行時に標本を引く口を足す: 着地(直し 0 回)
 - U2 高さの格子から 4 つの値を求める関数を足す: 着地(直し 0 回)
 - U3 記述の `environment` の節から `ENV0` を焼く層を登録し、文書に書く: 着地(直し 0 回)
+
+## 2027-01-01 W1-WR03-ENV-LAYER（run 20270101-100902 の反復 2、完了）
+- Done:
+  - 地形の記述に `environment` の節を書くと、流れ・日当たり・風当たり・土の深さの 4 つの値を地形全体の格子で求め、焼いた地形（NVTRN）に `ENV0` という層で書くようにした。空の節 `"environment": {}` でも焼ける。計算は `Tools/AssetCook/TerrainMasks.cpp` の `ComputeTerrainEnvironment`、節の読み取りと書き出しは `Tools/AssetCook/TerrainLayers/TerrainEnvironmentLayer.cpp`。
+  - 実行時に `TerrainHeightField` の `HasEnvironment`・`SampleEnvironment`・`GetEnvironment` で値を引けるようにした。層が無いときと範囲の外では、流れが 0、ほかの 3 つが 0.5 になる。
+  - `Docs/Architecture/NVTRNv0.md` に、節の項目・仮の既定値・計算の式・読み方を書いた。
+- 完了条件との対応（番号順）:
+  - (1) 節には緯度・北の方位・風が吹いていく方位と、各値の基準の大きさなど 15 項目がある。高さが一定の地形で、日当たり・風当たり・土の深さが全部の標本で 0.5 になった。
+  - (2) 草原の地形（513 四方、4×4 タイル）で、隣り合うタイルの共有辺 24 本・3,096 標本の食い違いが 0。計算の関数を 1・3・16 スレッドで呼んだ結果が一致した。
+  - (3) 節の無い 4 つの記述を焼き、.nvpkg の SHA-256 が変更前と全部一致した。空の節を足した記述でも、`ENV0` のほかの層は全バイト同じ。
+  - (4) `EnvironmentLayerFourCC`・`EnvironmentSemantic` と、上の 3 つの関数を足した。
+  - (5) 上の文書に書いた。
+- 採った判断:
+  - 日当たりには、地形の外側を囲む粗い地形（外周）が落とす影を入れない。近くの地形の格子だけで計算するため。
+  - 緯度（55 度）と北の方位（0 度）の既定は、実行時に太陽の位置を決める設定と同じ値を使う。
+  - `Tools/AssetCook/CMakeLists.txt` は `paths` に無いが、新しいソースをビルドに入れるために 1 行足した。
+- 証拠: `.harness/runs/20270101-100902/` の `verify-W1-WR03-ENV-LAYER-1-AssetCook.txt` と `verify-W1-WR03-ENV-LAYER-2-Game.txt`（Debug のビルドが終了コード 0、`AssetCook.exe` と `Game.exe` のリンクまで。終了コードは `verify-W1-WR03-ENV-LAYER-record.json`）、`W1-WR03-ENV-LAYER-U2-unit-verify.txt`（平地の値とスレッド数の比べ）、`W1-WR03-ENV-LAYER-U3-unit-verify.txt`（焼いたコマンド・ハッシュ・層の並び・共有辺の比べ・誤りの文）。
+- 回していないもの: 試験、アプリの起動、撮影（どれも回さない決まり）。
+- 人が見るときの見どころ: 画面に出る変化は無い。リポジトリの地形の記述には `environment` の節を足していないので、`ENV0` を持つ地形はまだ無い。
+- 既知の限界:
+  - 既定値は仮の値。植物の生え方に使い始めてから、節の値を調整する。
+- Next: W1-WR04-HABITAT-COOK（`ENV0` を読んで、草と散布の種と密度を決める）。
+- Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
