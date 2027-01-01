@@ -5,6 +5,7 @@
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
+#include "Vegetation/TrailDepositQueue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,8 +36,8 @@ namespace NorvesLib::Core::Component
         WalkerId = 0;
         GroundOffset = 0.0f;
         GroundTolerance = 0.15f;
+        GroundToleranceWithoutCheck = 0.02f;
         TeleportDistance = 3.0f;
-        MinDistance = 0.05f;
     }
 
     TrailDepositComponent::~TrailDepositComponent()
@@ -110,7 +111,7 @@ namespace NorvesLib::Core::Component
             std::isfinite(Weight.Get()) && Weight > 0.0f &&
             nonNegative(Width) && Width <= Vegetation::TrailMaxSegmentWidthMeters &&
             nonNegative(GroundOffset) && nonNegative(GroundTolerance) &&
-            nonNegative(TeleportDistance) && nonNegative(MinDistance);
+            nonNegative(GroundToleranceWithoutCheck) && nonNegative(TeleportDistance);
         if (!valid && !m_bWarnedInvalid)
         {
             NORVES_LOG_WARNING("Vegetation", "踏み跡の位置または設定が不正です（通り手 %llu）", WalkerId.Get());
@@ -127,7 +128,7 @@ namespace NorvesLib::Core::Component
         }
 
         const float footY = position.y - GroundOffset;
-        const float tolerance = GroundTolerance;
+        const float tolerance = m_GroundedCheck ? GroundTolerance.Get() : GroundToleranceWithoutCheck.Get();
         const Math::Vector3 origin(position.x, footY + tolerance, position.z);
         Scene::PhysicsQueryFilter filter;
         filter.IgnoreEntity = owner.GetEntityHandle();
@@ -146,33 +147,9 @@ namespace NorvesLib::Core::Component
             !ground.bValid || hit.Point.y - ground.Height <= tolerance;
     }
 
-    void TrailDepositComponent::ClearRemainder()
-    {
-        // 最後に接地した終点は次の歩の始点として残す。
-        auto& movement = m_Pending.Movement;
-        movement.StartX = movement.EndX;
-        movement.StartZ = movement.EndZ;
-    }
-
-    void TrailDepositComponent::FlushRemainder()
-    {
-        m_Gatherer->m_Queue.AddPending(m_Pending);
-        ClearRemainder();
-    }
-
     void TrailDepositComponent::EndSegment()
     {
-        if (m_bContinuing)
-        {
-            // 歩の間に設定が不正になっても警告する。直前までの端数には記録済みの値を使う。
-            if (!m_bWarnedInvalid)
-            {
-                const auto& last = m_Pending.Movement;
-                Validate({last.EndX, m_PreviousY, last.EndZ});
-            }
-            FlushRemainder();
-            m_bContinuing = false;
-        }
+        m_bContinuing = false;
     }
 
     void TrailDepositComponent::Sample()
@@ -192,76 +169,33 @@ namespace NorvesLib::Core::Component
             return;
         }
 
-        auto& movement = m_Pending.Movement;
         if (m_bContinuing)
         {
-            const double dx = static_cast<double>(position.x) - movement.EndX;
-            const double dy = static_cast<double>(position.y) - m_PreviousY;
-            const double dz = static_cast<double>(position.z) - movement.EndZ;
+            const double dx = static_cast<double>(position.x) - m_PreviousPosition.x;
+            const double dy = static_cast<double>(position.y) - m_PreviousPosition.y;
+            const double dz = static_cast<double>(position.z) - m_PreviousPosition.z;
             if (dx * dx + dy * dy + dz * dz > static_cast<double>(TeleportDistance) * TeleportDistance)
             {
                 EndSegment();
             }
+            else if (dx != 0.0 || dz != 0.0)
+            {
+                m_Gatherer->m_Queue.Add(WalkerId, {m_PreviousPosition.x, m_PreviousPosition.z,
+                                                  position.x, position.z, Width, Weight});
+            }
         }
 
-        // 刻みが来る前に日が変わることもある。直前の歩までの移動はその時の値で渡す。
-        const auto day = m_Gatherer->m_Queue.CurrentDay();
-        if (m_bContinuing && (m_Pending.Key.Day != day || m_Pending.Key.Walker != WalkerId ||
-                              movement.WidthMeters != Width || movement.Weight != Weight))
-        {
-            FlushRemainder();
-        }
-        m_Pending.Key = {day, WalkerId};
-        movement.WidthMeters = Width;
-        movement.Weight = Weight;
-        movement.EndX = position.x;
-        movement.EndZ = position.z;
-        m_PreviousY = position.y;
-        if (!m_bContinuing)
-        {
-            ClearRemainder();
-            m_bContinuing = true;
-            return;
-        }
-
-        const double dx = static_cast<double>(position.x) - movement.StartX;
-        const double dz = static_cast<double>(position.z) - movement.StartZ;
-        const double distanceSquared = dx * dx + dz * dz;
-        if (distanceSquared > 0.0 && distanceSquared >= static_cast<double>(MinDistance) * MinDistance)
-        {
-            FlushRemainder();
-        }
+        // 瞬間移動した場合も、移動先を次の歩の始点にする。
+        m_PreviousPosition = position;
+        m_bContinuing = true;
     }
 
     TrailDepositGatherer::~TrailDepositGatherer()
     {
-        m_Queue.m_Gatherer = nullptr;
         DiscardHistory();
         for (auto* component : m_Components)
         {
             component->m_Gatherer = nullptr;
-        }
-    }
-
-    void TrailDepositGatherer::AppendRemainders(
-        Container::VariableArray<Vegetation::TrailDepositQueue::PendingSegment>& segments, bool consume)
-    {
-        // 刻みと保存で同じ登録順を使う。世界の端を越える端数はどちらにも含めない。
-        for (auto* component : m_Components)
-        {
-            if (!component->m_bContinuing)
-            {
-                continue;
-            }
-            const auto& pending = component->m_Pending;
-            if (m_Queue.IsValidMovement(m_Queue.m_Field, pending.Movement))
-            {
-                segments.push_back(pending);
-            }
-            if (consume)
-            {
-                component->ClearRemainder();
-            }
         }
     }
 
@@ -286,8 +220,7 @@ namespace NorvesLib::Core::Component
     {
         for (auto* component : m_Components)
         {
-            component->m_Pending = {};
-            component->m_bContinuing = false;
+            component->EndSegment();
         }
     }
 
