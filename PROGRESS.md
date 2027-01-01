@@ -25432,3 +25432,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 断るのは、乱数の格子の一部（96 格子のうち 5）と、いつも逆を向く勾配を渡したときだった。
 - U1 NVTRN に地表の穴の表（副版 2）と `HOL0` の決まりを足す: 着地(直し 0 回)
 - U2 資産をまとめて焼く台本が、蓋の生成と穴の PNG を受け付ける: 着地(直し 0 回)
+## 2027-01-01 W4-WR17-HOLE-COOK（run 20270101-145108 の反復 1、途中）
+- Done: 地形の焼いたファイル NVTRN に、地表の穴の表を持つ形（副版 2）を足した。資産をまとめて焼く `Scripts/CookAssets.ps1` は、穴を塞ぐ蓋の生成の指定と、穴の形を描いた PNG の変更検出を受け付ける。
+  - 表の中身: 穴ごとの名前・番号・属する升目の範囲・蓋のメッシュの論理パス。升目ごとの印の層 `HOL0`（0 か 255）と必ず組にし、読み手が両方の一致を確かめる。同じ升目を 2 つの穴が持つファイルは断る。
+  - 確かめ: 穴の無い地形は、外周あり・なしの地形 2 つと区画 3 つのパッケージと manifest が、変更前とバイト単位で同じ。リポジトリの外の使い捨ての計算で、書いて読む往復 14 件と、壊れた入力を断る例（書き手 63 件・読み手 224 件）が期待どおり。AssetCook の Debug と RelWithDebInfo のビルドは終了コード 0（`.harness/relay/W4-WR17-HOLE-COOK-U1-verify.txt`）。台本は、偽の AssetCook を使って Linux の PowerShell 7.7.1 で確かめた（同 `U2-verify.txt`）。
+- Next: U3（地形の記述の `holes` を読んで `HOL0` と表を焼く）と U4（`NVTRNv0.md` に書く）を同時に渡し、その後に U5（区画のメッシュから穴を抜く・蓋を焼く・通しの確かめと Game のビルド）。指示書は `.harness/relay/` に用意済みで、そのまま渡せる。比べに使う変更前の道具と出力は `/tmp/w4-hole-cook/base/` にある。
+- Notes: 穴の対応は、付属の資産ではなく NVTRN の中の表に置いた。`.nvtrn` だけからでも蓋を焼け、地形と表が食い違わない。
+  - 完了条件に要るので、タスクの `paths` の外も変える: `CookedTerrainWriter.cpp`・`CookedTerrainLoader.cpp`・`Scripts/CookAssets.ps1`（ここまでに変更済み）、`SingleAssetCook.cpp`・`Main.cpp`・`Tools/AssetCook/CMakeLists.txt`（これから）。
+  - `W0-WR00-TERRAIN-LAYERS-P1` も `Scripts/CookAssets.ps1` を変える。同じ台本で `Get-TerrainPaintStampTexts` を `Get-TerrainImageStampTexts` に改名したので、後から入る側で合わせる。
+  - Windows PowerShell 5.1 での台本の実行は、この PC では確かめられない。5.1 に無い書き方は使っていない。
