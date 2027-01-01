@@ -13412,3 +13412,18 @@ TASK にした理由（判断の根拠）:
   - 影響: `SceneView` は描画の登録を `ComponentId` で引く(`SceneView.h` の `m_MeshProxyIndex` など)ので、番号が重なると 2 つの部品の登録が同じ鍵になる。`bBegunPlay` が写ると、開始していない部品が開始済みの扱いになり、開始の処理が走らない。
   - 今、リポジトリの中にこの関数を呼ぶ所は無い。公開ヘッダにある関数なので、消さずに正しく動くように直す。
   - 手本: `World.cpp` 780 行、`SceneSerializer.cpp` 1534 行、`ScriptBindingContext.cpp` 217 行が、同じ除外の関数を使っている。渡すクラスは写す先(`dstClass`)、欄は `dstProperty` にする。
+
+## W1-WR07-SCATTER-APPLY-P1: 散布やセルの当たりを登録し直しても、変わっていない当たりの重なりに `OverlapEnd` と `OverlapBegin` を出さない
+- status: todo
+- after: W1-WR07-SCATTER-APPLY
+- done-when: (1) 登録済みの鍵の静的な当たりを新しい一覧へ差し替えるとき、形・ワールドでの位置と向きと寸法・レイヤー・マスク・`UserData`・表面の指定が前と同じ当たりは、同じ `ColliderHandle`（番号と世代）を引き継ぐ。同じ内容の当たりが複数あるときは 1 対 1 で対応させ、1 つのハンドルを 2 つの当たりに使わない。一覧から消えた当たりのハンドルは今と同じく世代を進めて無効にし、増えた当たりには新しいハンドルを割り当てる。
+  (2) 次の 3 つの登録し直しが (1) の差し替えを通る。`ScatterSystem::SetInstanceHidden` などで個体を隠す・戻すとき（`RefreshColliderChunk`）。チャンクの中で当たりを持つ種の組が変わったとき（`ReconcileColliderChunk`）。セルの記述の散布から作る当たりを作り直すとき（`StaticColliderPayloadHandler` の作り直し）。
+  (3) 当たりのある種を 2 本置いたチャンクで、トリガーを片方だけに重ね、もう片方を隠して固定ステップを 1 回進めても、重なりが続く側に `OverlapEnd` と `OverlapBegin` が出ない。もう片方を戻したときも同じ。トリガーが重なっている個体そのものを隠したときは `OverlapEnd` が 1 回、戻したときは `OverlapBegin` が 1 回出る。
+  (4) 固定ステップ・可変キャラクター処理・入力収集の最中に頼まれた差し替えは、今と同じく次のステップの入口で頼まれた順に反映し、そのときも (1) を満たす。同じ鍵の登録・解除・差し替えが続けて保留されても、最後の状態が頼まれた順の結果と一致する。
+  (5) 差し替える一覧に不正な当たりがあれば、前の登録を残したまま失敗を返す。登録していない鍵の扱い、同じ鍵の二重登録を断る動き、チャンクを外す・散布を外す・受け手を替えるときの解除の動きは変えない。
+  (6) 差し替えの約束（引き継ぐ条件と、ハンドルが無効になる条件）を、宣言のコメントと `Docs/Architecture/PhysicsQueries.md` に日本語で書く。
+  (7) (1)〜(5) をコードの追跡で確かめ、(3) の例の 1 歩ごとの組とハンドルを `PROGRESS.md` に書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics/Public/Physics/IPhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.h, Library/Modules/Physics/Private/Physics/PhysicsModule.cpp, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.h, Library/Modules/Physics/Private/Physics/StaticColliderPayloadHandler.cpp, Library/Core/Public/Scatter/ScatterSystem.h, Library/Core/Private/Scatter/ScatterSystem.cpp, Docs/Architecture/PhysicsQueries.md, TASKS.md, PROGRESS.md
+- from: W1-WR07-SCATTER-APPLY
+- notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
