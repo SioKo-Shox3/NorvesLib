@@ -155,7 +155,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR03 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W1-WR04-HABITAT-COOK: 草の場と散布の cook が、種の適性から種と密度を決める
-- status: todo
+- status: blocked
 - after: W1-WR03-ENV-LAYER, W1-WR04-HABITAT-MODEL
 - gr: WR04
 - done-when: (1) 草の場の cook が、`habitat` を持つ種について升目ごとに適性を求め、最大の種を選び、適性を密度に掛ける。(2) 散布の種の規則に `habitat` の節を足し、適性を `BaseDensityPerM2` に掛ける。(3) `ENV0` の無い地形では、その条件を 1 とみなして警告を1回出す。(4) 節の無い規則の出力は今と同じ。(5) 道・岩・水の抑え（既存の規則）は適性の後に掛ける。
