@@ -1178,6 +1178,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/Terrain/TerrainPlacementGround.h
     Public/Scatter/ScatterSystem.h
     Public/Scatter/ScatterEdits.h
+    Public/Scatter/ScatterCell.h
     # Object
     Public/Object/Invocation.h
     Public/Object/ObjectCast.h
