@@ -2,6 +2,7 @@
 
 #include "AssetCookOutput.h"
 #include "NativeCookPath.h"
+#include "ScatterPlacement.h"
 #include "TerrainSpec.h"
 #include "Asset/CookedGrassFieldFormat.h"
 #include "Asset/CookedSkeletalNameCodec.h"
@@ -11,6 +12,7 @@
 #include <climits>
 #include <cmath>
 #include <exception>
+#include <iostream>
 #include <limits>
 #include "stb_image.h"
 
@@ -384,7 +386,14 @@ namespace NorvesLib::Tools::AssetCook
             return static_cast<uint8_t>(std::clamp(std::lround(std::lerp(top, bottom, z - z0)), 0l, 255l));
         }
 
-        bool BuildTerrain(JsonValue source, const std::filesystem::path& parent, Input& input, AnsiString& error)
+        struct HabitatCandidate
+        {
+            size_t SpeciesId;
+            uint64_t Seed;
+        };
+
+        bool BuildTerrain(JsonValue source, const std::filesystem::path& parent,
+                          const Core::Vegetation::GrassSpeciesTable& table, Input& input, AnsiString& error)
         {
             std::filesystem::path path;
             AnsiString species;
@@ -463,6 +472,34 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+
+            const auto& speciesList = table.GetAll();
+            VariableArray<HabitatCandidate> candidates;
+            uint32_t conditionMask = 0;
+            for (size_t id = 0; id < speciesList.size(); ++id)
+            {
+                if (!speciesList[id].bHasHabitat)
+                {
+                    continue;
+                }
+                if (!speciesList[speciesId].bHasHabitat)
+                {
+                    std::cerr << "警告: source.species で指定した種に habitat がないため、ほかの種の habitat も使いません。\n";
+                    break;
+                }
+                candidates.push_back({id, ScatterSpeciesKey(input.Names[id])});
+                conditionMask |= speciesList[id].Habitat.RangeMask;
+            }
+            ScatterTerrainSampler sampler;
+            if (!candidates.empty())
+            {
+                if (!sampler.Initialize(terrain, error) || !sampler.LoadHabitatLayers(conditionMask, error))
+                {
+                    return false;
+                }
+                WarnMissingHabitatConditions(conditionMask, AvailableHabitatConditions(terrain));
+            }
+
             for (uint32_t z = 0; z < input.CountZ; ++z)
             {
                 for (uint32_t x = 0; x < input.CountX; ++x)
@@ -482,6 +519,27 @@ namespace NorvesLib::Tools::AssetCook
                             chunk.A[dst + 1] = static_cast<uint8_t>(height);
                             chunk.A[dst + 2] = SampleLayer(terrain, masks, gx, gz, 4, 0);
                             chunk.A[dst + 3] = static_cast<uint8_t>(speciesId);
+                            if (!candidates.empty())
+                            {
+                                const double worldX = terrain.OriginX + gx * terrain.CellSizeM;
+                                const double worldZ = terrain.OriginZ + gz * terrain.CellSizeM;
+                                const auto sample = sampler.SampleHabitat(worldX, worldZ, conditionMask);
+                                float best = 0.0f;
+                                for (const auto& candidate : candidates)
+                                {
+                                    const auto& rule = speciesList[candidate.SpeciesId].Habitat;
+                                    const float score = Core::Vegetation::EvaluateHabitatAt(rule, sample, worldX, worldZ, candidate.Seed);
+                                    // 表の順に調べ、同点なら source.species の種だけを優先する。
+                                    if (score > best || (score == best && candidate.SpeciesId == speciesId))
+                                    {
+                                        best = score;
+                                        chunk.A[dst + 3] = static_cast<uint8_t>(candidate.SpeciesId);
+                                    }
+                                }
+                                // GRS0 は基準密度に道・岩・湿り・傾斜の抑えを掛けた値。
+                                // 適性を先に掛けてから抑えるのと同じなので、種を選んだ後にだけ密度を調整する。
+                                chunk.A[dst] = static_cast<uint8_t>(std::lround(static_cast<double>(chunk.A[dst]) * best));
+                            }
                         }
                     }
                     for (size_t row = 0; row < b; ++row)
@@ -575,7 +633,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (type == "terrain")
             {
-                return BuildTerrain(source, parent, input, error);
+                return BuildTerrain(source, parent, table, input, error);
             }
             return Fail(error, "source.type は png または terrain で指定してください");
         }
