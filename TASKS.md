@@ -52,7 +52,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR00 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W0-WR01-FRICTION: 剛体の接触に摩擦と反発を入れ、接触をまとめて繰り返し解く
-- status: doing
+- status: done
 - gr: WR01
 - done-when: (1) `PhysicsModule::ResolveContacts` が、接触ごとに法線の力積とクーロンの摩擦の接線の力積を解く。摩擦の上限は「係数 × 積算した法線の力積」。(2) 係数と反発は両方のコライダーの表面の `SurfacePhysicalDesc::Friction`・`Restitution` から引き、摩擦は相乗平均、反発は大きい方。表面の名前が無い面は `SurfacePhysicalDesc` の既定値。(3) 1 歩の接触を集めてから、安定した ID の順に決めた回数（既定 8 回。設定で変えられる）繰り返し解く。法線の速さが閾値（既定 0.5 m/s）未満なら反発は 0。(4) Hit の通知は、繰り返しの間の力積を接触ごとに集め、解き終わってから1回だけ出す。トリガーの判定と通知の順番は変えない。(4b) 新しい解き方を既定にし、古い解き方は残さない（滑り続けるのは欠陥。計画書の「守ること」の例外）。(5) `CharacterBodyComponent` の動きは変えない。(6) `SurfaceTypes.h` の「将来の物理用」のコメントを実際の使われ方に直し、`Docs/Architecture/SurfaceContract.md` に合わせ方を書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
