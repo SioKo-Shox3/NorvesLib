@@ -93,6 +93,10 @@ namespace NorvesLib::Core::Rendering
             for (const auto& read : stage.Reads)
             {
                 const int32_t index = FindGridSimulationGrid(desc, read.Grid);
+                if (read.Buffer != GridSimulationBufferSelect::Current && read.Buffer != GridSimulationBufferSelect::Previous)
+                {
+                    return fail("が読む格子" + QuotedName(read.Grid) + "の画像の指定が不正です。");
+                }
                 if (index < 0)
                 {
                     return fail("が読む格子" + QuotedName(read.Grid) + "は登録されていません。");
@@ -161,6 +165,10 @@ namespace NorvesLib::Core::Rendering
             if (FindGridSimulationGrid(desc, grid.Name) != static_cast<int32_t>(i))
             {
                 return fail("で格子" + QuotedName(grid.Name) + "の名前が重複しています。");
+            }
+            if (grid.Format > GridSimulationFormat::RGBA32F)
+            {
+                return fail("の格子" + QuotedName(grid.Name) + "の画像形式が不正です。");
             }
             if (grid.DownsampleShift > GridSimulationMaxDownsampleShift)
             {

@@ -25691,3 +25691,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 格子の計算の型・設定の整え・固定の刻みの時計・窓の移動の計算を足す: 着地(直し 0 回)
 - U2 1 フレーム分の実行の並び(どの段がどの画像を読み書きし、いつ入れ替えるか)を組む関数を足す: 着地(直し 0 回)
 - U4 格子の計算の設定と入力を GameThread から FramePacket 経由で描画へ渡す: 着地(直し 0 回)
+- U7 前の実行枠で仕上がった U5 の差分(GridSimulation と GridSimulationPass)をそのまま当て直す: 着地(直し 0 回)
