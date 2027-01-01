@@ -440,17 +440,12 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
-    void VulkanTexture::CreateTexture()
+    bool TryBuildTextureImageCreateInfo(const TextureDesc& desc, vk::ImageCreateInfo& outInfo) noexcept
     {
-        if (ConsumeVulkanTextureCreateFailureForTesting(m_desc.DebugName))
-        {
-            throw std::runtime_error("テスト用に注入したテクスチャ作成の失敗です");
-        }
-
         vk::ImageCreateInfo imageInfo;
 
         // イメージタイプの設定
-        switch (m_desc.Dimension)
+        switch (desc.Dimension)
         {
         case TextureDimension::Texture1D:
             imageInfo.imageType = vk::ImageType::e1D;
@@ -462,32 +457,49 @@ namespace NorvesLib::RHI::Vulkan
             imageInfo.imageType = vk::ImageType::e3D;
             break;
         default:
-            throw std::runtime_error("未サポートのテクスチャ次元です");
+            return false;
         }
 
         // キューブマップの場合は追加フラグを設定
-        if (m_desc.IsCubemap)
+        if (desc.IsCubemap)
         {
             imageInfo.flags = vk::ImageCreateFlagBits::eCubeCompatible;
         }
 
         // 基本パラメータの設定
-        imageInfo.format = ConvertToVkFormat(m_desc.TextureFormat);
-        imageInfo.extent.width = m_desc.Width;
-        imageInfo.extent.height = m_desc.Height;
-        imageInfo.extent.depth = (m_desc.Dimension == TextureDimension::Texture3D) ? m_desc.Depth : 1;
-        imageInfo.mipLevels = m_desc.MipLevels;
-        imageInfo.arrayLayers = m_desc.ArraySize * (m_desc.IsCubemap ? 6 : 1);
+        imageInfo.format = ConvertToVkFormat(desc.TextureFormat);
+        imageInfo.extent.width = desc.Width;
+        imageInfo.extent.height = desc.Height;
+        imageInfo.extent.depth = (desc.Dimension == TextureDimension::Texture3D) ? desc.Depth : 1;
+        imageInfo.mipLevels = desc.MipLevels;
+        imageInfo.arrayLayers = desc.ArraySize * (desc.IsCubemap ? 6 : 1);
         imageInfo.samples = vk::SampleCountFlagBits::e1;
-        imageInfo.usage = ConvertToVkImageUsageFlags(m_desc.Usage);
+        imageInfo.usage = ConvertToVkImageUsageFlags(desc.Usage);
         imageInfo.tiling = vk::ImageTiling::eOptimal;
         imageInfo.sharingMode = vk::SharingMode::eExclusive;
         imageInfo.initialLayout = vk::ImageLayout::eUndefined;
 
         // sparse は物理メモリを結ばずにイメージだけを作る（結び付けはタイル単位で後から行う）
-        if (m_desc.bSparse)
+        if (desc.bSparse)
         {
             imageInfo.flags |= vk::ImageCreateFlagBits::eSparseBinding | vk::ImageCreateFlagBits::eSparseResidency;
+        }
+
+        outInfo = imageInfo;
+        return true;
+    }
+
+    void VulkanTexture::CreateTexture()
+    {
+        if (ConsumeVulkanTextureCreateFailureForTesting(m_desc.DebugName))
+        {
+            throw std::runtime_error("テスト用に注入したテクスチャ作成の失敗です");
+        }
+
+        vk::ImageCreateInfo imageInfo;
+        if (!TryBuildTextureImageCreateInfo(m_desc, imageInfo))
+        {
+            throw std::runtime_error("未サポートのテクスチャ次元です");
         }
 
         // イメージの作成
@@ -777,7 +789,9 @@ namespace NorvesLib::RHI::Vulkan
         {
             vk::ImageViewCreateInfo viewInfo;
             viewInfo.image = m_image;
-            viewInfo.viewType = vk::ImageViewType::e2D;
+            viewInfo.viewType = m_desc.Dimension == TextureDimension::Texture3D
+                ? vk::ImageViewType::e3D
+                : vk::ImageViewType::e2D;
             viewInfo.format = ConvertToVkFormat(m_desc.TextureFormat);
             viewInfo.components.r = vk::ComponentSwizzle::eIdentity;
             viewInfo.components.g = vk::ComponentSwizzle::eIdentity;

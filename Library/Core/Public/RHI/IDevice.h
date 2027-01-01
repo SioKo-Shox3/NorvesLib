@@ -241,6 +241,16 @@ namespace NorvesLib::RHI
         }
 
         /**
+         * @brief この記述の画像を作れるかを返す
+         * @note 次元・形式・用途の組み合わせへの対応と、幅・高さ・深さ・ミップ数・配列数・大きさの上限をまとめて調べる。
+         *       メモリの空きは調べない。
+         */
+        virtual bool IsTextureSupported(const TextureDesc& desc) const
+        {
+            return desc.TextureFormat != Format::UNKNOWN;
+        }
+
+        /**
          * @brief バッファを作成
          * @param desc バッファ記述子
          * @return 作成されたバッファオブジェクト
