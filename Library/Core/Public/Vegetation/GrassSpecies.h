@@ -2,6 +2,7 @@
 
 #include "Container/Containers.h"
 #include "Math/Vector3.h"
+#include "Vegetation/HabitatModel.h"
 #include <cstdint>
 
 namespace NorvesLib::Core::Vegetation
@@ -75,6 +76,11 @@ namespace NorvesLib::Core::Vegetation
         GrassLodPoint Lod[GrassLodPointCount]; // JSON で指定する場合は距離の昇順
         GrassDrynessResponse Dryness;
         uint8_t DrynessOverrideMask = 0; // 共通値と同じでも、種別に書かれた項目は指定済み
+
+        // "habitat": { "wetness": [0.2, 0.4, 0.9, 1.0], "slopeDegrees": [0, 0, 25, 40],
+        //              "noiseAmplitude": 0.1, "noiseScaleMeters": 8 }
+        bool bHasHabitat = false; // JSON に habitat 節がなければ規則はなく、地形のデータだけで置く。
+        HabitatRule Habitat;
     };
 
     /** @brief 配列の添字を種別 ID とする、最大 64 種の表。 */

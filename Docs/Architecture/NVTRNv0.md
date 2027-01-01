@@ -5,7 +5,7 @@
 NVTRN v0 は、地形の高さとタイルごとのレイヤを格納する cook 済み形式。
 高さは `HGT0` の生の `uint16` 標本として、ほかのレイヤは NVTEX v0 のファイル全体として埋め込む。
 
-cook の使い方と処理は下の「cook（AssetCook --kind world）」に記す。実行時の地形・範囲読みは、この文書の範囲外。
+cook の使い方と処理は下の「cook（AssetCook --kind world）」に記す。実行時の描画と範囲読みはこの文書の範囲外。
 
 定数・型・入口は [CookedTerrainFormat.h](../../Library/Core/Public/Asset/CookedTerrainFormat.h)、
 書き出しは [CookedTerrainWriter.cpp](../../Library/Core/Private/Asset/CookedTerrainWriter.cpp) にある。
@@ -242,6 +242,26 @@ HGT0 は生の高さ標本、それ以外は NVTEX v0 のヘッダとペイロ�
 v0.1 は近景の全データの後に、外周タイル表の順で各 HGT0 を同様に 64 バイト境界へ詰める。
 DataSize は前後のアラインメント用の隙間を含まない。
 LodCount は誤差欄の有効数であり、HGT0 の標本列を LOD ごとに複数格納する指定ではない。
+
+## 16bit の埋め込みレイヤ
+
+1 チャンネルの 16bit レイヤは `R16UNorm`・`Linear` の単層 NVTEX v0.1 以上で格納する。
+1 タイルの標本は `HGT0` と同じくセルの角に置き、格子の点数は `(TileCells + 1)²` とする。
+mip0 は各点の `uint16` 標本をそのままリトルエンディアンで持つ。
+
+`BuildCookedTerrainLayerR16(samples, samplesPerSide, outBytes)` は一辺を `TileCells + 1` とし、
+z 行ごとに x 昇順に並べた標本から行優先の NVTEX v0.1 を作る。出力はそのまま
+`CookedTerrainTileDesc::LayerBytes` の該当レイヤに渡せる。
+
+下の段は直前の段の一辺を 2 で割って端数を切り捨て、1×1 まで作る。
+縮小前の一辺を S、縮小後を D とすると、
+各軸の位置 i に対応する範囲は `[floor(i*S/D), floor((i+1)*S/D))`。
+x と z の範囲に入る 16bit 標本の合計を sum、個数を n とし、領域平均を整数除算
+`(sum + n/2) / n` で丸める。
+
+`CookedTerrainData::ReadLayerR16(tileIndex, layerIndex, outSamples)` は v0.1 の行優先と
+v0.2 のタイル配置のどちらも読み、mip0 の `uint16` 標本を入力と同じ行優先で返す。
+作成・読み出しに失敗したときは出力配列を空にして `false` を返す。
 
 ## 高さの標本と世界座標
 
@@ -810,9 +830,30 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 | `FindLayer(fourCC)` | レイヤ番号を探す。見つからなければ -1 |
 | `GetLayerRange(tileIndex, layerIndex)` | 対応する DataOffset・DataSize・DataHash を参照する |
 | `GetLayerBlob(tileIndex, layerIndex)` | SourceBlob.TryCreateSubBlob で部分 blob を得る。範囲外は AssetBlob::Invalid() |
-| `GetHeightSample(tileIndex, sampleX, sampleZ)` | uint16 標本を得る。範囲外は 0 |
+| `ReadLayerR16(tileIndex, layerIndex, outSamples)` | 埋め込みの R16UNorm・Linear の mip0 を uint16 配列で得る |
+| `GetHeightSample(tileIndex, sampleX, sampleZ)` | HGT0 の uint16 標本を得る。範囲外は 0 |
 | `DecodeHeightM(value)` | ヘッダの min/max による写像だけを返す |
 
-埋め込みレイヤを使う側は FindTile と FindLayer で番号を得て、
-`GetLayerBlob(tileIndex, layerIndex)` の結果を `ParseCookedTexture(blob, false)` に渡す。
-HGT0 は NVTEX ではないため GetHeightSample と DecodeHeightM で参照する。
+### 読み手ごとに使うレイヤ
+
+`ParseCookedTerrain` はファイルの整合性を確かめるため、すべてのレイヤの区間とハッシュを検査する。
+パッケージで検証済みの blob では、ファイル全体と各レイヤのハッシュの再計算を省く。
+埋め込み NVTEX は `ParseCookedTexture(sub, false)` で解析し、ヘッダの画素形式と色空間が
+レイヤ表の宣言に一致することも確かめる。この段階ではタイルを行優先に展開しない。
+
+解析後、各読み手は `FindLayer(fourCC)` でレイヤ番号を引き、使うレイヤだけを展開する。
+未知の FourCC のレイヤは展開せずに飛ばし、そのまま処理を続ける。
+使うレイヤの画素形式・色空間・寸法が規定と違えば、理由を返して処理を断る。
+
+表中の埋め込みレイヤはすべて単層・Linear のセル角格子で、形式名の UNorm は省略した。
+
+| 読み手 | 使うレイヤと形式 |
+| --- | --- |
+| [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
+| [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
+| [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
+| [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
+
+`HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
+埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を
+`ParseCookedTexture(blob, true)` に渡し、`GetMipBytes(0)` で行優先のバイト列を得る。

@@ -312,6 +312,46 @@ namespace NorvesLib::Core::Asset
         return SourceBlob.TryCreateSubBlob(static_cast<size_t>(range->DataOffset), static_cast<size_t>(range->DataSize));
     }
 
+    bool CookedTerrainData::ReadLayerR16(uint32_t tileIndex, uint32_t layerIndex,
+                                         Container::VariableArray<uint16_t>& outSamples) const
+    {
+        outSamples.clear();
+        if (tileIndex >= Tiles.size() || layerIndex >= Layers.size())
+        {
+            return false;
+        }
+        const auto& layer = Layers[layerIndex];
+        if (layer.Encoding != CookedTerrainFormatV0::LayerEncodingEmbeddedNvtex ||
+            layer.FourCC == CookedTerrainFormatV0::HeightLayerFourCC ||
+            layer.PixelFormat != CookedTexturePixelFormat::R16UNorm || layer.ColorSpace != CookedTextureColorSpace::Linear)
+        {
+            return false;
+        }
+
+        // v0.2 のタイルも行優先に戻してから mip0 を読む。
+        const auto parsed = ParseCookedTexture(GetLayerBlob(tileIndex, layerIndex), true);
+        const auto& texture = parsed.Texture;
+        const uint32_t side = GetSamplesPerSide();
+        if (!parsed.Succeeded() || texture.PixelFormat != layer.PixelFormat || texture.ColorSpace != layer.ColorSpace ||
+            texture.LayerCount != 1 || texture.Width != side || texture.Height != side)
+        {
+            return false;
+        }
+        const auto bytes = texture.GetMipBytes(0);
+        const uint64_t count = static_cast<uint64_t>(side) * side;
+        uint64_t byteCount = 0;
+        if (!CheckedMultiply(count, sizeof(uint16_t), byteCount) || bytes.size() != byteCount || count > outSamples.max_size())
+        {
+            return false;
+        }
+        outSamples.resize(static_cast<size_t>(count));
+        for (size_t i = 0; i < outSamples.size(); ++i)
+        {
+            outSamples[i] = ReadLe16(bytes.data(), i * sizeof(uint16_t));
+        }
+        return true;
+    }
+
     uint16_t CookedTerrainData::GetHeightSample(uint32_t tileIndex, uint32_t sampleX, uint32_t sampleZ) const noexcept
     {
         const uint32_t side = GetSamplesPerSide();
