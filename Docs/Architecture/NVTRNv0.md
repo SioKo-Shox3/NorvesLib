@@ -6,7 +6,8 @@ NVTRN v0 は、地形の高さとタイルごとのレイヤを格納する cook
 高さは `HGT0` の生の `uint16` 標本として、ほかのレイヤは NVTEX v0 のファイル全体として埋め込む。
 外周の「穴」は近景が入る中央の抜けを指し、「地表の穴」は近景のメッシュから三角形を取り除く升目を指す。
 
-cook の使い方と処理は下の「cook（AssetCook --kind world）」に記す。実行時の描画と範囲読みはこの文書の範囲外。
+cook の使い方と処理は下の「cook（AssetCook --kind world）」に記す。
+実行時の描画は[地表の穴の蓋の表示](#実行時の地表の穴)だけを扱う。範囲読みはこの文書の範囲外。
 
 定数・型・入口は [CookedTerrainFormat.h](../../Library/Core/Public/Asset/CookedTerrainFormat.h)、
 書き出しは [CookedTerrainWriter.cpp](../../Library/Core/Private/Asset/CookedTerrainWriter.cpp) にある。
@@ -1289,11 +1290,16 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 | [近景の区画と蓋のメッシュの cook](../../Tools/AssetCook/MeshCooker.cpp) | 高さは `HGT0` から取得する。区画は地表の穴の表の span に含まれる升目を除き、蓋は指定した `id` の span に含まれる升目だけを使う |
 | [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
 | [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
-| [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`・`ENV0`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
+| [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`・`ENV0`（RGBA8）と `PDL0`・`HOL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む。`HOL0` は地表の穴の表と対で使う |
 | [実行時の保護](../../Library/Core/Private/Vegetation/ProtectionTerrainData.cpp) | `PRT0`（R8）は任意。[TerrainComponent](../../Library/Core/Private/Component/TerrainComponent.cpp) が地形の論理パスに `.protection.json` を付けて一覧も探す |
 | [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
 
-実行時の高さ場・当たり判定・草・散布・ナビは `HOL0` を読まない。
+実行時の高さ場は `HOL0` を読み、各タイルの印を地表の穴の表と照合する。
+当たり判定は高さ場から升目ごとの番号を引き、その番号の地表の穴が開いていれば升目を飛ばす。
+
+解析時の検査を除き、草の場とナビの cook は `HOL0` を読まない。
+散布の cook は地表の穴を自動では除かない。密度レイヤに `HOL0` の `r` を指定したときだけ、印の値を密度の計算に使う。
+実行時のナビは `SampleGround` を通して地表の穴の開閉を高さと傾きの問い合わせに反映する。
 
 `HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
 埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を
@@ -1311,3 +1317,47 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 255 で割り、`FlowAccumulation`・`SunExposure`・`WindExposure`・`SoilDepth` として返す。
 層がないときや座標が範囲外のときは流れが 0、ほかの 3 値が 0.5 になる。
 `GetEnvironment()` は高さ場が持つ行優先の配列を読み取り専用で返す。各頂点は RGBA 順の 4 バイトで、層がなければ配列は空になる。
+
+### 実行時の地表の穴
+
+地形を読み込んだときは地表の穴をすべて塞ぎ、当たり判定と地面の問い合わせでは通常の地面として扱う。
+近景の区画のメッシュには地表の穴に当たる升目がないので、塞いでいる間はそこに蓋を描く。
+
+地表の穴は [`TerrainComponent::SetHoleOpen(id, bOpen)`](../../Library/Core/Public/Component/TerrainComponent.h) で番号ごとに開閉する。
+この呼び出しで当たり判定と地面の問い合わせに使う開閉状態を更新し、同時にその番号の蓋の表示を切り替える。
+`IsHoleOpen(id)` で開いているかを調べられる。開閉状態はシーンに保存しない。
+地形の部品を使わずに高さ場を登録した場合は [`TerrainSystem::SetHoleOpen(handle, id, bOpen)`](../../Library/Core/Public/Rendering/Terrain/TerrainSystem.h) を使う。
+
+地表の穴が掛かる近景の区画が少なくとも 1 つ置かれている間だけ、蓋を置く。
+地表の穴を開いても蓋のメッシュは保持し、表示だけを消す。
+蓋を読み込めないときは警告 `TERRAIN_COMPONENT_LID_SKIPPED` を出し、その蓋を飛ばして地形の配置を続ける。
+
+物理に開閉が反映されるのは、次に `PhysicsModule::BuildBroadphase` が形の写しを作るときである。
+このとき `GetTileResidency` でタイルの常駐の印を、`TerrainSystem::GetHoleStates` で開閉の写しを取り、
+両方をレイ・重なり・掃引・形どうしの接触判定に渡す。
+
+高さ場の[当たり判定](../../Library/Core/Private/Rendering/Terrain/TerrainHeightFieldQuery.cpp)に渡す開閉の写し（`const TerrainHoleStates*`）が空のときや
+`HOL0` がないときは、地表の穴をすべて塞いだときと同じ扱いになる。
+
+| 関数 | 塞いだ穴 | 開いた穴 |
+| --- | --- | --- |
+| `SampleHeight` | 地表の高さを返す | 塞いだときと同じ高さを返す |
+| `SampleGround` | 地面の標本を入れて `true` を返す | 最細段の `Height` と `bHole = true` だけを入れて `false` を返す。下の地形は探さない |
+| `RaycastGround` | この地表も含め、登録した全地形で最も近い当たりを返す | 通り抜けた先も含め、最も近い当たりを返す |
+| `Raycast` | 升目の三角形にレイを当てる | 升目を飛ばしてレイを進める |
+| `Overlap*` | 球・カプセル・箱と地面の重なりを調べる | その升目を重なりの判定から除く |
+| `Sweep*` | 球・カプセルを動かして地面との最初の当たりを調べる | その升目を掃引の判定から除く |
+| `ComputeConvexHeightFieldContact` | 凸包と地面の接触を調べる | その升目を接触の判定から除く |
+| `GetCellHoleId` | 最細段の升目に付いた地表の穴の番号を返す | 塞いだときと同じ番号を返す |
+
+升目の辺や角では、格子内でその位置に触れる升目を最大 4 つ調べる。
+残った地面の三角形が縁を含むので、すべての升目が開いた地表の穴に含まれるときだけ `IsOpenHoleAt` が `true` を返す。
+地面が残る升目では地表の下を固体とみなす。
+
+段 1〜3 の `SampleGround` では、標本を取るセルが開いた地表の穴を覆うとき、そのセルに残る地面の高さと法線を最細段（段 0）で求める。
+段 1〜3 のレイがそのようなセルに達したら、その高さ場ではレイ全体を最細段で調べ直す。
+途中で段を切り替えると、高さの違いで境に隙間ができるためである。
+
+重なりと掃引の判定では、球の中心やカプセルの軸上の最近点が開いた地表の穴の上にあるとき、
+縁の最近点の法線が横や下を向いていてもそのまま返す。
+球やカプセルを上に押し戻して縁に乗せないためである。最近点どうしが一致して向きが決まらないときは三角形の面法線を使う。
