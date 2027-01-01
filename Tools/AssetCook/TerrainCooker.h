@@ -24,6 +24,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t TileCells = 128;  // 2 の冪で 8..1024。grid の幅・高さは TileCells*N+1。
         const TerrainOuterRingInput* OuterRing = nullptr; // null なら従来の v0.0 経路。
         Core::Container::Span<const TerrainLayerInstance> Layers{}; // 計算済みの層を登録順に借りる。
+        Core::Container::VariableArray<Core::Asset::CookedTerrainSurfaceHole> SurfaceHoles;
     };
 
     struct TerrainBuildResult

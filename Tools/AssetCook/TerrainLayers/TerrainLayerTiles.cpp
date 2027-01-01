@@ -118,6 +118,55 @@ namespace NorvesLib::Tools::AssetCook
         return false;
     }
 
+    bool CutTerrainHoleTile(const TerrainLayerTile& tile, Span<const uint8_t> pixels, VariableArray<uint8_t>& outBytes,
+                            AnsiString& error)
+    {
+        if (!CutTerrainLayerTile8(tile, pixels, CookedTexturePixelFormat::R8UNorm, outBytes, error))
+        {
+            return false;
+        }
+        const auto layout = Core::Asset::ParseCookedTextureLayout(outBytes, outBytes.size());
+        if (!layout.Succeeded())
+        {
+            error = "穴のタイルのミップ表を読み取れません。";
+            return false;
+        }
+
+        // 最初の段は共有する辺を含む奇数幅なので、各段の寸法の比で縮小元を区切る。
+        const auto& mips = layout.Texture.Mips;
+        for (size_t level = 1; level < mips.size(); ++level)
+        {
+            const auto& src = mips[level - 1];
+            const auto& dst = mips[level];
+            const uint8_t* source = outBytes.data() + src.DataOffset;
+            uint8_t* target = outBytes.data() + dst.DataOffset;
+            for (uint32_t z = 0; z < dst.Height; ++z)
+            {
+                const uint32_t endZ = (z + 1) * src.Height / dst.Height;
+                for (uint32_t x = 0; x < dst.Width; ++x)
+                {
+                    const uint32_t endX = (x + 1) * src.Width / dst.Width;
+                    uint8_t mask = 0;
+                    for (uint32_t sz = z * src.Height / dst.Height; sz < endZ; ++sz)
+                    {
+                        for (uint32_t sx = x * src.Width / dst.Width; sx < endX; ++sx)
+                        {
+                            mask |= source[sz * src.Width + sx];
+                        }
+                    }
+                    target[z * dst.Width + x] = mask;
+                }
+            }
+        }
+        const size_t offset = mips.front().DataOffset;
+        const uint64_t hash = Core::Asset::ComputeCookedTexturePayloadHash(outBytes.data() + offset, outBytes.size() - offset);
+        for (size_t i = 0; i < sizeof(hash); ++i)
+        {
+            outBytes[Core::Asset::CookedTextureFormatV0::HeaderOffset::PayloadHash + i] = static_cast<uint8_t>(hash >> (8 * i));
+        }
+        return true;
+    }
+
     bool CutTerrainLayerTile16(const TerrainLayerTile& tile, Span<const uint16_t> samples,
                                VariableArray<uint8_t>& outBytes, AnsiString& error)
     try

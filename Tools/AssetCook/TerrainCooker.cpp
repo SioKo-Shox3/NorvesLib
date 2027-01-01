@@ -50,6 +50,7 @@ namespace NorvesLib::Tools::AssetCook
             case CookedTerrainWriteStatus::IntegerOverflow: return "IntegerOverflow";
             case CookedTerrainWriteStatus::InvalidOuterRing: return "InvalidOuterRing";
             case CookedTerrainWriteStatus::OuterEdgeMismatch: return "OuterEdgeMismatch";
+            case CookedTerrainWriteStatus::InvalidSurfaceHoles: return "InvalidSurfaceHoles";
             }
             return "Unknown";
         }
@@ -371,6 +372,7 @@ namespace NorvesLib::Tools::AssetCook
             desc.CellSizeM = cellFloat;
             desc.HeightMinM = heightMin;
             desc.HeightMaxM = heightMax;
+            desc.SurfaceHoles = settings.SurfaceHoles;
             desc.Layers.resize(1);
             desc.Layers[0].FourCC = Format::HeightLayerFourCC;
             desc.Layers[0].Encoding = Format::LayerEncodingRawHeight16;

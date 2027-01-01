@@ -611,7 +611,7 @@ namespace NorvesLib::Tools::AssetCook
         TerrainLayerInputReader inputs(candidate.SourceHash, candidate.InputFiles);
         const auto seed = static_cast<uint32_t>(candidate.Spec.Seed);
         TerrainLayerComputeContext context{grid, seed, candidate.Spec.Import.bFlipZ, inputs, candidate.Warnings,
-                                           candidate.ProtectionRegionList};
+                                           candidate.ProtectionRegionList, settings.SurfaceHoles};
         if (!RunTerrainLayerStages(settings.Layers, context, detail))
         {
             return FailStage("層の計算", absoluteSpec, detail, outError);

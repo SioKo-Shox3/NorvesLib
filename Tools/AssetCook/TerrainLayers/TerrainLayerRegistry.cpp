@@ -79,10 +79,12 @@ namespace NorvesLib::Tools::AssetCook
         extern const TerrainLayerRegistration TerrainRecipeLayerRegistration;
         extern const TerrainLayerRegistration TerrainEnvironmentLayerRegistration;
         extern const TerrainLayerRegistration TerrainProtectionLayerRegistration;
+        extern const TerrainLayerRegistration TerrainHoleLayerRegistration;
         out.push_back(&TerrainNormalLayerRegistration);
         out.push_back(&TerrainRecipeLayerRegistration);
         out.push_back(&TerrainEnvironmentLayerRegistration);
         out.push_back(&TerrainProtectionLayerRegistration);
+        out.push_back(&TerrainHoleLayerRegistration);
         return true;
     }
     catch (const std::bad_alloc&)
