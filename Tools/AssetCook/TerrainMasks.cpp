@@ -1,4 +1,4 @@
-﻿// 全体格子で湿り・地表・草密度・凹み度を計算し、ペイントを適用する。
+﻿// 全体格子から地形の環境と各種マスクを求め、マスクにペイントを適用する。
 #include "TerrainMasks.h"
 
 #include "Container/PointerTypes.h"
@@ -23,7 +23,7 @@ namespace NorvesLib::Tools::AssetCook
         using Core::Container::Span;
         using Core::Container::VariableArray;
 
-        constexpr uint32_t MaxPuddleBlurRadiusCells = 4096;
+        constexpr uint32_t MaxBlurRadiusCells = 4096;
         constexpr size_t MaxSplatLayers = 8;
         constexpr size_t PuddlePaintGroup = 5;
         constexpr size_t SplatPaintGroup = 6;
@@ -344,12 +344,16 @@ namespace NorvesLib::Tools::AssetCook
             return spacing > 0.0 && std::isfinite(static_cast<double>(maxCoordinate) / spacing);
         }
 
+        bool ValidBlurSigma(double sigmaM, double cellSizeM)
+        {
+            const double radius = std::ceil(3.0 * (sigmaM / cellSizeM));
+            return std::isfinite(sigmaM) && sigmaM >= 0.0 && std::isfinite(radius) && radius <= MaxBlurRadiusCells;
+        }
+
         bool ValidateRecipe(const TerrainRecipe& recipe, double cellSizeM, uint32_t maxCoordinate, AnsiString& error)
         {
             const TerrainPuddleRule& puddle = recipe.Puddle;
-            const double blurRadius = std::ceil(3.0 * (puddle.BlurSigmaM / cellSizeM));
-            if (!std::isfinite(puddle.BlurSigmaM) || puddle.BlurSigmaM < 0.0 ||
-                !std::isfinite(blurRadius) || blurRadius > MaxPuddleBlurRadiusCells)
+            if (!ValidBlurSigma(puddle.BlurSigmaM, cellSizeM))
             {
                 return Fail(error, "recipe.puddle.blur_sigma_m が無効です。有限の 0 以上の値を指定し、ceil(3*blur_sigma_m/CellSizeM) を 4096 以下にしてください。");
             }
@@ -470,18 +474,106 @@ namespace NorvesLib::Tools::AssetCook
             return heights[origin + static_cast<size_t>(coordinate) * stride];
         }
 
-        bool CheckPuddleRows(const VariableArray<size_t>& failures, uint32_t width, AnsiString& error)
+        struct TerrainBands
         {
-            // 各行は最初の失敗だけを記録する。行の昇順で走査すると最小の標本添字になる。
-            for (size_t index : failures)
+            uint32_t ThreadCount;
+            VariableArray<NorvesLib::Thread::Thread> Workers;
+            VariableArray<size_t> Failures;
+            const char* ErrorFormat;
+
+            TerrainBands(uint32_t height, uint32_t threadCount, const char* errorFormat)
+                : ThreadCount(threadCount), Failures(height, std::numeric_limits<size_t>::max()), ErrorFormat(errorFormat)
             {
-                if (index != std::numeric_limits<size_t>::max())
+                if (ThreadCount == 0)
                 {
-                    return Fail(error, "標本 (x=%zu, z=%zu) の凹み度の計算結果が非有限です。高さ・標本間隔・recipe.puddle の値を見直してください。",
-                                index % width, index / width);
+                    ThreadCount = std::max(1u, NorvesLib::Thread::Thread::GetHardwareConcurrency());
                 }
+                ThreadCount = std::min(ThreadCount, height);
+                Workers.reserve(ThreadCount);
             }
-            return true;
+
+            bool CheckRows(uint32_t width, AnsiString& error) const
+            {
+                // 各行は最初の失敗だけを記録する。行の昇順で走査すると最小の標本添字になる。
+                for (size_t index : Failures)
+                {
+                    if (index != std::numeric_limits<size_t>::max())
+                    {
+                        return Fail(error, ErrorFormat, index % width, index / width);
+                    }
+                }
+                return true;
+            }
+        };
+
+        // 横、縦の順にガウスぼかしをかける。σ は標本間隔を単位とする。
+        bool BlurHeights(const TerrainHeightGrid& grid, double sigma, TerrainBands& bands,
+                         VariableArray<double>& blurred, AnsiString& error)
+        {
+            const int64_t radius = static_cast<int64_t>(std::ceil(3.0 * sigma));
+            if (radius == 0)
+            {
+                blurred = grid.HeightsM;
+                return true;
+            }
+            VariableArray<double> kernel(static_cast<size_t>(2 * radius + 1));
+            VariableArray<double> blurX(grid.HeightsM.size());
+            blurred.resize(grid.HeightsM.size());
+            double sum = 0.0;
+            for (int64_t k = -radius; k <= radius; ++k)
+            {
+                // σ が極小でも中心の重みは 1 とし、0/0 を避ける。
+                const double distance = static_cast<double>(k) / sigma;
+                const double weight = k == 0 ? 1.0 : std::exp(-0.5 * distance * distance);
+                kernel[static_cast<size_t>(k + radius)] = weight;
+                sum += weight;
+            }
+            for (double& weight : kernel)
+            {
+                weight /= sum;
+            }
+            const auto blurBand = [&](bool bAlongX, uint32_t firstRow, uint32_t endRow)
+            {
+                const VariableArray<double>& source = bAlongX ? grid.HeightsM : blurX;
+                VariableArray<double>& target = bAlongX ? blurX : blurred;
+                const uint32_t length = bAlongX ? grid.Width : grid.Height;
+                const size_t stride = bAlongX ? 1 : grid.Width;
+                for (uint32_t z = firstRow; z < endRow; ++z)
+                {
+                    for (uint32_t x = 0; x < grid.Width; ++x)
+                    {
+                        const size_t index = static_cast<size_t>(z) * grid.Width + x;
+                        const size_t origin = bAlongX ? static_cast<size_t>(z) * grid.Width : x;
+                        const int64_t coordinate = bAlongX ? x : z;
+                        double value = 0.0;
+                        // 標本ごとの加算順は帯の分割に依らず、常に -r から +r。
+                        for (int64_t k = -radius; k <= radius; ++k)
+                        {
+                            value += kernel[static_cast<size_t>(k + radius)] *
+                                ExtendedHeight(source, origin, stride, length, coordinate + k);
+                        }
+                        target[index] = value;
+                        if (!std::isfinite(value))
+                        {
+                            bands.Failures[z] = index;
+                            break;
+                        }
+                    }
+                }
+            };
+            RunRowBands(grid.Height, bands.ThreadCount, bands.Workers, [&](uint32_t first, uint32_t end)
+            {
+                blurBand(true, first, end);
+            });
+            if (!bands.CheckRows(grid.Width, error))
+            {
+                return false;
+            }
+            RunRowBands(grid.Height, bands.ThreadCount, bands.Workers, [&](uint32_t first, uint32_t end)
+            {
+                blurBand(false, first, end);
+            });
+            return bands.CheckRows(grid.Width, error);
         }
 
         bool ComputePuddle(const TerrainHeightGrid& grid, double cellSizeM, uint64_t seedHash, const TerrainRecipe& recipe,
@@ -490,88 +582,18 @@ namespace NorvesLib::Tools::AssetCook
                            VariableArray<uint8_t>& bytes, AnsiString& error)
         {
             const TerrainPuddleRule& rule = recipe.Puddle;
-            const double sigma = rule.BlurSigmaM / cellSizeM;
-            const int64_t radius = static_cast<int64_t>(std::ceil(3.0 * sigma));
-            const size_t count = grid.HeightsM.size();
-            // 配列とスレッド格納域はすべてワーカーを始める前に確保する。
-            VariableArray<double> kernel(static_cast<size_t>(2 * radius + 1));
-            VariableArray<double> blurX(count);
-            VariableArray<double> blurred(count);
-            VariableArray<size_t> failures(grid.Height, std::numeric_limits<size_t>::max());
-            if (threadCount == 0)
+            TerrainBands bands(grid.Height, threadCount,
+                "標本 (x=%zu, z=%zu) の凹み度の計算結果が非有限です。高さ・標本間隔・recipe.puddle の値を見直してください。");
+            VariableArray<double> smooth;
+            if (!BlurHeights(grid, rule.BlurSigmaM / cellSizeM, bands, smooth, error))
             {
-                threadCount = std::max(1u, NorvesLib::Thread::Thread::GetHardwareConcurrency());
+                return false;
             }
-            threadCount = std::min(threadCount, grid.Height);
-            VariableArray<NorvesLib::Thread::Thread> workers;
-            workers.reserve(threadCount);
-            if (radius > 0)
-            {
-                double sum = 0.0;
-                for (int64_t k = -radius; k <= radius; ++k)
-                {
-                    // σ が極小でも中心の重みは 1 とし、0/0 を避ける。
-                    const double distance = static_cast<double>(k) / sigma;
-                    const double weight = k == 0 ? 1.0 : std::exp(-0.5 * distance * distance);
-                    kernel[static_cast<size_t>(k + radius)] = weight;
-                    sum += weight;
-                }
-                for (double& weight : kernel)
-                {
-                    weight /= sum;
-                }
-                const auto blurBand = [&](bool bAlongX, uint32_t firstRow, uint32_t endRow)
-                {
-                    const VariableArray<double>& source = bAlongX ? grid.HeightsM : blurX;
-                    VariableArray<double>& target = bAlongX ? blurX : blurred;
-                    const uint32_t length = bAlongX ? grid.Width : grid.Height;
-                    const size_t stride = bAlongX ? 1 : grid.Width;
-                    for (uint32_t z = firstRow; z < endRow; ++z)
-                    {
-                        for (uint32_t x = 0; x < grid.Width; ++x)
-                        {
-                            const size_t index = static_cast<size_t>(z) * grid.Width + x;
-                            const size_t origin = bAlongX ? static_cast<size_t>(z) * grid.Width : x;
-                            const int64_t coordinate = bAlongX ? x : z;
-                            double value = 0.0;
-                            // 標本ごとの加算順は帯の分割に依らず、常に -r から +r。
-                            for (int64_t k = -radius; k <= radius; ++k)
-                            {
-                                value += kernel[static_cast<size_t>(k + radius)] *
-                                    ExtendedHeight(source, origin, stride, length, coordinate + k);
-                            }
-                            target[index] = value;
-                            if (!std::isfinite(value))
-                            {
-                                failures[z] = index;
-                                break;
-                            }
-                        }
-                    }
-                };
-                RunRowBands(grid.Height, threadCount, workers, [&](uint32_t first, uint32_t end)
-                {
-                    blurBand(true, first, end);
-                });
-                if (!CheckPuddleRows(failures, grid.Width, error))
-                {
-                    return false;
-                }
-                RunRowBands(grid.Height, threadCount, workers, [&](uint32_t first, uint32_t end)
-                {
-                    blurBand(false, first, end);
-                });
-                if (!CheckPuddleRows(failures, grid.Width, error))
-                {
-                    return false;
-                }
-            }
-            const VariableArray<double>& smooth = radius == 0 ? grid.HeightsM : blurred;
             const double flowDenominator = std::log1p(rule.FlowRefCells);
             const double noiseSpacing = rule.Noise.ScaleM / cellSizeM;
             const uint64_t puddlePrefix = SplitMix64(seedHash ^ 2u);
             constexpr double radiansToDegrees = 57.2957795130823208768;
-            RunRowBands(grid.Height, threadCount, workers, [&](uint32_t firstRow, uint32_t endRow)
+            RunRowBands(grid.Height, bands.ThreadCount, bands.Workers, [&](uint32_t firstRow, uint32_t endRow)
             {
                 for (uint32_t z = firstRow; z < endRow; ++z)
                 {
@@ -607,14 +629,272 @@ namespace NorvesLib::Tools::AssetCook
                         if (!std::isfinite(blurDepth) || !std::isfinite(fillDepth) || !std::isfinite(q) ||
                             !std::isfinite(slope) || !std::isfinite(noiseFactor) || !std::isfinite(combined) || !std::isfinite(p))
                         {
-                            failures[z] = index;
+                            bands.Failures[z] = index;
                             break;
                         }
                         bytes[index] = Quantize(p);
                     }
                 }
             });
-            return CheckPuddleRows(failures, grid.Width, error);
+            return bands.CheckRows(grid.Width, error);
+        }
+
+        bool ValidateEnvironment(const TerrainHeightGrid& grid, double cellSizeM, const TerrainEnvironmentRule& rule,
+                                 Span<const double> flow, AnsiString& error)
+        {
+            if (!ValidateGridDimensions(grid, error))
+            {
+                return false;
+            }
+            if (!std::isfinite(cellSizeM) || cellSizeM <= 0.0)
+            {
+                return Fail(error, "CellSizeM=%.17g は無効です。有限で正の標本間隔 [m] を指定してください。", cellSizeM);
+            }
+            if (flow.size() != grid.HeightsM.size() || !flow.data())
+            {
+                return Fail(error, "高さ格子は %zu 標本です。各標本に対応する流れの集積を 1 つずつ渡してください。", grid.HeightsM.size());
+            }
+            if (!std::isfinite(rule.LatitudeDeg) || std::abs(rule.LatitudeDeg) > 90.0 ||
+                !std::isfinite(rule.NorthAzimuthOffsetDeg) || !std::isfinite(rule.WindYawDeg))
+            {
+                return Fail(error, "緯度は -90～90 度、北の方位と風が吹いていく方位は有限の角度で指定してください。");
+            }
+            if (!std::isfinite(rule.FlowRefCells) || rule.FlowRefCells <= 0.0 ||
+                !std::isfinite(rule.SunRange) || rule.SunRange <= 0.0 ||
+                !std::isfinite(rule.SunShadowSoftDeg) || rule.SunShadowSoftDeg < 0.0)
+            {
+                return Fail(error, "FlowRefCells と SunRange は正の有限値、SunShadowSoftDeg は 0 以上の有限値にしてください。");
+            }
+            if (!ValidBlurSigma(rule.WindBlurSigmaM, cellSizeM) || !ValidBlurSigma(rule.SoilBlurSigmaM, cellSizeM))
+            {
+                return Fail(error, "WindBlurSigmaM と SoilBlurSigmaM は 0 以上の有限値にし、ぼかしの半径（σ の 3 倍）を標本間隔の %u 倍以内にしてください。", MaxBlurRadiusCells);
+            }
+            if (!std::isfinite(rule.WindReliefFullM) || rule.WindReliefFullM <= 0.0 ||
+                !std::isfinite(rule.WindSlopeFullDeg) || rule.WindSlopeFullDeg <= 0.0 || rule.WindSlopeFullDeg > 90.0 ||
+                !std::isfinite(rule.WindReliefWeight) || rule.WindReliefWeight < 0.0 ||
+                !std::isfinite(rule.WindSlopeWeight) || rule.WindSlopeWeight < 0.0)
+            {
+                return Fail(error, "風当たりの設定には有限値を使い、WindReliefFullM は正、WindSlopeFullDeg は 0 度より大きく 90 度以下、両方の重みは 0 以上にしてください。");
+            }
+            if (!std::isfinite(rule.SoilConcaveFullM) || rule.SoilConcaveFullM <= 0.0 ||
+                !std::isfinite(rule.SoilSlopeStartDeg) || !std::isfinite(rule.SoilSlopeZeroDeg) ||
+                rule.SoilSlopeStartDeg >= rule.SoilSlopeZeroDeg)
+            {
+                return Fail(error, "土の深さの設定には有限値を使い、SoilConcaveFullM は正、SoilSlopeZeroDeg は SoilSlopeStartDeg より大きくしてください。");
+            }
+            if (!ValidateGridHeights(grid, error))
+            {
+                return false;
+            }
+            for (size_t i = 0; i < flow.size(); ++i)
+            {
+                if (!std::isfinite(flow[i]) || flow[i] < 1.0 || flow[i] > static_cast<double>(flow.size()))
+                {
+                    return Fail(error, "標本 (x=%zu, z=%zu) の流入標本数が無効です。1～%zu の有限値を指定してください。",
+                                i % grid.Width, i / grid.Width, flow.size());
+                }
+            }
+            return true;
+        }
+
+        constexpr double RadiansToDegrees = 57.2957795130823208768;
+        constexpr double DegreesToRadians = 1.0 / RadiansToDegrees;
+
+        struct TerrainNormal
+        {
+            double X;
+            double Y;
+            double Z;
+        };
+
+        TerrainNormal SurfaceNormal(const TerrainHeightGrid& grid, uint32_t x, uint32_t z, double cellSizeM)
+        {
+            const uint32_t x0 = x == 0 ? x : x - 1;
+            const uint32_t x1 = x == grid.Width - 1 ? x : x + 1;
+            const uint32_t z0 = z == 0 ? z : z - 1;
+            const uint32_t z1 = z == grid.Height - 1 ? z : z + 1;
+            const size_t row = static_cast<size_t>(z) * grid.Width;
+            const double dx = HeightGradient(grid.HeightsM[row + x0], grid.HeightsM[row + x1], x1 - x0, cellSizeM);
+            const double dz = HeightGradient(grid.HeightsM[static_cast<size_t>(z0) * grid.Width + x],
+                grid.HeightsM[static_cast<size_t>(z1) * grid.Width + x], z1 - z0, cellSizeM);
+            const double length = std::hypot(dx, 1.0, dz);
+            return {-dx / length, 1.0 / length, -dz / length};
+        }
+
+        struct TerrainHorizon
+        {
+            float ElevationDeg[8]{}; // +X から +Z に向かって 45 度ずつ。
+        };
+
+        // 線の両端から順に見て、今までに通った標本のうち、最も高い仰角で見えるものを求める。
+        void ScanHorizonLine(const TerrainHeightGrid& grid, double cellSizeM, size_t start, size_t stride,
+                             uint32_t length, uint32_t direction, uint32_t* hull, VariableArray<TerrainHorizon>& horizons)
+        {
+            const double step = direction % 2 == 0 ? 1.0 : std::sqrt(2.0);
+            for (uint32_t pass = 0; pass < 2; ++pass)
+            {
+                const uint32_t facing = pass == 0 ? direction + 4 : direction;
+                const auto indexAt = [&](uint32_t position)
+                {
+                    return start + stride * (pass == 0 ? position : length - 1 - position);
+                };
+                uint32_t size = 0;
+                for (uint32_t i = 0; i < length; ++i)
+                {
+                    const size_t index = indexAt(i);
+                    const auto slopeTo = [&](uint32_t j)
+                    {
+                        return HeightGradient(grid.HeightsM[index], grid.HeightsM[indexAt(j)], i - j, cellSizeM);
+                    };
+                    // さらに遠い点の方が高く見えるなら、手前の点はこの先も地平線にならない。
+                    // 上側の凸包に各点を一度だけ積み、取り除くのも最大一度で済む。
+                    double slope = size == 0 ? 0.0 : slopeTo(hull[size - 1]);
+                    while (size >= 2)
+                    {
+                        const double farther = slopeTo(hull[size - 2]);
+                        if (slope > farther)
+                        {
+                            break;
+                        }
+                        --size;
+                        slope = farther;
+                    }
+                    const double elevation = std::atan(std::max(0.0, slope) / step);
+                    horizons[index].ElevationDeg[facing] = static_cast<float>(elevation * RadiansToDegrees);
+                    hull[size++] = i;
+                }
+            }
+        }
+
+        void ComputeHorizons(const TerrainHeightGrid& grid, double cellSizeM, TerrainBands& bands,
+                             VariableArray<TerrainHorizon>& horizons)
+        {
+            const size_t width = grid.Width;
+            const size_t height = grid.Height;
+            const uint32_t count = std::min(bands.ThreadCount, grid.Width);
+            const size_t longest = std::max(width, height);
+            VariableArray<uint32_t> scratch(longest * count);
+            RunRowBands(count, count, bands.Workers, [&](uint32_t worker, uint32_t)
+            {
+                uint32_t* hull = scratch.data() + longest * worker;
+                for (size_t z = worker; z < height; z += count)
+                {
+                    ScanHorizonLine(grid, cellSizeM, z * width, 1, grid.Width, 0, hull, horizons);
+                }
+                for (size_t x = worker; x < width; x += count)
+                {
+                    ScanHorizonLine(grid, cellSizeM, x, width, grid.Height, 2, hull, horizons);
+                }
+                // 右上から上辺、左辺の順に始点をたどる。左右を反転するともう一方の対角線になる。
+                for (size_t line = worker; line < width + height - 1; line += count)
+                {
+                    const size_t x = line < width ? width - 1 - line : 0;
+                    const size_t z = line < width ? 0 : line - (width - 1);
+                    const uint32_t length = static_cast<uint32_t>(std::min(width - x, height - z));
+                    ScanHorizonLine(grid, cellSizeM, z * width + x, width + 1, length, 1, hull, horizons);
+                    ScanHorizonLine(grid, cellSizeM, z * width + width - 1 - x, width - 1, length, 3, hull, horizons);
+                }
+            });
+        }
+
+        struct SunSample
+        {
+            double X;
+            double Y;
+            double Z;
+            double AltitudeDeg;
+            double WeightHours;
+            uint32_t Sector;
+            double Fraction;
+        };
+
+        VariableArray<SunSample> SampleSunPath(const TerrainEnvironmentRule& rule)
+        {
+            const float latitude = static_cast<float>(rule.LatitudeDeg);
+            const float north = static_cast<float>(std::fmod(rule.NorthAzimuthOffsetDeg, 360.0));
+            constexpr float days[] = {80, 172, 266, 355};
+            VariableArray<SunSample> samples;
+            samples.reserve(32);
+            for (float day : days)
+            {
+                const auto sunAt = [&](double hours)
+                {
+                    return Core::Environment::ComputeSunAltAz(static_cast<float>(hours), day, latitude, north);
+                };
+                // 高度の正弦を A + B cos(時角) と置き、正午と真夜中の値から昼の長さを求める。
+                const double noon = std::sin(sunAt(12).AltitudeDegrees * DegreesToRadians);
+                const double midnight = std::sin(sunAt(0).AltitudeDegrees * DegreesToRadians);
+                const double a = (noon + midnight) * 0.5;
+                const double b = (noon - midnight) * 0.5;
+                const double daylight = std::abs(b) < 1e-12 ? (a > 0.0 ? 24.0 : 0.0) :
+                    2.0 * std::acos(std::clamp(-a / b, -1.0, 1.0)) * RadiansToDegrees / 15.0;
+                if (daylight == 0.0)
+                {
+                    continue;
+                }
+                const double interval = daylight / 8.0;
+                for (uint32_t i = 0; i < 8; ++i)
+                {
+                    const auto sun = sunAt(12.0 - daylight * 0.5 + (i + 0.5) * interval);
+                    const double altitude = sun.AltitudeDegrees * DegreesToRadians;
+                    const double azimuth = sun.AzimuthDegrees * DegreesToRadians;
+                    const double sector = sun.AzimuthDegrees / 45.0;
+                    const uint32_t lower = static_cast<uint32_t>(sector);
+                    samples.push_back({std::cos(altitude) * std::cos(azimuth), std::sin(altitude),
+                        std::cos(altitude) * std::sin(azimuth), sun.AltitudeDegrees, interval, lower, sector - lower});
+                }
+            }
+            return samples;
+        }
+
+        double Irradiance(const TerrainNormal& normal, const TerrainHorizon& horizon,
+                          Span<const SunSample> samples, double softDeg)
+        {
+            double sum = 0.0;
+            for (const SunSample& sun : samples)
+            {
+                const double elevation = std::lerp(static_cast<double>(horizon.ElevationDeg[sun.Sector]),
+                    static_cast<double>(horizon.ElevationDeg[(sun.Sector + 1) % 8]), sun.Fraction);
+                const double delta = sun.AltitudeDeg - elevation;
+                const double visible = softDeg == 0.0 ? (delta > 0.0 ? 1.0 : 0.0) : Ramp(delta, -softDeg, softDeg);
+                const double dot = normal.X * sun.X + normal.Y * sun.Y + normal.Z * sun.Z;
+                sum += sun.WeightHours * visible * std::max(0.0, dot);
+            }
+            return sum;
+        }
+
+        bool ComputeSunExposure(const TerrainHeightGrid& grid, double cellSizeM, const TerrainEnvironmentRule& rule,
+                                TerrainBands& bands, VariableArray<double>& exposure, AnsiString& error)
+        {
+            const auto samples = SampleSunPath(rule);
+            // 平地の基準にも同じ影のぼかしと加算順を使い、平地で日射比がちょうど 1 になるようにする。
+            const double flat = Irradiance({0.0, 1.0, 0.0}, {}, samples, rule.SunShadowSoftDeg);
+            if (!std::isfinite(flat) || flat <= 0.0)
+            {
+                return Fail(error, "平地の日射を求められません。緯度と影をぼかす角度を確認してください。");
+            }
+            VariableArray<TerrainHorizon> horizons(grid.HeightsM.size());
+            ComputeHorizons(grid, cellSizeM, bands, horizons);
+            exposure.resize(grid.HeightsM.size());
+            RunRowBands(grid.Height, bands.ThreadCount, bands.Workers, [&](uint32_t first, uint32_t end)
+            {
+                for (uint32_t z = first; z < end; ++z)
+                {
+                    for (uint32_t x = 0; x < grid.Width; ++x)
+                    {
+                        const size_t index = static_cast<size_t>(z) * grid.Width + x;
+                        const TerrainNormal normal = SurfaceNormal(grid, x, z, cellSizeM);
+                        const double light = Irradiance(normal, horizons[index], samples, rule.SunShadowSoftDeg);
+                        exposure[index] = std::clamp(0.5 + 0.5 * (light / flat - 1.0) / rule.SunRange, 0.0, 1.0);
+                        if (normal.Y == 0.0 || !std::isfinite(exposure[index]))
+                        {
+                            bands.Failures[z] = index;
+                            break;
+                        }
+                    }
+                }
+            });
+            return bands.CheckRows(grid.Width, error);
         }
 
         void QuantizeSplat(const double* raw, size_t layerCount, uint8_t* bytes)
@@ -766,6 +1046,93 @@ namespace NorvesLib::Tools::AssetCook
         outAccumulation.clear();
         outFilledHeightsM.clear();
         return false;
+    }
+
+    bool ComputeTerrainEnvironment(const TerrainHeightGrid& grid, double cellSizeM, const TerrainEnvironmentRule& rule,
+                                   Span<const double> flowAccumulation, TerrainEnvironmentFields& outFields,
+                                   AnsiString& outError, uint32_t threadCount)
+    {
+        outError.clear();
+        try
+        {
+            if (!ValidateEnvironment(grid, cellSizeM, rule, flowAccumulation, outError))
+            {
+                return false;
+            }
+            TerrainBands bands(grid.Height, threadCount,
+                "標本 (x=%zu, z=%zu) の環境を有限値で計算できません。高さ・標本間隔・環境の設定を見直してください。");
+            TerrainEnvironmentFields result;
+            if (!ComputeSunExposure(grid, cellSizeM, rule, bands, result.SunExposure, outError))
+            {
+                return false;
+            }
+
+            // 風と土の出力配列にいったん周囲の高さを入れる。平地は丸め誤差で高低差が生じないよう元の高さを使う。
+            const bool bFlat = std::all_of(grid.HeightsM.begin(), grid.HeightsM.end(), [&](double h)
+            {
+                return h == grid.HeightsM.front();
+            });
+            if (!BlurHeights(grid, bFlat ? 0.0 : rule.WindBlurSigmaM / cellSizeM, bands, result.WindExposure, outError) ||
+                !BlurHeights(grid, bFlat ? 0.0 : rule.SoilBlurSigmaM / cellSizeM, bands, result.SoilDepth, outError))
+            {
+                return false;
+            }
+            const double flowDenominator = std::log1p(rule.FlowRefCells);
+            const double yaw = std::fmod(rule.WindYawDeg, 360.0) * DegreesToRadians;
+            const double windX = std::cos(yaw);
+            const double windZ = std::sin(yaw);
+            const double slopeFull = std::sin(rule.WindSlopeFullDeg * DegreesToRadians);
+            if (slopeFull <= 0.0)
+            {
+                return Fail(outError, "WindSlopeFullDeg が小さすぎて風当たりを計算できません。値を大きくしてください。");
+            }
+            result.Rgba.resize(grid.HeightsM.size() * 4);
+            RunRowBands(grid.Height, bands.ThreadCount, bands.Workers, [&](uint32_t first, uint32_t end)
+            {
+                for (uint32_t z = first; z < end; ++z)
+                {
+                    for (uint32_t x = 0; x < grid.Width; ++x)
+                    {
+                        const size_t index = static_cast<size_t>(z) * grid.Width + x;
+                        const double height = grid.HeightsM[index];
+                        const TerrainNormal normal = SurfaceNormal(grid, x, z, cellSizeM);
+                        const double flow = std::clamp(std::log1p(flowAccumulation[index]) / flowDenominator, 0.0, 1.0);
+                        const double relief = std::clamp((height - result.WindExposure[index]) / rule.WindReliefFullM, -1.0, 1.0);
+                        const double facing = std::clamp(-(normal.X * windX + normal.Z * windZ) / slopeFull, -1.0, 1.0);
+                        const double wind = rule.WindReliefWeight * relief + rule.WindSlopeWeight * facing;
+                        const double slope = std::atan2(std::hypot(normal.X, normal.Z), normal.Y) * RadiansToDegrees;
+                        const double concave = std::clamp((result.SoilDepth[index] - height) / rule.SoilConcaveFullM, -1.0, 1.0);
+                        const double soil = (1.0 - Ramp(slope, rule.SoilSlopeStartDeg, rule.SoilSlopeZeroDeg)) *
+                            std::clamp(0.5 + 0.5 * concave, 0.0, 1.0);
+                        if (!std::isfinite(flow) || !std::isfinite(wind) || !std::isfinite(soil))
+                        {
+                            bands.Failures[z] = index;
+                            break;
+                        }
+                        result.WindExposure[index] = std::clamp(0.5 + 0.5 * wind, 0.0, 1.0);
+                        result.SoilDepth[index] = soil;
+                        result.Rgba[index * 4] = Quantize(flow);
+                        result.Rgba[index * 4 + 1] = Quantize(result.SunExposure[index]);
+                        result.Rgba[index * 4 + 2] = Quantize(result.WindExposure[index]);
+                        result.Rgba[index * 4 + 3] = Quantize(soil);
+                    }
+                }
+            });
+            if (!bands.CheckRows(grid.Width, outError))
+            {
+                return false;
+            }
+            outFields = std::move(result);
+            return true;
+        }
+        catch (const std::bad_alloc&)
+        {
+            return Fail(outError, "地形の環境 %u×%u の計算用メモリを確保できません。入力寸法を小さくしてください。", grid.Width, grid.Height);
+        }
+        catch (const std::length_error&)
+        {
+            return Fail(outError, "地形の環境 %u×%u の計算用配列が格納上限を超えました。入力寸法を小さくしてください。", grid.Width, grid.Height);
+        }
     }
 
     bool ComputeTerrainMasks(const TerrainHeightGrid& grid, double cellSizeM, uint32_t seed, const TerrainRecipe& recipe,
