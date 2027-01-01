@@ -24764,3 +24764,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 反復 1 の Notes の最後の項目（ナビの cook が `SPL0`・`SPL1`・`PDL0` も展開する）は、この変更で当てはまらなくなった。
   - 評価の修正案は、高さ場の生成に「`HGT0` だけを読む」指定を足すものだった。その宣言がある `Library/Core/Public/Rendering/Terrain` はこのタスクの `paths` に無いので、ナビの側で層を絞る形にした。
+
+- U1 聞き手の上を覆う樹冠の面積の割合を散布の索引から求め、環境音に渡す: 着地(直し 1 回)
+
+## W0-WR02-CANOPY-DENSITY 聞き手の周りの樹冠の割合を、環境音と残響に渡す 完了（2027-01-01、run 20270101-083231・反復 1）
+- Done:
+  - 散布の樹冠の遮蔽物（`SkyOccluderClass::Canopy`）だけを積む水平の格子の索引 `CanopyDensityIndex` を `SkyOcclusion.h`・`.cpp` に足した。一辺 16 m の升目に中心で積み、円に掛かる範囲の升目だけを引く。
+  - `ScatterSystem::SampleCanopyDensity` を足した。聞き手を中心にした円（既定の半径 12 m・標本の間隔 0.75 m。どちらも仮）の標本のうち、頂が聞き手より高い樹冠に覆われた数の割合を 0〜1 で返す。重なりは 1 回だけ数える。樹冠が無ければ 0。
+  - 索引は、チャンクの常駐・非表示・休眠が変わったときにそのチャンクの分だけ直し、散布の解放・World の終了・`Clear` で外す。
+  - `AmbienceEnvironmentSource` がこの値を `CanopyDensity` に入れる。滑らかにする処理は足していない（環境音のミキサーと残響の側に既にある）。「樹冠の密度は未実装」の注記を消した。
+  - 半径と標本の間隔は `GameAudioInputs::SetCanopyDensitySettings` で変えられる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が先頭 833bad6（作業ツリーはきれい）で exit=0。1245 段を回し、変更した 4 本の `.cpp` のコンパイルと `Game.exe` のリンクまで通り、エラーは 0 件。`git diff --numstat` は行末の違いを無視してもしなくても一致した。
+- 証拠: `.harness/runs/20270101-083231/W0-WR02-CANOPY-DENSITY-verify.txt`、`.harness/relay/W0-WR02-CANOPY-DENSITY-U1-verify.txt`。
+- Next: このタスクに残りは無い。
+- Notes:
+  - 遮蔽物の一覧の持ち主は、散布の分が `ScatterSystem`、手置きの分（`SkyOccluderComponent`）が `RenderingCoordinator`。どちらも GameThread にある。計画の WR02 が「散布の樹冠の遮蔽物」と書いており、手置きの分を読む口は `paths` の外に要るので、手置きの樹冠は数えていない。
+  - 休眠中のチャンクの樹冠は数えない（画面に出ないため。雨よけの判定と同じ扱い）。樹冠の遮蔽率では重みを付けない（面積の割合なので）。標本の間に収まる小さな樹冠は数え漏れることがある。
+  - 試験とアプリの起動は回さない決まりなので、実際の聞こえ方は確かめていない。
+  - 人が聴くときの見どころ: 今のシーンでは違いは出ない。どの GameMode も `AttachQuadruped` を呼ばず、環境音の入力が登録されないため。登録された後は、聞き手より高い樹冠を持つ散布の中と外を行き来し、残響が森の設定へ寄って戻ることを聴く。既定の環境音の層には樹冠の曲線が無いので、変わるのは残響だけ。
+  - W0-WR02-CANOPY-DENSITY 要起票: `Assets/Scatter/grassland.forest.placement.json` の `conifer`・`dead_tree` に `sky_occluder` が無く、樹冠を持つのは `grassland.scatter.json` の高さ 1 m の `shrub` だけなので、草原の森の中でも樹冠の割合が 0 のままになる（計画の WR02 の目的「森の中と開けた所で環境音と残響が変わる」に足りない）。
+
+- W0-WR02-CANOPY-DENSITY 要起票: `GrasslandForest.nvsct` だけを常駐させて針葉樹の真下で `SampleCanopyDensity` を呼ぶと 0 を返します。`Assets/Scatter/grassland.forest.placement.json:10–24` の `conifer` と `dead_tree` に `sky_occluder` の指定がなく、森の木が樹冠として登録されません。
