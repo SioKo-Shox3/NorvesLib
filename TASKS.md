@@ -13490,3 +13490,19 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: W4-WR17-HOLE-COOK
 - notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。
+
+## W3-WR13-NAV-GRADE-P1: 配置の検査が、進む向きによって通れる斜面を持つナビ（NVNAV 0.1）を読めるようにする
+- status: todo
+- after: W3-WR13-NAV-GRADE
+- done-when: (1) `Scripts/Level/nvnav_reader.py` が NVNAV の版 0.0 と 0.1 を読む。ヘッダの長さ（128 / 192 バイト）、升目あたりのバイト数（10 / 11）、許す印のビット（`0x1F` / `0x3F`）を版ごとに 1 か所で決め、ヘッダ長・タイル表の開始位置・本体の開始位置・タイルの長さ・印の検査がすべてその値を使う。ほかの版は今と同じく `UnsupportedVersion` で拒む。
+  (2) 0.1 では、`Docs/Architecture/NVNAVv0.md` の「読み手の検査順」と統合後の `CookedNavLoader.cpp` に合わせ、同じ順番と同じ名前の理由で不正な入力を拒む。対象は、192 バイト未満（`HeaderTooSmall`）、位置 132〜191 の 0 以外の値（`ReservedFieldNonZero`）、絶対の上限が有限でない・通常の上限以下・90 度を超える（`InvalidBakeSettings`）、`0x10` なしで `0x20` が立つ升目（`InvalidCellData`）。
+  (3) `NvnavGrid` が傾斜の絶対の上限を、`NvnavTile` が升目の 11 バイト目の `DirectionalClearanceQ` を持つ。0.0 では、絶対の上限は 0、`DirectionalClearanceQ` は `ClearanceQ` と同じ値にする（C++ の読み手と同じ扱い）。
+  (4) `DirectionalSlope`（`0x20`）の升目は、`validate_level.py --nav` では今の急斜面と同じく通れない升目として扱う。傾斜の上限を個別に持たない通り手の通行と同じ意味で、この升目の `Region` は常に 0。この扱いを `nvnav_reader.py` のコメントに書く。通れない印の集合 `0x1D` は変えない。
+  (5) 0.0 のファイルの読み取り結果、拒む理由、`validate_level.py` の報告の内容は今と変わらない。
+  (6) `Docs/Architecture/NVNAVv0.md` の、`nvnav_reader.py` が 0.1 を拒むという説明を、層 0 だけの 0.0 と 0.1 を読むという説明に直す。
+  (7) (1)〜(5) を差分と C++ の読み手を突き合わせて確かめ、`PROGRESS.md` に書く。`verify` の文法の検査が通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py`
+- paths: Scripts/Level/nvnav_reader.py, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W3-WR13-NAV-GRADE
+- notes: 統合ブランチの `nvnav_reader.py` と `task/W3-WR13-NAV-GRADE` のコードを読んで確かめた不具合。実行はしていない。今の読み手は版が (0, 0) でなければ `UnsupportedVersion` を返し、ヘッダ 128 バイト・升目あたり 10 バイト・印の上位 3 ビットの拒否も固定になっている。元のタスクの cook は、`absolute_max_slope_deg` が `max_walkable_slope_deg` より大きいときだけ 0.1 を書く。リポジトリのナビの記述にこの指定はまだ無いので、焼き直す資産は無い。層 1 以上のタイルを読むことは、このタスクに含めない。変更は Python と文書だけなので、`verify` はビルドの代わりに文法の検査にした。
