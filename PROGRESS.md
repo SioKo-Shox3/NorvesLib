@@ -25207,3 +25207,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 水からの距離は、焼いた地形にまだ値が無い。`waterDistanceMeters` を書いても適性 1 とみなし、警告に名前が出る。
 - Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-125727 の反復 2、統合ブランチを取り込んで完了）
+- Done: 地形の記述の `protection` の節を焼けるようにし、統合ブランチ `feature/scene-launcher` を取り込んだ（`fd0058f9e`）。
+  - 衝突は `TerrainLayerGrid.h`・`.cpp` の 1 か所ずつ。計算用の格子の値に、統合側が `GrassDensity`、このタスクが `NoTrail` を足していたので、両方を残した。
+  - 取り込んだ後の AssetCook の Debug のビルド（verify）は終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。同じライブラリを使う ImpostorBaker の Debug のビルドも終了コード 0（同じフォルダの `impostorbaker.txt`）。
+  - 完了条件 (1): 凍結の強さを `PRT0`（R8・線形）に焼く。計算は `ProtectionMap` と同じ `ProtectionRegionSet::Sample` を使う。
+  - 完了条件 (2): 「道を作らせない」の強さは、計算用の格子の値 `NoTrail` で後の踏み跡の cook に渡す。領域の一覧は地形と同じパッケージに入れ、manifest に `<地形の論理パス>.protection.json` の行を足す。
+  - 完了条件 (3): 節が無ければ、地形のパッケージも manifest の地形の行も変わらない。節を消して焼き直すと、前に地形と一緒に焼いた一覧の行だけが消える。草の配置や散布に付いた一覧の行は残る。モデルの衝突形状を上書きしそうなときは、今までどおり止まる。
+  - 完了条件 (4): 形の誤りは、領域の番号と欄、または行と文字の位置を添えて止まる。
+  - 変更前の道具と焼いた結果を比べる確かめは、取り込みの前に済ませた（`.harness/relay/W2-WR08-PROTECTION-COOK-U7-verify.txt`）。取り込みの後は回し直していない。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。踏み跡の cook を作るときは、格子の値 `Protection` と `NoTrail` を読む。書き方は `Docs/Architecture/NVTRNv0.md` の「保護の領域」の節にある。
+- Notes:
+  - このタスクは Game が使うコードを変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。焼いた一覧を Game が読み込む所も、動かして確かめていない。
+  - `protection` がある地形を焼くと、同じ論理パスの一覧の行は、別に登録したものでも今回の一覧の行に置き換わる（`Docs/Architecture/NVTRNv0.md` に書いてある動き）。
+  - 人が見るときの見どころ: 今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。植生への効き目は W2-WR09 が入ってから、`protection` を足した地形で見る。
