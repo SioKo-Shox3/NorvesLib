@@ -2,6 +2,7 @@
 
 #include "RenderTypes.h"
 #include "WorldFieldTypes.h"
+#include "GridSimulationTypes.h"
 #include "FrameCaptureTypes.h"
 #include "FoliageTypes.h"
 #include "DDGIVolume.h"
@@ -402,6 +403,15 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 手置きの水たまりの源を設定する（GameThread）。呼ばれなければ前の源を保つ。 */
         void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
+
+        /**
+         * @brief 格子の計算に使う設定と入力を領域ごとに指定する（GameThread）。
+         *
+         * 描画コマンドの生成前に毎フレーム呼ぶ。渡した一覧はそのフレームの FramePacket にだけ載る。
+         * 呼ばなかったフレームは領域の登録時に指定した既定の設定を使い、主カメラの XZ 座標を中心に計算する。
+         * 格子と計算の段は描画側の GridSimulation に登録する。
+         */
+        void SetGridSimulationInputs(Container::Span<const GridSimulationFrameInput> inputs);
 
         /**
          * @brief このフレームの帯の頂点と描画範囲を設定する（GameThread）
