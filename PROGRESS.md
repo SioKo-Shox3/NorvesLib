@@ -25320,3 +25320,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見る場所: このタスクだけで画面に出るものは無い。今あるシーンの見た目は変わらない見込み。
   - 撮影・計測・試験の確かめは回さない決まりなので、していない。
 - U10 植生と踏み跡が使う保護の地図を `Vegetation` の 1 つだけにし、借り替える関数を無くす: 着地(直し 0 回)
+
+## 2027-01-01 W3-WR12-TRAIL-FIELD（run 20270101-162332 の反復 1、完了。3 回目の差し戻しの 1 件を直した）
+- Done:
+  - U10: 植生と踏み跡が使う保護の地図を、`Vegetation` が持つ 1 つだけにした。別の地図へ替える関数 `SetProtectionMap` を `VegetationState` と `TrailField` から消し、`Vegetation` のコンストラクタが同じ地図を両方に入れる。植生だけ、または踏み跡だけが別の地図を使う状態は、外から作れなくなった（条件 8b）。
+  - U10: ヘッダに、保護を変えるときは `Vegetation::GetProtectionMap()` の領域を変えること、刻みの途中や入力元への問い合わせの最中に変えた分は両方に次の刻みから効くことを書いた。問い合わせの最中に踏み跡へ呼べるのは値の読み取りと `CatchUpChunkTo` だけという説明は、そのまま残した（条件 8c）。
+  - 保護を写す時点、追いつく順番、加算、回復、保存と復元の処理は変えていない。完了条件の (1)〜(9) の実装がそろった。
+- 証拠: `.harness/runs/20270101-162332/` の `W3-WR12-TRAIL-FIELD-verify.txt`（タスクの verify。Game の Debug を一からビルドして `Game.exe` のリンクまで成功。エラーと、コンパイラの警告は 0 件。終了コード 0 の記録は `W3-WR12-TRAIL-FIELD-verify.record.json`）と `W3-WR12-TRAIL-FIELD-U10-verify.txt`。`git grep SetProtectionMap -- Library Game Tools` は 0 件。
+- Next: W3-WR14-TRAIL-COOK（`TRL0` を焼く）、W3-WR15-TRAIL-LOOK（踏み跡の見た目）など、踏み跡の場を使うタスク。
+- Notes:
+  - 公開関数の削除: `VegetationState::SetProtectionMap` は W2-WR09 で入った公開関数。呼んでいたのは `Vegetation` のコンストラクタだけだった。保護を丸ごと入れ替えたいときは、`GetProtectionMap()` の `ClearRegions` で領域を消してから入れ直す。
+  - 上の反復 1（run 20270101-151034）にある「別の地図へ借り替える場合」の記述は、借り替えができなくなったので当てはまらない。
+  - 領域の変更が両方に同じ刻みから効くことの計算の比べは、前の反復の `W3-WR12-TRAIL-FIELD-U9-verify.txt` にある。その処理を変えていないので、比べ直してはいない。
+  - 人が見る場所: このタスクだけで画面に出るものは無い。踏み跡を足すコードも `TRL0` を持つ地形もまだ無いため、今あるシーンの見た目は変わらない見込み。
+  - 撮影・計測・試験の確かめは回さない決まりなので、していない。
