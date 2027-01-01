@@ -25065,3 +25065,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころ（起動での確かめは回していない）: `--scene=sandbox --imgui` の窓「配置の編集」で保護の領域を置いて保存し、`Shape` を 2、`Points` を `[[0,0],[6,0],[6,2],[2,2],[2,6],[0,6]]`、`Falloff` を 1 にして読み込む → くぼんだ角の外側の線が角で止まる。持ち主の回転をすべて 0 にして読み込むと「領域の検査」に理由が出る（「形の検査」から名前を変えた）。
 - U2 地形に添えた領域の一覧を、資産をまとめて焼く台本が受け付ける: 着地(直し 0 回)
 - U1 地形の記述の `protection` を読み、`PRT0` と領域の一覧を作る層を足す: 着地(直し 1 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 1、途中）
+- Done: U1 と U2 を着地させた（`2b9232cbe`・`87800ed07`）。
+  - U1: 地形の記述の `protection` を読み、凍結の強さを `PRT0`（R8・線形）に焼く。AssetCook の Debug と RelWithDebInfo のビルドは終了コード 0。節の無い `GrasslandTerrain.json` は、変更前の道具で焼いたものとパッケージも manifest もバイト単位で同じ。形の誤りには、領域の番号と欄、または行と文字の位置が付く。
+  - U2: `Scripts/CookAssets.ps1` が、地形の行に続く領域の一覧の 1 行だけを受け付ける。確かめは偽の AssetCook で行った。
+- Next: U3（領域の一覧を地形のパッケージと manifest に書く）と U4（`Docs/Architecture/NVTRNv0.md`）を同時に渡す。指示書は書いてある。その後に verify を回す。U3 が入るまで、一覧は作られるだけで、ファイルには書かれない。
+- Notes: 採った判断。
+  - 一覧には、凍結と「道を作らせない」の両方の領域を入れる。実行時も、重なった所の優先度を焼くときと同じ決まりで比べるため。
+  - 一覧は地形と同じパッケージの 2 つ目の項目にし、manifest に `<地形の論理パス>.protection.json`（raw）の行で載せる。NVTRN の形式は変えない。
+  - 「道を作らせない」は、計算用の格子の値 `NoTrail` で踏み跡の cook に渡す。
+  - 領域の座標はワールドの x・z（m）で、高さの画像の `flip_z` は掛けない。
+  - 完了条件の「一覧を地形の資産に添える」に要るため、`paths` の外の `Tools/AssetCook/CMakeLists.txt` と `Scripts/CookAssets.ps1` を変えた。U3 では `Tools/AssetCook/SingleAssetCook.cpp` と `AssetCookOutput.cpp` も変える。
+  - まだ回していないもの: タスクの verify、本物の AssetCook を使った `CookAssets.ps1` の通し。Windows PowerShell 5.1 での動作は、この PC では確かめられない。
