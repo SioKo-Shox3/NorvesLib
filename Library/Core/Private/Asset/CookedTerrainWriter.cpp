@@ -136,6 +136,121 @@ namespace NorvesLib::Core::Asset
             }
             return true;
         }
+
+        // TextureCooker の BuildNextMip16 と同じ整数境界で、奇数幅でも端まで重複なく分ける。
+        void WriteNextMipR16(const uint8_t* source, uint32_t sourceSide, uint8_t* target)
+        {
+            const uint32_t side = sourceSide / 2;
+            const auto boundary = [sourceSide, side](uint32_t i)
+            {
+                return static_cast<uint32_t>(static_cast<uint64_t>(i) * sourceSide / side);
+            };
+            for (uint32_t z = 0; z < side; ++z)
+            {
+                const uint32_t zBegin = boundary(z);
+                const uint32_t zEnd = boundary(z + 1);
+                for (uint32_t x = 0; x < side; ++x)
+                {
+                    const uint32_t xBegin = boundary(x);
+                    const uint32_t xEnd = boundary(x + 1);
+                    const uint64_t count = static_cast<uint64_t>(xEnd - xBegin) * (zEnd - zBegin);
+                    uint64_t sum = 0;
+                    for (uint32_t sz = zBegin; sz < zEnd; ++sz)
+                    {
+                        for (uint32_t sx = xBegin; sx < xEnd; ++sx)
+                        {
+                            const size_t offset = (static_cast<size_t>(sz) * sourceSide + sx) * sizeof(uint16_t);
+                            sum += source[offset] | (static_cast<uint16_t>(source[offset + 1]) << 8);
+                        }
+                    }
+                    const size_t offset = (static_cast<size_t>(z) * side + x) * sizeof(uint16_t);
+                    WriteLe16(target, offset, static_cast<uint16_t>((sum + count / 2) / count));
+                }
+            }
+        }
+    }
+
+    bool BuildCookedTerrainLayerR16(Container::Span<const uint16_t> samples, uint32_t samplesPerSide,
+                                    Container::VariableArray<uint8_t>& outBytes)
+    {
+        namespace Tex = CookedTextureFormatV0;
+        namespace Header = Tex::HeaderOffset;
+        namespace Record = Tex::MipRecordOffset;
+
+        outBytes.clear();
+        if (samplesPerSide == 0 || !samples.data() || samples.size() != static_cast<uint64_t>(samplesPerSide) * samplesPerSide)
+        {
+            return false;
+        }
+
+        // 正方形の全ミップは一辺のビット数以下。各段の位置と大きさを確かめてから一括で確保する。
+        const uint32_t mipCount = ComputeCookedTextureFullMipCount(samplesPerSide, samplesPerSide);
+        const size_t tableSize = mipCount * Tex::MipRecordSize;
+        const size_t payloadOffset = Tex::HeaderSize + tableSize;
+        CookedTextureMip mips[std::numeric_limits<uint32_t>::digits] = {};
+        uint64_t fileSize = payloadOffset;
+        for (uint32_t i = 0; i < mipCount; ++i)
+        {
+            const uint32_t side = samplesPerSide >> i;
+            uint64_t rowBytes = 0;
+            uint64_t rowCount = 0;
+            uint64_t mipSize = 0;
+            const size_t offset = static_cast<size_t>(fileSize);
+            if (!ComputeCookedTextureMipLayout(CookedTexturePixelFormat::R16UNorm, side, side, rowBytes, rowCount) ||
+                !CheckedMultiply(rowBytes, rowCount, mipSize) || !CheckedAdd(fileSize, mipSize, fileSize) ||
+                fileSize > outBytes.max_size())
+            {
+                return false;
+            }
+            mips[i] = {offset, static_cast<size_t>(mipSize), side, side};
+        }
+
+        // ヘッダとミップ表の予約欄は 0 のままにする。
+        outBytes.resize(static_cast<size_t>(fileSize), 0);
+        uint8_t* data = outBytes.data();
+        std::memcpy(data + Header::Magic, Tex::Magic, Tex::MagicSize);
+        WriteLe32(data, Header::HeaderSize, Tex::HeaderSize);
+        WriteLe16(data, Header::VersionMajor, Tex::VersionMajor);
+        WriteLe16(data, Header::VersionMinor, Tex::VersionMinorBlockCompressed);
+        WriteLe32(data, Header::EndianMarker, Tex::EndianMarker);
+        WriteLe32(data, Header::MipRecordSize, Tex::MipRecordSize);
+        WriteLe64(data, Header::FileSize, fileSize);
+        WriteLe64(data, Header::MipTableOffset, Tex::HeaderSize);
+        WriteLe64(data, Header::MipTableSize, tableSize);
+        WriteLe64(data, Header::PayloadOffset, payloadOffset);
+        WriteLe64(data, Header::PayloadSize, fileSize - payloadOffset);
+        WriteLe32(data, Header::Width, samplesPerSide);
+        WriteLe32(data, Header::Height, samplesPerSide);
+        WriteLe32(data, Header::LayerCount, 1);
+        WriteLe32(data, Header::MipCount, mipCount);
+        WriteLe32(data, Header::PixelFormat, Tex::PixelFormatR16UNorm);
+        WriteLe32(data, Header::ColorSpace, Tex::ColorSpaceLinear);
+
+        for (uint32_t i = 0; i < mipCount; ++i)
+        {
+            const auto& mip = mips[i];
+            uint8_t* record = data + Tex::HeaderSize + i * Tex::MipRecordSize;
+            WriteLe64(record, Record::DataOffset, mip.DataOffset);
+            WriteLe64(record, Record::DataSize, mip.DataSize);
+            WriteLe32(record, Record::Width, mip.Width);
+            WriteLe32(record, Record::Height, mip.Height);
+
+            uint8_t* target = data + mip.DataOffset;
+            if (i == 0)
+            {
+                for (size_t j = 0; j < samples.size(); ++j)
+                {
+                    WriteLe16(target, j * sizeof(uint16_t), samples[j]);
+                }
+            }
+            else
+            {
+                const auto& previous = mips[i - 1];
+                WriteNextMipR16(data + previous.DataOffset, previous.Width, target);
+            }
+        }
+        WriteLe64(data, Header::PayloadHash, ComputeCookedTexturePayloadHash(data + payloadOffset, outBytes.size() - payloadOffset));
+        return true;
     }
 
     CookedTerrainWriteStatus WriteCookedTerrain(const CookedTerrainWriteDesc& desc,
