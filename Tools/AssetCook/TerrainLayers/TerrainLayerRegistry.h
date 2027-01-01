@@ -1,4 +1,4 @@
-﻿// 地形の層を登録順に作り、指定の段を順に実行する。
+﻿// 地形の層を登録順に作り、すべての段を順に実行する。
 #pragma once
 
 #include "TerrainLayer.h"
@@ -39,9 +39,8 @@ namespace NorvesLib::Tools::AssetCook
                                           double cellSizeM, uint32_t tileCells, Core::Container::VariableArray<TerrainLayerInstance>& out,
                                           Core::Container::AnsiString& error);
 
-    // 両端を含む。Hole まで実行した後に recipe の計算を挟み、Environment から再開できる。
+    // 最初の段から最後の段まで一度ずつ実行する。同じ段の層は登録順に計算する。
     [[nodiscard]] bool RunTerrainLayerStages(Core::Container::Span<const TerrainLayerInstance> layers,
-                                            TerrainLayerStage first, TerrainLayerStage last,
                                             TerrainLayerComputeContext& context, Core::Container::AnsiString& error);
 
     // 段を移してもファイル内の順序が変わらないよう、出力は計算順によらず登録順に集める。
