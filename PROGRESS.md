@@ -24787,3 +24787,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W0-WR02-CANOPY-DENSITY 要起票: `GrasslandForest.nvsct` だけを常駐させて針葉樹の真下で `SampleCanopyDensity` を呼ぶと 0 を返します。`Assets/Scatter/grassland.forest.placement.json:10–24` の `conifer` と `dead_tree` に `sky_occluder` の指定がなく、森の木が樹冠として登録されません。
 - U1 固定の刻みで段を決めた順番に回す世界の時計を足す: 着地(直し 0 回)
 - U2 チャンクと升目ごとの植生の割合を持ち、目標へ近づける状態を足す: 着地(直し 0 回)
+- U3 植生の状態を保存・復元し、時計と状態をエンジンの Vegetation が持つ: 着地(直し 0 回)

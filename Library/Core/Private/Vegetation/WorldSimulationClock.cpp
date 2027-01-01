@@ -7,7 +7,7 @@ namespace NorvesLib::Core::Vegetation
 {
     bool WorldSimulationClock::SetConfig(const WorldSimulationClockConfig& config) noexcept
     {
-        if (m_bAdvancing || m_TotalMicroseconds != 0 || !std::isfinite(config.StepDays) ||
+        if (IsBusy() || m_TotalMicroseconds != 0 || !std::isfinite(config.StepDays) ||
             config.StepDays < 0.001 || config.StepDays > 3650.0)
         {
             return false;
@@ -19,7 +19,7 @@ namespace NorvesLib::Core::Vegetation
 
     bool WorldSimulationClock::RegisterStage(WorldSimulationPhase phase, IWorldSimulationStage* pStage) noexcept
     {
-        if (m_bAdvancing || !pStage || phase > WorldSimulationPhase::VegetationApproach)
+        if (IsBusy() || !pStage || phase > WorldSimulationPhase::VegetationApproach)
         {
             return false;
         }
@@ -69,7 +69,7 @@ namespace NorvesLib::Core::Vegetation
 
     bool WorldSimulationClock::Advance(double days, uint64_t* pOutStepCount) noexcept
     {
-        if (m_bAdvancing || !std::isfinite(days) || days < 0.0)
+        if (IsBusy() || !std::isfinite(days) || days < 0.0)
         {
             return false;
         }
@@ -150,7 +150,7 @@ namespace NorvesLib::Core::Vegetation
 
     bool WorldSimulationClock::Reset() noexcept
     {
-        if (m_bAdvancing)
+        if (IsBusy())
         {
             return false;
         }
@@ -166,7 +166,7 @@ namespace NorvesLib::Core::Vegetation
 
     bool WorldSimulationClock::RestoreState(const WorldSimulationClockState& state, bool* pOutStepChanged) noexcept
     {
-        if (m_bAdvancing || state.StepMicroseconds <= 0 || state.RemainderMicroseconds < 0 ||
+        if (IsBusy() || state.StepMicroseconds <= 0 || state.RemainderMicroseconds < 0 ||
             state.RemainderMicroseconds >= state.StepMicroseconds)
         {
             return false;

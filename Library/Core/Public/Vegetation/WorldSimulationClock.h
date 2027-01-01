@@ -89,6 +89,13 @@ namespace NorvesLib::Core::Vegetation
         bool RestoreState(const WorldSimulationClockState& state, bool* pOutStepChanged = nullptr) noexcept;
 
     private:
+        friend class Vegetation;
+
+        bool IsBusy() const noexcept
+        {
+            return m_bAdvancing || (m_pReadingInput && *m_pReadingInput);
+        }
+
         struct Registration
         {
             WorldSimulationPhase Phase;
@@ -99,6 +106,8 @@ namespace NorvesLib::Core::Vegetation
         int64_t m_StepMicroseconds = MicrosecondsPerDay;
         int64_t m_TotalMicroseconds = 0;
         Container::VariableArray<Registration> m_Stages;
+        // Vegetation が所有する場合は、入力を問い合わせている間も時計を動かさない。
+        const bool* m_pReadingInput = nullptr;
         bool m_bAdvancing = false;
         bool m_bNeedsCompaction = false;
     };

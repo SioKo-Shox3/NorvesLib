@@ -9,6 +9,7 @@
  */
 
 #include "Vegetation/WorldSimulationClock.h"
+#include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/UnorderedMap.h"
 #include "Container/UnorderedSet.h"
@@ -25,6 +26,16 @@ namespace NorvesLib::Core::Vegetation
 
     inline constexpr uint32_t VegetationKindCount = static_cast<uint32_t>(VegetationKind::Count);
     using VegetationInputId = uint64_t;
+
+    enum class VegetationRestoreResult : uint8_t
+    {
+        Restored,
+        DiscardedAssetMismatch,
+        DiscardedConfigMismatch,
+        InvalidData,
+        UnsupportedVersion,
+        Busy // 時計を進めている間、または入力を問い合わせている間。
+    };
 
     struct VegetationStateConfig
     {
@@ -60,7 +71,7 @@ namespace NorvesLib::Core::Vegetation
         VegetationPlane Planes[VegetationKindCount]; // 草・低木・木の順
     };
 
-    /** @brief 外れたチャンクが追いつくときだけ借用する。呼び出し中は状態の変更を受け付けない。 */
+    /** @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。呼び出し中は状態の変更を受け付けない。 */
     class IVegetationInputSource
     {
     public:
@@ -93,9 +104,16 @@ namespace NorvesLib::Core::Vegetation
 
         /** @brief 記録がないときだけ変更できる。チャンクの一辺は升目の一辺の 1〜256 倍の整数倍。 */
         bool SetConfig(const VegetationStateConfig& config) noexcept;
-        /** @brief 入力の登録と設定を残し、チャンクの記録と外れた印を消す。 */
+        /** @brief 入力の登録、設定と資産のハッシュを残し、チャンクの記録と外れた印を消す。 */
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
+
+        /** @brief 呼び手が焼いた資産のハッシュを設定してから始まりの値を渡す。変更時は控えも消す。 */
+        bool SetBakedAssetHash(uint64_t hash) noexcept;
+        uint64_t GetBakedAssetHash() const noexcept
+        {
+            return m_BakedAssetHash;
+        }
 
         /** @brief 同名なら以前の ID を返す。空の名前、途中に終端文字を含む名前、再入の場合は 0。 */
         VegetationInputId RegisterInput(const Container::AnsiString& name) noexcept;
@@ -144,6 +162,8 @@ namespace NorvesLib::Core::Vegetation
         }
 
     private:
+        friend class Vegetation;
+
         struct Channel
         {
             Container::AnsiString Name;
@@ -155,13 +175,13 @@ namespace NorvesLib::Core::Vegetation
         {
             VegetationInput Current;
             VegetationInput Initial;
+            bool bHasInitial = false;
         };
 
         struct Layer
         {
             VegetationPlane Ratio;
             VegetationPlane Target; // 落ち着いた後の目標は Ratio と同じなので配列を残さない。
-            uint64_t Revision = 0;
             bool bSettled = true;
         };
 
@@ -175,20 +195,32 @@ namespace NorvesLib::Core::Vegetation
             bool HasDifference() const noexcept;
         };
 
+        // 復元で入力と割合の記録が消えた座標も、変更一覧に残す。
+        struct ChunkRevisions
+        {
+            VegetationChunkCoord Coord;
+            uint64_t Values[VegetationKindCount] = {};
+        };
+
         struct DetachedChunk
         {
             VegetationChunkCoord Coord;
             uint64_t LastStep;
         };
 
+        bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
+        VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock,
+                                        Container::VariableArray<DetachedChunk>& pending) noexcept;
+        uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
+        void SetStepDays(double days) noexcept;
         Channel* FindChannel(VegetationInputId id) noexcept;
         const Chunk* FindChunk(VegetationChunkCoord coord) const noexcept;
         const Layer* FindLayer(VegetationChunkCoord coord, VegetationKind kind) const noexcept;
         bool IsValidInput(const VegetationInput& input) const noexcept;
         const InputRecord* FindInput(VegetationInputId id, VegetationChunkCoord coord) const noexcept;
         bool IsCurrentInput(VegetationInputId id, VegetationChunkCoord coord, const VegetationInput& input) const noexcept;
-        void RebuildTargets(Chunk& chunk, bool bStartSettled = false) noexcept;
-        void MarkChanged(Layer& layer, uint32_t kind) noexcept;
+        void RebuildTargets(Chunk& chunk, bool bStartSettled = false, bool bPending = false) noexcept;
+        void MarkChanged(VegetationChunkCoord coord, uint32_t kind) noexcept;
         void Approach(Chunk& chunk) noexcept;
         void CatchUp(DetachedChunk& detached) noexcept;
         void CatchUpAllDetached() noexcept;
@@ -196,16 +228,17 @@ namespace NorvesLib::Core::Vegetation
         VegetationStateConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;
-        double m_StepDays = 0.0;
+        uint64_t m_BakedAssetHash = 0;
         double m_CoefficientDays = 0.0;
         float m_Coefficients[VegetationKindCount] = {};
         uint64_t m_Generation = 1;
         uint64_t m_Revision = 0;
         uint64_t m_Latest[VegetationKindCount] = {};
         VegetationInputId m_NextId = 1;
-        bool m_bInSource = false;
+        mutable bool m_bInSource = false;
         Container::VariableArray<Channel> m_Channels; // 入力名の昇順
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
+        Container::UnorderedMap<uint64_t, ChunkRevisions> m_Revisions;
         Container::UnorderedMap<uint64_t, DetachedChunk> m_Detached;
         Container::UnorderedSet<Chunk*> m_Active; // 再ハッシュしても要素のアドレスは変わらない。
     };
