@@ -13506,3 +13506,36 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W3-WR13-NAV-GRADE
 - notes: 統合ブランチの `nvnav_reader.py` と `task/W3-WR13-NAV-GRADE` のコードを読んで確かめた不具合。実行はしていない。今の読み手は版が (0, 0) でなければ `UnsupportedVersion` を返し、ヘッダ 128 バイト・升目あたり 10 バイト・印の上位 3 ビットの拒否も固定になっている。元のタスクの cook は、`absolute_max_slope_deg` が `max_walkable_slope_deg` より大きいときだけ 0.1 を書く。リポジトリのナビの記述にこの指定はまだ無いので、焼き直す資産は無い。層 1 以上のタイルを読むことは、このタスクに含めない。変更は Python と文書だけなので、`verify` はビルドの代わりに文法の検査にした。
+
+## W3-WR15-TRAIL-LOOK-P1: 確認用の地形 `GrasslandWorld` の層の表に `trail` の節を書き、踏み跡の上で地面が土に変わるようにする
+- status: todo
+- after: W1-SCENE, W3-WR15-TRAIL-LOOK
+- done-when: (1) `GrasslandWorld` の地形が `LayerTablePath` で使う層の表に、`layers` と同じ階層で `"trail": {"layer": "soil"}` を足す。`full_strength`・`edge_noise`・`edge_noise_wavelength_m` は書かず、コードの既定値（仮の値）を使う。鍵の名前と範囲は、統合後の `TerrainMaterialDesc.cpp` の読み取りと `Docs/Architecture/TerrainTrail.md` に合わせる。
+  (2) 指定する層は、層の表の `layers` と `GrasslandWorld` の地形の記述の塗りの層の両方にあり、`cliff_layer` とは別の層にする。`soil` がこの条件を満たさなければ、満たす土の層の名前を書き、選んだ理由を `PROGRESS.md` に残す。
+  (3) `GrasslandWorld` が既定の草原の表（`Assets/TerrainSpecs/Grassland/GrasslandLayers.json`）を共有していたら、`Assets/TerrainSpecs/GrasslandWorld/` に写しを作って `trail` を足し、`GrasslandWorld` を選んだときだけその写しを使う。専用の表がすでにあれば `GrasslandRoutine.cpp` は変えない。
+  (4) 既定の草原の層の表・地形の記述・見た目は変えない。
+  (5) 表の読み取りが失敗する条件と、`TERRAIN_COMPONENT_TRAIL_SKIPPED` の警告が出る条件のどちらにも当たらないことを、コードと突き合わせて確かめ、`PROGRESS.md` に書く。人が見る場所（`--scene=grassland --grassland-terrain=GrasslandWorld` の踏み跡のある所）と見どころ（道の上で地面が土に寄り、縁が崩れて見えること）も書く。
+  (6) Debug の `Game` と `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Assets/TerrainSpecs/GrasslandWorld, Game/GameModes/Grassland/GrasslandRoutine.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W3-WR15-TRAIL-LOOK
+- notes: 計画の該当箇所は `Docs/Plans/WorldFeatureRoadmap.md` の「WR15 踏み跡の見た目」（踏み跡の強さを、指定した層を強める地面の混ぜに使う）と「人が見る場所」（`GrasslandWorld` は計画の機能を全部入れた組）。`trail` の節が無い表では、踏み跡は地面の描画と表面の照会に影響しない。`W1-SCENE` と `W3-SCENE` の完了条件には、この節を書く作業が無い。行き先と `TRL0` は `W3-SCENE` が足すので、このタスクでは足さない。
+
+## W3-WR16-TRAIL-DEPOSIT-P1: 塗りの違う地形を 2 つ以上置いたとき、間接光の当たりの色を、光線が当たった地形の塗りで計算する
+- status: todo
+- after: W3-WR15-TRAIL-LOOK
+- done-when: (1) `RayTracingTerrainBlendSnapshot` が、スプラット（塗りの重みで最大 8 層を混ぜる方式）の値を地形ごとに持つ。上限は 4 つ（仮の値。C++ とシェーダーで 1 か所ずつの定数）。同じ `MegaTerrainSplat` を使う区画は 1 件にまとめ、`RenderingCoordinator.cpp` の `AppendMegaInstance` が、各インスタンスにどの件を使うかの番号を入れる。
+  (2) `DiffuseIndirectMain.glsl` の `TerrainSplatBounceAlbedo` が、当たったインスタンスの番号の値・アルベドの配列・重みの地図で色を求める。濡れ度の掛け方と、上位 4 層を選ぶ式は変えない。
+  (3) 固定の 3 層を混ぜる地形とスプラットの地形が同じシーンにあるとき、3 層の地形は 3 層の値、スプラットの地形は自分のスプラットの値で計算する（今は 3 層の値が全部の地形に使われる）。3 層の地形の値は、今と同じくシーンで 1 組のままにする。
+  (4) 踏み跡も、当たった地形の踏み跡の地図と設定で足す。`W3-WR15-TRAIL-LOOK` が入れた「最初の地形の区画だけに踏み跡を足す」印は、不要になれば消す。
+  (5) 上限を超えた地形は、ほかの地形の塗りで計算しない。決めた灰色の反射率（0.2。仮の値で定数 1 か所）に地形の基本色を掛けた色にし、警告を 1 回だけ出す。
+  (6) サンプル画像の配列を画素ごとに違う番号で引けない GPU（`bSampledImageArrayNonUniformIndexing` が偽）でも動くように、切り抜きを使わない構成のシェーダーは定数の番号で分岐して読む。使わない枠には既定の配列テクスチャを束ねる。通常と切り抜きの 2 本を合わせた 3 つの構成で、記述子の並びと定数の大きさをそろえる。
+  (7) スプラットの地形が 1 つだけのシーン、3 層の地形だけのシーン、地形の無いシーンでは、当たりの色の計算結果が今と同じになる。DDGI とパストレーサーは変えない。
+  (8) `Docs/Architecture/GpuLayoutRegistry.md` の「RTGI のスプラット」の節、`FramePacket.h` の「最初に光線のシーンへ入った材質の値を使う」という説明、`Docs/Architecture/TerrainTrail.md` の間接照明の説明を、新しい動きに直す。
+  (9) (1)〜(7) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。Debug の `Game` のビルドが通る。シェーダーの文法を調べる道具（glslangValidator など）が使えるときは、3 つの構成を通した結果も書く。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders/RTGI/DiffuseIndirectMain.glsl, Assets/Shaders/Common/TerrainLayerBlend.glsl, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/TerrainBlendShading.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/FramePacket.h, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/TerrainTrail.md, TASKS.md, PROGRESS.md
+- from: W3-WR16-TRAIL-DEPOSIT
+- notes: 統合ブランチのコードを読んで確かめた不具合で、実行はしていない。`AppendMegaInstance` は `bValid` も `bSplatValid` も立っていないときだけ `snapshot.Splat` に写すので、2 つ目以降の地形の値は捨てられる。シェーダーは、地形の印（`rayProxy.y`）が立つ全部の当たりで、その 1 組を読む。再現の条件は、`LayerTablePath` か塗りの違う `TerrainComponent` を 2 つ置き、RTGI を有効にすること。今の Game の場面にはスプラットの地形を 2 つ置くものが無いので、既存の場面の見た目は変わらない見込み。RenderThread と描画の記述子に触るので、絶対規則 6 の危険地帯に当たる。
