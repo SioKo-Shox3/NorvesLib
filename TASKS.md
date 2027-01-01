@@ -434,10 +434,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
-- status: blocked
+- status: todo
 - after: W4-WR17-HOLE-FIELD
 - gr: WR17
-- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ（今は地表より下の始点で即座に当たる。`TerrainHeightFieldQuery.cpp`）・重なり・掃引・凸包との接触（`ConvexHeightFieldContact.cpp` は頂点を直に読む）・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 全部が同じ1つの判定の関数を使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
+- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ・重なり・掃引・凸包との接触・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。形の表裏は、球・箱・凸包は中心、カプセルは三角形に最も近い軸上の点（軸が三角形に触れるか貫くときは軸の中点）を基準点にして決める。基準点が真上・真下の実際の地表より下にあれば、隣の三角形の面を延長した平面の表側にあっても、どの三角形とも当たりにしない。基準点の真上・真下が開いた穴・読み込んでいないタイル・格子の外のときは、三角形の面の表裏だけで決める。掃引は接触時の基準点をこの規則で調べ、始点の基準点が地表より上にあれば、始点が面の裏側にあることを理由に除外しない。高さ場の座標は今と同じ単精度で扱い、その座標へ移すときの丸め（標高 8,849 m で最大 0.49 mm）より地表に近い位置の表裏は問わない。基準点が地表の裏まで進んだ形を押し戻さないことと、この丸めは、判定の限界として文書に書く。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 範囲の判定と、形の基準点が地表より下かの判定は、それぞれ 1 つの関数にまとめ、全部の問い合わせが同じものを使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -502,7 +502,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W5-WR25-WATER-DESC: 湖と川の記述・検査・焼いた形式 `nvwtr.v0` を足す
-- status: todo
+- status: blocked
 - gr: WR25
 - done-when: (1) `Library/Core/Public/Water/WaterBodyDesc.h` に、湖（多角形・水面の高さ）、川（点ごとの位置・幅・深さ・水面の高さ・速さ、水源の流入量、出口の種類）、合流、水質（吸収・散乱・濁り・底の材質）の型を置く。(2) `*.water.json`（版つき）を読み、次を誤りにして位置と名前を添える: 出口の無い川、下流で高くなる水面、自分や別の川と交わる曲線、閉じていない・自分と交わる多角形、合流の輪、有限でない値、絶対値が 1,000,000 m を超える X・Z・幅・深さ・水面の高さ・底の高さ（上限は定数 1 か所）。上限と水面の上りは、単精度に直した値を単精度で計算して比べればよく、単精度への丸めで消える差（上限の付近で 0.0625 m 未満）は断っても通してもよい。曲線は、焼く折れ線の点が上限を超えたときに同じ誤りにし、折れ線に残らない曲線上の点は問わない。(3) `AssetKind::World` の形式 `nvwtr.v0` に焼き（`AssetCook` の world の振り分け・パッケージ・一覧・読み込みまで）、壊れたデータと上限を超える値を、理由を分けて断る読み込みを足す（上限の比べ方は (2) と同じ。深さは、焼いた水面と底の差を単精度で求めた値で比べる）。流れや泡の格子は「無くてもよい節」として場所だけ決める。(4) どの水域も水面と底の高さを持つ。位置から水域の番号・岸までの距離・水面の高さ・曲線上の位置を返す純関数を置く。X・Z が上限の外の問い合わせは無効な結果を返す。岸までの距離は、湖では多角形の辺までの符号付きの距離、川では `max_s(h(s) − |p − c(s)|)`（c は焼いた折れ線の点、h はその位置の半幅、p は問い合わせの点）と定義する。川の値は、岸で 0、外側で実際の距離に負号を付けた値になり、内側では実際の岸までの距離より小さくてもよい。精度を求めるのは上限の中だけで、この定義の値に対する誤差を 1 mm 以下とする。返す曲線上の位置は、`SampleWaterBody` では上の式の値が最大から 1 mm 以内の点、`SampleRiverCenterline` では中心線までの距離が最小から 1 mm 以内の点ならどれでもよく、水面の高さは返した位置の値と 1 mm 以内で合う。(5) 形式、値の上限とその比べ方、岸までの距離の定義（川の内側で実際の岸までの距離より小さくなることを含む）、上限の中での精度を `Docs/Architecture/NVWTRv0.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
@@ -13539,3 +13539,12 @@ TASK にした理由（判断の根拠）:
 - paths: Assets/Shaders/RTGI/DiffuseIndirectMain.glsl, Assets/Shaders/Common/TerrainLayerBlend.glsl, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/TerrainBlendShading.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/FramePacket.h, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/TerrainTrail.md, TASKS.md, PROGRESS.md
 - from: W3-WR16-TRAIL-DEPOSIT
 - notes: 統合ブランチのコードを読んで確かめた不具合で、実行はしていない。`AppendMegaInstance` は `bValid` も `bSplatValid` も立っていないときだけ `snapshot.Splat` に写すので、2 つ目以降の地形の値は捨てられる。シェーダーは、地形の印（`rayProxy.y`）が立つ全部の当たりで、その 1 組を読む。再現の条件は、`LayerTablePath` か塗りの違う `TerrainComponent` を 2 つ置き、RTGI を有効にすること。今の Game の場面にはスプラットの地形を 2 つ置くものが無いので、既存の場面の見た目は変わらない見込み。RenderThread と描画の記述子に触るので、絶対規則 6 の危険地帯に当たる。
+
+## W5-WR25-WATER-DESC-P1: 散布などの単発の cook が、`--out` や `--manifest` に入力と同じファイルを指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) `--kind world --format nvsct.v0.inst16` の単発の cook が、最初の書き出しより前に `--out` と `--manifest` の両方を、その cook が読んだファイル全部と比べる。1 つでも同じファイルなら、どのファイルも作らず、変えず、0 以外で終わる。比べるファイルは、`--input` の JSON（散布の規則と、手で置く配置の一覧の両方）、読み込んだ修正の記録（`.edits.json`）、参照する地形（`.nvtrn`、または地形スペックとその `TerrainSpecCookResult::InputFiles` の全部）とする。(2) 同じ確認が無いほかの単発の cook（`--kind raw`・`--kind texture`・`--kind audio`・草の場 `nvgfld.v0`・ナビ `nvnav.v0`）も、少なくとも `--input` のファイルを `--out`・`--manifest` と比べ、同じなら何も書かずに失敗する。texture で `--input` の代わりにチャンネルごとの画像を渡すときは、その画像の全部と比べる。(3) 同じファイルかどうかは既存の判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）を使い、新しい判定を作らない。(4) エラー文は日本語で、重なった入力のパスを示し、`--out` と `--manifest` のどちらに別のパスを指定すればよいかを書く。散布や草の場の入力を「地形の入力」と呼ばない。(5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・元データのハッシュは今と同じで、`CookerRevisions.h` の版は上げない。(6) `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、入力と同じファイルを出力先にすると何も書かずに止まることと、種類ごとに比べる入力を書く。(7) (1)〜(5) を差分とコードを読んで確かめ、種類ごとに、比べる入力・比較の場所・最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/ScatterSpec.h, Tools/AssetCook/ScatterSpec.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: W5-WR25-WATER-DESC
+- notes: 2 つの提案は同じ不具合。統合ブランチ 8b4c71dc0 のコードを読んで確かめた。実行はしていない。原因: `CookScatterAsset`（`SingleAssetCook.cpp:3075`）は `CookScatterSpecFile` で入力を読んだ後、出力先と比べずに `WriteSkeletalBinaryFile(packagePath, …)` を呼ぶ。手前の `ValidateSingleCookOutputs`（同 3423）は `--out` と `--manifest` どうしを比べるだけで、入力は見ない。P2 の `--manifest` については、散布の JSON を指定した場合、書き出しの前に既存のマニフェストとしての解析（`version` が 1 で `assets` の配列が要る）で失敗するので、今も上書きされない。ただし理由が分かりにくいので、同じ確認で止める。raw と texture は既存のマニフェストを読まずに書くので（`WriteRawOrTextureAsset`、同 239）、`--manifest` でも入力が上書きされる。ナビ（`NavCooker.cpp:812` 付近）は生成元の記録とだけ比べている。直し方の案: `ScatterSpecCookResult` に `InputFiles` を足し、`ScatterSpec.cpp` の `Cook` と `ScatterPlacementList.cpp` の両方で埋めて、既存の `GuardGeneratedOutputs`（同 882）に渡す。`--input` の比較は `CookSingleAsset` の `ValidateSingleCookOutputs` の直後（同 4225 付近）に 1 つ置けば、ナビ以外をまとめて守れる。ナビは生成元の記録との比較に `inputPath` を足す。`W5-WR25-WATER-DESC` のブランチは、草の場の `--input` の比較を `CookWorldSpecAsset` に入れ、`AssetKind::World` の文言を「出力先が入力ファイル「」「入力パスを正規化できません。」に変えている。先に統合されていればそれを使い、まだなら同じ文言にして統合の衝突を避ける。範囲の外: 草の場とナビが参照する別ファイル（種別表・地形・散布など）との比較、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。
