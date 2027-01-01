@@ -191,7 +191,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR09 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W2-WR08-PROTECTION-COOK: 地形の記述の保護の領域を `PRT0` に焼く
-- status: doing
+- status: done
 - after: W0-WR00-TERRAIN-LAYERS, W2-WR08-PROTECTION-MAP
 - gr: WR08
 - done-when: (1) 地形の記述に `protection` の節（領域の一覧。形・優先度・ぼかし幅・段階）を足し、凍結の強さを `PRT0`（R8・線形）に焼く。評価は Core の `ProtectionMap` と同じ関数を使う。(2)「道を作らせない」の領域は、踏み跡の cook に渡し、実行時にも使えるよう領域の一覧を地形の資産に添える。(3) 節が無ければ層を書かず、出力は今と同じ。(4) 形の誤り（頂点が3つ未満、自分と交わる多角形、有限でない値）は位置を添えた誤りにする。

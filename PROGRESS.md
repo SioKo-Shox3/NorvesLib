@@ -25095,3 +25095,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Windows PowerShell 5.1 での `CookAssets.ps1` の動作は、この PC では確かめられない（PowerShell 7 で確かめた）。
 - U5 節の無い地形を焼くとき、別に登録した領域の一覧を上書きせずに止める: 着地(直し 0 回)
 - U6 地形の記述を JSON として読めないときの文から、英語の理由を外す: 着地(直し 0 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 3、完了）
+- Done: 評価者の指摘 2 件を直した。verify の AssetCook の Debug のビルドは終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。
+  - 一覧の上書き（U5、`60430ec2f`）: `protection` の無い地形を焼くとき、一覧の行を消すのは、既存の manifest で地形の行と一覧の行が同じパッケージを指す場合だけにした。別に登録した一覧のパッケージへ焼こうとすると、変更前の道具と同じ文で止まり、パッケージも manifest も変わらない。
+  - 誤りの文（U6、`bcb25f832`）: 記述を JSON として読めないときの文から、英語の理由（`Unexpected token` など）を外した。行と文字の位置は残る。
+  - 変更前の道具と比べた結果（`.harness/relay/W2-WR08-PROTECTION-COOK-U5-verify.txt`）: 別のパッケージの一覧を残す焼き直しと、節の無い `GrasslandTerrain.json` は、パッケージも manifest もバイト単位で同じ。節を消した焼き直しでは一覧の行が消え、地形の 1 行だけになる。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。
+- Notes:
+  - `protection` がある地形を焼くと、同じ論理パスの一覧の行は、別に登録したものでも今回の一覧の行に置き換わる（`Docs/Architecture/NVTRNv0.md` に書いてある動き。今回は変えていない）。
+  - Game が使うコードは変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
