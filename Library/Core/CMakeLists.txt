@@ -114,6 +114,7 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailBaseGrid.cpp
     Private/Vegetation/TrailFieldSave.h
     Private/Vegetation/TrailField.cpp
+    Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
@@ -904,6 +905,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionTerrainData.h
     Public/Vegetation/TrailBaseGrid.h
     Public/Vegetation/TrailField.h
+    Public/Vegetation/TrailDepositQueue.h
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Rendering/GrassFieldRenderData.h

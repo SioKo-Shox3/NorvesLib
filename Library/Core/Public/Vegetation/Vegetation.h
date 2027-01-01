@@ -4,7 +4,7 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
-#include "Vegetation/TrailField.h"
+#include "Vegetation/TrailDepositQueue.h"
 #include "Vegetation/VegetationState.h"
 
 #include <cstdint>
@@ -43,8 +43,10 @@ namespace NorvesLib::Core::Vegetation
         const VegetationState& GetVegetationState() const noexcept;
         TrailField& GetTrailField() noexcept;
         const TrailField& GetTrailField() const noexcept;
+        TrailDepositQueue& GetTrailDepositQueue() noexcept;
+        const TrailDepositQueue& GetTrailDepositQueue() const noexcept;
 
-        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を一緒に初期化する。 */
+        /** @brief 新しいゲームの開始時や場面を替えるときに呼び手が時計、植生、踏み跡を初期化し、未反映の移動も消す。 */
         bool ResetSimulation() noexcept;
         /** @brief 時計、植生、踏み跡を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
@@ -101,6 +103,7 @@ namespace NorvesLib::Core::Vegetation
         VegetationState m_State;
         TrailField m_TrailField;
         WorldSimulationClock m_Clock;
+        TrailDepositQueue m_TrailDepositQueue{m_Clock, m_TrailField};
         DrynessMap m_DrynessMap;
         Container::VariableArray<DrynessSource> m_GpuDrynessSources;
         Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;

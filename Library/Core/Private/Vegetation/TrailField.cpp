@@ -127,6 +127,7 @@ namespace NorvesLib::Core::Vegetation
         if (bResize)
         {
             m_Today.clear();
+            m_EndDay.clear();
             for (Base& base : m_Bases)
             {
                 BuildCoverage(base);
@@ -155,6 +156,7 @@ namespace NorvesLib::Core::Vegetation
         m_Chunks.clear();
         m_Revisions.clear();
         m_Today.clear();
+        m_EndDay.clear();
         m_StepIndex = stepIndex;
         m_StepDays = 0;
         ++m_Generation;
@@ -970,15 +972,27 @@ namespace NorvesLib::Core::Vegetation
 
     bool TrailField::AddSegment(TrailWalkerId walker, const TrailSegment& segment) noexcept
     {
-        if (!std::isfinite(segment.StartX) || !std::isfinite(segment.StartZ) ||
-            !std::isfinite(segment.EndX) || !std::isfinite(segment.EndZ) ||
-            !std::isfinite(segment.Strength) || segment.Strength <= 0 ||
-            !(segment.WidthMeters >= 0 && segment.WidthMeters <= TrailMaxSegmentWidthMeters))
+        Container::VariableArray<CellDeposit> cells;
+        if (!CollectCells({segment.StartX, segment.StartZ}, {segment.EndX, segment.EndZ},
+                          segment.WidthMeters, segment.Strength, &cells))
+        {
+            return false;
+        }
+        AddCells(walker, DepositDay::Start, cells);
+        return true;
+    }
+
+    bool TrailField::CollectCells(DepositPoint start, DepositPoint end, float width, double amount,
+                                  Container::VariableArray<CellDeposit>* outCells) const noexcept
+    {
+        if (!std::isfinite(start.X) || !std::isfinite(start.Z) ||
+            !std::isfinite(end.X) || !std::isfinite(end.Z) ||
+            !std::isfinite(amount) || amount <= 0 || !(width >= 0 && width <= TrailMaxSegmentWidthMeters))
         {
             return false;
         }
 
-        Stroke line{segment.StartX, segment.StartZ, segment.EndX, segment.EndZ, segment.WidthMeters * 0.5};
+        Stroke line{start.X, start.Z, end.X, end.Z, width * 0.5};
         const bool bSwapAxes = std::abs(line.U1 - line.U0) < std::abs(line.V1 - line.V0);
         if (bSwapAxes)
         {
@@ -1008,84 +1022,90 @@ namespace NorvesLib::Core::Vegetation
             return false;
         }
 
+        // 幅が世界の端に届かなければ、受付時の検査では升目をたどる必要がない。
+        if (!outCells && low - radius > lower && high + radius < upper)
+        {
+            return true;
+        }
+
         // 世界全体で升目に番号を振る。傾きの絶対値は 1 以下なので、各列で線の近くだけ調べればよい。
         const auto cell = [size](double position)
         {
             return static_cast<int64_t>(std::floor(position / size));
         };
-        // 初めて通るときは、実際に足せた分がある場合だけ当日の記録に残す。
-        WalkerAmounts pending;
-        const auto found = m_Today.find(walker);
-        auto& today = found == m_Today.end() ? pending : found->second;
-        Container::VariableArray<uint64_t> newChunks;
-        const auto visit = [&](bool bCheckOnly)
+        const int64_t side = m_CellsPerSide;
+        const int64_t first = INT32_MIN * side;
+        const int64_t last = INT32_MAX * side + side - 1;
+        const auto lastU = cell(line.U1 + radius);
+        for (auto u = cell(line.U0 - radius); u <= lastU; ++u)
         {
-            const int64_t side = m_CellsPerSide;
-            const int64_t first = INT32_MIN * side;
-            const int64_t last = INT32_MAX * side + side - 1;
-            const auto end = cell(line.U1 + radius);
-            for (auto u = cell(line.U0 - radius); u <= end; ++u)
+            const double column = static_cast<double>(u) * size;
+            const double t = du == 0 ? 0 : std::clamp((column + size * 0.5 - line.U0) / du, 0.0, 1.0);
+            const double center = line.V0 + dv * t;
+            // 中心から線までの距離と、中心を通らない線が升目を横切る場合の両方を含める。
+            const double reach = (std::max)(size, 2 * radius);
+            const auto lastV = cell(center + reach);
+            for (auto v = cell(center - reach); v <= lastV; ++v)
             {
-                const double start = static_cast<double>(u) * size;
-                const double t = du == 0 ? 0 : std::clamp((start + size * 0.5 - line.U0) / du, 0.0, 1.0);
-                const double center = line.V0 + dv * t;
-                // 中心から線までの距離と、中心を通らない線が升目を横切る場合の両方を含める。
-                const double reach = (std::max)(size, 2 * radius);
-                const auto lastV = cell(center + reach);
-                for (auto v = cell(center - reach); v <= lastV; ++v)
+                if (!line.Covers(column, static_cast<double>(v) * size, size))
                 {
-                    if (!line.Covers(start, static_cast<double>(v) * size, size))
-                    {
-                        continue;
-                    }
-                    if (bCheckOnly)
-                    {
-                        if (u < first || u > last || v < first || v > last)
-                        {
-                            return false;
-                        }
-                        continue;
-                    }
-                    const auto x = bSwapAxes ? v : u;
-                    const auto z = bSwapAxes ? u : v;
-                    const VegetationChunkCoord coord
-                    {
-                        static_cast<int32_t>(std::floor(static_cast<double>(x) / m_CellsPerSide)),
-                        static_cast<int32_t>(std::floor(static_cast<double>(z) / m_CellsPerSide))
-                    };
-                    const auto index = (z - coord.Z * side) * side + x - coord.X * side;
-                    CatchUpChunk(coord);
-                    bool inserted;
-                    Chunk& chunk = GetOrCreateChunk(coord, inserted);
-                    if (inserted)
-                    {
-                        newChunks.push_back(MakeChunkKey(coord));
-                    }
-                    Deposit(today, chunk, static_cast<uint32_t>(index), segment.Strength);
-                    if (today.Total >= m_Config.DailyWalkerLimit)
-                    {
-                        return true;
-                    }
+                    continue;
                 }
+                if (u < first || u > last || v < first || v > last)
+                {
+                    return false;
+                }
+                if (!outCells)
+                {
+                    continue;
+                }
+                const auto x = bSwapAxes ? v : u;
+                const auto z = bSwapAxes ? u : v;
+                const VegetationChunkCoord coord
+                {
+                    static_cast<int32_t>(std::floor(static_cast<double>(x) / m_CellsPerSide)),
+                    static_cast<int32_t>(std::floor(static_cast<double>(z) / m_CellsPerSide))
+                };
+                const auto index = (z - coord.Z * side) * side + x - coord.X * side;
+                outCells->push_back({coord, static_cast<uint32_t>(index), amount});
             }
-            return true;
-        };
-        // 幅が世界の端に届くときだけ、範囲外の升目がないことを足す前に確かめる。
-        if ((low - radius <= lower || high + radius >= upper) && !visit(true))
-        {
-            return false;
         }
+        return true;
+    }
+
+    void TrailField::AddCells(TrailWalkerId walker, DepositDay day, Container::Span<const CellDeposit> cells) noexcept
+    {
+        // 間の日はこの組で 1 日分がそろうため、ほかの刻みと記録を共有しない。
+        auto& records = day == DepositDay::End ? m_EndDay : m_Today;
+        const auto found = day == DepositDay::Intermediate ? records.end() : records.find(walker);
+        WalkerAmounts pending;
+        auto& today = found == records.end() ? pending : found->second;
         if (today.Total >= m_Config.DailyWalkerLimit)
         {
-            return true;
+            return;
         }
         PrepareStep(false);
-        visit(false);
-        if (pending.Total > 0)
+        Container::VariableArray<uint64_t> newChunks;
+        for (const auto& cell : cells)
         {
-            m_Today.emplace(walker, std::move(pending));
+            CatchUpChunk(cell.Coord);
+            bool inserted;
+            Chunk& chunk = GetOrCreateChunk(cell.Coord, inserted);
+            if (inserted)
+            {
+                newChunks.push_back(MakeChunkKey(cell.Coord));
+            }
+            Deposit(today, chunk, cell.Index, cell.Amount);
+            if (today.Total >= m_Config.DailyWalkerLimit)
+            {
+                break;
+            }
         }
-        // 線分をたどる間は、全升目で加算を断るチャンクでも保護を一度だけ引く。
+        if (day != DepositDay::Intermediate && pending.Total > 0)
+        {
+            records.emplace(walker, std::move(pending));
+        }
+        // 全升目で加算を断るチャンクでも、組をたどる間は保護を一度だけ引く。
         for (uint64_t key : newChunks)
         {
             const auto it = m_Chunks.find(key);
@@ -1094,7 +1114,6 @@ namespace NorvesLib::Core::Vegetation
                 m_Chunks.erase(it);
             }
         }
-        return true;
     }
 
     void TrailField::SetStrength(TrailCell& cell, float strength) const noexcept
@@ -1103,7 +1122,7 @@ namespace NorvesLib::Core::Vegetation
         cell.bVisible = strength >= m_Config.ShowThreshold || (cell.bVisible && strength > m_Config.HideThreshold);
     }
 
-    void TrailField::Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, float strength) noexcept
+    void TrailField::Deposit(WalkerAmounts& today, Chunk& chunk, uint32_t index, double strength) noexcept
     {
         const float limit = 1.0f - chunk.Protection.NoTrail.Get(index);
         const float freeze = chunk.Protection.Freeze.Get(index);
@@ -1119,7 +1138,7 @@ namespace NorvesLib::Core::Vegetation
             return;
         }
         const double walkerRemaining = m_Config.DailyWalkerLimit - today.Total;
-        const double available = (std::min)(static_cast<double>(strength), walkerRemaining);
+        const double available = (std::min)(strength, walkerRemaining);
         // 升目の量に丸めると 0 になる端数には記録を作らない。
         if (static_cast<float>(available) <= 0)
         {
@@ -1271,7 +1290,8 @@ namespace NorvesLib::Core::Vegetation
         m_StepIndex = step.StepIndex;
         if (CrossesDay(m_StepIndex, step.StepDays))
         {
-            m_Today.clear();
+            m_Today.swap(m_EndDay);
+            m_EndDay.clear();
         }
         if (!m_pClockAdvancing)
         {

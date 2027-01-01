@@ -22,6 +22,7 @@ namespace NorvesLib::Core::Vegetation
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
         m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
+        m_Clock.RegisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailDepositQueue);
         m_Clock.RegisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -30,6 +31,7 @@ namespace NorvesLib::Core::Vegetation
     {
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_State);
+        m_Clock.UnregisterStage(WorldSimulationPhase::TrailDeposit, &m_TrailDepositQueue);
         m_Clock.UnregisterStage(WorldSimulationPhase::TrailRecovery, &m_TrailField);
         m_Clock.UnregisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -64,9 +66,24 @@ namespace NorvesLib::Core::Vegetation
         return m_TrailField;
     }
 
+    TrailDepositQueue& Vegetation::GetTrailDepositQueue() noexcept
+    {
+        return m_TrailDepositQueue;
+    }
+
+    const TrailDepositQueue& Vegetation::GetTrailDepositQueue() const noexcept
+    {
+        return m_TrailDepositQueue;
+    }
+
     bool Vegetation::ResetSimulation() noexcept
     {
-        return m_Clock.Reset() && m_State.Reset(0) && m_TrailField.Reset(0);
+        if (!m_Clock.Reset() || !m_State.Reset(0) || !m_TrailField.Reset(0))
+        {
+            return false;
+        }
+        m_TrailDepositQueue.Clear();
+        return true;
     }
 
     namespace
