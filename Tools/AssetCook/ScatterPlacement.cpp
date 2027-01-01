@@ -212,7 +212,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool Validate(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
-                      const ScatterTerrainSampler& terrain, double spacing, AnsiString& error)
+                      ScatterTerrainSampler& terrain, double spacing, AnsiString& error)
         {
             // 不正値と必須層の欠落を走査の前に拒否し、部分的な成功を返さない。
             if (!terrain.IsInitialized())
@@ -245,6 +245,10 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (rule.DensitySource.bUseLayer)
             {
+                if (!terrain.LoadLayerIfPresent(rule.DensitySource.FourCC, error))
+                {
+                    return false;
+                }
                 if (!terrain.HasLayerChannel(rule.DensitySource.FourCC, rule.DensitySource.Channel))
                 {
                     return Fail(error, "散布の密度に指定した地形の層またはチャンネルがありません");
@@ -253,6 +257,11 @@ namespace NorvesLib::Tools::AssetCook
             else if (!IsUnit(rule.DensitySource.Constant))
             {
                 return Fail(error, "散布の定数の密度倍率は 0 から 1 の有限値である必要があります");
+            }
+            if ((rule.bExcludeRoad || rule.bWetnessBandEnabled || rule.bUseDryGrass) &&
+                !terrain.LoadLayerIfPresent(TerrainMaskLayerFourCC, error))
+            {
+                return false;
             }
             if ((rule.bExcludeRoad && !terrain.HasLayerChannel(TerrainMaskLayerFourCC, 2)) ||
                 (rule.bWetnessBandEnabled && !terrain.HasLayerChannel(TerrainMaskLayerFourCC, 0)) ||
@@ -311,45 +320,62 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
         }
-        for (uint32_t layerIndex = 0; layerIndex < terrain.Layers.size(); ++layerIndex)
-        {
-            const auto& source = terrain.Layers[layerIndex];
-            if (source.FourCC == Asset::CookedTerrainFormatV0::HeightLayerFourCC)
-            {
-                continue;
-            }
-            Layer layer;
-            layer.FourCC = source.FourCC;
-            switch (source.PixelFormat)
-            {
-            case Asset::CookedTexturePixelFormat::R8UNorm:
-                layer.Channels = 1;
-                break;
-            case Asset::CookedTexturePixelFormat::RG8UNorm:
-                layer.Channels = 2;
-                break;
-            case Asset::CookedTexturePixelFormat::RGBA8UNorm:
-                layer.Channels = 4;
-                break;
-            default:
-                return Fail(error, "散布の地形の層は非圧縮の R8・RG8・RGBA8 である必要があります");
-            }
-            layer.Textures.reserve(terrain.Tiles.size());
-            for (uint32_t tileIndex = 0; tileIndex < terrain.Tiles.size(); ++tileIndex)
-            {
-                auto parsed = Asset::ParseCookedTexture(terrain.GetLayerBlob(tileIndex, layerIndex));
-                if (!parsed.Succeeded() || parsed.Texture.PixelFormat != source.PixelFormat ||
-                    parsed.Texture.ColorSpace != Asset::CookedTextureColorSpace::Linear || parsed.Texture.LayerCount != 1 ||
-                    parsed.Texture.Width != side || parsed.Texture.Height != side ||
-                    parsed.Texture.GetMipBytes(0).size() != side * side * layer.Channels)
-                {
-                    return Fail(error, "散布に使う地形の層をセル角格子の linear NVTEX として解析できません");
-                }
-                layer.Textures.push_back(std::move(parsed.Texture));
-            }
-            m_Layers.push_back(std::move(layer));
-        }
         m_bInitialized = true;
+        return true;
+    }
+
+    bool ScatterTerrainSampler::LoadLayerIfPresent(Asset::AssetPackageFourCC fourCC, AnsiString& error)
+    {
+        if (!m_bInitialized)
+        {
+            return Fail(error, "散布の地形標本器が初期化されていません");
+        }
+        for (const auto& layer : m_Layers)
+        {
+            if (layer.FourCC == fourCC)
+            {
+                return true;
+            }
+        }
+        const int32_t index = m_Terrain.FindLayer(fourCC);
+        if (index < 0)
+        {
+            // 層の欠落はチャンネルの欠落と合わせて、使い道ごとに Validate で報告する。
+            return true;
+        }
+        const uint32_t layerIndex = static_cast<uint32_t>(index);
+        const auto& source = m_Terrain.Layers[layerIndex];
+        const size_t side = m_Terrain.GetSamplesPerSide();
+        Layer layer;
+        layer.FourCC = source.FourCC;
+        switch (source.PixelFormat)
+        {
+        case Asset::CookedTexturePixelFormat::R8UNorm:
+            layer.Channels = 1;
+            break;
+        case Asset::CookedTexturePixelFormat::RG8UNorm:
+            layer.Channels = 2;
+            break;
+        case Asset::CookedTexturePixelFormat::RGBA8UNorm:
+            layer.Channels = 4;
+            break;
+        default:
+            return Fail(error, "散布の地形の層は非圧縮の R8・RG8・RGBA8 である必要があります");
+        }
+        layer.Textures.reserve(m_Terrain.Tiles.size());
+        for (uint32_t tileIndex = 0; tileIndex < m_Terrain.Tiles.size(); ++tileIndex)
+        {
+            auto parsed = Asset::ParseCookedTexture(m_Terrain.GetLayerBlob(tileIndex, layerIndex));
+            if (!parsed.Succeeded() || parsed.Texture.PixelFormat != source.PixelFormat ||
+                parsed.Texture.ColorSpace != Asset::CookedTextureColorSpace::Linear || parsed.Texture.LayerCount != 1 ||
+                parsed.Texture.Width != side || parsed.Texture.Height != side ||
+                parsed.Texture.GetMipBytes(0).size() != side * side * layer.Channels)
+            {
+                return Fail(error, "散布に使う地形の層をセル角格子の linear NVTEX として解析できません");
+            }
+            layer.Textures.push_back(std::move(parsed.Texture));
+        }
+        m_Layers.push_back(std::move(layer));
         return true;
     }
 
@@ -443,7 +469,7 @@ namespace NorvesLib::Tools::AssetCook
     bool ScatterTerrainSampler::SampleLayerChannel(Asset::AssetPackageFourCC fourCC, uint8_t channel,
                                                    double x, double z, float& value) const
     {
-        // 初期化済みの層のセル角だけを読み、共有辺を含めて双一次で連続に補間する。
+        // 展開済みの層のセル角だけを読み、共有辺を含めて双一次で連続に補間する。
         uint32_t tileIndex = 0, column = 0, row = 0;
         double fu = 0.0, fv = 0.0;
         if (!Locate(x, z, tileIndex, column, row, fu, fv))
@@ -526,7 +552,7 @@ namespace NorvesLib::Tools::AssetCook
     }
 
     bool PlaceScatterChunk(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
-                           const ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
+                           ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
                            VariableArray<ScatterCandidate>& out, ScatterPlacementStats* stats, AnsiString& error)
     {
         // 受理と局所最大はチャンクに依存しない。ここでは半開区間による所有と並び順だけを決める。
