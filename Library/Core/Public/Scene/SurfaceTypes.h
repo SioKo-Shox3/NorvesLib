@@ -103,9 +103,9 @@ namespace NorvesLib::Core::Scene
 
     struct SurfacePhysicalDesc
     {
-        // 将来の物理用の摩擦係数。
+        // 剛体の接触では、両面の摩擦係数の相乗平均を使う。
         float Friction = 0.6f;
-        // 将来の物理用の反発係数。
+        // 剛体の接触では、両面の反発係数のうち大きい方を使う。
         float Restitution = 0.0f;
         // 足 IK の沈み込み（GR14）。
         float FootSinkCm = 0.0f;
