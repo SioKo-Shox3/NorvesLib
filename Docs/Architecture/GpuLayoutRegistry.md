@@ -972,3 +972,95 @@ C++ は `Library/Core/Private/Rendering/ToneMappingPassGpuTypes.h::GPUToneMappin
 | 240 | `colorVisionRow2` | `float[4]` | `vec4` | 出力 B の係数（既定は 0, 0, 1, 0） |
 
 各行の xyz は入力 RGB に掛ける係数で、w は 0。グレーディングと見た目の 3D LUT の処理後、ビネット、フィルムグレイン、ディザの順に適用する。出力の直前に表示用の線形 Rec.709 の RGB 値に色覚の補正行列を掛け、負の成分だけを 0 にする。モードが `None`、強さが 0、または `bBypass` が有効なら補正しない。トーンマップの後に描く UI とオーバーレイは補正の対象外となる。
+
+## 18. GridSimulation の定数と束縛
+
+領域の登録と画像の読み方は [GridSimulation の使い方](GridSimulation.md)を参照。
+C++ の構造体は `Library/Core/Public/Rendering/GridSimulationTypes.h` にあり、`Library/Core/Private/Rendering/GridSimulation.cpp` が定数と画像を束ねる。
+段と窓のシェーダーはともに set 0 を使う。ワークグループは 8 × 8 × 1。dispatch は書く格子の幅と高さをそれぞれ 8 で割って切り上げ、Z を 1 とする。解像度の外には書かない。
+
+### 段の共通定数 GridSimulationStageHeader
+
+C++ の `GridSimulationStageHeader` は `Assets/Shaders/GridSimulation/GridSimulationStage.glsl` の同名のブロックに対応する。シェーダーでは `uGrid` から読む。
+set 0 / binding 0、`std140`、16 バイト整列、合計 **128 バイト**。C++ の `static_assert` が大きさ・整列・各欄のオフセットを検査する。
+
+| オフセット | フィールド（C++・GLSL 共通） | C++ の型 | GLSL の型 | 意味 |
+|---|---|---|---|---|
+| 0 | `Shift` | `int32_t[2]` | `ivec2` | 新しい原点 − 古い原点。書く格子の升目で数えた X、Z の移動量。初期化時は 0 |
+| 8 | `Resolution` | `uint32_t[2]` | `uvec2` | 書く格子の幅と高さ |
+| 16 | `OriginXZ` | `float[2]` | `vec2` | X と Z が最小になる窓の角の世界座標（m） |
+| 24 | `CellSizeMeters` | `float` | `float` | 書く格子の升目の一辺（m） |
+| 28 | `StepSeconds` | `float` | `float` | 固定の刻み（秒） |
+| 32 | `StepIndex` | `uint32_t` | `uint` | フレーム内の刻み番号（0 始まり） |
+| 36 | `IterationIndex` | `uint32_t` | `uint` | この刻みでの段の繰り返し番号（0 始まり） |
+| 40 | `InputCount` | `uint32_t` | `uint` | 入力の件数 |
+| 44 | `bReset` | `uint32_t` | `uint` | 1 は初期化を示す。初期化のフレームは窓の処理だけを行うので、段には常に 0 が届く |
+| 48 | `TimeSeconds` | `float` | `float` | この刻みの終わりの計算時刻（秒）。初期化時に 0 に戻す |
+| 52 | `Alpha` | `float` | `float` | 描画の補間の割合。余りの秒数 ÷ 1 刻みの秒数（0 以上 1 未満） |
+| 56 | `StepCount` | `uint32_t` | `uint` | フレーム内の刻みの総数 |
+| 60 | `Padding` | `uint32_t` | `uint` | 0 |
+| 64 | `Params` | `float[16]` | `vec4[4]` | `GridSimulationSettings::Params` を順に 4 成分ずつまとめる。意味は利用側が決める |
+
+### 入力 GridSimulationInput
+
+C++ の `GridSimulationInput` は `Assets/Shaders/GridSimulation/GridSimulationStage.glsl` の `GridSimulationInputGpu` に対応する。
+set 0 / binding 2 の `GridSimulationInputBuffer` は `std430` の読み取り専用ストレージバッファ。`GridInputs` の 1 件は **64 バイト**で、C++ の `static_assert` が大きさを検査する。
+
+| オフセット | フィールド | C++ の型 | GLSL の型 | 意味 |
+|---|---|---|---|---|
+| 0 | `Data` | `float[16]` | `vec4[4]` | 0・16・32・48 バイト目から各 4 成分。意味は段ごとに決める |
+
+### 段の束縛
+
+`GridSimulationStage.glsl` が binding 0 と 2 を宣言する。利用側の計算シェーダーが 1 と 3 以降を宣言する。画像は 1 枚につき 1 番号を使い、間を空けない。
+
+| set / binding | GLSL 宣言 | C++ の束縛 |
+|---|---|---|
+| 0 / 0 | `std140 uniform GridSimulationStageHeader` | `BindConstantBuffer` で共通の定数を渡す |
+| 0 / 1 | `std140 uniform`（段ごとに定義） | `BindConstantBuffer` で `GridSimulationStageDesc::Constants` を渡す。16 の倍数で最大 256 バイト。空なら 16 バイト分の 0 |
+| 0 / 2 | `std430 readonly buffer GridSimulationInputBuffer` | `BindStorageBuffer` で最大 256 件の入力を渡す。0 件なら 1 件分の 0 を渡し、`InputCount` は 0 |
+| 0 / 3 から | `sampler2D` | `Reads` の順に最大 8 枚。`BindTexture` と `BindSampler` を同じ番号に指定する。線形補間、端は `Clamp` |
+| 0 / 3 ＋ `Reads` の件数から | 形式付き `writeonly image2D` | `Writes` の順に `BindStorageTexture` で 1〜4 枚。書く格子の解像度はすべて同じ |
+
+### 窓の定数 GridSimulationWindowConstants
+
+C++ の `GridSimulationWindowConstants` は `Assets/Shaders/GridSimulation/GridWindow.glsl` の同名のブロックに対応する。シェーダーでは `uWindow` から読む。
+set 0 / binding 2、`std140`、16 バイト整列、合計 **64 バイト**。C++ の `static_assert` が大きさ・整列・各欄の先頭位置を検査する。
+
+| オフセット | C++ フィールド | C++ の型 | GLSL フィールド | GLSL の型 | 意味 |
+|---|---|---|---|---|---|
+| 0 | `Shift` | `int32_t[2]` | `Shift` | `ivec2` | 新しい原点 − 古い原点。この格子の升目で数えた X、Z の移動量 |
+| 8 | `Resolution` | `uint32_t[2]` | `Resolution` | `uvec2` | この格子の幅と高さ |
+| 16 | `InitialValue` | `float[4]` | `InitialValue` | `vec4` | 初期化で全升目に書く値 |
+| 32 | `BoundaryValue` | `float[4]` | `BoundaryValue` | `vec4` | 移動で窓に入った升目に書く値 |
+| 48 | `bReset` | `uint32_t` | `bReset` | `uint` | 1 なら読み取りを省き、全升目を `InitialValue` で埋める |
+| 52・56・60 | `Padding` | `uint32_t[3]` | `Padding0`、`Padding1`、`Padding2` | 各 `uint` | すべて 0 |
+
+`std140` で `uint` の配列を宣言すると要素の間隔が 16 バイトになる。末尾の 12 バイトは GLSL では 3 個の `uint` に分けて宣言する。
+
+### 窓のシェーダーの束縛
+
+| set / binding | GLSL 宣言 | C++ の束縛 |
+|---|---|---|
+| 0 / 0 | 形式付き `readonly image2D uPreviousGrid` | `BindStorageTexture` で移動前の画像を渡す |
+| 0 / 1 | 形式付き `writeonly image2D uCurrentGrid` | `BindStorageTexture` で書き先の画像を渡す |
+| 0 / 2 | `std140 uniform GridSimulationWindowConstants` | `BindConstantBuffer` でこの格子の窓の定数を渡す |
+
+初期化時は同じ画像を binding 0 と 1 に指定し、書き込みだけを行う。移動時は書く升目 `p` に対して `q = p + Shift` を求める。
+`q` が移動前の画像の範囲内ならその升目の値を写し、範囲外なら `BoundaryValue` を書く。
+
+### 格子の画像形式
+
+`GridSimulation.cpp` の `GridFormats` と `Assets/Shaders/GridSimulation/` の各ファイルが対応する。
+各 `.comp` は `GRID_WINDOW_FORMAT` に形式を指定して `GridWindow.glsl` を取り込む。
+
+| `GridSimulationFormat` | `RHI::Format` | GLSL の形式 | 窓のシェーダー |
+|---|---|---|---|
+| `R16F` | `R16_FLOAT` | `r16f` | `GridWindowR16F.comp` |
+| `RG16F` | `R16G16_FLOAT` | `rg16f` | `GridWindowRG16F.comp` |
+| `RGBA16F` | `R16G16B16A16_FLOAT` | `rgba16f` | `GridWindowRGBA16F.comp` |
+| `R32F` | `R32_FLOAT` | `r32f` | `GridWindowR32F.comp` |
+| `RGBA32F` | `R32G32B32A32_FLOAT` | `rgba32f` | `GridWindowRGBA32F.comp` |
+
+どの形式も `FormatUsage::Storage` と `FormatUsage::Sampled` の両方に対応している必要がある。
+`R16F` と `RG16F` ではさらに `bShaderStorageImageExtendedFormats` が必要になる。
