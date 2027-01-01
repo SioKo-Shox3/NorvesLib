@@ -126,16 +126,10 @@ namespace NorvesLib::Core::Vegetation
 
     ProtectionRegionId ProtectionRegionSet::Add(const ProtectionRegion& region)
     {
-        return CanAdd(region) ? AddValidated(region) : InvalidProtectionRegionId;
-    }
-
-    bool ProtectionRegionSet::CanAdd(const ProtectionRegion& region) const
-    {
-        return m_NextId != InvalidProtectionRegionId && ValidateProtectionRegion(region).Succeeded();
-    }
-
-    ProtectionRegionId ProtectionRegionSet::AddValidated(const ProtectionRegion& region)
-    {
+        if (m_NextId == InvalidProtectionRegionId || !ValidateProtectionRegion(region).Succeeded())
+        {
+            return InvalidProtectionRegionId;
+        }
         const ProtectionRegionId id = m_NextId++;
         m_Regions.emplace(id, region);
         IndexRegion(id, region);
@@ -144,20 +138,16 @@ namespace NorvesLib::Core::Vegetation
 
     bool ProtectionRegionSet::Update(ProtectionRegionId id, const ProtectionRegion& region)
     {
-        if (!Find(id) || !ValidateProtectionRegion(region).Succeeded())
+        const auto it = m_Regions.find(id);
+        if (it == m_Regions.end() || !ValidateProtectionRegion(region).Succeeded())
         {
             return false;
         }
-        UpdateValidated(id, region);
-        return true;
-    }
-
-    void ProtectionRegionSet::UpdateValidated(ProtectionRegionId id, const ProtectionRegion& region)
-    {
-        auto& current = m_Regions.at(id);
+        auto& current = it->second;
         UnindexRegion(id, current);
         current = region;
         IndexRegion(id, current);
+        return true;
     }
 
     bool ProtectionRegionSet::Remove(ProtectionRegionId id)

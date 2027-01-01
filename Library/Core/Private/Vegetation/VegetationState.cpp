@@ -20,6 +20,26 @@ namespace NorvesLib::Core::Vegetation
                    static_cast<uint32_t>(coord.Z);
         }
 
+        ProtectionBounds GetChunkRange(const ProtectionBounds& bounds, const VegetationStateConfig& config) noexcept
+        {
+            // 升目一つ分広げる。遠方では中心を float に丸めたときのずれが一辺より大きくなり得る。
+            // 全域も扱えるよう、チャンク番号の上下限は整数に変換しない。
+            const double size = config.ChunkSizeMeters;
+            const double cell = config.CellSizeMeters;
+            const auto margin = [cell](double edge)
+            {
+                return (std::max)(cell, std::abs(edge) * std::numeric_limits<float>::epsilon());
+            };
+            const double firstX = std::floor((bounds.MinX - margin(bounds.MinX)) / size);
+            const double firstZ = std::floor((bounds.MinZ - margin(bounds.MinZ)) / size);
+            const double lastX = std::floor((bounds.MaxX + margin(bounds.MaxX)) / size);
+            const double lastZ = std::floor((bounds.MaxZ + margin(bounds.MaxZ)) / size);
+            constexpr double limit = (std::numeric_limits<float>::max)();
+            const bool bEntireMap = bounds.MinX <= -limit && bounds.MinZ <= -limit &&
+                                    bounds.MaxX >= limit && bounds.MaxZ >= limit;
+            return bEntireMap ? bounds : ProtectionBounds{firstX, firstZ, lastX, lastZ};
+        }
+
         bool SameBits(float a, float b) noexcept
         {
             return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
@@ -307,90 +327,81 @@ namespace NorvesLib::Core::Vegetation
         return false;
     }
 
-    VegetationState::~VegetationState()
+    void VegetationState::SetProtectionMap(const ProtectionMap* pMap) noexcept
     {
-        UnregisterProtectionMap();
-    }
-
-    void VegetationState::UnregisterProtectionMap() noexcept
-    {
-        if (m_pProtectionMap)
-        {
-            m_pProtectionMap->UnregisterObserver(this);
-            m_pProtectionMap = nullptr;
-        }
-    }
-
-    bool VegetationState::SetProtectionMap(ProtectionMap* pMap) noexcept
-    {
-        if (m_bInSource)
-        {
-            return false;
-        }
-        if (m_pProtectionMap == pMap)
-        {
-            return true;
-        }
-
-        CatchUpAllDetached();
-        if (pMap && !pMap->RegisterObserver(this))
-        {
-            return false;
-        }
-        UnregisterProtectionMap();
+        // 同じアドレスに同じ版の別の地図が作られることもある。
         m_pProtectionMap = pMap;
-        m_FreezeByChunk.clear();
-        for (auto& [key, chunk] : m_Chunks)
-        {
-            ResumeChunk(chunk);
-        }
-        return true;
+        m_bProtectionMapChanged = true;
     }
 
-    bool VegetationState::OnBeforeProtectionChange(const ProtectionBounds& bounds) noexcept
+    void VegetationState::PrepareStep(bool bStepDaysChanged) noexcept
     {
-        if (m_bInSource)
+        const uint64_t revision = m_pProtectionMap ? m_pProtectionMap->GetRevision() : 0;
+        const bool bProtectionChanged = m_bProtectionMapChanged || revision != m_ProtectionRevision;
+        if (!bProtectionChanged && !bStepDaysChanged)
         {
-            return false;
+            return;
         }
 
-        // 升目一つ分広げる。遠方では中心を float に丸めたときのずれが一辺より大きくなり得る。
-        // 全域の通知も扱えるよう、チャンク番号の上下限は整数に変換しない。
-        const double size = m_Config.ChunkSizeMeters;
-        const double cell = m_Config.CellSizeMeters;
-        const auto margin = [cell](double edge)
+        // 追いつき中に入力の持ち主が地図を変更したり借り替えたりしたら、次の刻みで取り込む。
+        ProtectionSnapshot next;
+        Container::VariableArray<ProtectionBounds> ranges;
+        if (bProtectionChanged)
         {
-            return (std::max)(cell, std::abs(edge) * std::numeric_limits<float>::epsilon());
-        };
-        const double firstX = std::floor((bounds.MinX - margin(bounds.MinX)) / size);
-        const double firstZ = std::floor((bounds.MinZ - margin(bounds.MinZ)) / size);
-        const double lastX = std::floor((bounds.MaxX + margin(bounds.MaxX)) / size);
-        const double lastZ = std::floor((bounds.MaxZ + margin(bounds.MaxZ)) / size);
-        constexpr double limit = (std::numeric_limits<float>::max)();
-        const bool bEntireMap = bounds.MinX <= -limit && bounds.MinZ <= -limit &&
-                                bounds.MaxX >= limit && bounds.MaxZ >= limit;
-        const auto overlaps = [=](VegetationChunkCoord coord)
-        {
-            return bEntireMap || (firstX <= coord.X && coord.X <= lastX && firstZ <= coord.Z && coord.Z <= lastZ);
-        };
-
-        // 植生の段が終わった刻みまで古い保護を使う。追いつく途中で初めて記録ができることもある。
-        for (auto& [key, detached] : m_Detached)
-        {
-            if (overlaps(detached.Coord))
+            if (m_pProtectionMap)
             {
-                CatchUp(detached);
+                next = m_pProtectionMap->CaptureSnapshot();
+            }
+            m_ProtectionRevision = revision;
+            m_bProtectionMapChanged = false;
+            ranges = m_Protection.GetChangedBounds(next);
+            for (auto& bounds : ranges)
+            {
+                bounds = GetChunkRange(bounds, m_Config);
             }
         }
+
+        const auto overlaps = [&ranges](VegetationChunkCoord coord)
+        {
+            return std::any_of(ranges.begin(), ranges.end(), [coord](const ProtectionBounds& range)
+            {
+                return range.MinX <= coord.X && coord.X <= range.MaxX && range.MinZ <= coord.Z && coord.Z <= range.MaxZ;
+            });
+        };
+
+        // 今の刻みまでの遅れは、係数と保護を切り替える前に埋める。
+        if (bStepDaysChanged)
+        {
+            CatchUpAllDetached();
+        }
+        else
+        {
+            for (auto& [key, detached] : m_Detached)
+            {
+                if (overlaps(detached.Coord))
+                {
+                    CatchUp(detached);
+                }
+            }
+        }
+        if (bProtectionChanged)
+        {
+            m_Protection = std::move(next);
+        }
+
+        // 追いつく途中で初めて記録ができたチャンクも含める。
         for (auto& [key, chunk] : m_Chunks)
         {
-            if (overlaps(chunk.Coord))
+            const bool bAffected = overlaps(chunk.Coord);
+            if (bAffected)
             {
                 m_FreezeByChunk.erase(key);
+            }
+            if (bAffected || bStepDaysChanged)
+            {
                 ResumeChunk(chunk);
             }
         }
-        return true;
     }
 
     void VegetationState::ResumeChunk(Chunk& chunk) noexcept
@@ -446,6 +457,8 @@ namespace NorvesLib::Core::Vegetation
         }
         m_Active.clear();
         m_FreezeByChunk.clear();
+        m_Protection = {};
+        m_bProtectionMapChanged = true;
         m_Chunks.clear();
         m_Revisions.clear();
         m_CoefficientDays = 0.0;
@@ -562,7 +575,7 @@ namespace NorvesLib::Core::Vegetation
             }
             if (lastStep < m_StepIndex)
             {
-                // 保護が変わる直前に追いつくため、未計算の刻みには今の地図の値が使える。
+                // 地図が既に変わっていても、遅れている刻みに使う凍結の強さを保存する。
                 WritePlane(bytes, SampleFreeze(coord));
             }
         }
@@ -986,23 +999,14 @@ namespace NorvesLib::Core::Vegetation
     ProtectionPlane VegetationState::SampleFreeze(VegetationChunkCoord coord) const noexcept
     {
         ProtectionGrid grid;
-        if (m_pProtectionMap)
-        {
-            const double size = m_Config.ChunkSizeMeters;
-            m_pProtectionMap->SampleGrid(coord.X * size, coord.Z * size, m_Config.CellSizeMeters,
-                                        m_CellsPerSide, m_CellsPerSide, grid);
-        }
+        const double size = m_Config.ChunkSizeMeters;
+        m_Protection.SampleGrid(coord.X * size, coord.Z * size, m_Config.CellSizeMeters,
+                                m_CellsPerSide, m_CellsPerSide, grid);
         return std::move(grid.Freeze);
     }
 
     const ProtectionPlane& VegetationState::GetFreeze(VegetationChunkCoord coord) noexcept
     {
-        if (!m_pProtectionMap)
-        {
-            static const ProtectionPlane noFreeze;
-            return noFreeze;
-        }
-
         auto [it, bInserted] = m_FreezeByChunk.try_emplace(MakeChunkKey(coord));
         if (bInserted)
         {
@@ -1114,14 +1118,7 @@ namespace NorvesLib::Core::Vegetation
         {
             return;
         }
-        if (m_CoefficientDays > 0.0 && m_CoefficientDays != step.StepDays)
-        {
-            CatchUpAllDetached();
-            for (auto& [key, chunk] : m_Chunks)
-            {
-                ResumeChunk(chunk);
-            }
-        }
+        PrepareStep(m_CoefficientDays > 0.0 && m_CoefficientDays != step.StepDays);
         SetStepDays(step.StepDays);
         for (auto it = m_Active.begin(); it != m_Active.end();)
         {

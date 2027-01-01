@@ -28,18 +28,22 @@ namespace NorvesLib::Core::Vegetation
         ProtectionPlane NoTrail;
     };
 
-    class IProtectionMapObserver
+    /** @brief 置いた領域は値で持ち、読み取り専用の地形データは地図と共有する。 */
+    class ProtectionSnapshot
     {
     public:
-        virtual ~IProtectionMapObserver() = default;
+        ProtectionSample Sample(float x, float z) const;
+        bool SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
+                        ProtectionGrid& out) const;
 
-        /**
-         * @brief 保護が変わる直前に、値が変わり得る範囲を両端を含めて知らせる。
-         * 移動では移動元と移動先を別々に知らせる。全域は X、Z ともに -FLT_MAX から FLT_MAX まで。
-         * 通知中は古い値を引ける。登録や解除を含め、地図を変更してはいけない。
-         * false を返すと変更を取りやめ、地図の版も進まない。
-         */
-        virtual bool OnBeforeProtectionChange(const ProtectionBounds& bounds) = 0;
+        /** @brief 値が変わり得る範囲を返す。移動は前後の両方、地形の組が違えば全域を含める。 */
+        Container::VariableArray<ProtectionBounds> GetChangedBounds(const ProtectionSnapshot& next) const;
+
+    private:
+        friend class ProtectionMap;
+
+        ProtectionRegionSet m_Placed;
+        Container::UnorderedMap<ProtectionTerrainId, Container::TSharedPtr<const ProtectionTerrainData>> m_Terrains;
     };
 
     /** @brief 変更は GameThread だけで行う。変更していない間は複数のスレッドから同時に引ける。 */
@@ -52,19 +56,16 @@ namespace NorvesLib::Core::Vegetation
         ProtectionMap(ProtectionMap&&) = delete;
         ProtectionMap& operator=(ProtectionMap&&) = delete;
 
-        /** @brief 登録先は借用する。破棄する前に解除すること。null と重複は受け付けない。 */
-        bool RegisterObserver(IProtectionMapObserver* observer);
-        bool UnregisterObserver(IProtectionMapObserver* observer);
-
+        // 領域の変更と地形の付け外しはいつ呼んでもその場で地図に反映し、植生には次の刻みから効く。
         ProtectionRegionId AddRegion(const ProtectionRegion& region);
         bool UpdateRegion(ProtectionRegionId id, const ProtectionRegion& region);
         bool RemoveRegion(ProtectionRegionId id);
-        /** @brief 置いた領域だけを消し、地形はそのまま残す。空なら成功し、変更を断られたら false を返す。 */
-        bool ClearRegions();
+        /** @brief 置いた領域だけを消し、地形はそのまま残す。 */
+        void ClearRegions();
         const ProtectionRegion* FindRegion(ProtectionRegionId id) const;
         size_t GetRegionCount() const;
 
-        /** @brief 地形を共有し、再利用しない ID を返す。失敗時は 0。付けている間はデータを変更しないこと。 */
+        /** @brief 地形を共有し、再利用しない ID を返す。失敗時は 0。写しも共有するため、取り外した後もデータは変更しないこと。 */
         ProtectionTerrainId AttachTerrain(Container::TSharedPtr<const ProtectionTerrainData> terrain);
         bool DetachTerrain(ProtectionTerrainId id);
 
@@ -83,18 +84,16 @@ namespace NorvesLib::Core::Vegetation
         bool SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
                         ProtectionGrid& out) const;
 
+        /** @brief 地図を変更しても値が変わらない、現在の保護の写しを返す。 */
+        ProtectionSnapshot CaptureSnapshot() const;
+
         /** @brief 結果が変わり得る変更ごとに進む。失敗や同じ値への更新では進まない。 */
         uint64_t GetRevision() const;
 
     private:
-        bool NotifyRegionChange(const ProtectionRegion& region);
-        bool NotifyBeforeChange(const ProtectionBounds& bounds);
         void AdvanceRevision();
 
-        Container::VariableArray<IProtectionMapObserver*> m_Observers;
-
-        ProtectionRegionSet m_Regions;
-        Container::UnorderedMap<ProtectionTerrainId, Container::TSharedPtr<const ProtectionTerrainData>> m_Terrains;
+        ProtectionSnapshot m_Current;
         ProtectionTerrainId m_NextTerrainId = 1;
         uint64_t m_Revision = 0;
     };

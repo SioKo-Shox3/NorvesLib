@@ -48,7 +48,7 @@ namespace NorvesLib::Core::Vegetation
         /**
          * @brief 時計と植生を復元し、外れているチャンクも含めて保存時の刻みまで進める。
          * 遅れていた刻みの入力を問い合わせるため、入力の持ち主は先に復元しておくこと。
-         * その間の凍結の強さは保存した値を使うので、保護領域の登録は復元の前でも後でもよい。
+         * 遅れた分には保存した凍結の強さを使い、続きは次の刻みの始めにある地図に従う。
          * Advance 中や入力の問い合わせ中は断る。
          */
         VegetationRestoreResult RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept;

@@ -5,7 +5,7 @@
  * 始まりの割合は入力の積（目標）に等しく、入力がなければ 1。
  * 毎刻み、割合 += (目標 − 割合) × (1 − exp(−刻み日数 / 時定数)) × (1 − 凍結の強さ) とする。
  * 凍結の強さは升目の中心で決め、強さが 1 の升目は目標に固定するときも書き換えない。
- * 保護が変わる直前に、範囲内の外れたチャンクを古い保護で追いつかせ、次の刻みから新しい保護を使う。
+ * 刻みの始めに保護を写し、保護が変わる範囲の外れたチャンクを前の写しで追いつかせる。
  * 追いつくときは各刻みの入力を先に反映し、全種別の割合も入力も変わらない区間はまとめて進める。
  */
 
@@ -73,7 +73,11 @@ namespace NorvesLib::Core::Vegetation
         VegetationPlane Planes[VegetationKindCount]; // 草・低木・木の順
     };
 
-    /** @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。呼び出し中は状態の変更を受け付けない。 */
+    /**
+     * @brief 外れたチャンクの追いつきと保存時の一定区間の確認で借用する。
+     * 問い合わせ中は植生の状態の変更を受け付けず、SetInput などは false を返す。
+     * 保護地図の変更や借り替えはできる。
+     */
     class IVegetationInputSource
     {
     public:
@@ -95,11 +99,10 @@ namespace NorvesLib::Core::Vegetation
     };
 
     /** @brief GameThread 専用。持ち主が時計の VegetationApproach に登録し、破棄前に解除する。 */
-    class VegetationState final : public IWorldSimulationStage, private IProtectionMapObserver
+    class VegetationState final : public IWorldSimulationStage
     {
     public:
         VegetationState() = default;
-        ~VegetationState() override;
         VegetationState(const VegetationState&) = delete;
         VegetationState& operator=(const VegetationState&) = delete;
         VegetationState(VegetationState&&) = delete;
@@ -111,8 +114,12 @@ namespace NorvesLib::Core::Vegetation
         bool Reset(uint64_t stepIndex) noexcept;
         void OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept override;
 
-        /** @brief 古い保護で追いついてから地図を借り替える。地図を先に破棄する場合は nullptr で外すこと。 */
-        bool SetProtectionMap(ProtectionMap* pMap) noexcept;
+        /**
+         * @brief 次の刻みで使う地図を借りる。nullptr は保護なし。
+         * 地図を破棄する前に、別の地図に借り替えるか nullptr で外すこと。
+         * 保護領域は復元の前でも後でも、次の刻みが始まるまでに登録すればよい。
+         */
+        void SetProtectionMap(const ProtectionMap* pMap) noexcept;
 
         /** @brief 呼び手が焼いた資産のハッシュを設定してから始まりの値を渡す。変更時は控えも消す。 */
         bool SetBakedAssetHash(uint64_t hash) noexcept;
@@ -236,8 +243,7 @@ namespace NorvesLib::Core::Vegetation
         bool Serialize(const WorldSimulationClockState& clock, Container::VariableArray<uint8_t>& outBytes) const noexcept;
         VegetationRestoreResult Restore(Container::Span<const uint8_t> bytes, WorldSimulationClock& clock) noexcept;
         uint64_t ConstantThrough(const DetachedChunk& detached) const noexcept;
-        void UnregisterProtectionMap() noexcept;
-        bool OnBeforeProtectionChange(const ProtectionBounds& bounds) noexcept override;
+        void PrepareStep(bool bStepDaysChanged) noexcept;
         void ResumeChunk(Chunk& chunk) noexcept;
         ProtectionPlane SampleFreeze(VegetationChunkCoord coord) const noexcept;
         const ProtectionPlane& GetFreeze(VegetationChunkCoord coord) noexcept;
@@ -254,7 +260,11 @@ namespace NorvesLib::Core::Vegetation
         void CatchUp(DetachedChunk& detached, const ProtectionPlane* pSavedFreeze = nullptr) noexcept;
         void CatchUpAllDetached() noexcept;
 
-        ProtectionMap* m_pProtectionMap = nullptr;
+        const ProtectionMap* m_pProtectionMap = nullptr;
+        // どの外れたチャンクでも、まだ計算していない過去の刻みにはこの写しを使える。
+        ProtectionSnapshot m_Protection;
+        uint64_t m_ProtectionRevision = 0;
+        bool m_bProtectionMapChanged = false;
         VegetationStateConfig m_Config;
         uint32_t m_CellsPerSide = static_cast<uint32_t>(m_Config.ChunkSizeMeters / m_Config.CellSizeMeters);
         uint64_t m_StepIndex = 0;

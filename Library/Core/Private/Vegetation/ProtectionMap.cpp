@@ -1,8 +1,6 @@
 ﻿// 置いた領域と地形を管理し、位置ごとの保護の強さと地図の版を返す。
 #include "Vegetation/ProtectionMap.h"
 
-#include "Logging/LogMacros.h"
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -53,93 +51,36 @@ namespace NorvesLib::Core::Vegetation
             }
             plane.Cells[index] = value;
         }
-    } // namespace
-
-    bool ProtectionMap::RegisterObserver(IProtectionMapObserver* observer)
-    {
-        if (!observer || std::find(m_Observers.begin(), m_Observers.end(), observer) != m_Observers.end())
-        {
-            return false;
-        }
-        m_Observers.push_back(observer);
-        return true;
-    }
-
-    bool ProtectionMap::UnregisterObserver(IProtectionMapObserver* observer)
-    {
-        const auto it = std::find(m_Observers.begin(), m_Observers.end(), observer);
-        if (it == m_Observers.end())
-        {
-            return false;
-        }
-        m_Observers.erase(it);
-        return true;
-    }
-
-    bool ProtectionMap::NotifyBeforeChange(const ProtectionBounds& bounds)
-    {
-        for (auto* observer : m_Observers)
-        {
-            if (!observer->OnBeforeProtectionChange(bounds))
-            {
-                NORVES_LOG_ERROR("ProtectionMap", "PROTECTION_CHANGE_REJECTED 通知先が変更を断ったため保護を変更しません。");
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool ProtectionMap::NotifyRegionChange(const ProtectionRegion& region)
-    {
-        return m_Observers.empty() || NotifyBeforeChange(ProtectionRegionSet::GetSampleBounds(region));
     }
 
     ProtectionRegionId ProtectionMap::AddRegion(const ProtectionRegion& region)
     {
-        if (!m_Regions.CanAdd(region) || !NotifyRegionChange(region))
+        const auto id = m_Current.m_Placed.Add(region);
+        if (id != InvalidProtectionRegionId)
         {
-            return InvalidProtectionRegionId;
+            AdvanceRevision();
         }
-        const auto id = m_Regions.AddValidated(region);
-        AdvanceRevision();
         return id;
     }
 
     bool ProtectionMap::UpdateRegion(ProtectionRegionId id, const ProtectionRegion& region)
     {
-        const auto* current = m_Regions.Find(id);
-        if (!current)
-        {
-            return false;
-        }
-        if (*current == region)
+        const auto* current = FindRegion(id);
+        if (current && *current == region)
         {
             return true;
         }
-        if (!ValidateProtectionRegion(region).Succeeded())
+        if (!m_Current.m_Placed.Update(id, region))
         {
             return false;
         }
-        if (!NotifyRegionChange(*current) || !NotifyRegionChange(region))
-        {
-            return false;
-        }
-        m_Regions.UpdateValidated(id, region);
         AdvanceRevision();
         return true;
     }
 
     bool ProtectionMap::RemoveRegion(ProtectionRegionId id)
     {
-        if (!m_Observers.empty())
-        {
-            const auto* current = m_Regions.Find(id);
-            if (!current || !NotifyRegionChange(*current))
-            {
-                return false;
-            }
-        }
-        if (!m_Regions.Remove(id))
+        if (!m_Current.m_Placed.Remove(id))
         {
             return false;
         }
@@ -147,63 +88,100 @@ namespace NorvesLib::Core::Vegetation
         return true;
     }
 
-    bool ProtectionMap::ClearRegions()
+    void ProtectionMap::ClearRegions()
     {
-        if (m_Regions.GetCount() == 0)
+        if (GetRegionCount() != 0)
         {
-            return true;
+            m_Current.m_Placed.Clear();
+            AdvanceRevision();
         }
-        if (!NotifyBeforeChange(EntireMap))
-        {
-            return false;
-        }
-        m_Regions.Clear();
-        AdvanceRevision();
-        return true;
     }
 
     const ProtectionRegion* ProtectionMap::FindRegion(ProtectionRegionId id) const
     {
-        return m_Regions.Find(id);
+        return m_Current.m_Placed.Find(id);
     }
 
     size_t ProtectionMap::GetRegionCount() const
     {
-        return m_Regions.GetCount();
+        return m_Current.m_Placed.GetCount();
     }
 
     ProtectionTerrainId ProtectionMap::AttachTerrain(Container::TSharedPtr<const ProtectionTerrainData> terrain)
     {
-        if (Container::IsNull(terrain) || m_NextTerrainId == InvalidProtectionTerrainId ||
-            !NotifyBeforeChange(EntireMap))
+        if (Container::IsNull(terrain) || m_NextTerrainId == InvalidProtectionTerrainId)
         {
             return InvalidProtectionTerrainId;
         }
         const ProtectionTerrainId id = m_NextTerrainId++;
-        m_Terrains.emplace(id, std::move(terrain));
+        m_Current.m_Terrains.emplace(id, std::move(terrain));
         AdvanceRevision();
         return id;
     }
 
     bool ProtectionMap::DetachTerrain(ProtectionTerrainId id)
     {
-        const auto it = m_Terrains.find(id);
-        if (it == m_Terrains.end() || !NotifyBeforeChange(EntireMap))
+        if (m_Current.m_Terrains.erase(id) == 0)
         {
             return false;
         }
-        m_Terrains.erase(it);
         AdvanceRevision();
         return true;
     }
 
+    ProtectionSnapshot ProtectionMap::CaptureSnapshot() const
+    {
+        return m_Current;
+    }
+
+    Container::VariableArray<ProtectionBounds> ProtectionSnapshot::GetChangedBounds(const ProtectionSnapshot& next) const
+    {
+        if (m_Terrains != next.m_Terrains)
+        {
+            return {EntireMap};
+        }
+
+        Container::VariableArray<ProtectionBounds> bounds;
+        for (const auto& [id, region] : m_Placed.m_Regions)
+        {
+            const auto* updated = next.m_Placed.Find(id);
+            if (!updated || *updated != region)
+            {
+                bounds.push_back(ProtectionRegionSet::GetSampleBounds(region));
+                if (updated)
+                {
+                    bounds.push_back(ProtectionRegionSet::GetSampleBounds(*updated));
+                }
+            }
+        }
+        for (const auto& [id, region] : next.m_Placed.m_Regions)
+        {
+            if (!m_Placed.Find(id))
+            {
+                bounds.push_back(ProtectionRegionSet::GetSampleBounds(region));
+            }
+        }
+        return bounds;
+    }
+
     ProtectionSample ProtectionMap::Sample(float x, float z) const
+    {
+        return m_Current.Sample(x, z);
+    }
+
+    bool ProtectionMap::SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
+                                   ProtectionGrid& out) const
+    {
+        return m_Current.SampleGrid(originX, originZ, cellSize, columns, rows, out);
+    }
+
+    ProtectionSample ProtectionSnapshot::Sample(float x, float z) const
     {
         if (!std::isfinite(x) || !std::isfinite(z))
         {
             return {};
         }
-        ProtectionSample result = m_Regions.Sample(x, z);
+        ProtectionSample result = m_Placed.Sample(x, z);
         for (const auto& entry : m_Terrains)
         {
             const auto& terrain = *entry.second;
@@ -213,8 +191,8 @@ namespace NorvesLib::Core::Vegetation
         return result;
     }
 
-    bool ProtectionMap::SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
-                                   ProtectionGrid& out) const
+    bool ProtectionSnapshot::SampleGrid(double originX, double originZ, double cellSize, uint32_t columns, uint32_t rows,
+                                        ProtectionGrid& out) const
     {
         out = {};
         if (!std::isfinite(originX) || !std::isfinite(originZ) || !std::isfinite(cellSize) ||
@@ -226,7 +204,7 @@ namespace NorvesLib::Core::Vegetation
         // float への丸めで中心が外へずれることがあるので、候補を探す両端も同じ式で求める。
         const ProtectionBounds bounds{CellCenter(originX, cellSize, 0), CellCenter(originZ, cellSize, 0),
                                       CellCenter(originX, cellSize, columns - 1), CellCenter(originZ, cellSize, rows - 1)};
-        const auto placed = m_Regions.CollectCandidates(bounds);
+        const auto placed = m_Placed.CollectCandidates(bounds);
         struct TerrainCandidates
         {
             ProtectionRegionSet::Candidates Regions;
