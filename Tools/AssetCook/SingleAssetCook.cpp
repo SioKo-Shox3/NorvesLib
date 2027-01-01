@@ -3201,20 +3201,9 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            uint64_t cookedHash = 0;
-            NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
-            if (!BuildSingleSkeletalEntryPackage(
-                    entryName,
-                    NorvesLib::Core::Asset::CookedTerrainFormatV0::PackageEntryType,
-                    terrainResult.Build.NvtrnBytes,
-                    packageBytes,
-                    cookedHash,
-                    error))
-            {
-                return false;
-            }
-
-            NorvesLib::Core::Asset::AssetCookedReference reference;
+            using Core::Asset::CookedTerrainFormatV0::ProtectionRegionListSuffix;
+            Core::Asset::AssetCookedReference references[2];
+            auto& reference = references[0];
             reference.LogicalPath = logicalPath;
             reference.Kind = AssetKind::World;
             reference.SourceHash = terrainResult.SourceHash;
@@ -3225,13 +3214,87 @@ namespace NorvesLib::Tools::AssetCook
             reference.EntryName = entryName;
             reference.EntryType = NorvesLib::Core::Asset::CookedTerrainFormatV0::PackageEntryType;
             reference.EntryTypeText = "Trn0";
-            reference.CookedHash = cookedHash;
-            reference.CookedHashHex = FormatAssetHashHex(cookedHash);
             reference.CookedVersion = 0;
 
-            NorvesLib::Core::Container::AnsiString manifestJson;
-            ApplyCookProvenance(options.Provenance, reference);
-            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
+            auto& list = references[1];
+            list.LogicalPath = logicalPath + ProtectionRegionListSuffix;
+            list.Kind = AssetKind::Raw;
+            list.Variant = variant;
+
+            const auto& listBytes = terrainResult.ProtectionRegionList;
+            const Core::Asset::AssetCookedReference* removeKey = nullptr;
+            ByteArray packageBytes;
+            if (listBytes.empty())
+            {
+                if (!BuildSingleSkeletalEntryPackage(entryName, reference.EntryType, terrainResult.Build.NvtrnBytes,
+                                                     packageBytes, reference.CookedHash, error))
+                {
+                    return false;
+                }
+
+                // 地形と一緒に書いた一覧だけを消し、別のパッケージに登録された一覧は残す。
+                Core::Asset::AssetManifest manifest;
+                if (!LoadExistingManifest(manifestPath, manifest, error))
+                {
+                    return false;
+                }
+                const auto oldList = manifest.Resolve(list.LogicalPath, list.Kind, variant);
+                if (oldList.ShouldUseCooked())
+                {
+                    const auto oldWorld = manifest.Resolve(logicalPath, reference.Kind, variant);
+                    const auto& package = oldList.Reference.CookedPackage;
+                    if (package == cookedPackagePath ||
+                        (oldWorld.ShouldUseCooked() && package == oldWorld.Reference.CookedPackage))
+                    {
+                        removeKey = &list;
+                    }
+                }
+            }
+            else
+            {
+                list.SourceHash = reference.SourceHash;
+                list.SourceHashHex = reference.SourceHashHex;
+                list.Format = "raw.v0";
+                list.CookedPackage = cookedPackagePath;
+                list.EntryName = entryName + ProtectionRegionListSuffix;
+                list.EntryType = RawEntryType;
+                list.EntryTypeText = FormatAssetPackageFourCCText(RawEntryType);
+                list.CookedVersion = 0;
+
+                const PackWriterEntry entries[] =
+                {
+                    {entryName, reference.EntryType, terrainResult.Build.NvtrnBytes, PackCompression::None},
+                    {list.EntryName, list.EntryType, listBytes, PackCompression::None}
+                };
+                PackLayout layout;
+                if (!BuildPackLayout(entries, MinimumAlignment, layout, terrainError))
+                {
+                    error.assign(terrainError.data(), terrainError.size());
+                    return false;
+                }
+                if (layout.PackageSize > packageBytes.max_size())
+                {
+                    error = "地形のパッケージが出力バッファの上限を超えています。";
+                    return false;
+                }
+                packageBytes.resize(static_cast<size_t>(layout.PackageSize));
+                if (!WritePackBytes(entries, layout, packageBytes, terrainError))
+                {
+                    error.assign(terrainError.data(), terrainError.size());
+                    return false;
+                }
+                reference.CookedHash = layout.PayloadHashes[0];
+                list.CookedHash = layout.PayloadHashes[1];
+            }
+
+            Core::Container::Span<Core::Asset::AssetCookedReference> incoming{references, listBytes.empty() ? 1u : 2u};
+            for (auto& asset : incoming)
+            {
+                asset.CookedHashHex = FormatAssetHashHex(asset.CookedHash);
+                ApplyCookProvenance(options.Provenance, asset);
+            }
+            Core::Container::AnsiString manifestJson;
+            if (!BuildMergedManifestJson(manifestPath, incoming, manifestJson, error, removeKey))
             {
                 return false;
             }
@@ -3260,6 +3323,30 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            if (!listBytes.empty())
+            {
+                Core::Asset::AssetManifest manifest;
+                Core::Container::AnsiString root;
+                if (!EncodeCookPathUtf8(manifestParent, root))
+                {
+                    error = "地形の出力先のパスを UTF-8 に変換できません。";
+                    return false;
+                }
+                if (!LoadExistingManifest(manifestPath, manifest, error))
+                {
+                    return false;
+                }
+                AssetSystem system(root);
+                system.SetManifest(manifest);
+                const auto resolved = system.ResolveAsset(list.LogicalPath, list.Kind, list.Variant);
+                if (resolved.Status != AssetResolveStatus::SuccessCooked || !resolved.UsedCooked() ||
+                    !CompareSkeletalBytes(resolved.Blob.GetData(), resolved.Blob.GetSize(), listBytes))
+                {
+                    error = "書き出した保護領域の一覧をマニフェストから正しく読み込めません。";
+                    return false;
+                }
+            }
+
             std::cerr << "AssetCook wrote world package=\"" << packagePath.generic_string()
                       << "\" manifest=\"" << manifestPath.generic_string()
                       << "\" spec_bytes=" << specBytes.size()
@@ -3273,8 +3360,12 @@ namespace NorvesLib::Tools::AssetCook
                       << " source_hash=" << reference.SourceHashHex.c_str()
                       << " cooked_hash=" << reference.CookedHashHex.c_str()
                       << " elapsed_ms=" << elapsedMs
-                      << " peak_working_set_bytes=" << peakWorkingSetBytes
-                      << "\n";
+                      << " peak_working_set_bytes=" << peakWorkingSetBytes;
+            if (!listBytes.empty())
+            {
+                std::cerr << " protection_list_bytes=" << listBytes.size();
+            }
+            std::cerr << "\n";
             return true;
         }
     }
