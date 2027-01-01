@@ -230,7 +230,7 @@
 - status: todo
 - after: W4-WR24-NAV-KEY
 - gr: WR13
-- done-when: (1) 焼く印を「どの向きでも通れない」と「向きしだいで通れる」に分ける。今の `SteepSlope` の上限までは向きしだい、崖と設定の絶対の上限より急な所は通れない。(2) ナビのタイルが升目の高さを持つ（無ければ足す）。`NavAgentProfile` に登り・下りの傾きの上限と費用を足す。既定は「なし」で、そのときは今の印の意味と同じ経路になる。(3) 隣の升目との高さの差から、一歩ごとに通れるかと費用を求める関数を1つ置き、探索・直線の見通し・経路を滑らかにする処理・途中までの経路が全部それを使う。(4) 急な斜面では、斜めに登る経路が求まる。(5) 幅の余裕と斜めの移動の扱いは今と同じ。(6) 古い NVNAV を読める。`Docs/Architecture/NVNAVv0.md` と AI の文書に書く。
+- done-when: (1) 焼く印を「どの向きでも通れない」と「向きしだいで通れる」に分ける。今の `SteepSlope` の上限までは向きしだい、崖と設定の絶対の上限より急な所は通れない。(2) ナビのタイルが升目の高さを持つ（無ければ足す）。`NavAgentProfile` に登り・下りの傾きの上限と費用を足す。既定は「なし」で、そのときは今の印の意味と同じ経路になる。(3) 隣の升目との高さの差から、一歩ごとに通れるかと費用を求める関数を1つ置き、探索・直線の見通し・経路を滑らかにする処理・途中までの経路が全部それを使う。傾きの上限か割増がある通り手では、折れ点を飛ばすときと、始点・終点を要求位置へ移すときに、直線が通る升目の並びを探索と同じ一歩の費用（補間しない升目の高さ。浅瀬・草・動く障害物の割増を含み、折り返しの割増だけ除く）で合計し、置き換える前の合計より高ければ、折れ点または升目の中心を残す。列の中心間で補間した高さは、通れるかの判定だけに使う。升目1つの中の動きの費用は比べなくてよい。(4) 急な斜面では、斜めに登る経路が求まる。(5) 幅の余裕と斜めの移動の扱いは今と同じ。(6) 古い NVNAV を読める。`Docs/Architecture/NVNAVv0.md` と AI の文書に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Library/Modules/AI, Library/Core/Public/Asset/CookedNavFormat.h, Library/Core/Private/Asset/CookedNavLoader.cpp, Tools/AssetCook/NavCooker.h, Tools/AssetCook/NavCooker.cpp, Docs/Architecture/NVNAVv0.md, Docs/Architecture/AIModule.md, TASKS.md, PROGRESS.md
@@ -317,9 +317,9 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
-- status: blocked
+- status: todo
 - gr: WR20
-- done-when: (1) 洞窟の記述（JSON、版つき）を読む: 通路（点の列と点ごとの横・縦の半径）、部屋（楕円体・丸い箱）、柱、入口（位置・向き・大きさ・地形の穴の名前）、床の平らさ、壁の凹凸（大きさ・細かさ・地層の段）、格子の大きさ（一様。既定 0.5 m）、材質の名前。誤りは行か欄の場所を添える。柱と入口の端が岩や空洞に届くかは、勾配を選ぶために点をずらす前の値で判定し、柱の端が岩の面に触れていれば（1e-6 m 以内の差を含む）岩に届いたとみなす。(2) 組み合わせた符号付き距離と、その勾配を返す関数を Core か AssetCook に置く。凹凸を足した後も、距離の過大評価で穴が開かない範囲に値を抑える。勾配は、値を決める面が一つに決まる点ではその面の勾配にする。複数の面の値の差が「1e-6 m と、通路の区間の長さの 1e-9 倍の大きい方」以下の点では、並ぶ面のどれかの勾配か、その間の勾配でよい。ただし、区間の端で最小値が決まる点では、区間の長さによる幅を使わず、丸め誤差の範囲だけを並ぶとみなす。(3) 記述から囲む箱を求める。(4) 同じ記述からは、どの機械でも同じ値になる（種と位置だけで決まる雑音）。(5) 記述の書き方と、(1)(2) の判定の幅を `Docs/Architecture/CaveSpec.md` に書く。
+- done-when: (1) 地層の段が急な部屋で、値を決める床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`floor` の `flatness` 1・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.125・`depth_m` 512・`edge_ratio` 0.001953125、部屋は `rounded_box` 1 つ（`center` [0, 0.8748779296875, 0]、`half_extents_m` [600, 600, 600]、`corner_radius_m` 1）。`CaveSdf::Sample({488.7713, 0.8748779296875, 0})` の勾配が (0, -1/L, 0) になる（L は `GetSlopeLimit` の値で、約 6291457）。(2) 別の寸法でも同じく床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`blend_m` 1、`floor` の `flatness` 0.5・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.1・`depth_m` 2000・`edge_ratio` 0.001、部屋は `rounded_box` 1 つ（`center` [0, 2500.70195, 0]、`half_extents_m` [5000, 5000, 5000]、`corner_radius_m` 0）。`CaveSdf::Sample({4565.5168, 0.69995, 0})` の勾配が (0, -1/L, 0) になる（L は約 6.0e7）。(3) 部屋の床と壁の比較、通路・部屋・入口の合成、柱の合成のどれでも、勾配を選ぶために点をずらすことで各形の値が変わる量が、L で割る前の値で 1e-6 m 程度以下になる（ずらす幅を 1e-9 m と 1e-6 m ÷ L の小さい方にする）。(4) L が 1000 未満の記述では、ずらす幅が今と同じ 1e-9 m で、`Sample` の値と勾配が変わらない。(5) `Docs/Architecture/CaveSpec.md` の、点をずらす幅と値の変化の説明が実装と合っている。(6) verify の AssetCook の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook, Library/Core/Public/Math, Library/Core/Private/Math, Library/Core/CMakeLists.txt, Docs/Architecture/CaveSpec.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR20 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
@@ -342,10 +342,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR24 と「段をまたぐ決まり」。この後に W3-WR13-NAV-GRADE、W3-WR13-NAV-OVERLAY、W4-WR24-NAV-LAYERS が続く。探索の本体を同時に書き換えないよう、この順にする。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR19-TRIMESH-QUERY: 三角形メッシュの静的な当たりを登録し、レイと重なりを通す
-- status: blocked
+- status: todo
 - after: W4-WR19-TRIMESH-FORMAT
 - gr: WR19
-- done-when: (1) 静的なコライダーに三角形メッシュの形を足す。動く剛体に付けようとしたら、理由を返して断る。(2) レイと、球・箱・カプセルの重なりが、境界の木を使って正しい当たり・法線・表面の名前・三角形の番号を返す。掃引は次の項目。一様でない拡大は断る。(3) 散布の当たりと、セルの出し入れの静的な当たりの荷でも使える。(4) 問い合わせの結果の順番は、木の形に依らず決定的。(5) 既存の形の結果は変わらない。
+- done-when: (1) 静的なコライダーに三角形メッシュの形を足す。動く剛体に付けようとしたら、理由を返して断る。(2) レイと、球・箱・カプセルの重なりが、境界の木を使って正しい当たり・法線・表面の名前・三角形の番号を返す。掃引は次の項目。一様でない拡大は断る。レイは三角形の表から来たときだけ当たり、面と平行とみなすレイは当たらない。レイの向きに投影した三角形の 3 つの符号付き面積の符号がそろい、面との交点が始点以降にあれば、辺の近くでも当たりにする。符号がそろわなくても、辺から丸めの範囲（32 × DBL_EPSILON × 始点と頂点の座標の絶対値の最大）を通り、その位置が始点以降なら当たりにする。レイの距離の誤差は、丸めの範囲をレイと面のなす角の正弦で割った値の 4 倍まで認め、共有辺の上ではどちらの三角形の番号でもよい。重なりの深さは、答えの法線の向きに測った、三角形の最も高い所と形の最も低い所の差とする。重なりの点は、答えの三角形の上で形と触れている範囲から選んだ点と、そこから法線の逆向きに進んで形の表面を出る点の中点とする。この 2 点の間隔は深さより短くてよい。点と深さの決め方を `TriangleMeshQuery.h` に書く。(3) 散布の当たりと、セルの出し入れの静的な当たりの荷でも使える。(4) 問い合わせの結果の順番は、木の形に依らず決定的。(5) 既存の形の結果は変わらない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Physics, Library/Core/Public/Scene, Library/Core/Private/Scene, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
@@ -13490,3 +13490,19 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: W4-WR17-HOLE-COOK
 - notes: 統合ブランチのコードを読み、式を Python で計算して再現した。90 度の箱の点 (6,6) は、局所座標の絶対値が 2.0000000874 になり、境界から 8.7e-8 m 外と判定されて強さが 0 になる。`Docs/Architecture/NVTRNv0.md` の「領域の内側と境界では強さが 1」に反する。角度を `double` のまま持つだけでは、180 度と 270 度で 4e-16 m の差が残る。`protection` の節を持つ地形の記述はリポジトリに無いので、焼き直しの要る資産は無い。W4-WR17-HOLE-COOK の差し戻しの指摘 1（90 度回した細長い箱が境界の升目を取りこぼす）も、同じ関数の同じ丸めが原因。そのタスクが先にこの関数を直していたら、その形に合わせ、足りない分だけを直す。
+
+## W3-WR13-NAV-GRADE-P1: 配置の検査が、進む向きによって通れる斜面を持つナビ（NVNAV 0.1）を読めるようにする
+- status: todo
+- after: W3-WR13-NAV-GRADE
+- done-when: (1) `Scripts/Level/nvnav_reader.py` が NVNAV の版 0.0 と 0.1 を読む。ヘッダの長さ（128 / 192 バイト）、升目あたりのバイト数（10 / 11）、許す印のビット（`0x1F` / `0x3F`）を版ごとに 1 か所で決め、ヘッダ長・タイル表の開始位置・本体の開始位置・タイルの長さ・印の検査がすべてその値を使う。ほかの版は今と同じく `UnsupportedVersion` で拒む。
+  (2) 0.1 では、`Docs/Architecture/NVNAVv0.md` の「読み手の検査順」と統合後の `CookedNavLoader.cpp` に合わせ、同じ順番と同じ名前の理由で不正な入力を拒む。対象は、192 バイト未満（`HeaderTooSmall`）、位置 132〜191 の 0 以外の値（`ReservedFieldNonZero`）、絶対の上限が有限でない・通常の上限以下・90 度を超える（`InvalidBakeSettings`）、`0x10` なしで `0x20` が立つ升目（`InvalidCellData`）。
+  (3) `NvnavGrid` が傾斜の絶対の上限を、`NvnavTile` が升目の 11 バイト目の `DirectionalClearanceQ` を持つ。0.0 では、絶対の上限は 0、`DirectionalClearanceQ` は `ClearanceQ` と同じ値にする（C++ の読み手と同じ扱い）。
+  (4) `DirectionalSlope`（`0x20`）の升目は、`validate_level.py --nav` では今の急斜面と同じく通れない升目として扱う。傾斜の上限を個別に持たない通り手の通行と同じ意味で、この升目の `Region` は常に 0。この扱いを `nvnav_reader.py` のコメントに書く。通れない印の集合 `0x1D` は変えない。
+  (5) 0.0 のファイルの読み取り結果、拒む理由、`validate_level.py` の報告の内容は今と変わらない。
+  (6) `Docs/Architecture/NVNAVv0.md` の、`nvnav_reader.py` が 0.1 を拒むという説明を、層 0 だけの 0.0 と 0.1 を読むという説明に直す。
+  (7) (1)〜(5) を差分と C++ の読み手を突き合わせて確かめ、`PROGRESS.md` に書く。`verify` の文法の検査が通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- verify: `python -m py_compile Scripts/Level/validate_level.py Scripts/Level/nvnav_reader.py`
+- paths: Scripts/Level/nvnav_reader.py, Docs/Architecture/NVNAVv0.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W3-WR13-NAV-GRADE
+- notes: 統合ブランチの `nvnav_reader.py` と `task/W3-WR13-NAV-GRADE` のコードを読んで確かめた不具合。実行はしていない。今の読み手は版が (0, 0) でなければ `UnsupportedVersion` を返し、ヘッダ 128 バイト・升目あたり 10 バイト・印の上位 3 ビットの拒否も固定になっている。元のタスクの cook は、`absolute_max_slope_deg` が `max_walkable_slope_deg` より大きいときだけ 0.1 を書く。リポジトリのナビの記述にこの指定はまだ無いので、焼き直す資産は無い。層 1 以上のタイルを読むことは、このタスクに含めない。変更は Python と文書だけなので、`verify` はビルドの代わりに文法の検査にした。
