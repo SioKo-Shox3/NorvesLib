@@ -25430,3 +25430,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 動かす先を探す三角形の数の上限 `MaxRepairTriangleCount`（4096）は仮で、設定で変えられる。超えたら探さずに断る。
   - 試験・アプリの起動・撮影は回していない（回さない決まり）。まだどのシーンからも呼ばれないので、人が見る場所は無い。
   - 断るのは、乱数の格子の一部（96 格子のうち 5）と、いつも逆を向く勾配を渡したときだった。
+
+- U1 NVNAV のタイル表に層の番号を入れる: 着地(直し 0 回)
+- U2 升目とタイルの座標・キー・順番に層を入れ、格子・探索・照会・動く障害物の層を載せ替える: 着地(直し 0 回)
+- U3 経路の要求・結果・非同期の探索・焼いたタイルの写しが層を運び、AI の文書に決まりを書く: 着地(直し 0 回)
+
+## 2027-01-01 W4-WR24-NAV-KEY（run 20270101-144828 の反復 1、完了）
+- Done（完了条件の番号順）:
+  - (1) ナビの升目 `NavCellCoord` とタイル `NavTileCoord` に、層の番号 `Layer`（符号なし 16bit、0 = 地表）を足した。キーは `NavCoordKey`（層の番号と、今までと同じ Z・X の 64bit）にした。経路の要求は始点と終点の層（`NavPathRequestOptions` の `StartLayer`・`GoalLayer`）、結果は升目の列と点ごとの層（`GetPathLayers`）、動く障害物は押す層（`NavDynamicFootprint::Layer`）、NVNAV はタイル表の予約欄だった 2 バイトに層を持つ。非同期の探索の写しは、全部の層のタイルと、層を含む始点・終点を持つ。
+  - (2) 層 0 だけのとき、経路・費用・選ぶ順番の計算は変えていない。NVNAV は、小さな地形の全域と一部の 2 組を変更前と変更後の AssetCook で焼き、どちらもバイト単位で同じだった。
+  - (3) 層 1 以上のタイルは作っていない。探索は同じ層の隣だけに進み、層をまたぐ経路は求まらない。
+  - (4) `Docs/Architecture/AIModule.md` の「座標のキーと順番」と `Docs/Architecture/NVNAVv0.md` に、形と決まりを書いた。
+- 順番の決まり: 2 種類あり、どちらも層を最初に比べる。同じ費用のときの選ぶ順番（`NavCoordKey` の大小）は符号なしで、負の座標が後になる。タイルの一覧・押印・NVNAV の表（`NavCoordLess`）は符号つきで、負の座標が先になる。取り違えると、負の座標で経路が変わる。
+- 採った判断:
+  - NVNAV の版は上げていない。層 1 以上を含むファイルは、層を知らない読み手が予約欄か件数の検査で断る。
+  - 位置だけを渡す照会（`FindNearestWalkable`・`IsWalkable`・`NavRaycast`・`SampleCost`）、`NavObstacleComponent`、格子のデバッグ描画、操舵、匂いの道の要求は、地表を使うまま。`Game/Gameplay/Scent` は変えていない。
+- 後のタスクが知っておくこと:
+  - `{X, Z}` だけで座標を作ると地表になる。層のある座標から作り直すときは `Layer` も渡す。
+  - `SmoothNavPath` と `FinishNavPath` は、経路が 1 つの層に収まる前提で書いてある。門を通る経路を作るとき（W4-WR24-NAV-LAYERS）は、点ごとの層の入れ方と一緒に直す。
+  - 配置の検査が使う `Scripts/Level/nvnav_reader.py` は層 0 だけを読む。W4-WR24-NAV-BAKE で層 1 以上を焼くと、そのファイルは読めない。
+- 証拠（`.harness/runs/20270101-144828/`）: verify の 2 本は終了コード 0（`W4-WR24-NAV-KEY-verify-1-game.txt`・`W4-WR24-NAV-KEY-verify-2-assetcook.txt`）。焼いた結果の比べは `W4-WR24-NAV-KEY-U1-verify.txt`・`W4-WR24-NAV-KEY-U3-verify.txt`。
+- 回していないもの: 試験、ゲームの起動、撮影、計測（どれも回さない決まり）。経路が同じことは、変更前後のコードを並べて確かめた。
+- 人が見る場所: 新しく見えるものは無い。今と同じに動くことを見るなら、`--ai-nav-smoke`（動く箱を避けて目標に着く）。
+- Next: W3-WR13-NAV-GRADE。
+
+- W4-WR24-NAV-KEY 要起票: `CookedNavFormat.h:220` の `Layer` 追加により、従来の `CookedNavTileDesc{0, 0, 1}` は第3引数が `RegionCount` から `Layer` に変わります。通行可能な1セルの成分番号を1として書き出すと `RegionOutOfRange` になります。リポジトリ内の書き出し処理はメンバー名を指定して初期化しているため、今回確認した出力には影響しません。
