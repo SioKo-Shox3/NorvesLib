@@ -17,6 +17,19 @@ namespace NorvesLib::Math
     inline constexpr uint32_t TriangleMeshMaxSurfaces = 1024;
     inline constexpr double TriangleMeshMinStepRatio = 0x1p-22;
 
+    /// 単精度に復元した 3 点から、三角形の面積が 0 かどうかを調べる。
+    inline bool IsDecodedTriangleDegenerate(const Vector3& a, const Vector3& b, const Vector3& c) noexcept
+    {
+        const double bx = static_cast<double>(b.x) - a.x;
+        const double by = static_cast<double>(b.y) - a.y;
+        const double bz = static_cast<double>(b.z) - a.z;
+        const double cx = static_cast<double>(c.x) - a.x;
+        const double cy = static_cast<double>(c.y) - a.y;
+        const double cz = static_cast<double>(c.z) - a.z;
+        // 積和命令で片方の積だけが丸められるのを避けるため、外積の各成分で 2 つの積を直接比べる。
+        return by * cz == bz * cy && bz * cx == bx * cz && bx * cy == by * cx;
+    }
+
     /// 塊の GridMin から各軸に沿って数えた格子の数。
     struct TriangleMeshVertex
     {
@@ -113,8 +126,11 @@ namespace NorvesLib::Math
         Core::Container::VariableArray<TriangleMeshNode> Nodes;
         Core::Container::VariableArray<Core::Container::String> SurfaceNames; // 空の名前は既定の表面を表す。
 
-        /// GridMin と頂点を 64 ビット整数で足し、刻みを掛けて原点を足すまで倍精度で計算する。
+        /// メッシュ全体の格子点に刻みを掛け、原点を足すまで倍精度で計算する。
         /// 最後に一度だけ単精度に丸めると、別の塊でも同じ格子点は同じ座標になり、境に隙間ができない。
+        Vector3 DecodeGridPosition(int64_t x, int64_t y, int64_t z) const noexcept;
+
+        /// GridMin と頂点を 64 ビット整数で足し、メッシュ全体の格子点から座標を復元する。
         Vector3 DecodePosition(const TriangleMeshChunk& chunk, const TriangleMeshVertex& vertex) const noexcept;
 
         /// 塊の中の頂点番号から座標を求める。
@@ -122,7 +138,7 @@ namespace NorvesLib::Math
         AABB GetNodeBounds(const TriangleMeshChunk& chunk, const TriangleMeshNode& node) const noexcept;
         AABB GetChunkBounds(const TriangleMeshChunk& chunk) const noexcept;
 
-        /// 塊の中の三角形番号から表の単位法線を求める。刻みは全軸で共通なので格子上の外積と向きが同じになる。
+        /// 復元した 3 頂点から倍精度で外積を求め、正規化して表の単位法線を返す。
         Vector3 GetTriangleNormal(const TriangleMeshChunk& chunk, uint32_t triangleIndex) const noexcept;
 
         /// 三角形の通し番号を含む塊を二分探索する。範囲外なら Chunks.size() を返す。
@@ -154,4 +170,4 @@ namespace NorvesLib::Math
     /// 動的なメモリ確保や再帰を使わずに検査し、最初に見つけた問題を返す。
     [[nodiscard]] TriangleMeshStatus ValidateTriangleMesh(const TriangleMesh& mesh) noexcept;
     const char* GetTriangleMeshStatusName(TriangleMeshStatus status) noexcept;
-} // namespace NorvesLib::Math
+}

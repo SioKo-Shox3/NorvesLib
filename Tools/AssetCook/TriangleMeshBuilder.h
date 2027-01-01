@@ -67,4 +67,4 @@ namespace NorvesLib::Tools::AssetCook
 
     [[nodiscard]] TriangleMeshBuildResult BuildTriangleMesh(const TriangleMeshBuildInput& input,
                                                            const TriangleMeshBuildOptions& options = {});
-} // namespace NorvesLib::Tools::AssetCook
+}

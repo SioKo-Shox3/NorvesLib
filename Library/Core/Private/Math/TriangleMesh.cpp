@@ -259,15 +259,20 @@ namespace NorvesLib::Math
             }
             return Status::Success;
         }
-    } // namespace
+    }
+
+    Vector3 TriangleMesh::DecodeGridPosition(int64_t x, int64_t y, int64_t z) const noexcept
+    {
+        const double step = Step;
+        return Vector3(static_cast<float>(Origin.x + static_cast<double>(x) * step),
+                       static_cast<float>(Origin.y + static_cast<double>(y) * step),
+                       static_cast<float>(Origin.z + static_cast<double>(z) * step));
+    }
 
     Vector3 TriangleMesh::DecodePosition(const TriangleMeshChunk& chunk, const TriangleMeshVertex& vertex) const noexcept
     {
         const GridPoint point = ToGridPoint(chunk, vertex);
-        const double step = Step;
-        return Vector3(static_cast<float>(Origin.x + static_cast<double>(point.X) * step),
-                       static_cast<float>(Origin.y + static_cast<double>(point.Y) * step),
-                       static_cast<float>(Origin.z + static_cast<double>(point.Z) * step));
+        return DecodeGridPosition(point.X, point.Y, point.Z);
     }
 
     Vector3 TriangleMesh::GetVertexPosition(const TriangleMeshChunk& chunk, uint32_t vertexIndex) const noexcept
@@ -289,10 +294,18 @@ namespace NorvesLib::Math
     Vector3 TriangleMesh::GetTriangleNormal(const TriangleMeshChunk& chunk, uint32_t triangleIndex) const noexcept
     {
         const auto& triangle = Triangles[static_cast<size_t>(chunk.TriangleFirst) + triangleIndex];
-        const GridPoint cross = TriangleCross(*this, chunk, triangle);
-        const double x = static_cast<double>(cross.X);
-        const double y = static_cast<double>(cross.Y);
-        const double z = static_cast<double>(cross.Z);
+        const Vector3 a = GetVertexPosition(chunk, triangle.Vertices[0]);
+        const Vector3 b = GetVertexPosition(chunk, triangle.Vertices[1]);
+        const Vector3 c = GetVertexPosition(chunk, triangle.Vertices[2]);
+        const double bx = static_cast<double>(b.x) - a.x;
+        const double by = static_cast<double>(b.y) - a.y;
+        const double bz = static_cast<double>(b.z) - a.z;
+        const double cx = static_cast<double>(c.x) - a.x;
+        const double cy = static_cast<double>(c.y) - a.y;
+        const double cz = static_cast<double>(c.z) - a.z;
+        const double x = by * cz - bz * cy;
+        const double y = bz * cx - bx * cz;
+        const double z = bx * cy - by * cx;
         const double length = std::sqrt(x * x + y * y + z * z);
         return Vector3(static_cast<float>(x / length), static_cast<float>(y / length), static_cast<float>(z / length));
     }
@@ -387,6 +400,21 @@ namespace NorvesLib::Math
         {
             return Status::InvalidQuantization;
         }
+
+        // 全ての塊で復元した座標と刻みが有効だと分かってから、単精度に丸めた後の面積を調べる。
+        for (const auto& chunk : mesh.Chunks)
+        {
+            for (size_t i = 0; i < chunk.TriangleCount; ++i)
+            {
+                const auto& vertices = mesh.Triangles[chunk.TriangleFirst + i].Vertices;
+                if (IsDecodedTriangleDegenerate(mesh.GetVertexPosition(chunk, vertices[0]),
+                                                mesh.GetVertexPosition(chunk, vertices[1]),
+                                                mesh.GetVertexPosition(chunk, vertices[2])))
+                {
+                    return Status::DegenerateTriangle;
+                }
+            }
+        }
         return Status::Success;
     }
 
@@ -412,4 +440,4 @@ namespace NorvesLib::Math
         }
         return "Unknown";
     }
-} // namespace NorvesLib::Math
+}

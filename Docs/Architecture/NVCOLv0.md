@@ -158,7 +158,9 @@ FileSize         = NodeOffset + NodeCount * 16
 - 全ての塊と軸のうち最大の広がりを 65534 で割った値
 - 頂点の座標の絶対値の最大を 4194303（2²² − 1）で割った値
 
-格子に丸めた後で面積が 0 になった三角形を除く。同じ 3 点を同じ向きにたどる三角形は入力順で最初の 1 枚を残す。塊をまたぐ辺も含めて隣を調べ、辺を使う三角形が 1 枚だけ、3 枚以上、または 2 枚で向きが同じ場合は隣を決めない。
+格子上で面積が 0 の三角形を除く。格子上で面積があっても、単精度に復元した 3 頂点から倍精度で求めた外積の全成分が 0 なら、その三角形も除く。
+
+同じ 3 点を同じ向きにたどる三角形は入力順で最初の 1 枚を残す。塊をまたぐ辺も含めて隣を調べ、辺を使う三角形が 1 枚だけ、3 枚以上、または 2 枚で向きが同じ場合は隣を決めない。
 
 ### 見出し（64 バイト）
 
@@ -208,7 +210,7 @@ FileSize         = NodeOffset + NodeCount * 16
 
 ### 三角形（20 バイト）
 
-位置 0 に塊内の頂点番号 `Vertices`（u16[3]）、位置 6 にメッシュ内の表面番号 `Surface`（u16）、位置 8 に隣の三角形の番号 `Neighbors`（u32[3]）を置く。頂点を順に a、b、c とすると、表は `(b - a) × (c - a)` の向き。
+位置 0 に塊内の頂点番号 `Vertices`（u16[3]）、位置 6 にメッシュ内の表面番号 `Surface`（u16）、位置 8 に隣の三角形の番号 `Neighbors`（u32[3]）を置く。単精度に復元した頂点を順に a、b、c とする。表の単位法線は `(b - a) × (c - a)` を倍精度で求めて正規化したもの。
 
 `Neighbors[k]` は `Vertices[k]` から `Vertices[(k + 1) % 3]` へ向かう辺に対応する。ちょうど 2 枚が同じ辺を逆向きに使うとき、互いの三角形をメッシュ内の通し番号で指す。塊が違っても格子上の両端が一致すれば同じ辺とする。隣がない辺、3 枚以上が使う辺、2 枚が同じ向きに使う辺には「無し」を表す `0xFFFFFFFF` を入れる。
 
@@ -238,7 +240,7 @@ FileSize         = NodeOffset + NodeCount * 16
    4. `Convex` 以外の形で凸包の範囲を表す 4 欄のいずれかが 0 以外なら `ConvexRangeMismatch`。`Convex` の開始添字が表の連続性と食い違う、件数が頂点 4..256 または平面 4..512 の範囲外、または終端が表をはみ出す場合も `ConvexRangeMismatch`。
    5. `Convex` の全頂点の有限性を先に検査し、続いて平面ごとに各成分の有限性、法線の長さ、全頂点と平面の位置関係を検査する。非有限値は `NonFiniteValue`。法線の長さと 1 の差の絶対値が `1e-3` を超えるか、いずれかの頂点で `n·p + d > maxCoordinate * 1e-4 + 1e-6` なら `InvalidConvexHull`。`maxCoordinate` はその凸包の全頂点の全成分の絶対値の最大。長さと平面の式は倍精度で計算する。
    6. 全形状の検査後、凸包の頂点表または平面表に未使用の末尾があれば `ConvexRangeMismatch`。未使用のメッシュがあれば `TriangleMeshReferenceMismatch`。
-   7. メッシュの順に `Math::ValidateTriangleMesh` で中身を調べる。失敗時は下表の状態を返す。
+   7. メッシュの順に `Math::ValidateTriangleMesh` で中身を調べる。格子上の面積は頂点・表面・隣の番号を調べた直後に検査する。復元後の面積は、全ての塊で根の箱の座標が有限で、刻みが座標に対して細かすぎないと確認した後に検査する。失敗時は下表の状態を返す。
 7. **名前**。形の順に関節名を、続いてメッシュの順に各表面名を検査する。長さが `MaxJointNameBytes`（256 バイト）を超える、長さ 0 で位置が 0 以外、または参照が表の範囲外なら `StringOutOfRange`。bit0 が 1 で文字列表の詰め方が規則と違う場合も `StringOutOfRange`。参照先が不正な UTF-8 または U+0000 を含む場合は `InvalidString`。
 
 成功時の状態は `Success`。検査済みの形状データと `PayloadHash` を返す。
@@ -255,7 +257,7 @@ FileSize         = NodeOffset + NodeCount * 16
 | `TriangleMeshVertexIndexOutOfRange` | 頂点番号が塊の範囲外 |
 | `TriangleMeshSurfaceIndexOutOfRange` | 表面番号がメッシュの範囲外 |
 | `TriangleMeshNeighborIndexOutOfRange` | 隣の番号が範囲外か自分自身を指す |
-| `TriangleMeshDegenerateTriangle` | 格子上で三角形の面積が 0 |
+| `TriangleMeshDegenerateTriangle` | 格子上で面積が 0、または単精度に復元した 3 頂点から倍精度で求めた外積の全成分が 0 |
 | `TriangleMeshNeighborMismatch` | 指定された隣に、逆向きで元の三角形を指す辺がない |
 | `TriangleMeshInvalidNodeData` | 葉の予約ビットが 0 以外か、箱の最小値が最大値を超える |
 | `TriangleMeshNodeIndexOutOfRange` | 子の番号または葉が指す三角形の範囲が塊の外にある |

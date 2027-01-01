@@ -371,7 +371,8 @@ namespace NorvesLib::Tools::AssetCook
             return ab[1] * ac[2] == ab[2] * ac[1] && ab[2] * ac[0] == ab[0] * ac[2] && ab[0] * ac[1] == ab[1] * ac[0];
         }
 
-        void RemoveTriangles(Span<Triangle> triangles, Span<const GridPoint> grid, TriangleMeshBuildReport& report)
+        void RemoveTriangles(Span<Triangle> triangles, Span<const GridPoint> grid, const TriangleMesh& mesh,
+                             TriangleMeshBuildReport& report)
         {
             struct OrientedFace
             {
@@ -381,12 +382,18 @@ namespace NorvesLib::Tools::AssetCook
                 auto operator<=>(const OrientedFace&) const = default;
             };
 
+            const auto decode = [&](uint32_t vertex)
+            {
+                const auto& p = grid[vertex].Values;
+                return mesh.DecodeGridPosition(p[0], p[1], p[2]);
+            };
             VariableArray<OrientedFace> faces;
             faces.reserve(triangles.size());
             for (size_t i = 0; i < triangles.size(); ++i)
             {
                 auto& vertices = triangles[i].Vertices;
-                if (IsDegenerate(triangles[i], grid))
+                if (IsDegenerate(triangles[i], grid) ||
+                    Math::IsDecodedTriangleDegenerate(decode(vertices[0]), decode(vertices[1]), decode(vertices[2])))
                 {
                     vertices[0] = InvalidIndex;
                     ++report.DegenerateTriangleCount;
@@ -722,7 +729,7 @@ namespace NorvesLib::Tools::AssetCook
             report.NodeCount = mesh.Nodes.size();
             return true;
         }
-    } // namespace
+    }
 
     TriangleMeshBuildResult BuildTriangleMesh(const TriangleMeshBuildInput& input, const TriangleMeshBuildOptions& options)
     {
@@ -776,7 +783,7 @@ namespace NorvesLib::Tools::AssetCook
             report.Step = step;
             grid = Quantize(positions, triangles, origin, step);
         }
-        RemoveTriangles(triangles, grid, report);
+        RemoveTriangles(triangles, grid, mesh, report);
         if (report.TriangleCount == 0)
         {
             result.Status = Status::NoTriangles;
@@ -800,4 +807,4 @@ namespace NorvesLib::Tools::AssetCook
         result.Status = Status::Success;
         return result;
     }
-} // namespace NorvesLib::Tools::AssetCook
+}
