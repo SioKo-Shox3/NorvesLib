@@ -2,10 +2,10 @@
 #pragma once
 
 #include "Component/Component.h"
+#include "Vegetation/TrailDepositQueue.h"
 
 namespace NorvesLib::Core::Vegetation
 {
-    class TrailDepositQueue;
     class Vegetation;
 }
 
@@ -28,6 +28,12 @@ namespace NorvesLib::Core::Component
         void OnDisabled() override;
         void OnOwnerDeactivated() override;
 
+        // 跳ぶ・落ちる物では、移動を制御する側の接地判定を渡す。固定歩の終わりに毎回呼ぶ。
+        // true でも地面の高さを確かめる。既定の nullptr に戻すと地面の照会だけで決める。
+        using GroundedCheck = bool (*)(const Entity& owner);
+        void SetGroundedCheck(GroundedCheck check);
+
+        // 歩と歩の間だけ Tick を止めて動かすと休止を検知できないため、その場合も呼ぶ。
         // 短い瞬間移動でも、直前の歩までの移動を残して次の歩との間を切る。
         void MarkTeleported();
 
@@ -39,7 +45,8 @@ namespace NorvesLib::Core::Component
         PROPERTY(uint64_t, WalkerId)
         // 持ち主の原点から足元までの高さ（m）。既定は 0。原点が中心にある場合は足元までの高さを入れる。
         PROPERTY(float, GroundOffset)
-        // 足元と地面の高さの差がこの値（m）以内なら接地とみなす。既定は 0.3（仮）。
+        // 足元と地面の高さの差の許容値（m）。既定は 0.15（仮）。
+        // 照会だけでは低い跳躍と接地を見分けられないので狭くする。丸い底の体は斜面で足元が少し浮くので 0 にはしない。
         PROPERTY(float, GroundTolerance)
         // 固定歩の間の 3 次元の移動がこの距離（m）を超えたら瞬間移動とみなす。既定は 3.0（仮）。
         // 可変更新の移動は 1 フレーム分が一つの歩にまとまるため、遅いフレームの移動距離より大きくする。
@@ -58,12 +65,14 @@ namespace NorvesLib::Core::Component
         bool Validate(const Math::Vector3& position);
         bool IsGrounded(const Entity& owner, const Math::Vector3& position) const;
         void Sample();
-        void Deposit(float minDistance);
+        void FlushRemainder();
+        void ClearRemainder();
         void EndSegment();
 
         TrailDepositGatherer* m_Gatherer = nullptr;
-        Math::Vector2 m_StartXZ{};
-        Math::Vector3 m_Previous{};
+        GroundedCheck m_GroundedCheck = nullptr;
+        Vegetation::TrailDepositQueue::PendingSegment m_Pending{};
+        float m_PreviousY = 0.0f;
         bool m_bContinuing = false;
         bool m_bWarnedInvalid = false;
     };
@@ -74,6 +83,7 @@ namespace NorvesLib::Core::Component
     public:
         explicit TrailDepositGatherer(Vegetation::TrailDepositQueue& queue) : m_Queue(queue)
         {
+            m_Queue.m_Gatherer = this;
         }
         ~TrailDepositGatherer();
         TrailDepositGatherer(const TrailDepositGatherer&) = delete;
@@ -82,6 +92,8 @@ namespace NorvesLib::Core::Component
     private:
         friend class TrailDepositComponent;
         friend class Vegetation::Vegetation;
+        friend class Vegetation::TrailDepositQueue;
+        void AppendRemainders(Container::VariableArray<Vegetation::TrailDepositQueue::PendingSegment>& segments, bool consume);
         void Register(TrailDepositComponent& component);
         void Unregister(TrailDepositComponent& component);
         void EnsureFixedEnd();

@@ -34,7 +34,7 @@ namespace NorvesLib::Core::Component
         Width = 0.5f;
         WalkerId = 0;
         GroundOffset = 0.0f;
-        GroundTolerance = 0.3f;
+        GroundTolerance = 0.15f;
         TeleportDistance = 3.0f;
         MinDistance = 0.05f;
     }
@@ -90,6 +90,11 @@ namespace NorvesLib::Core::Component
         EndSegment();
     }
 
+    void TrailDepositComponent::SetGroundedCheck(GroundedCheck check)
+    {
+        m_GroundedCheck = check;
+    }
+
     void TrailDepositComponent::MarkTeleported()
     {
         EndSegment();
@@ -116,6 +121,11 @@ namespace NorvesLib::Core::Component
 
     bool TrailDepositComponent::IsGrounded(const Entity& owner, const Math::Vector3& position) const
     {
+        if (m_GroundedCheck && !m_GroundedCheck(owner))
+        {
+            return false;
+        }
+
         const float footY = position.y - GroundOffset;
         const float tolerance = GroundTolerance;
         const Math::Vector3 origin(position.x, footY + tolerance, position.z);
@@ -136,27 +146,33 @@ namespace NorvesLib::Core::Component
             !ground.bValid || hit.Point.y - ground.Height <= tolerance;
     }
 
-    void TrailDepositComponent::Deposit(float minDistance)
+    void TrailDepositComponent::ClearRemainder()
     {
-        const double dx = static_cast<double>(m_Previous.x) - m_StartXZ.x;
-        const double dz = static_cast<double>(m_Previous.z) - m_StartXZ.y;
-        const double distanceSquared = dx * dx + dz * dz;
-        if (distanceSquared > 0.0 && distanceSquared >= static_cast<double>(minDistance) * minDistance)
-        {
-            m_Gatherer->m_Queue.Add(WalkerId, {m_StartXZ.x, m_StartXZ.y, m_Previous.x, m_Previous.z, Width, Weight});
-            // 時計の進行中などで断られても、同じ移動を次の歩で足し直さない。
-            m_StartXZ = {m_Previous.x, m_Previous.z};
-        }
+        // 最後に接地した終点は次の歩の始点として残す。
+        auto& movement = m_Pending.Movement;
+        movement.StartX = movement.EndX;
+        movement.StartZ = movement.EndZ;
+    }
+
+    void TrailDepositComponent::FlushRemainder()
+    {
+        m_Gatherer->m_Queue.AddPending(m_Pending);
+        ClearRemainder();
     }
 
     void TrailDepositComponent::EndSegment()
     {
-        // 歩の間に設定が変わることもある。最後に接地していた位置までの端数だけを残す。
-        if (m_bContinuing && Validate(m_Previous))
+        if (m_bContinuing)
         {
-            Deposit(0.0f);
+            // 歩の間に設定が不正になっても警告する。直前までの端数には記録済みの値を使う。
+            if (!m_bWarnedInvalid)
+            {
+                const auto& last = m_Pending.Movement;
+                Validate({last.EndX, m_PreviousY, last.EndZ});
+            }
+            FlushRemainder();
+            m_bContinuing = false;
         }
-        m_bContinuing = false;
     }
 
     void TrailDepositComponent::Sample()
@@ -170,49 +186,82 @@ namespace NorvesLib::Core::Component
         }
 
         const auto position = owner->GetWorldTransform().position;
-        if (!Validate(position))
-        {
-            m_bContinuing = false;
-            return;
-        }
-
-        if (m_bContinuing)
-        {
-            const double dx = static_cast<double>(position.x) - m_Previous.x;
-            const double dy = static_cast<double>(position.y) - m_Previous.y;
-            const double dz = static_cast<double>(position.z) - m_Previous.z;
-            const double distanceSquared = dx * dx + dy * dy + dz * dz;
-            if (distanceSquared == 0.0)
-            {
-                return;
-            }
-            if (distanceSquared > static_cast<double>(TeleportDistance) * TeleportDistance)
-            {
-                EndSegment();
-            }
-        }
-        if (!IsGrounded(*owner, position))
+        if (!Validate(position) || !IsGrounded(*owner, position))
         {
             EndSegment();
             return;
         }
 
-        m_Previous = position;
+        auto& movement = m_Pending.Movement;
+        if (m_bContinuing)
+        {
+            const double dx = static_cast<double>(position.x) - movement.EndX;
+            const double dy = static_cast<double>(position.y) - m_PreviousY;
+            const double dz = static_cast<double>(position.z) - movement.EndZ;
+            if (dx * dx + dy * dy + dz * dz > static_cast<double>(TeleportDistance) * TeleportDistance)
+            {
+                EndSegment();
+            }
+        }
+
+        // 刻みが来る前に日が変わることもある。直前の歩までの移動はその時の値で渡す。
+        const auto day = m_Gatherer->m_Queue.CurrentDay();
+        if (m_bContinuing && (m_Pending.Key.Day != day || m_Pending.Key.Walker != WalkerId ||
+                              movement.WidthMeters != Width || movement.Weight != Weight))
+        {
+            FlushRemainder();
+        }
+        m_Pending.Key = {day, WalkerId};
+        movement.WidthMeters = Width;
+        movement.Weight = Weight;
+        movement.EndX = position.x;
+        movement.EndZ = position.z;
+        m_PreviousY = position.y;
         if (!m_bContinuing)
         {
-            m_StartXZ = {position.x, position.z};
+            ClearRemainder();
             m_bContinuing = true;
             return;
         }
-        Deposit(MinDistance);
+
+        const double dx = static_cast<double>(position.x) - movement.StartX;
+        const double dz = static_cast<double>(position.z) - movement.StartZ;
+        const double distanceSquared = dx * dx + dz * dz;
+        if (distanceSquared > 0.0 && distanceSquared >= static_cast<double>(MinDistance) * MinDistance)
+        {
+            FlushRemainder();
+        }
     }
 
     TrailDepositGatherer::~TrailDepositGatherer()
     {
+        m_Queue.m_Gatherer = nullptr;
+        DiscardHistory();
         for (auto* component : m_Components)
         {
-            component->m_bContinuing = false;
             component->m_Gatherer = nullptr;
+        }
+    }
+
+    void TrailDepositGatherer::AppendRemainders(
+        Container::VariableArray<Vegetation::TrailDepositQueue::PendingSegment>& segments, bool consume)
+    {
+        // 刻みと保存で同じ登録順を使う。世界の端を越える端数はどちらにも含めない。
+        for (auto* component : m_Components)
+        {
+            if (!component->m_bContinuing)
+            {
+                continue;
+            }
+            const auto& pending = component->m_Pending;
+            if (m_Queue.IsValidMovement(m_Queue.m_Field, pending.Movement))
+            {
+                segments.push_back(pending);
+            }
+            if (consume)
+            {
+                component->ClearRemainder();
+            }
         }
     }
 
@@ -237,6 +286,7 @@ namespace NorvesLib::Core::Component
     {
         for (auto* component : m_Components)
         {
+            component->m_Pending = {};
             component->m_bContinuing = false;
         }
     }

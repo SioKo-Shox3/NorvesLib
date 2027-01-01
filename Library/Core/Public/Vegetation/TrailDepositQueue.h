@@ -4,6 +4,12 @@
 #include "Container/Map.h"
 #include "Vegetation/TrailField.h"
 
+namespace NorvesLib::Core::Component
+{
+    class TrailDepositComponent;
+    class TrailDepositGatherer;
+}
+
 namespace NorvesLib::Core::Vegetation
 {
     struct TrailDepositQueueConfig
@@ -56,6 +62,8 @@ namespace NorvesLib::Core::Vegetation
 
     private:
         friend class Vegetation;
+        friend class Component::TrailDepositComponent;
+        friend class Component::TrailDepositGatherer;
 
         struct GroupKey
         {
@@ -94,11 +102,14 @@ namespace NorvesLib::Core::Vegetation
         void ApplySave(SavedState&& saved, VegetationRestoreResult trailResult) noexcept;
         void Clear() noexcept;
         static bool IsValidMovement(const TrailField& field, const TrailMovement& movement) noexcept;
+        int64_t CurrentDay() const noexcept;
+        bool AddPending(const PendingSegment& segment) noexcept;
         void CompactIfFull() noexcept;
         void Accumulate(size_t count) noexcept;
 
         const WorldSimulationClock& m_Clock;
         TrailField& m_Field;
+        Component::TrailDepositGatherer* m_Gatherer = nullptr;
         TrailDepositQueueConfig m_Config;
         Container::VariableArray<PendingSegment> m_Segments;
         Container::Map<GroupKey, Group> m_Groups;

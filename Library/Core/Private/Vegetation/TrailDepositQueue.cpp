@@ -1,6 +1,7 @@
 ﻿// 線分を短く分け、各升目を通った距離に応じて日と通り手ごとにまとめる。
 #include "Vegetation/TrailDepositQueue.h"
 
+#include "Component/TrailDepositComponent.h"
 #include "Logging/LogMacros.h"
 #include "SimulationSave.h"
 #include "TrailFieldSave.h"
@@ -34,15 +35,24 @@ namespace NorvesLib::Core::Vegetation
                                   movement.WidthMeters, movement.Weight, nullptr);
     }
 
+    int64_t TrailDepositQueue::CurrentDay() const noexcept
+    {
+        return m_Clock.m_TotalMicroseconds / WorldSimulationClock::MicrosecondsPerDay;
+    }
+
     bool TrailDepositQueue::Add(TrailWalkerId walker, const TrailMovement& movement) noexcept
     {
-        if (m_Clock.IsBusy() || !IsValidMovement(m_Field, movement))
+        return AddPending({{CurrentDay(), walker}, movement});
+    }
+
+    bool TrailDepositQueue::AddPending(const PendingSegment& segment) noexcept
+    {
+        if (m_Clock.IsBusy() || !IsValidMovement(m_Field, segment.Movement))
         {
             return false;
         }
 
-        const auto day = m_Clock.m_TotalMicroseconds / WorldSimulationClock::MicrosecondsPerDay;
-        m_Segments.push_back({{day, walker}, movement});
+        m_Segments.push_back(segment);
         CompactIfFull();
         return true;
     }
@@ -76,14 +86,16 @@ namespace NorvesLib::Core::Vegetation
         Write(bytes, DepositSaveVersion);
         Write(bytes, config.ChunkSizeMeters);
         Write(bytes, m_Field.m_CellsPerSide);
-        Write(bytes, static_cast<uint64_t>(m_Segments.size()));
-        for (const auto& [key, movement] : m_Segments)
+        // 保存で端数を使い切ると次の歩で線分の切れ目が変わるため、端数だけを別に写す。
+        Container::VariableArray<PendingSegment> remainders;
+        if (m_Gatherer)
         {
-            // 受付後に世界の端が動いた場合も、復元できない線分は書かない。
-            if (!IsValidMovement(m_Field, movement))
-            {
-                return false;
-            }
+            m_Gatherer->AppendRemainders(remainders, false);
+        }
+        Write(bytes, static_cast<uint64_t>(m_Segments.size() + remainders.size()));
+        const auto writeSegment = [&bytes](const PendingSegment& segment)
+        {
+            const auto& [key, movement] = segment;
             Write(bytes, key.Walker);
             Write(bytes, key.Day);
             Write(bytes, movement.StartX);
@@ -92,6 +104,19 @@ namespace NorvesLib::Core::Vegetation
             Write(bytes, movement.EndZ);
             Write(bytes, movement.WidthMeters);
             Write(bytes, movement.Weight);
+        };
+        for (const auto& segment : m_Segments)
+        {
+            // 受付後に世界の端が動いた場合も、復元できない線分は書かない。
+            if (!IsValidMovement(m_Field, segment.Movement))
+            {
+                return false;
+            }
+            writeSegment(segment);
+        }
+        for (const auto& remainder : remainders)
+        {
+            writeSegment(remainder);
         }
 
         // 寸法が変わった升目は、次に線分をまとめるときと同じく除く。
@@ -292,7 +317,15 @@ namespace NorvesLib::Core::Vegetation
 
     void TrailDepositQueue::OnWorldSimulationStep(WorldSimulationPhase phase, const WorldSimulationStep& step) noexcept
     {
-        if (phase != WorldSimulationPhase::TrailDeposit || (m_Segments.empty() && m_Groups.empty()))
+        if (phase != WorldSimulationPhase::TrailDeposit)
+        {
+            return;
+        }
+        if (m_Gatherer)
+        {
+            m_Gatherer->AppendRemainders(m_Segments, true);
+        }
+        if (m_Segments.empty() && m_Groups.empty())
         {
             return;
         }
@@ -300,7 +333,7 @@ namespace NorvesLib::Core::Vegetation
         Accumulate(m_Segments.size());
         // 段の実行中、時計の通算は直前の刻みの終わりを指す。
         constexpr auto perDay = WorldSimulationClock::MicrosecondsPerDay;
-        const auto start = m_Clock.m_TotalMicroseconds / perDay;
+        const auto start = CurrentDay();
         const auto end = static_cast<int64_t>(step.StepIndex) * m_Clock.m_StepMicroseconds / perDay;
         using Day = TrailField::DepositDay;
         for (const auto& [key, group] : m_Groups)
