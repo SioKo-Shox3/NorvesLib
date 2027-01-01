@@ -54,6 +54,8 @@ namespace NorvesLib::Tools::AssetCook
     };
 
     // スペックと参照入力を読み、登録した層を計算して NVTRN にまとめる。
+    // outGrassDensity を指定すると、成功時に適性を掛ける前の密度を全体格子の順で返す。recipe がなければ空にする。
     [[nodiscard]] bool CookTerrainSpecFile(const std::filesystem::path& specPath, TerrainSpecCookResult& outResult,
-                                           Core::Container::AnsiString& outError);
+                                           Core::Container::AnsiString& outError,
+                                           Core::Container::VariableArray<double>* outGrassDensity = nullptr);
 } // namespace NorvesLib::Tools::AssetCook

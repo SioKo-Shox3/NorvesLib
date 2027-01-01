@@ -23,7 +23,7 @@ namespace NorvesLib::Core::Vegetation
     class GrassField;
 
     /**
-     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、世界の時計と植生の状態を持つ。
+     * @brief GameThread 専用。草の場を借用し、枯れ度マップ、保護地図、世界の時計と植生の状態を持つ。
      * 日数は呼び手が時計の Advance で進める。EnvironmentSystem の時刻とは連動しない。
      */
     class Vegetation
@@ -45,7 +45,12 @@ namespace NorvesLib::Core::Vegetation
         bool ResetSimulation() noexcept;
         /** @brief 時計と植生を進めずに保存する。失敗時は出力を変えない。 */
         bool SerializeSimulation(Container::VariableArray<uint8_t>& outBytes) const noexcept;
-        /** @brief 時計と植生を復元し、付いているチャンクを今の刻みまで進める。Advance 中や入力の問い合わせ中は断る。 */
+        /**
+         * @brief 時計と植生を復元し、外れているチャンクも含めて保存時の刻みまで進める。
+         * 遅れていた刻みの入力を問い合わせるため、入力の持ち主は先に復元しておくこと。
+         * 遅れた分には保存した凍結の強さを使い、続きは次の刻みの始めにある地図に従う。
+         * Advance 中や入力の問い合わせ中は断る。
+         */
         VegetationRestoreResult RestoreSimulation(Container::Span<const uint8_t> bytes) noexcept;
 
         /** @brief 場を借用して登録する。null または別の場が登録済みなら false。同じ場の再登録は成功する。 */

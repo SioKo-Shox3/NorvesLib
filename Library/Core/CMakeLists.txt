@@ -95,6 +95,7 @@ set(PRIVATE_SOURCES
     Private/Vegetation/WorldSimulationClock.cpp
     Private/Vegetation/VegetationState.cpp
     Private/Vegetation/GrassField.cpp
+    Private/Vegetation/GrassVegetationApplier.cpp
     Private/Vegetation/GrassFieldAsset.cpp
     Private/Vegetation/TerrainGroundHeightSource.cpp
     Private/Vegetation/Vegetation.cpp
@@ -881,6 +882,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/WorldSimulationClock.h
     Public/Vegetation/VegetationState.h
     Public/Vegetation/GrassField.h
+    Public/Vegetation/GrassVegetationApplier.h
     Public/Vegetation/GrassFieldAsset.h
     Public/Vegetation/TerrainGroundHeightSource.h
     Public/Vegetation/Vegetation.h

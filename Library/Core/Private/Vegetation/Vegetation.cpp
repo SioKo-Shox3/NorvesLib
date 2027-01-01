@@ -12,6 +12,7 @@ namespace NorvesLib::Core::Vegetation
 {
     Vegetation::Vegetation() noexcept
     {
+        m_State.SetProtectionMap(&m_ProtectionMap);
         m_Clock.m_pReadingInput = &m_State.m_bInSource;
         m_Clock.RegisterStage(WorldSimulationPhase::VegetationApproach, &m_State);
     }
@@ -58,14 +59,7 @@ namespace NorvesLib::Core::Vegetation
             return VegetationRestoreResult::Busy;
         }
 
-        Container::VariableArray<VegetationState::DetachedChunk> pending;
-        const auto result = m_State.Restore(bytes, m_Clock, pending);
-        // 追いつきでは入力を問い合わせるため、入力の持ち主もすべて復元してから進める。
-        for (auto& chunk : pending)
-        {
-            m_State.CatchUp(chunk);
-        }
-        return result;
+        return m_State.Restore(bytes, m_Clock);
     }
 
     bool Vegetation::RegisterGrassField(GrassField* pField)

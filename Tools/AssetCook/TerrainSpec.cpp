@@ -523,7 +523,8 @@ namespace NorvesLib::Tools::AssetCook
         return true;
     }
 
-    bool CookTerrainSpecFile(const std::filesystem::path& specPath, TerrainSpecCookResult& outResult, AnsiString& outError)
+    bool CookTerrainSpecFile(const std::filesystem::path& specPath, TerrainSpecCookResult& outResult, AnsiString& outError,
+                             VariableArray<double>* outGrassDensity)
     {
         outError.clear();
         std::error_code pathError;
@@ -622,6 +623,11 @@ namespace NorvesLib::Tools::AssetCook
 
         // 各層が持つ全体格子の配列は、タイルの書き出しが終われば不要になる。
         candidate.Spec.Layers.clear();
+        if (outGrassDensity)
+        {
+            const auto density = grid.GetField(TerrainGridField::GrassDensity);
+            outGrassDensity->assign(density.begin(), density.end());
+        }
         outResult = std::move(candidate);
         return true;
     }
