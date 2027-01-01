@@ -1042,12 +1042,16 @@ set 0 / binding 2、`std140`、16 バイト整列、合計 **64 バイト**。C+
 
 | set / binding | GLSL 宣言 | C++ の束縛 |
 |---|---|---|
-| 0 / 0 | 形式付き `readonly image2D uPreviousGrid` | `BindStorageTexture` で移動前の画像を渡す |
-| 0 / 1 | 形式付き `writeonly image2D uCurrentGrid` | `BindStorageTexture` で書き先の画像を渡す |
+| 0 / 0 | 形式付き `readonly image2D uPreviousGrid` | `BindStorageTexture` で読む画像を渡す。移動の 1 回目は移動前の画像、2 回目は作業用の画像 |
+| 0 / 1 | 形式付き `writeonly image2D uCurrentGrid` | `BindStorageTexture` で書く画像を渡す。移動の 1 回目は作業用の画像、2 回目は元の画像 |
 | 0 / 2 | `std140 uniform GridSimulationWindowConstants` | `BindConstantBuffer` でこの格子の窓の定数を渡す |
 
-初期化時は同じ画像を binding 0 と 1 に指定し、書き込みだけを行う。移動時は書く升目 `p` に対して `q = p + Shift` を求める。
+初期化時は同じ画像を binding 0 と 1 に指定し、書き込みだけを行う。
+
+移動時は「今」と「前」の画像それぞれについて窓のシェーダーを 2 回ずつ実行する。格子 1 個につき dispatch は 4 回になる。
+1 回目は元の画像から作業用の画像へ `Shift` だけずらして写す。書く升目 `p` に対して `q = p + Shift` を求める。
 `q` が移動前の画像の範囲内ならその升目の値を写し、範囲外なら `BoundaryValue` を書く。
+2 回目は `Shift` を 0 にして、作業用の画像から元の画像へそのまま写し戻す。
 
 ### 格子の画像形式
 

@@ -25714,3 +25714,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 同じ `TotalTime` の 2 回目の更新は、`bReset` の要求も含めて省く（`WorldFieldPass` と同じ扱い）。
   - 判断: 記録の無いフレームと `bEnabled` が false の間も時計の起点を進めるようにした（U8）。止めていた時間が再開のときにまとめて回るのを避けるため。
 - U9 評価の差し戻し 4 点を直す(窓の移動で今と前を残す・実行回数の上限を登録の設定にする・同じ時刻でも窓を判定する・段が無くても時計を確定する): 着地(直し 0 回)
+- U10 使い方の文書と GPU の並びの一覧を、差し戻しの直しに合わせる: 着地(直し 0 回)
