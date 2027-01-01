@@ -416,7 +416,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-HOLE-FIELD: 高さ場の問い合わせと当たりが、穴の升目を地面として扱わない
-- status: todo
+- status: done
 - after: W4-WR17-HOLE-COOK
 - gr: WR17
 - done-when: (1) `TerrainHeightField` が `HOL0` を持ち、位置・升目から穴かどうかを引ける。(2) レイ・重なり・掃引・剛体との接触（`ConvexHeightFieldContact`）が穴の升目を飛ばす。段 1〜3 の問い合わせは、覆う升目に穴があれば最細段で調べる。(3) `GroundSample` に穴の印を足し、`SampleGround` は穴の上で false を返す（高さと印は入れる）。`RaycastGround` は穴を通り抜ける。(4) `SampleHeight` は今と同じ値を返す。(5) 保存された対応から升目の穴の番号を引き、番号ごとに開いている・塞いでいるを切り替えられる。始めは塞いでいる（当たりも問い合わせも地表のまま）。当たりと、対応する蓋のメッシュの表示を同時に切り替える。(6) 層が無ければ結果と費用が今と同じ。
