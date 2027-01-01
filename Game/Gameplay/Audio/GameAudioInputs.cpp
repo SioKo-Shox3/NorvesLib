@@ -152,6 +152,15 @@ namespace Game::Gameplay::Audio
         Teardown();
     }
 
+    void GameAudioInputs::SetCanopyDensitySettings(const Core::Rendering::CanopyDensitySettings& settings)
+    {
+        m_CanopySettings = settings;
+        if (m_Inputs)
+        {
+            m_Inputs->Source.SetCanopyDensitySettings(m_CanopySettings);
+        }
+    }
+
     void GameAudioInputs::ReleaseAudioBindings()
     {
         m_NoiseBridge.reset();
@@ -230,6 +239,7 @@ namespace Game::Gameplay::Audio
     void GameAudioInputs::CreateInputs()
     {
         m_Inputs = Core::Container::MakeUnique<Inputs>(*this, *m_Engine, *m_Clock);
+        m_Inputs->Source.SetCanopyDensitySettings(m_CanopySettings);
         if (auto* audio = AudioModule::FindAudioModule(Core::Module::GetModuleRegistry()))
         {
             if (auto* footsteps = audio->GetFootstepSystem())
