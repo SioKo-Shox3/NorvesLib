@@ -852,7 +852,7 @@ TileIndexByCoord は `TileZ * TileCountX + TileX` から Tiles の番号を引�
 | [散布の標本器](../../Tools/AssetCook/ScatterPlacement.cpp) | `HGT0` と、種の条件で参照する密度レイヤ・`MSK0`。埋め込みは非圧縮の R8・RG8・RGBA8 で、指定のチャンネルが必要 |
 | [草の場の cook](../../Tools/AssetCook/GrassFieldCooker.cpp) | `GRS0`（R8）と `MSK0`（RGBA8）が必須 |
 | [実行時の高さ場](../../Library/Core/Private/Rendering/Terrain/TerrainHeightField.cpp) | `HGT0` が必須。`SPL0`・`SPL1`（RGBA8）と `PDL0`（R8）は任意。`SPL1` は `SPL0` があるときだけ読む |
-| [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | 実行時の高さ場と同じレイヤに加え、`WDP0`（R16 または R8）があれば読む |
+| [ナビの cook](../../Library/Modules/AI/Private/AI/Navigation/NavTerrainSources.cpp) | `HGT0` が必須。`WDP0`（R16 または R8）は任意 |
 
 `HGT0` は `GetHeightSample` と `DecodeHeightM` で参照する。
 埋め込み NVTEX の標本を直接読むときは `GetLayerBlob(tileIndex, layerIndex)` の結果を

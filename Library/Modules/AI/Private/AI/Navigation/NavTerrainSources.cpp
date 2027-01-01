@@ -34,6 +34,28 @@ namespace NorvesLib::Modules::AI
             return sample.bValid ? ComputeNavGrassQ(sample.Density, sample.HeightMeters, settings) : 0;
         }
 
+        // ナビで使わない層の展開や形式の検査を避けるため、高さ場には HGT0 だけを渡す。
+        Asset::CookedTerrainData MakeHeightOnlyTerrain(const Asset::CookedTerrainData& terrain)
+        {
+            Asset::CookedTerrainData heightOnly = terrain;
+            heightOnly.Layers.clear();
+            heightOnly.LayerRanges.clear();
+            const int32_t layerIndex = terrain.FindLayer(Asset::CookedTerrainFormatV0::HeightLayerFourCC);
+            if (layerIndex < 0)
+            {
+                return heightOnly;
+            }
+
+            const uint32_t heightLayer = static_cast<uint32_t>(layerIndex);
+            heightOnly.Layers.push_back(terrain.Layers[heightLayer]);
+            for (size_t i = 0; i < terrain.Tiles.size(); ++i)
+            {
+                const auto* range = terrain.GetLayerRange(static_cast<uint32_t>(i), heightLayer);
+                heightOnly.LayerRanges.push_back(range ? *range : Asset::CookedTerrainLayerRange{});
+            }
+            return heightOnly;
+        }
+
         // 高さ場の生成で寸法とタイル座標を検証した後、同じ標本配置に水深を展開する。
         bool ReadWaterLayer(const Asset::CookedTerrainData& terrain, Core::Container::VariableArray<float>& depths,
                             Core::Container::AnsiString& outError)
@@ -161,7 +183,21 @@ namespace NorvesLib::Modules::AI
     bool CookedTerrainNavSource::Initialize(const Asset::CookedTerrainData& terrain, const Core::Vegetation::GrassField* grass,
                                            const NavGrassCostSettings& settings, Core::Container::AnsiString& outError)
     {
-        auto heightField = Terrain::TerrainHeightField::CreateFromCookedTerrain(terrain, outError);
+        Core::Container::TSharedPtr<const Terrain::TerrainHeightField> heightField;
+        try
+        {
+            heightField = Terrain::TerrainHeightField::CreateFromCookedTerrain(MakeHeightOnlyTerrain(terrain), outError);
+        }
+        catch (const std::bad_alloc&)
+        {
+            outError = "NVTRN の HGT0 を取り出すメモリを確保できません";
+            return false;
+        }
+        catch (const std::length_error&)
+        {
+            outError = "NVTRN の HGT0 を取り出すための配列が格納上限を超えています";
+            return false;
+        }
         if (!heightField)
         {
             return false;
