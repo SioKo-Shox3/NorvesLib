@@ -25451,3 +25451,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 今の時点では、穴を書いても区画のメッシュは穴の所を描いたまま。蓋もまだ焼けない（どちらも U5）。
   - 文書と実装が違う所が 2 つ残っている（蓋の論理パスの長さの数え方と、区画のメッシュが穴の升目をどこから読むか）。U5 で文書を実装に合わせる。
 - U5 区画のメッシュから穴の升目を抜き、蓋のメッシュを焼き、通しで確かめる: 着地(直し 1 回)
+## 2027-01-01 W4-WR17-HOLE-COOK（run 20270101-145108 の反復 3、完了）
+- Done: 地形の穴を、記述から区画のメッシュと蓋のメッシュまで焼けるようにした。`--generate terrain-tile:nvtrn:<x>,<z>` は穴の升目の三角形を出さない。`--generate terrain-tile:nvtrn:hole-lid:<id>` は、穴を塞ぐ蓋（元の地表と同じ位置・法線・UV の小さなメッシュ）を焼く。
+  - 粗い段: 穴の縁の頂点を固定するだけでは、簡略化で裏返った三角形が穴を覆うことがあった。穴が掛かる区画と蓋では、真上から見て裏返る簡略化の候補を、クラスタのグループごとに断る（`BakeMeshLodDag` の `bRejectTopViewFolds`。既定は無効）。
+  - 確かめ（穴）: 穴が掛かる区画 15 個と蓋 23 枚を焼いて読み直し、LOD の全段・誤差による切り方 217 通り・フォールバックのどれでも、穴の覆い・地面の抜けと重なり・縁の辺の欠けが 0 件。区画と蓋を合わせると、近景の全部の升目がちょうど 1 回ずつ覆われる。
+  - 確かめ（変わらないこと）: 穴の節が無い地形と区画（12 ファイル）、穴が掛からない草原の区画 9 個、地形でない glTF のモデル（2 条件・10 ファイル）は、変更前とバイト単位で同じ。
+  - 確かめ（ビルドと台本）: `verify` の AssetCook（Debug）は空の状態からのビルドで終了コード 0（`.harness/relay/W4-WR17-HOLE-COOK.verify/verify-1.txt`）。Game（Debug）と AssetCook（RelWithDebInfo）も終了コード 0。`Scripts/CookAssets.ps1` は地形・区画・蓋を 1 回目に 3 件焼き、2 回目は 3 件とも飛ばした（`.harness/relay/W4-WR17-HOLE-COOK-U5-verify.txt`）。
+- Next: 高さの問い合わせと当たり判定が穴を地面として扱わないようにするのは `W4-WR17-HOLE-FIELD`。それまでは、穴の所に見た目の地面は無いが、当たり判定は残る。
+- Notes: 撮影・計測の確かめは回さない決まり。今あるシーンの地形には穴の節が無いので、見た目は変わらない。
+  - 人が見るときの見どころ: 草原の地形の記述に `holes` を足して区画を焼き直し、近くと遠くの両方で、穴が開いたままか、縁にすき間やちらつきが無いかを見る。蓋を置いたときは、地面との継ぎ目の色と陰影がそろっているかを見る。
+  - タスクの `paths` の外で変えたもの: `CookedTerrainWriter.cpp`・`CookedTerrainLoader.cpp`・`Scripts/CookAssets.ps1`・`SingleAssetCook.cpp`・`Main.cpp`・`Tools/AssetCook/CMakeLists.txt`・`CookMeshDag.h`・`CookMeshDag.cpp`。どれも完了条件に要る分だけ。
+  - 要起票: 穴が掛からない地形の区画では、簡略化で裏返った三角形が残る（この変更より前から）。草原の地形を `terrain-tile:nvtrn:3,1` と `3,3` で焼くと、段 2 と段 5・6 に裏返った三角形が 1 枚ずつあり、地面が小さく重なる。`BakeMeshLodDag` の `bRejectTopViewFolds` を穴の無い区画にも渡せば防げるが、焼いた結果が変わるので、このタスクでは「穴が無ければバイト単位で同じ」を優先した。
