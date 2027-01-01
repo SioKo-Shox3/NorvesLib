@@ -1,6 +1,7 @@
 ﻿// 既存の Gameplay Component とレベルの配置データのクラスを一括登録する。
 #include "Gameplay/Level/GameplayComponentClasses.h"
 
+#include "Component/ProtectionRegionComponent.h"
 #include "Gameplay/Combat/HealthComponent.h"
 #include "Gameplay/Combat/HitboxComponent.h"
 #include "Gameplay/Combat/HurtboxSetComponent.h"
@@ -36,5 +37,6 @@ namespace NorvesLib::Modules::Gameplay::Level
         Core::ClassRegistry::Get().RegisterClass(AnimalSpawnPointComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(ScentTrailComponent::StaticClass());
         Core::ClassRegistry::Get().RegisterClass(ScentTrailPointComponent::StaticClass());
+        Core::ClassRegistry::Get().RegisterClass(Core::Component::ProtectionRegionComponent::StaticClass());
     }
 } // namespace NorvesLib::Modules::Gameplay::Level

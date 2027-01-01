@@ -126,6 +126,16 @@ namespace NorvesLib::Core::Vegetation
         return m_DrynessMap;
     }
 
+    ProtectionMap& Vegetation::GetProtectionMap()
+    {
+        return m_ProtectionMap;
+    }
+
+    const ProtectionMap& Vegetation::GetProtectionMap() const
+    {
+        return m_ProtectionMap;
+    }
+
     void Vegetation::Tick(float worldDeltaSeconds)
     {
         m_DrynessMap.Tick(worldDeltaSeconds);
