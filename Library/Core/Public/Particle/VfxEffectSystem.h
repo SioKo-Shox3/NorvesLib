@@ -163,7 +163,8 @@ namespace NorvesLib::Core::Particle
 
         struct ModuleBinding
         {
-            uint32_t Arguments[18] = {};
+            static constexpr uint32_t kMaxArguments = 19u;
+            uint32_t Arguments[kMaxArguments] = {};
         };
 
         struct WindInfluenceState

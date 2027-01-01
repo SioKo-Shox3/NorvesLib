@@ -172,7 +172,7 @@ namespace NorvesLib::Core::Particle
             {
                 constexpr const char* names[] = {"Orientation", "Blend", "Pass", "SoftDistance", "Lighting", "FogInfluence",
                     "StreakShutterSeconds", "SubPixelCompensation", "NearFadeDistance", "Texture", "DrawInSlotOrder", "FlipbookFrames",
-                    "SpinSpeedMin", "SpinSpeedMax", "PlateSides", "PlateJitter", "MaxSize", "MaxScreenFraction"};
+                    "SpinSpeedMin", "SpinSpeedMax", "PlateSides", "PlateJitter", "MaxSize", "MaxScreenFraction", "Flipbook"};
                 return ArgumentAt(names, index);
             }
             default:

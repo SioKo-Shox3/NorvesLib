@@ -258,12 +258,58 @@ namespace NorvesLib::Core::Particle
             return true;
         }
 
+        bool ReadJsonColorKeys(const JsonValue& json, VariableArray<VfxFlipbookColorKey>& result, Container::String& error)
+        {
+            if (!json.IsArray())
+            {
+                return Fail(error, "type_mismatch", "Flipbook", "color_keys");
+            }
+            if (json.GetArraySize() > kVfxMaxFlipbookColorKeys)
+            {
+                return Fail(error, "out_of_range", "Flipbook", "ColorKeys");
+            }
+            constexpr const char* keys[] = {"position", "color"};
+            for (size_t index = 0; index < json.GetArraySize(); ++index)
+            {
+                const JsonValue key = json.GetArrayElement(index);
+                JsonValue position;
+                JsonValue color;
+                if (!CheckKeys(key, "Flipbook.ColorKeys", keys, sizeof(keys) / sizeof(keys[0]), error) ||
+                    !RequireMember(key, "Flipbook.ColorKeys", "position", position, error) ||
+                    !RequireMember(key, "Flipbook.ColorKeys", "color", color, error))
+                {
+                    return false;
+                }
+                if (!position.IsNumber() || !color.IsArray() || color.GetArraySize() != 3u)
+                {
+                    return Fail(error, "type_mismatch", "Flipbook", "ColorKeys");
+                }
+                const JsonValue red = color.GetArrayElement(0);
+                const JsonValue green = color.GetArrayElement(1);
+                const JsonValue blue = color.GetArrayElement(2);
+                if (!red.IsNumber() || !green.IsNumber() || !blue.IsNumber())
+                {
+                    return Fail(error, "type_mismatch", "Flipbook.ColorKeys", "color");
+                }
+                result.push_back({static_cast<float>(position.AsNumber()), {
+                    static_cast<float>(red.AsNumber()), static_cast<float>(green.AsNumber()), static_cast<float>(blue.AsNumber())}});
+            }
+            return true;
+        }
+
+        constexpr uint32_t kFlipbookContentIndex = 6u;
+
         bool ReadJsonFlipbook(const JsonValue& json, VfxFlipbookImportSettings& result, Container::String& error)
         {
+            // 先頭はスキーマの順。末尾の文字列と色の表は個別に読む。
             constexpr const char* keys[] = {
-                "name", "texture", "columns", "rows", "frame_count", "frames_per_second", "start_frame", "loop"
+                "columns", "rows", "frame_count", "frames_per_second", "start_frame", "loop",
+                "content", "motion_scale", "density_scale", "emission_intensity", "light_scale", "anisotropy", "scatter_color",
+                "name", "texture", "motion_texture", "color_keys"
             };
-            if (!CheckKeys(json, "Flipbook", keys, sizeof(keys) / sizeof(keys[0]), error))
+            constexpr size_t keyCount = sizeof(keys) / sizeof(keys[0]);
+            constexpr size_t parameterCount = keyCount - 4u;
+            if (!CheckKeys(json, "Flipbook", keys, keyCount, error))
             {
                 return false;
             }
@@ -285,12 +331,30 @@ namespace NorvesLib::Core::Particle
             VfxFlipbookImportSettings flipbook;
             CopyString(name.AsString(), flipbook.Name);
             CopyString(texture.AsString(), flipbook.Texture);
+            const JsonValue motion = json.FindMember("motion_texture");
+            if (motion.IsValid())
+            {
+                if (!motion.IsString())
+                {
+                    return Fail(error, "json_parse", "Flipbook", "motion_texture");
+                }
+                CopyString(motion.AsString(), flipbook.MotionTexture);
+            }
+            const JsonValue colorKeys = json.FindMember("color_keys");
+            if (colorKeys.IsValid() && !ReadJsonColorKeys(colorKeys, flipbook.ColorKeys, error))
+            {
+                return false;
+            }
             const VfxObjectSchema& schema = GetVfxFlipbookSchema();
-            VfxValue values[6];
-            for (uint32_t index = 0; index < 6u; ++index)
+            if (schema.ParameterCount != parameterCount)
+            {
+                return Fail(error, "parameter_count", "Flipbook");
+            }
+            VfxValue values[parameterCount];
+            for (uint32_t index = 0; index < schema.ParameterCount; ++index)
             {
                 values[index] = MakeVfxDefaultValue(schema.Parameters[index]);
-                const JsonValue member = json.FindMember(keys[index + 2u]);
+                const JsonValue member = json.FindMember(keys[index]);
                 if (member.IsValid() && !ReadJsonValue(member, schema, schema.Parameters[index], values[index], error))
                 {
                     return false;
@@ -302,6 +366,13 @@ namespace NorvesLib::Core::Particle
             flipbook.FramesPerSecond = values[3].Vector.x;
             flipbook.StartFrame = values[4].UInt;
             flipbook.bLoop = values[5].UInt != 0u;
+            flipbook.Content = static_cast<VfxFlipbookContent>(values[kFlipbookContentIndex].UInt);
+            flipbook.MotionScale = Math::Vector2(values[7].Vector.x, values[7].Vector.y);
+            flipbook.DensityScale = values[8].Vector.x;
+            flipbook.EmissionIntensity = values[9].Vector.x;
+            flipbook.LightScale = values[10].Vector.x;
+            flipbook.Anisotropy = values[11].Vector.x;
+            flipbook.ScatterColor = Math::Vector3(values[12].Vector.x, values[12].Vector.y, values[12].Vector.z);
             result = std::move(flipbook);
             return true;
         }
@@ -385,6 +456,15 @@ namespace NorvesLib::Core::Particle
                 return Fail(error, "invalid_utf8", object, field);
             }
             return true;
+        }
+
+        void WriteJsonVector3(JsonWriter& writer, const char* name, const Math::Vector3& value)
+        {
+            writer.BeginArray(name);
+            writer.WriteNumberElement(value.x);
+            writer.WriteNumberElement(value.y);
+            writer.WriteNumberElement(value.z);
+            writer.EndArray();
         }
 
         bool WriteJsonValue(JsonWriter& writer, const VfxObjectSchema& object,
@@ -899,7 +979,8 @@ namespace NorvesLib::Core::Particle
         }
         for (const VfxFlipbookImportSettings& flipbook : asset.Flipbooks)
         {
-            if (!ValidateJsonString(flipbook.Texture, "Flipbook", "Texture", outError))
+            if (!ValidateJsonString(flipbook.Texture, "Flipbook", "Texture", outError) ||
+                !ValidateJsonString(flipbook.MotionTexture, "Flipbook", "MotionTexture", outError))
             {
                 return false;
             }
@@ -922,6 +1003,27 @@ namespace NorvesLib::Core::Particle
             writer.WriteNumber("frames_per_second", flipbook.FramesPerSecond);
             writer.WriteUInt64("start_frame", flipbook.StartFrame);
             writer.WriteBool("loop", flipbook.bLoop);
+            const VfxParameterSchema& content = GetVfxFlipbookSchema().Parameters[kFlipbookContentIndex];
+            writer.WriteString("content", content.EnumNames[static_cast<uint32_t>(flipbook.Content)]);
+            writer.WriteString("motion_texture", flipbook.MotionTexture);
+            writer.BeginArray("motion_scale");
+            writer.WriteNumberElement(flipbook.MotionScale.x);
+            writer.WriteNumberElement(flipbook.MotionScale.y);
+            writer.EndArray();
+            writer.WriteNumber("density_scale", flipbook.DensityScale);
+            writer.WriteNumber("emission_intensity", flipbook.EmissionIntensity);
+            writer.WriteNumber("light_scale", flipbook.LightScale);
+            writer.WriteNumber("anisotropy", flipbook.Anisotropy);
+            WriteJsonVector3(writer, "scatter_color", flipbook.ScatterColor);
+            writer.BeginArray("color_keys");
+            for (const VfxFlipbookColorKey& key : flipbook.ColorKeys)
+            {
+                writer.BeginObject();
+                writer.WriteNumber("position", key.Position);
+                WriteJsonVector3(writer, "color", key.Color);
+                writer.EndObject();
+            }
+            writer.EndArray();
             writer.EndObject();
         }
         writer.EndArray();
@@ -981,9 +1083,24 @@ namespace NorvesLib::Core::Particle
                 !writer.WriteString(flipbook.Texture, "Flipbook.Texture") ||
                 !writer.WriteNumber(flipbook.Columns) || !writer.WriteNumber(flipbook.Rows) ||
                 !writer.WriteNumber(flipbook.FrameCount) || !writer.WriteNumber(flipbook.FramesPerSecond) ||
-                !writer.WriteNumber(flipbook.StartFrame) || !writer.WriteNumber(static_cast<uint8_t>(flipbook.bLoop)))
+                !writer.WriteNumber(flipbook.StartFrame) || !writer.WriteNumber(static_cast<uint8_t>(flipbook.bLoop)) ||
+                !writer.WriteNumber(static_cast<uint32_t>(flipbook.Content)) ||
+                !writer.WriteString(flipbook.MotionTexture, "Flipbook.MotionTexture") ||
+                !writer.WriteNumber(flipbook.MotionScale.x) || !writer.WriteNumber(flipbook.MotionScale.y) ||
+                !writer.WriteNumber(flipbook.DensityScale) || !writer.WriteNumber(flipbook.EmissionIntensity) ||
+                !writer.WriteNumber(flipbook.LightScale) || !writer.WriteNumber(flipbook.Anisotropy) ||
+                !writer.WriteNumber(flipbook.ScatterColor.x) || !writer.WriteNumber(flipbook.ScatterColor.y) ||
+                !writer.WriteNumber(flipbook.ScatterColor.z) || !writer.WriteCount(flipbook.ColorKeys.size()))
             {
                 return false;
+            }
+            for (const VfxFlipbookColorKey& key : flipbook.ColorKeys)
+            {
+                if (!writer.WriteNumber(key.Position) || !writer.WriteNumber(key.Color.x) ||
+                    !writer.WriteNumber(key.Color.y) || !writer.WriteNumber(key.Color.z))
+                {
+                    return false;
+                }
             }
         }
         if (!writer.WriteCount(asset.Emitters.size()))
@@ -1046,8 +1163,8 @@ namespace NorvesLib::Core::Particle
         {
             return false;
         }
-        if (version != kVfxCookedVersion && version != kVfxCookedVersionLegacyV3 &&
-            version != kVfxCookedVersionLegacyV2 &&
+        if (version != kVfxCookedVersion && version != kVfxCookedVersionLegacyV4 &&
+            version != kVfxCookedVersionLegacyV3 && version != kVfxCookedVersionLegacyV2 &&
             version != kVfxCookedVersionLegacyV1)
         {
             return Fail(outError, "bad_version", "Effect.Header");
@@ -1066,10 +1183,14 @@ namespace NorvesLib::Core::Particle
         }
 
         VfxEffectAsset asset;
+        // 空文字列の長さも各 4 バイト。版 5 は種類・動きの絵の長さ・浮動小数点数 9 個・色の点数を追加する。
+        constexpr size_t legacyFlipbookBytes = 29u;
+        constexpr size_t flipbookBytes = legacyFlipbookBytes + 3u * sizeof(uint32_t) + 9u * sizeof(float);
+        const bool bHasFlipbookContent = version > kVfxCookedVersionLegacyV4;
         uint32_t flipbookCount = 0;
         if (!reader.ReadString(asset.Name, "Effect.Name") ||
             !reader.ReadNumber(flipbookCount, "Effect.Flipbooks") ||
-            !reader.CheckCount(flipbookCount, 29u, "Effect.Flipbooks"))
+            !reader.CheckCount(flipbookCount, bHasFlipbookContent ? flipbookBytes : legacyFlipbookBytes, "Effect.Flipbooks"))
         {
             return false;
         }
@@ -1093,6 +1214,54 @@ namespace NorvesLib::Core::Particle
                 return Fail(outError, "out_of_range", "Flipbook", "Loop");
             }
             flipbook.bLoop = loop != 0u;
+            if (bHasFlipbookContent)
+            {
+                uint32_t content = 0u;
+                if (!reader.ReadNumber(content, "Flipbook.Content"))
+                {
+                    return false;
+                }
+                if (content >= GetVfxFlipbookSchema().Parameters[kFlipbookContentIndex].EnumCount)
+                {
+                    return Fail(outError, "out_of_range", "Flipbook", "Content");
+                }
+                flipbook.Content = static_cast<VfxFlipbookContent>(content);
+                uint32_t keyCount = 0u;
+                if (!reader.ReadString(flipbook.MotionTexture, "Flipbook.MotionTexture") ||
+                    !reader.ReadNumber(flipbook.MotionScale.x, "Flipbook.MotionScale") ||
+                    !reader.ReadNumber(flipbook.MotionScale.y, "Flipbook.MotionScale") ||
+                    !reader.ReadNumber(flipbook.DensityScale, "Flipbook.DensityScale") ||
+                    !reader.ReadNumber(flipbook.EmissionIntensity, "Flipbook.EmissionIntensity") ||
+                    !reader.ReadNumber(flipbook.LightScale, "Flipbook.LightScale") ||
+                    !reader.ReadNumber(flipbook.Anisotropy, "Flipbook.Anisotropy") ||
+                    !reader.ReadNumber(flipbook.ScatterColor.x, "Flipbook.ScatterColor") ||
+                    !reader.ReadNumber(flipbook.ScatterColor.y, "Flipbook.ScatterColor") ||
+                    !reader.ReadNumber(flipbook.ScatterColor.z, "Flipbook.ScatterColor") ||
+                    !reader.ReadNumber(keyCount, "Flipbook.ColorKeys"))
+                {
+                    return false;
+                }
+                if (keyCount > kVfxMaxFlipbookColorKeys)
+                {
+                    return Fail(outError, "out_of_range", "Flipbook", "ColorKeys");
+                }
+                if (!reader.CheckCount(keyCount, 4u * sizeof(float), "Flipbook.ColorKeys"))
+                {
+                    return false;
+                }
+                for (uint32_t keyIndex = 0u; keyIndex < keyCount; ++keyIndex)
+                {
+                    VfxFlipbookColorKey key;
+                    if (!reader.ReadNumber(key.Position, "Flipbook.ColorKeys.Position") ||
+                        !reader.ReadNumber(key.Color.x, "Flipbook.ColorKeys.Color") ||
+                        !reader.ReadNumber(key.Color.y, "Flipbook.ColorKeys.Color") ||
+                        !reader.ReadNumber(key.Color.z, "Flipbook.ColorKeys.Color"))
+                    {
+                        return false;
+                    }
+                    flipbook.ColorKeys.push_back(key);
+                }
+            }
             asset.Flipbooks.push_back(std::move(flipbook));
         }
         uint32_t emitterCount = 0;
@@ -1110,6 +1279,8 @@ namespace NorvesLib::Core::Particle
         constexpr uint32_t kInitShapeLegacyParameterCount = 7u;
         constexpr uint32_t kInitLifetimeLegacyParameterCount = 1u;
         constexpr uint32_t kGpuSpriteRendererLegacyV3ParameterCount = 12u;
+        // 版 4 は末尾の Flipbook だけを持たない。
+        constexpr uint32_t kGpuSpriteRendererLegacyV4ParameterCount = 18u;
         for (uint32_t index = 0; index < emitterCount; ++index)
         {
             VfxEmitterAsset emitter;
@@ -1139,7 +1310,11 @@ namespace NorvesLib::Core::Particle
                     return Fail(outError, "unknown_module", "Module", "Type");
                 }
                 uint32_t storedParameterCount = schema->ParameterCount;
-                if (version <= kVfxCookedVersionLegacyV3)
+                if (version == kVfxCookedVersionLegacyV4 && module.Type == VfxModuleType::GpuSpriteRenderer)
+                {
+                    storedParameterCount = kGpuSpriteRendererLegacyV4ParameterCount;
+                }
+                else if (version <= kVfxCookedVersionLegacyV3)
                 {
                     switch (module.Type)
                     {
