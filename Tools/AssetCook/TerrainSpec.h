@@ -49,6 +49,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t SourceBitDepth = 0;
         Core::Container::VariableArray<std::filesystem::path> InputFiles; // 先頭がスペック、続けて参照した順。
         Core::Container::VariableArray<Core::Container::AnsiString> Warnings; // 高さ・外周の取り込みと層の計算で出た警告。
+        // 地形の資産に添えて実行時に読む保護領域の一覧（protection_regions.v0、UTF-8 の JSON）。節がなければ空。
+        Core::Container::VariableArray<uint8_t> ProtectionRegionList;
     };
 
     // スペックと参照入力を読み、登録した層を計算して NVTRN にまとめる。

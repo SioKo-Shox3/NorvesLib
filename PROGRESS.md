@@ -25207,3 +25207,68 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 水からの距離は、焼いた地形にまだ値が無い。`waterDistanceMeters` を書いても適性 1 とみなし、警告に名前が出る。
 - Next: W1-SCENE で、`environment` の節を持つ地形と `habitat` の節を持つ種を作る。
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
+
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-125727 の反復 2、統合ブランチを取り込んで完了）
+- Done: 地形の記述の `protection` の節を焼けるようにし、統合ブランチ `feature/scene-launcher` を取り込んだ（`fd0058f9e`）。
+  - 衝突は `TerrainLayerGrid.h`・`.cpp` の 1 か所ずつ。計算用の格子の値に、統合側が `GrassDensity`、このタスクが `NoTrail` を足していたので、両方を残した。
+  - 取り込んだ後の AssetCook の Debug のビルド（verify）は終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。同じライブラリを使う ImpostorBaker の Debug のビルドも終了コード 0（同じフォルダの `impostorbaker.txt`）。
+  - 完了条件 (1): 凍結の強さを `PRT0`（R8・線形）に焼く。計算は `ProtectionMap` と同じ `ProtectionRegionSet::Sample` を使う。
+  - 完了条件 (2): 「道を作らせない」の強さは、計算用の格子の値 `NoTrail` で後の踏み跡の cook に渡す。領域の一覧は地形と同じパッケージに入れ、manifest に `<地形の論理パス>.protection.json` の行を足す。
+  - 完了条件 (3): 節が無ければ、地形のパッケージも manifest の地形の行も変わらない。節を消して焼き直すと、前に地形と一緒に焼いた一覧の行だけが消える。草の配置や散布に付いた一覧の行は残る。モデルの衝突形状を上書きしそうなときは、今までどおり止まる。
+  - 完了条件 (4): 形の誤りは、領域の番号と欄、または行と文字の位置を添えて止まる。
+  - 変更前の道具と焼いた結果を比べる確かめは、取り込みの前に済ませた（`.harness/relay/W2-WR08-PROTECTION-COOK-U7-verify.txt`）。取り込みの後は回し直していない。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。踏み跡の cook を作るときは、格子の値 `Protection` と `NoTrail` を読む。書き方は `Docs/Architecture/NVTRNv0.md` の「保護の領域」の節にある。
+- Notes:
+  - このタスクは Game が使うコードを変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。焼いた一覧を Game が読み込む所も、動かして確かめていない。
+  - `protection` がある地形を焼くと、同じ論理パスの一覧の行は、別に登録したものでも今回の一覧の行に置き換わる（`Docs/Architecture/NVTRNv0.md` に書いてある動き）。
+  - 人が見るときの見どころ: 今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。植生への効き目は W2-WR09 が入ってから、`protection` を足した地形で見る。
+- U2 地形に添えた領域の一覧を、資産をまとめて焼く台本が受け付ける: 着地(直し 0 回)
+- U1 地形の記述の `protection` を読み、`PRT0` と領域の一覧を作る層を足す: 着地(直し 1 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 1、途中）
+- Done: U1 と U2 を着地させた（`2b9232cbe`・`87800ed07`）。
+  - U1: 地形の記述の `protection` を読み、凍結の強さを `PRT0`（R8・線形）に焼く。AssetCook の Debug と RelWithDebInfo のビルドは終了コード 0。節の無い `GrasslandTerrain.json` は、変更前の道具で焼いたものとパッケージも manifest もバイト単位で同じ。形の誤りには、領域の番号と欄、または行と文字の位置が付く。
+  - U2: `Scripts/CookAssets.ps1` が、地形の行に続く領域の一覧の 1 行だけを受け付ける。確かめは偽の AssetCook で行った。
+- Next: U3（領域の一覧を地形のパッケージと manifest に書く）と U4（`Docs/Architecture/NVTRNv0.md`）を同時に渡す。指示書は書いてある。その後に verify を回す。U3 が入るまで、一覧は作られるだけで、ファイルには書かれない。
+  - 一覧には、凍結と「道を作らせない」の両方の領域を入れる。実行時も、重なった所の優先度を焼くときと同じ決まりで比べるため。
+  - 一覧は地形と同じパッケージの 2 つ目の項目にし、manifest に `<地形の論理パス>.protection.json`（raw）の行で載せる。NVTRN の形式は変えない。
+  - 「道を作らせない」は、計算用の格子の値 `NoTrail` で踏み跡の cook に渡す。
+  - 領域の座標はワールドの x・z（m）で、高さの画像の `flip_z` は掛けない。
+  - 完了条件の「一覧を地形の資産に添える」に要るため、`paths` の外の `Tools/AssetCook/CMakeLists.txt` と `Scripts/CookAssets.ps1` を変えた。U3 では `Tools/AssetCook/SingleAssetCook.cpp` と `AssetCookOutput.cpp` も変える。
+  - まだ回していないもの: タスクの verify、本物の AssetCook を使った `CookAssets.ps1` の通し。Windows PowerShell 5.1 での動作は、この PC では確かめられない。
+- U3 領域の一覧を地形のパッケージと manifest に書く: 着地(直し 0 回)
+- U4 保護の領域の書き方・`PRT0`・一覧・後の段への渡し方を NVTRN の文書に書く: 着地(直し 0 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 2、完了）
+- Done: U3（`ed21275fd`）と U4（`fdc4fdbc6`）を着地させ、4 つの単位がすべて入った。verify の AssetCook の Debug のビルドは終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。
+  - 完了条件 (1): 地形の記述の `protection` から、凍結の強さを `PRT0`（R8・線形）に焼く。計算は `ProtectionMap` と同じ `ProtectionRegionSet::Sample` を使う。
+  - 完了条件 (2): 「道を作らせない」の強さは、計算用の格子の値 `NoTrail` として後の踏み跡の cook に渡す。領域の一覧は地形と同じパッケージに入れ、manifest に `<地形の論理パス>.protection.json` の行を足す。この論理パスは、実行時の `TerrainComponent` が読む場所と同じ。
+  - 完了条件 (3): 節の無い `GrasslandTerrain.json` は、変更前の道具で焼いたものとパッケージも manifest もバイト単位で同じ。
+  - 完了条件 (4): 頂点が 2 つ、交わる多角形、`float` に収まらない数は、領域の番号と欄を添えて止まる。`NaN` のように JSON として読めない数は、行と文字の位置を添えて止まる。
+  - 節を消して焼き直すと、前に地形と一緒に書いた一覧の行も消える。別のパッケージで登録された一覧の行は残す。
+  - 本物の AssetCook（RelWithDebInfo、wine）を使った `Scripts/CookAssets.ps1` の通しも確かめた。節ありで 2 行、変更なしの焼き直しで `skipped=1`、節を消して 1 行になる（`.harness/relay/W2-WR08-PROTECTION-COOK-U3-verify.txt`）。
+  - 変えたのは AssetCook・焼き込みの台本・文書だけで、Game が使うコードは変えていないため、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
+  - 焼いた一覧を Game が読み込む所は動かして確かめていない。AssetCook の中で、manifest から一覧を読み戻して書いたバイトと同じことは確かめている。
+  - Windows PowerShell 5.1 での `CookAssets.ps1` の動作は、この PC では確かめられない（PowerShell 7 で確かめた）。
+- U5 節の無い地形を焼くとき、別に登録した領域の一覧を上書きせずに止める: 着地(直し 0 回)
+- U6 地形の記述を JSON として読めないときの文から、英語の理由を外す: 着地(直し 0 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-114315 の反復 3、完了）
+- Done: 評価者の指摘 2 件を直した。verify の AssetCook の Debug のビルドは終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。
+  - 一覧の上書き（U5、`60430ec2f`）: `protection` の無い地形を焼くとき、一覧の行を消すのは、既存の manifest で地形の行と一覧の行が同じパッケージを指す場合だけにした。別に登録した一覧のパッケージへ焼こうとすると、変更前の道具と同じ文で止まり、パッケージも manifest も変わらない。
+  - 誤りの文（U6、`bcb25f832`）: 記述を JSON として読めないときの文から、英語の理由（`Unexpected token` など）を外した。行と文字の位置は残る。
+  - 変更前の道具と比べた結果（`.harness/relay/W2-WR08-PROTECTION-COOK-U5-verify.txt`）: 別のパッケージの一覧を残す焼き直しと、節の無い `GrasslandTerrain.json` は、パッケージも manifest もバイト単位で同じ。節を消した焼き直しでは一覧の行が消え、地形の 1 行だけになる。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。
+  - `protection` がある地形を焼くと、同じ論理パスの一覧の行は、別に登録したものでも今回の一覧の行に置き換わる（`Docs/Architecture/NVTRNv0.md` に書いてある動き。今回は変えていない）。
+  - Game が使うコードは変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
+- U7 消す一覧の行を「地形と一緒に焼いた行」に限り、競合の検査の例外を地形の焼き込みだけにする: 着地(直し 0 回)
+## 2027-01-01 W2-WR08-PROTECTION-COOK（run 20270101-125727 の反復 1、完了）
+- Done: 評価者の指摘 2 件を判断役の指示どおりに直した（U7、`a0ef52304`）。verify の AssetCook の Debug のビルドは終了コード 0（`.harness/relay/W2-WR08-PROTECTION-COOK.verify/verify-1.txt`）。同じライブラリを使う ImpostorBaker の Debug のビルドも終了コード 0（同じフォルダの `impostorbaker.txt`）。
+  - 一覧の行を消す条件: `protection` の無い地形を焼くとき、消すのは前に地形と一緒に焼いた一覧の行だけにした。既存の 2 行の形式・項目の種類・項目名・パッケージ・`source_hash` がすべてそろう場合に限る。草の配置や散布に付いた一覧の行は残る。
+  - モデルの衝突形状: 消す行を出力先の重なりの検査から外すのは、地形の焼き込みだけにした。衝突形状を無効にしたモデルを衝突形状のパッケージへ焼こうとすると、変更前と同じ文で止まり、ファイルは変わらない。
+  - 変更前の道具と比べた結果（`.harness/relay/W2-WR08-PROTECTION-COOK-U7-verify.txt`。RelWithDebInfo の AssetCook を wine で動かした）:
+    - 草の配置の行に付いた一覧、`source_hash` や項目名が違う一覧は残る。パッケージと manifest は変更前の道具の出力とバイト単位で同じ。
+    - 残る一覧が使うパッケージへ節の無い地形を焼くと、変更前と同じ文で止まる。
+    - 節を消して焼き直すと一覧の行だけが消え、地形の 1 行になる。
+    - 節の無い `GrasslandTerrain.json` は、パッケージも manifest も変更前とバイト単位で同じ。
+    - 衝突形状を無効にしてモデルを元のパッケージへ焼き直すと、衝突形状の行だけが消える。出力は変更前と同じ。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）。
+  - Game が使うコードは変えていないので、Game はビルドし直していない。試験・アプリの起動・撮影は回していない（回さない決まり）。
+  - 人が見るときの見どころは反復 2 の記録と同じ。今ある地形の記述には `protection` が無いので、どのシーンの見た目も変わらない。
