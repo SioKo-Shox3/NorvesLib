@@ -24690,6 +24690,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 変えたのは一覧のデータだけで、CMake はこの一覧を読み込んでいないため、Game のビルドは回していない。Game も起動していない。
   - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
   - 人が見るときの見どころ: `--shader-bundle-required` を付けた起動で `--cinematic-showcase=video --cinematic-video=<動画の論理 ID>` の動画が描かれること。
+
 - U1 種の適性の評価器を足し、草の種の JSON の habitat の節を読む: 着地(直し 0 回)
 
 ## 2027-01-01 W1-WR04-HABITAT-MODEL（run 20270101-083231 の反復 1、完了）
