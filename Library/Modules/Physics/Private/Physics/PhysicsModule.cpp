@@ -38,6 +38,17 @@ namespace NorvesLib::Modules::Physics
     namespace
     {
         constexpr const char* kPhysicsModuleName = "NorvesPhysicsModule";
+        constexpr float kGravityAcceleration = 9.81f;
+
+        Math::Vector3 ClampTangentImpulse(Math::Vector3 impulse, float limit)
+        {
+            const float length = impulse.Length();
+            if (length > limit)
+            {
+                impulse *= limit / length;
+            }
+            return impulse;
+        }
 
         bool IsFiniteVector(const Math::Vector3& value)
         {
@@ -2001,7 +2012,7 @@ namespace NorvesLib::Modules::Physics
 
     void PhysicsModule::IntegrateDynamics(float fixedDeltaTime)
     {
-        const Math::Vector3 gravity(0.0f, -9.81f, 0.0f);
+        const Math::Vector3 gravity(0.0f, -kGravityAcceleration, 0.0f);
         for (BodySlot& body : m_BodySlots)
         {
             body.IntegratedVelocity = Math::Vector3();
@@ -2069,6 +2080,25 @@ namespace NorvesLib::Modules::Physics
         }
     }
 
+    Math::Vector3 PhysicsModule::SolverContact::RelativePositionCorrection() const
+    {
+        const Math::Vector3 first = FirstBody ? FirstBody->PositionCorrection : Math::Vector3();
+        const Math::Vector3 second = SecondBody ? SecondBody->PositionCorrection : Math::Vector3();
+        return second - first;
+    }
+
+    void PhysicsModule::SolverContact::ApplyPositionImpulse(const Math::Vector3& impulse) const
+    {
+        if (FirstInverseMass > 0.0f)
+        {
+            FirstBody->PositionCorrection -= impulse * FirstInverseMass;
+        }
+        if (SecondInverseMass > 0.0f)
+        {
+            SecondBody->PositionCorrection += impulse * SecondInverseMass;
+        }
+    }
+
     void PhysicsModule::ResolveContacts(float fixedDeltaTime)
     {
         // この歩では同じ設定を使い、処理中の変更は次の歩から反映する。
@@ -2077,10 +2107,21 @@ namespace NorvesLib::Modules::Physics
         SolveContactVelocities(settings);
         SolveContactPositions(fixedDeltaTime, settings);
 
+        m_PreviousContactImpulses.clear();
+        m_PreviousContactImpulses.reserve(m_SolverContacts.size());
         for (const SolverContact& pair : m_SolverContacts)
         {
             if (pair.NormalImpulse > 0.0f)
             {
+                // 重さを支える力積を少しずつ引き継ぐ。衝突時の大きな力積で次の歩に跳ねないよう、
+                // 法線方向の増加を重力 1 歩分に抑え、接線方向も同じ比率で縮める。
+                const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
+                const float kept = std::min(pair.NormalImpulse,
+                    pair.CarriedNormalImpulse + kGravityAcceleration * fixedDeltaTime / inverseMassSum);
+                const Math::Vector3 impulse = pair.Contact.Normal * pair.NormalImpulse + pair.TangentImpulse;
+                m_PreviousContactImpulses.push_back(ContactImpulse{
+                    pair.First, pair.Second, impulse * (kept / pair.NormalImpulse)});
+
                 m_PendingEvents.push_back(PendingPhysicsEvent{
                     EPhysicsEventType::Hit,
                     pair.First,
@@ -2121,6 +2162,8 @@ namespace NorvesLib::Modules::Physics
         };
 
         m_CurrentTriggerPairs.clear();
+        auto previous = m_PreviousContactImpulses.cbegin();
+        const auto previousEnd = m_PreviousContactImpulses.cend();
         // BuildCandidatePairs が (First, Second) の ColliderHandle 昇順に各組を 1 件だけ返す。
         // この順で集めれば、すべての反復と通知で同じ順序を使える。
         for (const PhysicsCandidatePair& candidate : m_WorkingBroadphase.GetCandidatePairs())
@@ -2192,11 +2235,33 @@ namespace NorvesLib::Modules::Physics
 
             const Math::Vector3 travel = stepDisplacement(secondBody) - stepDisplacement(firstBody);
             pair.StepSlide = travel - contact.Normal * Math::VectorUtils::Dot(travel, contact.Normal);
+
+            // 前の歩の力積も同じ順に並ぶ。接触が途切れた組やトリガーになった組を読み飛ばす。
+            while (previous != previousEnd && (previous->First < pair.First
+                || (previous->First == pair.First && previous->Second < pair.Second)))
+            {
+                ++previous;
+            }
+            if (previous != previousEnd && previous->First == pair.First && previous->Second == pair.Second)
+            {
+                const float projection = Math::VectorUtils::Dot(previous->Impulse, contact.Normal);
+                pair.CarriedNormalImpulse = std::max(0.0f, projection);
+                pair.NormalImpulse = pair.CarriedNormalImpulse;
+                pair.TangentImpulse = ClampTangentImpulse(
+                    previous->Impulse - contact.Normal * projection, pair.Friction * pair.NormalImpulse);
+                ++previous;
+            }
         }
     }
 
     void PhysicsModule::SolveContactVelocities(const PhysicsContactSolverSettings& settings)
     {
+        // 全接触の反発の目標が決まってから、前の歩から引き継いだ力積を速度に反映する。
+        for (const SolverContact& pair : m_SolverContacts)
+        {
+            pair.ApplyImpulse(pair.Contact.Normal * pair.NormalImpulse + pair.TangentImpulse);
+        }
+
         for (uint32_t iteration = 0; iteration < settings.IterationCount; ++iteration)
         {
             for (SolverContact& pair : m_SolverContacts)
@@ -2212,13 +2277,8 @@ namespace NorvesLib::Modules::Physics
                 // 法線方向の力積を反映した速度から、接線方向の滑りを止める力積を求める。
                 const Math::Vector3 velocity = pair.RelativeVelocity();
                 const Math::Vector3 tangent = velocity - normal * Math::VectorUtils::Dot(velocity, normal);
-                Math::Vector3 tangentImpulse = pair.TangentImpulse - tangent / inverseMassSum;
-                const float limit = pair.Friction * pair.NormalImpulse;
-                const float length = tangentImpulse.Length();
-                if (length > limit)
-                {
-                    tangentImpulse *= limit / length;
-                }
+                const Math::Vector3 tangentImpulse = ClampTangentImpulse(
+                    pair.TangentImpulse - tangent / inverseMassSum, pair.Friction * pair.NormalImpulse);
                 pair.ApplyImpulse(tangentImpulse - pair.TangentImpulse);
                 pair.TangentImpulse = tangentImpulse;
             }
@@ -2227,51 +2287,36 @@ namespace NorvesLib::Modules::Physics
 
     void PhysicsModule::SolveContactPositions(float fixedDeltaTime, const PhysicsContactSolverSettings& settings)
     {
-        for (const SolverContact& pair : m_SolverContacts)
+        // 速度を解いたときの摩擦の力積から、位置の補正を始める。
+        for (SolverContact& pair : m_SolverContacts)
         {
-            const float length = pair.StepSlide.Length();
-            if (length <= 0.0f)
-            {
-                continue;
-            }
-
-            // 積分後に押されても、この歩で実際に滑った距離を超えて引き戻さない。
-            const Math::Vector3 direction = pair.StepSlide / length;
-            const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
-            const float amount = std::clamp(
-                -Math::VectorUtils::Dot(pair.TangentImpulse, direction) * inverseMassSum * fixedDeltaTime, 0.0f, length);
-            if (pair.FirstInverseMass > 0.0f)
-            {
-                pair.FirstBody->PositionCorrection += direction * (amount * (pair.FirstInverseMass / inverseMassSum));
-            }
-            if (pair.SecondInverseMass > 0.0f)
-            {
-                pair.SecondBody->PositionCorrection -= direction * (amount * (pair.SecondInverseMass / inverseMassSum));
-            }
+            pair.PositionTangentImpulse = pair.TangentImpulse * fixedDeltaTime;
+            pair.ApplyPositionImpulse(pair.PositionTangentImpulse);
         }
 
-        // めり込みをわずかに残し、斜面や積み重なった剛体で丸め誤差により接触と摩擦が途切れるのを防ぐ。
         for (uint32_t iteration = 0; iteration < settings.IterationCount; ++iteration)
         {
             for (SolverContact& pair : m_SolverContacts)
             {
                 const Math::Vector3& normal = pair.Contact.Normal;
-                const Math::Vector3 first = pair.FirstBody ? pair.FirstBody->PositionCorrection : Math::Vector3();
-                const Math::Vector3 second = pair.SecondBody ? pair.SecondBody->PositionCorrection : Math::Vector3();
-                const float remaining = pair.Contact.Depth - settings.AllowedPenetration
-                    - Math::VectorUtils::Dot(second - first, normal);
                 const float inverseMassSum = pair.FirstInverseMass + pair.SecondInverseMass;
+
+                // ほかの接触で動いた分も含め、この歩で実際に残った滑りを打ち消す。
+                const Math::Vector3 correction = pair.RelativePositionCorrection();
+                const Math::Vector3 slide = pair.StepSlide
+                    + (correction - normal * Math::VectorUtils::Dot(correction, normal));
+                const Math::Vector3 tangentImpulse = ClampTangentImpulse(
+                    pair.PositionTangentImpulse - slide / inverseMassSum,
+                    pair.Friction * pair.NormalImpulse * fixedDeltaTime);
+                pair.ApplyPositionImpulse(tangentImpulse - pair.PositionTangentImpulse);
+                pair.PositionTangentImpulse = tangentImpulse;
+
+                // めり込みをわずかに残し、丸め誤差で接触と摩擦が途切れるのを防ぐ。
+                const float remaining = pair.Contact.Depth - settings.AllowedPenetration
+                    - Math::VectorUtils::Dot(pair.RelativePositionCorrection(), normal);
                 const float positionImpulse = std::max(0.0f, pair.PositionImpulse + remaining / inverseMassSum);
-                const Math::Vector3 delta = normal * (positionImpulse - pair.PositionImpulse);
+                pair.ApplyPositionImpulse(normal * (positionImpulse - pair.PositionImpulse));
                 pair.PositionImpulse = positionImpulse;
-                if (pair.FirstInverseMass > 0.0f)
-                {
-                    pair.FirstBody->PositionCorrection -= delta * pair.FirstInverseMass;
-                }
-                if (pair.SecondInverseMass > 0.0f)
-                {
-                    pair.SecondBody->PositionCorrection += delta * pair.SecondInverseMass;
-                }
             }
         }
 
@@ -2606,6 +2651,7 @@ namespace NorvesLib::Modules::Physics
             body.bHadPreStepSnapshot = false;
         }
 
+        m_PreviousContactImpulses.clear();
         m_PreviousTriggerPairs.clear();
         m_CurrentTriggerPairs.clear();
         m_PendingEvents.clear();

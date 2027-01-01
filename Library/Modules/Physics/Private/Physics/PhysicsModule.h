@@ -114,14 +114,25 @@ namespace NorvesLib::Modules::Physics
             float Friction = 0.0f;
             float TargetNormalSpeed = 0.0f;
             Math::Vector3 StepSlide;
+            float CarriedNormalImpulse = 0.0f;
             float NormalImpulse = 0.0f;
             Math::Vector3 TangentImpulse;
             float PositionImpulse = 0.0f;
+            Math::Vector3 PositionTangentImpulse; // 接線方向の位置補正に使う積算値（力積 × 時間）。
             Core::Scene::SurfaceId FirstSurface{};
             Core::Scene::SurfaceId SecondSurface{};
 
             Math::Vector3 RelativeVelocity() const;
             void ApplyImpulse(const Math::Vector3& impulse) const;
+            Math::Vector3 RelativePositionCorrection() const;
+            void ApplyPositionImpulse(const Math::Vector3& impulse) const;
+        };
+
+        struct ContactImpulse
+        {
+            Core::Scene::ColliderHandle First;
+            Core::Scene::ColliderHandle Second;
+            Math::Vector3 Impulse; // Second が受ける力積をワールド座標で表す。
         };
 
         struct TriggerPairState
@@ -309,6 +320,7 @@ namespace NorvesLib::Modules::Physics
         Core::Container::VariableArray<PendingPhysicsEvent> m_PendingEvents;
         PhysicsContactSolverSettings m_ContactSolverSettings;
         Core::Container::VariableArray<SolverContact> m_SolverContacts;
+        Core::Container::VariableArray<ContactImpulse> m_PreviousContactImpulses;
         PhysicsBroadphase m_WorkingBroadphase;
         PhysicsBroadphase m_PublishedBroadphase;
     };
