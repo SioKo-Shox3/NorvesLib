@@ -24949,3 +24949,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既定値は仮の値。植物の生え方に使い始めてから、節の値を調整する。
 - Next: W1-WR04-HABITAT-COOK（`ENV0` を読んで、草と散布の種と密度を決める）。
 - Notes: 地形の区画を焼き直すかを決めるソースの一覧に `TerrainLayers/` が無い件は、W0-WR00-TERRAIN-LAYERS の記録に起票の依頼がある。直るまでは、`TerrainEnvironmentLayer.cpp` だけを変えても区画は焼き直されない。
+
+## 2027-01-01 W2-WR08-PROTECTION-MAP（run 20270101-094704 の反復 4、統合ブランチの取り込み、完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。verify の Game の Debug のビルドが終了コード 0（`.harness/relay/W2-WR08-PROTECTION-MAP.verify/verify-1.txt`。取り込んだ植生の状態・時計と、保護の領域の両方のコンパイルから `Game.exe` のリンクまで）。
+  - `CookedTerrainFormat.h`: 保護の層 `PRT0` と環境の層 `ENV0` の定義を両方残した。
+  - `Vegetation.h`: `ProtectionMap.h` と `VegetationState.h` の読み込みを両方残した。`Vegetation` は植生の状態・時計・保護の地図を全部持つ。
+- Next: W2-WR09-PROTECTION-APPLY（植生の状態の更新に効かせる）、W2-WR08-PROTECTION-COOK（`PRT0` と一覧を焼く）。
+- Notes: `PRT0` の画素形式と値の意味は、`Docs/Architecture/NVTRNv0.md` の予約の表（R8・線形、0=なし、1=凍結）と一致している。試験・アプリの起動・撮影は回していない（回さない決まり）。
