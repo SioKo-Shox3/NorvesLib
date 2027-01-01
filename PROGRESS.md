@@ -25209,3 +25209,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 草の密度の途中の値は、地形を焼くたびに全体の格子に 1 標本 8 バイトで作られ、焼き終わると捨てられる。湿りや道などの途中の値と同じ扱い。
 - U1 焼いた層 `TRL0` の決まりと、地形から踏み跡の元の値の格子を作る関数を足す: 着地(直し 0 回)
 - U2 植生の状態の共通部品を切り出し、復元を「読む」と「戻す」に分ける（動きは変えない）: 着地(直し 1 回)
+
+## 2027-01-01 W3-WR12-TRAIL-FIELD（run 20270101-130002 の反復 1、途中）
+- Done:
+  - U1: 焼いた踏み跡の層 `TRL0`（RG8。R=強さ、G=消えにくさ）の識別子と意味の文字列 `terrain.trail.r=strength.g=persistence` を `CookedTerrainFormat.h` に足した。地形の全タイルから 1 枚の格子にまとめて位置から引く `TrailBaseGrid` も足した。保護の層 `PRT0` を集める処理と共通にし、`PRT0` の結果は乱数の比べで変更前とビットまで同じ。
+  - U2: 植生の状態と踏み跡の場の両方で使う部品を、非公開のヘッダ（`SimulationChunk.h`・`SimulationSave.h`）へ移した。植生の復元を「読んで検査する」と「状態を書き換える」の 2 段に分けた。`ProtectionSnapshot::GetStageBounds`（指定した段階の保護の領域の範囲を返す）を足した。割合・版・保存のバイト列・復元の結果は、変更前とビットまで同じ。
+- 証拠: `.harness/runs/20270101-130002/` の `W3-WR12-TRAIL-FIELD-U1-verify.txt`・`W3-WR12-TRAIL-FIELD-U2-verify.txt`（どちらも Core の Debug のビルドが終了コード 0 と、計算の比べ）。
+- Next: U3（踏み跡の場の本体）。その後に U4（保護と追いつき）と U6（地形を読むときに `TRL0` を付ける）を同時に渡し、最後に U5（保存・復元とタスクの verify）。計画と 4 つの指示書は `.harness/relay/` に書いてある。
+- Notes:
+  - 採った判断: 強さは 0〜1 とし、計画書の飽和値 `Gmax` は「1 − 道を作らせない強さ」とする。保護の無い升目では 1。
+  - 採った判断: 1 日の上限は、通り手と升目の組ごとに数える。通り手ごとの合計で数えると、長く歩いた後の場所に道ができなくなるため。
+  - 採った判断: U6 は `paths` の外の `TerrainComponent` に付け外しの呼び出しだけを足す。完了条件 (6) の「`TRL0` があれば起点の値にする」に要るため。今走っているほかのタスクの `paths` とは重ならない。
+  - W3-WR14-TRAIL-COOK へ: `Docs/Architecture/NVTRNv0.md` の `TRL0` の行に、上の意味の文字列を書き足す。
