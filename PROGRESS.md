@@ -25832,3 +25832,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 定義に絵の種類・動きの絵・色の表を足し、読み書きと検査を直す: 着地(直し 0 回)
 - U2 描画側の共通の型・定数・GLSL を置く: 着地(直し 0 回)
 - U3 連番の絵の読み込みを受け持つ部品を足す: 着地(直し 0 回)
+- U4 GPU の粒の描画で連番の絵を読む: 着地(直し 0 回)
