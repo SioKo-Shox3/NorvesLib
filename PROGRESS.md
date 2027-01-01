@@ -24754,3 +24754,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 予備の区画の数は `GrassFieldDesc::SpareChunkSlots` で変えられる。既定の 64 は仮の値で、両層の大きさが既定なら約 1.3 MB。
   - 全チャンクの数に比例する処理が 2 つ残る。どちらも `paths` の外にある。下草が変わったときに `RenderWorld` へ点の配列を丸ごと渡す写しと、写しが新しくなるたびに `GrassTileSelector` が全チャンクの密度の最大値を調べ直す処理。
   - 描画の写しを長く持ち続けると、その写しが見ている区画は使い回せない。領域を作り直した後は、古い写しが消えるまで新旧の領域が両方メモリに残る。
+- U4 描画の写しのチャンクの一覧を、変わった節だけ複製する木に変える: 着地(直し 0 回)

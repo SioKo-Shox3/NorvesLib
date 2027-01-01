@@ -10,12 +10,225 @@
 #include <limits>
 #include <utility>
 
+namespace NorvesLib::Core::Rendering
+{
+    size_t GrassFieldChunkList::Leaf::LowerBound(int32_t x, int32_t z) const
+    {
+        const Entry* pFirst = Items.data();
+        const Entry* pFound = std::lower_bound(pFirst, pFirst + Used, z, [x](const Entry& entry, int32_t row)
+        {
+            return entry.ChunkZ < row || (entry.ChunkZ == row && entry.ChunkX < x);
+        });
+        return static_cast<size_t>(pFound - pFirst);
+    }
+
+    size_t GrassFieldChunkList::Branch::FindChild(int32_t x, int32_t z) const
+    {
+        // 末尾を超える追加も最後の子に入れる。
+        const NodePtr* pFirst = Items.data();
+        const NodePtr* pFound = std::lower_bound(pFirst, pFirst + Used - 1, z, [x](const NodePtr& child, int32_t row)
+        {
+            return child->Range.MaxZ < row || (child->Range.MaxZ == row && child->LastX < x);
+        });
+        return static_cast<size_t>(pFound - pFirst);
+    }
+
+    void GrassFieldChunkList::Leaf::Refresh()
+    {
+        Count = Used;
+        LastX = Items[Used - 1].ChunkX;
+        Range = {Items[0].ChunkX, Items[0].ChunkZ, Items[0].ChunkX, Items[Used - 1].ChunkZ};
+        for (size_t i = 1; i < Used; ++i)
+        {
+            Range.MinX = std::min(Range.MinX, Items[i].ChunkX);
+            Range.MaxX = std::max(Range.MaxX, Items[i].ChunkX);
+        }
+    }
+
+    void GrassFieldChunkList::Branch::Refresh()
+    {
+        Count = 0;
+        LastX = Items[Used - 1]->LastX;
+        Range = Items[0]->Range;
+        Range.MaxZ = Items[Used - 1]->Range.MaxZ;
+        for (size_t i = 0; i < Used; ++i)
+        {
+            const Node& child = *Items[i];
+            Count += child.Count;
+            PrefixCounts[i] = Count;
+            Range.MinX = std::min(Range.MinX, child.Range.MinX);
+            Range.MaxX = std::max(Range.MaxX, child.Range.MaxX);
+        }
+    }
+
+    void GrassFieldChunkList::MakeWritable(NodePtr& node)
+    {
+        if (node.use_count() == 1)
+        {
+            // 別スレッドが写しを手放す前の読み取りを、この節への書き込みより先に完了させる。
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return;
+        }
+
+        // 親を先に複製すると、子の共有数にも古い親と新しい親の両方が反映される。
+        if (node->bIsLeaf)
+        {
+            node = Container::MakeShared<Leaf>(static_cast<const Leaf&>(*node));
+        }
+        else
+        {
+            node = Container::MakeShared<Branch>(static_cast<const Branch&>(*node));
+        }
+    }
+
+    template<typename TNode, typename TItem>
+    GrassFieldChunkList::NodePtr GrassFieldChunkList::Insert(TNode& node, size_t index, TItem item)
+    {
+        Container::TSharedPtr<TNode> right;
+        TNode* pTarget = &node;
+        if (node.Used == node.Items.size())
+        {
+            right = Container::MakeShared<TNode>();
+            const size_t middle = node.Used / 2;
+            std::move(node.Items.begin() + middle, node.Items.end(), right->Items.begin());
+            right->Used = node.Used - middle;
+            node.Used = middle;
+            if (index >= middle)
+            {
+                pTarget = right.get();
+                index -= middle;
+            }
+        }
+
+        auto* pItems = pTarget->Items.data();
+        std::move_backward(pItems + index, pItems + pTarget->Used, pItems + pTarget->Used + 1);
+        pItems[index] = std::move(item);
+        ++pTarget->Used;
+        node.Refresh();
+        if (right)
+        {
+            right->Refresh();
+        }
+        return right;
+    }
+
+    GrassFieldChunkList::NodePtr GrassFieldChunkList::SetInNode(NodePtr& node, const Entry& entry)
+    {
+        MakeWritable(node);
+        if (node->bIsLeaf)
+        {
+            auto& leaf = static_cast<Leaf&>(*node);
+            const size_t index = leaf.LowerBound(entry.ChunkX, entry.ChunkZ);
+            if (index < leaf.Used && leaf.Items[index].ChunkX == entry.ChunkX && leaf.Items[index].ChunkZ == entry.ChunkZ)
+            {
+                leaf.Items[index] = entry;
+                return nullptr;
+            }
+            return Insert(leaf, index, entry);
+        }
+
+        auto& branch = static_cast<Branch&>(*node);
+        const size_t index = branch.FindChild(entry.ChunkX, entry.ChunkZ);
+        NodePtr right = SetInNode(branch.Items[index], entry);
+        if (right)
+        {
+            return Insert(branch, index + 1, std::move(right));
+        }
+        branch.Refresh();
+        return nullptr;
+    }
+
+    void GrassFieldChunkList::Set(const GrassFieldChunkRenderData& entry)
+    {
+        if (!m_Root)
+        {
+            m_Root = Container::MakeShared<Leaf>();
+        }
+        NodePtr right = SetInNode(m_Root, entry);
+        if (right)
+        {
+            auto root = Container::MakeShared<Branch>();
+            root->Items[0] = std::move(m_Root);
+            root->Items[1] = std::move(right);
+            root->Used = 2;
+            root->Refresh();
+            m_Root = std::move(root);
+        }
+    }
+
+    void GrassFieldChunkList::EraseFromNode(NodePtr& node, int32_t x, int32_t z)
+    {
+        MakeWritable(node);
+        if (node->bIsLeaf)
+        {
+            auto& leaf = static_cast<Leaf&>(*node);
+            Entry* pItem = leaf.Items.data() + leaf.LowerBound(x, z);
+            std::move(pItem + 1, leaf.Items.data() + leaf.Used, pItem);
+            if (--leaf.Used > 0)
+            {
+                leaf.Refresh();
+            }
+            return;
+        }
+
+        auto& branch = static_cast<Branch&>(*node);
+        const size_t index = branch.FindChild(x, z);
+        EraseFromNode(branch.Items[index], x, z);
+        if (branch.Items[index]->Used == 0)
+        {
+            NodePtr* pChild = branch.Items.data() + index;
+            std::move(pChild + 1, branch.Items.data() + branch.Used, pChild);
+            branch.Items[--branch.Used].reset();
+        }
+        if (branch.Used > 0)
+        {
+            branch.Refresh();
+        }
+    }
+
+    bool GrassFieldChunkList::Erase(int32_t chunkX, int32_t chunkZ)
+    {
+        if (!m_Root)
+        {
+            return false;
+        }
+
+        // 存在しない座標のために共有中の節を複製しない。
+        const Node* pNode = m_Root.get();
+        while (!pNode->bIsLeaf)
+        {
+            const auto& branch = static_cast<const Branch&>(*pNode);
+            pNode = branch.Items[branch.FindChild(chunkX, chunkZ)].get();
+        }
+        const auto& leaf = static_cast<const Leaf&>(*pNode);
+        const size_t index = leaf.LowerBound(chunkX, chunkZ);
+        if (index == leaf.Used || leaf.Items[index].ChunkX != chunkX || leaf.Items[index].ChunkZ != chunkZ)
+        {
+            return false;
+        }
+
+        EraseFromNode(m_Root, chunkX, chunkZ);
+        if (m_Root->Used == 0)
+        {
+            m_Root.reset();
+        }
+        else
+        {
+            while (!m_Root->bIsLeaf && m_Root->Used == 1)
+            {
+                NodePtr child = static_cast<const Branch&>(*m_Root).Items[0];
+                m_Root = std::move(child);
+            }
+        }
+        return true;
+    }
+} // namespace NorvesLib::Core::Rendering
+
 namespace NorvesLib::Core::Vegetation
 {
     namespace
     {
         std::atomic<uint64_t> g_NextFieldId{1};
-        constexpr uint32_t InvalidPixelOffset = UINT32_MAX;
 
         float Saturate(float value)
         {
@@ -46,12 +259,6 @@ namespace NorvesLib::Core::Vegetation
         uint32_t LayerBytes(uint32_t resolution)
         {
             return resolution * resolution * 4;
-        }
-
-        bool RenderChunkLess(const Rendering::GrassFieldChunkRenderData& left,
-                             const Rendering::GrassFieldChunkRenderData& right)
-        {
-            return left.ChunkZ < right.ChunkZ || (left.ChunkZ == right.ChunkZ && left.ChunkX < right.ChunkX);
         }
 
         void CopyColor(const Math::Vector3& color, float (&outColor)[4])
@@ -126,7 +333,7 @@ namespace NorvesLib::Core::Vegetation
         return !m_Snapshots.empty() && m_Snapshots.back().Serial > chunk.WrittenAt;
     }
 
-    void GrassField::RebuildStorage(uint32_t chunkCount)
+    void GrassField::RebuildStorage(uint32_t chunkCount, const Container::UnorderedMap<uint64_t, PendingChunk>& pending)
     {
         const uint32_t bytesA = LayerBytes(m_Desc.LayerAResolution);
         const uint32_t bytesB = LayerBytes(m_Desc.LayerBResolution);
@@ -137,31 +344,24 @@ namespace NorvesLib::Core::Vegetation
         pixels->LayerA.resize(capacity * bytesA);
         pixels->LayerB.resize(capacity * bytesB);
 
-        // 旧区画から新たな位置を引けるようにして、座標のハッシュを全件引き直さずに詰める。
-        if (m_Pixels)
+        Rendering::GrassFieldChunkList chunks;
+        uint32_t slot = 0;
+        for (auto& [key, chunk] : m_Chunks)
         {
-            Container::VariableArray<uint32_t> newSlots(m_Pixels->LayerA.size() / bytesA);
-            uint32_t slot = 0;
-            for (auto& entry : m_RenderChunks)
+            const auto it = pending.find(key);
+            // 除去済みの座標は m_Chunks にない。差し替える区画はこの後で新しい画素を書き込む。
+            if (it == pending.end() || !it->second.Pixels)
             {
-                newSlots[entry.LayerBByteOffset / bytesB] = slot;
-                if (entry.LayerAByteOffset != InvalidPixelOffset)
-                {
-                    std::memcpy(pixels->LayerA.data() + slot * bytesA,
-                                m_Pixels->LayerA.data() + entry.LayerAByteOffset, bytesA);
-                    std::memcpy(pixels->LayerB.data() + slot * bytesB,
-                                m_Pixels->LayerB.data() + entry.LayerBByteOffset, bytesB);
-                }
-                entry.LayerAByteOffset = slot * bytesA;
-                entry.LayerBByteOffset = slot * bytesB;
-                ++slot;
+                std::memcpy(pixels->LayerA.data() + slot * bytesA,
+                            m_Pixels->LayerA.data() + chunk.Slot * bytesA, bytesA);
+                std::memcpy(pixels->LayerB.data() + slot * bytesB,
+                            m_Pixels->LayerB.data() + chunk.Slot * bytesB, bytesB);
+                chunks.Set({chunk.Coord.X, chunk.Coord.Z, slot * bytesA, slot * bytesB, chunk.ContentRevision});
             }
-            for (auto& [key, chunk] : m_Chunks)
-            {
-                chunk.Slot = newSlots[chunk.Slot];
-                chunk.WrittenAt = m_SnapshotSerial;
-            }
+            chunk.Slot = slot++;
+            chunk.WrittenAt = m_SnapshotSerial;
         }
+        m_RenderChunks = std::move(chunks);
         m_Pixels = std::move(pixels);
         m_Snapshots.clear();
         m_RetiredSlots.clear();
@@ -171,30 +371,6 @@ namespace NorvesLib::Core::Vegetation
         {
             m_FreeSlots.push_back(i - 1);
         }
-    }
-
-    Rendering::GrassFieldChunkRenderData& GrassField::FindRenderChunk(GrassChunkCoord coord)
-    {
-        const Rendering::GrassFieldChunkRenderData key{coord.X, coord.Z};
-        return *std::lower_bound(m_RenderChunks.begin(), m_RenderChunks.end(), key, RenderChunkLess);
-    }
-
-    void GrassField::MergeRenderChunks(Container::VariableArray<Rendering::GrassFieldChunkRenderData>& added)
-    {
-        if (added.empty())
-        {
-            return;
-        }
-        std::sort(added.begin(), added.end(), RenderChunkLess);
-        if (m_RenderChunks.empty())
-        {
-            m_RenderChunks.swap(added);
-            return;
-        }
-        const size_t previousCount = m_RenderChunks.size();
-        m_RenderChunks.insert(m_RenderChunks.end(), added.begin(), added.end());
-        std::inplace_merge(m_RenderChunks.begin(), m_RenderChunks.begin() + previousCount, m_RenderChunks.end(),
-                           RenderChunkLess);
     }
 
     bool GrassField::SetChunk(GrassChunkCoord coord, Container::Span<const uint8_t> layerA,
@@ -224,12 +400,6 @@ namespace NorvesLib::Core::Vegetation
         const uint32_t layerBBytes = LayerBytes(m_Desc.LayerBResolution);
 
         // 上書きされる指定も検査する。途中で除去した座標は、同じ画素を入れ直しても新しい版にする。
-        struct PendingChunk
-        {
-            const GrassChunkUpdate* Pixels = nullptr;
-            Rendering::GrassFieldChunkRenderData* RenderChunk = nullptr;
-            bool bRemoved = false;
-        };
         Container::UnorderedMap<uint64_t, PendingChunk> pending;
         for (const GrassChunkUpdate& update : updates)
         {
@@ -274,7 +444,6 @@ namespace NorvesLib::Core::Vegetation
         }
 
         ++m_Revision;
-        bool bErased = false;
         for (const auto& [key, entry] : pending)
         {
             if (entry.Pixels)
@@ -286,20 +455,9 @@ namespace NorvesLib::Core::Vegetation
             {
                 const Chunk& chunk = it->second;
                 m_RetiredSlots.push_back({chunk.Slot, chunk.WrittenAt, m_SnapshotSerial});
-                // 先頭位置になり得ない値を印にし、一覧を詰めるのは一括で済ませる。
-                FindRenderChunk(chunk.Coord).LayerAByteOffset = InvalidPixelOffset;
+                m_RenderChunks.Erase(chunk.Coord.X, chunk.Coord.Z);
                 m_Chunks.erase(it);
-                bErased = true;
             }
-        }
-        if (bErased)
-        {
-            const auto removed = [](const Rendering::GrassFieldChunkRenderData& chunk)
-            {
-                return chunk.LayerAByteOffset == InvalidPixelOffset;
-            };
-            m_RenderChunks.erase(std::remove_if(m_RenderChunks.begin(), m_RenderChunks.end(), removed),
-                                 m_RenderChunks.end());
         }
 
         ReclaimSlots();
@@ -326,14 +484,12 @@ namespace NorvesLib::Core::Vegetation
                 if (entry.bRemoved)
                 {
                     chunk.ContentRevision = m_Revision;
-                    FindRenderChunk(chunk.Coord).ContentRevision = m_Revision;
+                    m_RenderChunks.Set({chunk.Coord.X, chunk.Coord.Z, chunk.Slot * layerABytes,
+                                        chunk.Slot * layerBBytes, chunk.ContentRevision});
                 }
                 entry.Pixels = nullptr;
                 continue;
             }
-            // 作り直すときも、差し替える画素は写さない。旧区画を引くために LayerB の位置は残す。
-            entry.RenderChunk = &FindRenderChunk(chunk.Coord);
-            entry.RenderChunk->LayerAByteOffset = InvalidPixelOffset;
             if (IsSlotVisible(chunk))
             {
                 ++needed;
@@ -341,11 +497,9 @@ namespace NorvesLib::Core::Vegetation
         }
         if (needed > m_FreeSlots.size())
         {
-            RebuildStorage(static_cast<uint32_t>(chunkCount));
+            RebuildStorage(static_cast<uint32_t>(chunkCount), pending);
         }
 
-        Container::VariableArray<Rendering::GrassFieldChunkRenderData> added;
-        added.reserve(chunkCount - m_Chunks.size());
         for (const auto& [key, entry] : pending)
         {
             if (!entry.Pixels)
@@ -372,18 +526,8 @@ namespace NorvesLib::Core::Vegetation
             std::memcpy(m_Pixels->LayerA.data() + offsetA, update.LayerA.data(), layerABytes);
             // LayerB の A は基礎の枯れ度（cook が地形の枯れ草を写す）なのでそのまま保つ。
             std::memcpy(m_Pixels->LayerB.data() + offsetB, update.LayerB.data(), layerBBytes);
-            const Rendering::GrassFieldChunkRenderData renderChunk{
-                chunk.Coord.X, chunk.Coord.Z, offsetA, offsetB, chunk.ContentRevision};
-            if (bAdded)
-            {
-                added.push_back(renderChunk);
-            }
-            else
-            {
-                *entry.RenderChunk = renderChunk;
-            }
+            m_RenderChunks.Set({chunk.Coord.X, chunk.Coord.Z, offsetA, offsetB, chunk.ContentRevision});
         }
-        MergeRenderChunks(added);
         return true;
     }
 
@@ -705,29 +849,17 @@ namespace NorvesLib::Core::Vegetation
     bool GrassField::ComputeUndergrowthLayout(Rendering::SkyOcclusionFieldLayout& outLayout,
         float texelMeters, uint32_t maxResolution) const
     {
-        if (m_Chunks.empty() || !std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
+        Rendering::GrassFieldChunkList::Bounds bounds;
+        if (!m_RenderChunks.GetBounds(bounds) || !std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
             !std::isfinite(texelMeters) || texelMeters <= 0.0f || maxResolution == 0u)
         {
             return false;
         }
 
-        int32_t minChunkX = INT32_MAX;
-        int32_t minChunkZ = INT32_MAX;
-        int32_t maxChunkX = INT32_MIN;
-        int32_t maxChunkZ = INT32_MIN;
-        for (const auto& entry : m_Chunks)
-        {
-            const GrassChunkCoord coord = entry.second.Coord;
-            minChunkX = std::min(minChunkX, coord.X);
-            minChunkZ = std::min(minChunkZ, coord.Z);
-            maxChunkX = std::max(maxChunkX, coord.X);
-            maxChunkZ = std::max(maxChunkZ, coord.Z);
-        }
-
-        const double minX = static_cast<double>(minChunkX) * m_Desc.ChunkSizeMeters;
-        const double minZ = static_cast<double>(minChunkZ) * m_Desc.ChunkSizeMeters;
-        const double maxX = static_cast<double>(static_cast<int64_t>(maxChunkX) + 1) * m_Desc.ChunkSizeMeters;
-        const double maxZ = static_cast<double>(static_cast<int64_t>(maxChunkZ) + 1) * m_Desc.ChunkSizeMeters;
+        const double minX = static_cast<double>(bounds.MinX) * m_Desc.ChunkSizeMeters;
+        const double minZ = static_cast<double>(bounds.MinZ) * m_Desc.ChunkSizeMeters;
+        const double maxX = static_cast<double>(static_cast<int64_t>(bounds.MaxX) + 1) * m_Desc.ChunkSizeMeters;
+        const double maxZ = static_cast<double>(static_cast<int64_t>(bounds.MaxZ) + 1) * m_Desc.ChunkSizeMeters;
         const double maxFloat = std::numeric_limits<float>::max();
         if (std::abs(minX) > maxFloat || std::abs(minZ) > maxFloat ||
             std::abs(maxX) > maxFloat || std::abs(maxZ) > maxFloat)

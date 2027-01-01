@@ -143,7 +143,7 @@ namespace NorvesLib::Core::Vegetation
         float GetCameraClearance(const Math::Vector3& position) const;
         /**
          * @brief 場の番号と各版、地面の高さ場を含む描画用の写しを作る。
-         * 画素は共有する。読み手が連続した配列を使うため、チャンクの一覧（1 件 32 バイト以下）は全件複製する。
+         * 画素の領域とチャンクの一覧の根を共有する。更新時に共有中の節だけを複製する。
          */
         Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData(
             Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField = nullptr);
@@ -172,6 +172,12 @@ namespace NorvesLib::Core::Vegetation
             uint64_t ContentRevision = 0;
             uint32_t Slot = 0;
             uint64_t WrittenAt = 0;
+        };
+
+        struct PendingChunk
+        {
+            const GrassChunkUpdate* Pixels = nullptr;
+            bool bRemoved = false;
         };
 
         struct PixelStorage
@@ -209,9 +215,7 @@ namespace NorvesLib::Core::Vegetation
         void PruneSnapshots();
         void ReclaimSlots();
         bool IsSlotVisible(const Chunk& chunk) const;
-        void RebuildStorage(uint32_t chunkCount);
-        Rendering::GrassFieldChunkRenderData& FindRenderChunk(GrassChunkCoord coord);
-        void MergeRenderChunks(Container::VariableArray<Rendering::GrassFieldChunkRenderData>& added);
+        void RebuildStorage(uint32_t chunkCount, const Container::UnorderedMap<uint64_t, PendingChunk>& pending);
 
         static uint64_t MakeChunkKey(GrassChunkCoord coord);
         bool TryGetChunkCoord(float x, float z, GrassChunkCoord& outCoord) const;
@@ -232,7 +236,7 @@ namespace NorvesLib::Core::Vegetation
 
         GrassFieldDesc m_Desc;
         Container::UnorderedMap<uint64_t, Chunk> m_Chunks;
-        Container::VariableArray<Rendering::GrassFieldChunkRenderData> m_RenderChunks;
+        Rendering::GrassFieldChunkList m_RenderChunks;
         Container::TSharedPtr<PixelStorage> m_Pixels;
         Container::VariableArray<uint32_t> m_FreeSlots;
         Container::VariableArray<RetiredSlot> m_RetiredSlots;
