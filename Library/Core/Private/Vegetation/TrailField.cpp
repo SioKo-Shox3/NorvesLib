@@ -970,26 +970,15 @@ namespace NorvesLib::Core::Vegetation
         }
     }
 
-    bool TrailField::AddSegment(TrailWalkerId walker, const TrailSegment& segment) noexcept
-    {
-        Container::VariableArray<CellDeposit> cells;
-        if (!CollectCells({segment.StartX, segment.StartZ}, {segment.EndX, segment.EndZ},
-                          segment.WidthMeters, segment.Strength, &cells))
-        {
-            return false;
-        }
-        AddCells(walker, DepositDay::Start, cells);
-        return true;
-    }
-
-    bool TrailField::CollectCells(DepositPoint start, DepositPoint end, float width, double amount,
-                                  Container::VariableArray<CellDeposit>* outCells) const noexcept
+    template<typename Visitor>
+    TrailField::VisitResult TrailField::VisitCells(DepositPoint start, DepositPoint end, float width, double amount,
+                                                  bool bCheckOnly, const Visitor& visit) const noexcept
     {
         if (!std::isfinite(start.X) || !std::isfinite(start.Z) ||
             !std::isfinite(end.X) || !std::isfinite(end.Z) ||
             !std::isfinite(amount) || amount <= 0 || !(width >= 0 && width <= TrailMaxSegmentWidthMeters))
         {
-            return false;
+            return VisitResult::Invalid;
         }
 
         Stroke line{start.X, start.Z, end.X, end.Z, width * 0.5};
@@ -1008,7 +997,7 @@ namespace NorvesLib::Core::Vegetation
         const double dv = line.V1 - line.V0;
         if (du * du + dv * dv > TrailMaxSegmentLengthMeters * TrailMaxSegmentLengthMeters)
         {
-            return false;
+            return VisitResult::Invalid;
         }
 
         const double size = m_Config.CellSizeMeters;
@@ -1019,13 +1008,13 @@ namespace NorvesLib::Core::Vegetation
         const double upper = -lower;
         if (low < lower || high >= upper || low - radius < lower - size || high + radius > upper + size)
         {
-            return false;
+            return VisitResult::Invalid;
         }
 
         // 幅が世界の端に届かなければ、受付時の検査では升目をたどる必要がない。
-        if (!outCells && low - radius > lower && high + radius < upper)
+        if (bCheckOnly && low - radius > lower && high + radius < upper)
         {
-            return true;
+            return VisitResult::Completed;
         }
 
         // 世界全体で升目に番号を振る。傾きの絶対値は 1 以下なので、各列で線の近くだけ調べればよい。
@@ -1053,9 +1042,9 @@ namespace NorvesLib::Core::Vegetation
                 }
                 if (u < first || u > last || v < first || v > last)
                 {
-                    return false;
+                    return VisitResult::Invalid;
                 }
-                if (!outCells)
+                if (bCheckOnly)
                 {
                     continue;
                 }
@@ -1067,13 +1056,27 @@ namespace NorvesLib::Core::Vegetation
                     static_cast<int32_t>(std::floor(static_cast<double>(z) / m_CellsPerSide))
                 };
                 const auto index = (z - coord.Z * side) * side + x - coord.X * side;
-                outCells->push_back({coord, static_cast<uint32_t>(index), amount});
+                if (!visit(CellDeposit{coord, static_cast<uint32_t>(index), amount}))
+                {
+                    return VisitResult::Stopped;
+                }
             }
         }
-        return true;
+        return VisitResult::Completed;
     }
 
-    void TrailField::AddCells(TrailWalkerId walker, DepositDay day, Container::Span<const CellDeposit> cells) noexcept
+    bool TrailField::CollectCells(DepositPoint start, DepositPoint end, float width, double amount,
+                                  Container::VariableArray<CellDeposit>* outCells) const noexcept
+    {
+        return VisitCells(start, end, width, amount, !outCells, [outCells](const CellDeposit& cell)
+        {
+            outCells->push_back(cell);
+            return true;
+        }) == VisitResult::Completed;
+    }
+
+    template<typename Source>
+    bool TrailField::ApplyDeposits(TrailWalkerId walker, DepositDay day, const Source& forEachCell) noexcept
     {
         // 間の日はこの組で 1 日分がそろうため、ほかの刻みと記録を共有しない。
         auto& records = day == DepositDay::End ? m_EndDay : m_Today;
@@ -1082,11 +1085,11 @@ namespace NorvesLib::Core::Vegetation
         auto& today = found == records.end() ? pending : found->second;
         if (today.Total >= m_Config.DailyWalkerLimit)
         {
-            return;
+            return true;
         }
         PrepareStep(false);
         Container::VariableArray<uint64_t> newChunks;
-        for (const auto& cell : cells)
+        const bool bValid = forEachCell([&](const CellDeposit& cell)
         {
             CatchUpChunk(cell.Coord);
             bool inserted;
@@ -1096,11 +1099,8 @@ namespace NorvesLib::Core::Vegetation
                 newChunks.push_back(MakeChunkKey(cell.Coord));
             }
             Deposit(today, chunk, cell.Index, cell.Amount);
-            if (today.Total >= m_Config.DailyWalkerLimit)
-            {
-                break;
-            }
-        }
+            return today.Total < m_Config.DailyWalkerLimit;
+        });
         if (day != DepositDay::Intermediate && pending.Total > 0)
         {
             records.emplace(walker, std::move(pending));
@@ -1114,6 +1114,37 @@ namespace NorvesLib::Core::Vegetation
                 m_Chunks.erase(it);
             }
         }
+        return bValid;
+    }
+
+    bool TrailField::AddSegment(TrailWalkerId walker, const TrailSegment& segment) noexcept
+    {
+        const DepositPoint start{segment.StartX, segment.StartZ};
+        const DepositPoint end{segment.EndX, segment.EndZ};
+        // 世界の端に掛かる線分も、最初の升目に足す前に全体を検査する。
+        if (!CollectCells(start, end, segment.WidthMeters, segment.Strength, nullptr))
+        {
+            return false;
+        }
+        return ApplyDeposits(walker, DepositDay::Start, [&](const auto& addCell)
+        {
+            return VisitCells(start, end, segment.WidthMeters, segment.Strength, false, addCell) != VisitResult::Invalid;
+        });
+    }
+
+    void TrailField::AddCells(TrailWalkerId walker, DepositDay day, Container::Span<const CellDeposit> cells) noexcept
+    {
+        ApplyDeposits(walker, day, [cells](const auto& addCell)
+        {
+            for (const auto& cell : cells)
+            {
+                if (!addCell(cell))
+                {
+                    break;
+                }
+            }
+            return true;
+        });
     }
 
     void TrailField::SetStrength(TrailCell& cell, float strength) const noexcept

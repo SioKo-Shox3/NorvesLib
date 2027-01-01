@@ -214,6 +214,13 @@ namespace NorvesLib::Core::Vegetation
             double Amount;
         };
 
+        enum class VisitResult
+        {
+            Completed,
+            Stopped,
+            Invalid
+        };
+
         struct Revision
         {
             VegetationChunkCoord Coord;
@@ -240,6 +247,12 @@ namespace NorvesLib::Core::Vegetation
         TrailCell InitialCell(VegetationChunkCoord coord, uint32_t index, TrailBaseId exclude = 0) const noexcept;
         TrailCell ReadCell(VegetationChunkCoord coord, uint32_t index) const noexcept;
         void SetStrength(TrailCell& cell, float strength) const noexcept;
+        // visit が false を返したときは Stopped、範囲外などで線分を受け付けられないときは Invalid を返す。
+        template<typename Visitor>
+        VisitResult VisitCells(DepositPoint start, DepositPoint end, float width, double amount,
+                               bool bCheckOnly, const Visitor& visit) const noexcept;
+        template<typename Source>
+        bool ApplyDeposits(TrailWalkerId walker, DepositDay day, const Source& forEachCell) noexcept;
         // 出力先がない場合は、線分を受け付けられるかだけを調べる。
         bool CollectCells(DepositPoint start, DepositPoint end, float width, double amount,
                           Container::VariableArray<CellDeposit>* outCells) const noexcept;
