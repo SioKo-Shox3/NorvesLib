@@ -1,11 +1,13 @@
 ﻿// 空の遮蔽クリップマップの配置と描画パスの公開型を定める。
 #pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/VariableArray.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "Rendering/SkyOcclusion.h"
+#include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 #include <cstddef>
@@ -126,6 +128,7 @@ namespace NorvesLib::Core::Rendering
         };
 
         bool EnsureTextures(const SkyOcclusionParameters& parameters);
+        bool PrepareUndergrowthUpload(FrameResourceLane* resources, bool bUploadAll);
         bool PrepareUpdate(const ViewRenderContext& context);
         void PublishContextResources(RenderGraphResources& resources, ViewRenderContext& context) const;
 
@@ -171,12 +174,10 @@ namespace NorvesLib::Core::Rendering
         SkyOcclusionParameters m_PreparedParameters;
         SkyOcclusionFieldLayout m_PreparedGroundLayout;
         FrameUploadAllocation m_PreparedGroundUpload;
-        SkyOcclusionFieldLayout m_PreparedUndergrowthLayout;
+        Container::TSharedPtr<const SkyOcclusionUndergrowthLayer> m_PreparedUndergrowth;
+        Container::VariableArray<RHI::TextureRegionCopy> m_PreparedUndergrowthRegions;
         FrameUploadAllocation m_PreparedUndergrowthUpload;
         FrameUploadAllocation m_PreparedEmptyUndergrowthUpload;
-        uint64_t m_PreparedUndergrowthLayoutRevision = 0u;
-        uint64_t m_PreparedUndergrowthRevision = 0u;
-        bool m_bPreparedHasUndergrowth = false;
         uint64_t m_PreparedGroundLayoutRevision = 0u;
         uint64_t m_PreparedGroundHeightsRevision = 0u;
         float m_PreparedSkyWeight[2] = {};
@@ -194,10 +195,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t m_LastGroundLayoutRevision = 0u;
         uint64_t m_LastGroundHeightsRevision = 0u;
         float m_LastSkyWeight[2] = {};
-        SkyOcclusionFieldLayout m_LastUndergrowthLayout;
-        uint64_t m_LastUndergrowthLayoutRevision = 0u;
-        uint64_t m_LastUndergrowthRevision = 0u;
-        bool m_bLastHasUndergrowth = false;
+        Container::TSharedPtr<const SkyOcclusionUndergrowthLayer> m_LastUndergrowth;
         bool m_bEmptyUndergrowthInitialized = false;
         bool m_bLastHasGround = false;
         bool m_bEmptyGroundInitialized = false;

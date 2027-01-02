@@ -26051,3 +26051,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - In progress: 描画パス `SkyOcclusionMapPass` はまだ古い拡張データの鍵を読むので、この時点のブランチでは下草が空の遮蔽に効かない。U2 でつなぐ。
 - 証拠: `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U1-verify.txt`（Debug の `Game` のビルドが終了コード 0、`git diff --numstat` は行末を無視してもしなくても一致）。
 - Next: U2（変わった区画だけを GPU へ送り、遮蔽のマップをその範囲だけ作り直す）。指示書は `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U2.brief.md` にあり、そのまま渡せる。
+- U2 変わった区画だけを GPU へ送り、遮蔽のマップをその範囲だけ作り直す: 着地(直し 0 回)

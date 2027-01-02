@@ -385,21 +385,15 @@ namespace NorvesLib::Core::Rendering
     bool IsValidSkyOccluderChunkRanges(
         Container::Span<const SkyOccluderChunkRange> ranges, std::size_t occluderCount);
 
-    // 配置と配列は同じ GameThread のフレームで両方出し、無くなるときは両方消す。
-    // キーが無いときは地面を SkyOcclusionParameters::GroundHeightMeters の一定値とし、
-    // 下草なし、チャンクの遮蔽物なしとして扱う。
+    // 地面の配置と高さの配列は同じフレームで公開し、無くなるときは両方消す。
+    // 地面の入力が無ければ SkyOcclusionParameters::GroundHeightMeters を使い、
+    // チャンクの入力が無ければその遮蔽物は無いものとする。下草は GrassFieldRenderData から受け取る。
     /// 地面の高さの格子の配置。
     inline constexpr RenderExtensionDataKey<SkyOcclusionFieldLayout> kSkyOcclusionGroundLayoutKey{
         Identity::Literal("SkyOcclusion.GroundLayout", sizeof("SkyOcclusion.GroundLayout") - 1)};
     /// 地面の高さの行優先配列。
     inline constexpr RenderExtensionDataKey<float> kSkyOcclusionGroundHeightsKey{
         Identity::Literal("SkyOcclusion.GroundHeights", sizeof("SkyOcclusion.GroundHeights") - 1)};
-    /// 下草の層の格子の配置。
-    inline constexpr RenderExtensionDataKey<SkyOcclusionFieldLayout> kSkyOcclusionUndergrowthLayoutKey{
-        Identity::Literal("SkyOcclusion.UndergrowthLayout", sizeof("SkyOcclusion.UndergrowthLayout") - 1)};
-    /// 下草の層の行優先配列。
-    inline constexpr RenderExtensionDataKey<SkyOcclusionUndergrowthTexel> kSkyOcclusionUndergrowthKey{
-        Identity::Literal("SkyOcclusion.Undergrowth", sizeof("SkyOcclusion.Undergrowth") - 1)};
     /// チャンクごとの遮蔽物の範囲の表。
     inline constexpr RenderExtensionDataKey<SkyOccluderChunkRange> kSkyOcclusionChunkRangesKey{
         Identity::Literal("SkyOcclusion.ChunkRanges", sizeof("SkyOcclusion.ChunkRanges") - 1)};
