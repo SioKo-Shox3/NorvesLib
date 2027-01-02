@@ -25948,3 +25948,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 2次元の煙を CPU で計算する部品を足す: 着地(直し 1 回)
 - U2 連番の絵の記述(版 1 の JSON)を読んで検査する: 着地(直し 1 回)
 - U4 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
+- U3 計算を回してコマを集め、2 枚の絵の画素にする: 着地(直し 1 回)
