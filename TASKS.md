@@ -13445,15 +13445,12 @@ TASK にした理由（判断の根拠）:
 - notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 
 ## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
-- status: blocked
+- status: todo
 - after: W2-WR10-SCATTER-EDITS
-- done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
-  (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。
-  (3) 手の修正で元の個体のチャンクを探す処理（`FindScatterChunk` と、1 つのセルだけを評価する処理）も、(1)・(2) と同じ境目を使う。自動の配置が置いた個体は、境目の隙間や地形の端にあっても、消す・変える記録の対象として見つかる。境目の計算は 1 か所にまとめる。
-  (4) 手で置く配置の一覧（`ScatterPlacementList.cpp`）も、`floor((位置 - 原点) / chunk_size_m)` ではなく同じ境目でチャンクを決める。`chunk_size_m` が 3.2 で位置が 3.2 の個体を焼ける。ただし、幅を `float32` でぴったり表せて、割り算で求めたチャンクに位置をそのまま書き出せるときは、その番号を使う。割り算で格子の外になる位置を拒む判定は今と同じ。割り算の丸めでその判定を通った位置でも、`double` の格子（原点以上、`原点 + チャンク数 × chunk_size_m` 未満）の外にあれば寄せず、割り算で求めたチャンクと元の位置のまま `EncodeScatterInstance` に渡し、成功も失敗も変更前と同じ結果にする。
-  (5) 幅を `float32` でぴったり表せる入力（32 m など）の出力は、バイト単位で今と変わらない。NVSCT の形式と、`EncodeScatterInstance`・`DecodeScatterInstance` の範囲の検査は変えない。
-  (6) `Docs/Architecture/NVSCTv0.md` の、チャンクが所有する範囲の説明と、配置の一覧のチャンクの求め方の説明を、実装に合わせる。
-  (7) notes の再現条件が失敗しなくなることと (1)〜(5) を、差分とコードと式を追って確かめ、`PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験・確かめの台本・試しの cook は作らない・回さない。
+- done-when: (1) 手で置く配置の一覧で、割り算の丸めによって格子外の判定を通り抜けた座標を、格子の端へ寄せない。`FitScatterListAxis`（`Tools/AssetCook/ScatterPlacement.cpp`）は、位置が `double` の格子（原点以上、`原点 + チャンク数 × chunk_size_m` 未満）の外にあれば、位置を変えずに、割り算で求めたチャンク番号を返す。X・Z の両方と、上下の両端に効く。新しい拒否の判定は足さず、受け付けるかどうかは今の `EncodeScatterInstance` の範囲の検査で決める。成功も失敗も変更前（統合ブランチ）と同じ結果になる。
+  (2) 次の 3 例を式で追い、結果を `PROGRESS.md` に書く。原点 −32・幅 1.2800000000000007 m・25 チャンク・X = 1.75e-14 は、チャンク 24 の書き出しの上端（約 −7.15e-7）を超えるので失敗する。原点 0・幅 32 m・X = −1e-323 は、下端より小さいので失敗する。原点 0.1・幅 32 m・2 チャンク・X = 64.1 は、変更前と同じ `ChunkX=1, PosX=65535` になる。
+  (3) `Docs/Architecture/NVSCTv0.md` の配置の一覧の説明に、割り算の丸めで格子外の判定を通った格子の外の座標は寄せず、求めたチャンクに書き出せる範囲になければ cook が失敗することを 1 文足す。
+  (4) Debug の `AssetCook` のビルド（`verify`）が通る。試験・確かめの台本・試しの cook は作らない・回さない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/ScatterPlacement.h, Tools/AssetCook/ScatterPlacement.cpp, Tools/AssetCook/ScatterBaker.cpp, Tools/AssetCook/ScatterPlacementList.cpp, Docs/Architecture/NVSCTv0.md, TASKS.md, PROGRESS.md
 - effort: high
