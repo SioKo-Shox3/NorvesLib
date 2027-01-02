@@ -476,7 +476,8 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, time, u8"atlas の格子と画像の大きさ、frame_count を確認してください。");
             }
             if (!(spec.Time.DurationSeconds > 0.0) || (spec.Loop.bEnabled &&
-                (!spec.Loop.BlendFrames || spec.Loop.BlendFrames > a.FrameCount)))
+                (spec.Loop.BlendFrames < Spec::LoopSpec::MinBlendFrames(a.FrameCount) ||
+                 spec.Loop.BlendFrames > a.FrameCount)))
             {
                 return Fail(error, time, u8"time.duration_seconds と loop.blend_frames を確認してください。");
             }

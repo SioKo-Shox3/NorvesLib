@@ -501,8 +501,12 @@ namespace NorvesLib::Tools::AssetCook
             }
             spec.Loop.bEnabled = enabled.Value.AsBool();
             const auto blend = object.Get("blend_frames");
-            return spec.Loop.bEnabled ? blend.UInt(spec.Loop.BlendFrames, 1, spec.Atlas.FrameCount) :
-                                        blend.UInt(spec.Loop.BlendFrames, 0, 0, Optional);
+            if (spec.Loop.bEnabled)
+            {
+                const uint32_t frames = spec.Atlas.FrameCount;
+                return blend.UInt(spec.Loop.BlendFrames, Spec::LoopSpec::MinBlendFrames(frames), frames);
+            }
+            return blend.UInt(spec.Loop.BlendFrames, 0, 0, Optional);
         }
 
         bool ReadSpec(Field& root, Spec& spec)

@@ -114,6 +114,12 @@ namespace NorvesLib::Tools::AssetCook
         {
             bool bEnabled = false;
             uint32_t BlendFrames = 0;
+
+            // 1 コマだけ混ぜると、煙の飛びが先頭と次のコマの間に移るだけになる。
+            static constexpr uint32_t MinBlendFrames(uint32_t frameCount)
+            {
+                return frameCount == 1 ? 1 : 2;
+            }
         };
 
         // 0 の欄は焼き付け時に自動で決める。
