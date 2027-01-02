@@ -819,7 +819,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR47-FLIPBOOK-BAKE: 2次元の煙を CPU で計算し、連番の絵に焼く
-- status: done
+- status: doing
 - after: W9-WR47-FLIPBOOK-DRAW
 - gr: WR47
 - done-when: (1) `AssetCook --generate fluid-flipbook:<記述>` が、2次元の煙を計算し、密度・温度・動きのベクトルを、格子に並べた絵に焼く。(2) 記述（版つき）に、源・浮力・渦・消え方・長さ・コマ数・解像度・乱数の種を書く。(3) 終わりと始まりを混ぜて、繰り返しの継ぎ目を消せる。(4) 決定的で、スレッド数で結果が変わらない。(5) 一般の素材の例を1つ（煙の塊）足し、書き方を文書に書く。
