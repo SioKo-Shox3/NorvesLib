@@ -26376,20 +26376,42 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR49-LIQUID-BAKE 要起票: `Tools/AssetCook/FluidLiquidBaker.cpp:410–426` で、呼び出し元が `JobSystem::Get().Initialize(2)` を済ませてから `BakeFluidLiquidSpecFile` を2スレッドで呼ぶと、終了時に共有の `JobSystem` も停止し、`GetWorkerThreadCount()` が0になります。
 - W9-WR49-LIQUID-BAKE 要起票: `StepFall.liquid.json` の `surface.particle_radius_cells` を0.50、`surface.smoothing_iterations` を0にして焼くと、コマ番号2、13、18、58で面法線と重心で補間した頂点法線の内積が0以下の三角形が各1枚残ります（`W9-WR49-LIQUID-BAKE-U7-verify.txt:48–51`）。
-- U1 90 度単位の向きで cos と sin をちょうどの値にし、判定と外接矩形で共有する: 着地(直し 0 回)
 
-## 2027-01-02 W4-WR17-HOLE-COOK-P1(run 20270102-034529 の反復 1、完了)
-- Done: 90 度単位で回した保護の領域(箱・多角形)で、境界の上の点の強さが 1 になるようにした(`Library/Core/Private/Vegetation/ProtectionRegion.cpp`)。
-  - `Yaw` から cos と sin を求める処理を `GetYawRotation` の 1 か所にまとめ、強さの判定(`EvaluateProtectionCoverage`)と外接矩形(`GetProtectionBounds`)の両方で使う。
-  - `Yaw` が 90 度の整数倍とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 `baseTolerance`(`float` の epsilon の 8 倍、約 9.5e-7 ラジアン)で決める。360 度を超える角度では |Yaw| / 2π 倍に広げる。
-- 確かめ(式を追ったもの):
-  - 箱: 中心 (4,4) から (6,6)・(2,2)・(2,6)・(6,2) への差は (±2,±2)。90 度では局所座標が (-dz, dx)、180 度では (-dx, -dz)、270 度と -90 度では (dz, -dx) になり、どれも絶対値がちょうど 2。境界からの距離は 0 で、強さは 1。
-  - 多角形: 局所座標は符号の反転と軸の入れ替えだけで決まり、新しい丸めが入らない。辺と頂点の上の点は、回さないときと同じ計算で距離 0 になる。
-  - 升目の索引: 外接矩形も同じ cos と sin を使うので、箱の半幅と多角形の頂点の位置に回転の丸めが入らない。中心を足す丸めは大小の順を変えないので、境界の上の `float` の点は外接矩形の中に残る。升目は上端を含めて登録するので、索引からも漏れない。
-  - みなす幅: 記述の角度では、度を `float` にする丸めとラジアンを `float` にする丸めを合わせて最大 |Yaw| × epsilon。360 度を超えた所の幅は約 1.27 × |Yaw| × epsilon、360 度以下の幅は最小でも 1.27 × |Yaw| × epsilon なので、どちらも収まる。持ち主の回転から求めた向きの誤差(1e-7 ラジアン程度)も収まる。
-  - 変わらないこと: 円の式は変えていない。幅の外の角度では、前と同じ引数で `std::cos` と `std::sin` を呼び、その後の式も同じ。
-- 確かめ(ビルド): Debug の Game と AssetCook は終了コード 0(`.harness/relay/W4-WR17-HOLE-COOK-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験と確かめの台本は作っていない。
-- Next: なし。`protection` の節を持つ地形の記述はまだ無いので、焼き直す資産は無い。
-- Notes: 撮影・計測の確かめは回さない決まり。今あるシーンの見た目は変わらない。
-  - 判断: みなす幅は、1 km 先で 1 mm 弱のずれに当たる。これより小さい傾きを付けた領域は、90 度単位の向きとして扱う。
-  - 既知の限界: 回転を何段も重ねた持ち主では、向きの誤差が幅を超えることがある。その場合は前と同じ計算になり、境界の上の点が外と判定されることがある。中心や寸法の 10 進数を `float` に直したときの差は、タスクの指示どおり扱っていない。
+- U1 近景・外周の全区画と蓋で、真上から見て裏返る簡略化を断る: 着地(直し 0 回)
+
+## 2027-01-02 W4-WR17-HOLE-FIELD-P1 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない（run 20270102-033948・反復 1、完了）
+
+- Done: U1（e1ecd30ba）。地形ファイル（NVTRN）から焼く近景の全区画・外周の全区画・穴の蓋で、真上から見て三角形が裏返る簡略化を採らないようにした。これまでは、穴の掛かる近景の区画と蓋だけが対象だった。
+  - `Tools/AssetCook/MeshCooker.cpp` の `CookTerrainNvtrnTileInternal` が、`CookLodGraphMesh` の `bRejectTopViewFolds` に常に真を渡す。ほかで使っていない `bHasHoles` は消した。
+  - 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 から 2 に上げた。`CookerRevisions::Model` は 9 のまま。
+  - `Docs/Architecture/NVTRNv0.md` の説明を、近景と外周の全区画と蓋が対象だと分かる文に直した。
+- 完了条件 (2) の前提（最も細かい段の三角形の向きがそろう）は、コードを読んで確かめた。向きは `HasTopViewFold` と同じ式（XZ 平面の外積）で見た。
+  - 近景の区画と蓋: どちらも `AppendTerrainNvtrnCell` で升目を 2 枚に分ける。対角線の 2 通りの計 4 枚とも外積は正で、裏返りに当たらない。
+  - 外周の区画: 升目も、近景と接する縁の細かい三角形も、すべて `appendTriangle` を通る。ここで外積の符号を見て頂点の順を直し、面積 0 はエラーにするので、全部が近景と同じ向きになる。
+- 完了条件 (2) の後半（採る候補が必ず検査を通る）も、`CookMeshDag.cpp` の `SimplifyGroup` で確かめた。
+  - 候補を作るのは `attempt` だけ。通常・継ぎ目をまたぐ再試行・三角形を 3/4 残すやり直しの 3 つとも、候補として残す前に `HasTopViewFold` で調べる。
+  - 非多様体の辺を許す場合の候補も、同じ検査の後でしか残らない。段ごとの 3 か所の `ProcessLevel` の呼び出しは、どれも指定をそのまま渡す。
+  - どの候補も採れないグループは前の段の三角形をそのまま使う。最も細かい段に裏返りが無いので、どの段にも裏返りは残らない。
+- 完了条件 (3): `CookLodGraphMesh` の呼び出し 6 か所のうち、真を渡すのは上の 1 か所だけ。荒野の区画（`terrain-tile:<x>,<z>`・`terrain-tile:dem:`）・球・glTF などは既定の偽のままで、共通の処理も変えていないので、出力は変わらない。
+- 確かめ: `verify` の AssetCook（Debug）のビルドが終了コード 0（`MeshCooker.cpp` のコンパイルと `AssetCook.exe` のリンクを出力で確認）。`git diff --numstat` は行末を無視してもしなくても一致（ソース 4/4、文書 1/1）。変えたのは AssetCook の中と文書だけなので、Game はビルドしていない。
+- 証拠: `.harness/relay/W4-WR17-HOLE-FIELD-P1.verify/verify-1.txt`、`.harness/relay/W4-WR17-HOLE-FIELD-P1-U1-verify.txt`。
+- Next: **草原の地形の区画を焼き直す必要がある。** `Assets/AssetSets/GrasslandTerrain.json` の近景 16 区画と外周 48 区画が対象。AssetCook をビルドし直してから `Scripts/CookAssets.ps1` で焼く（AssetCook の実行ファイルが変わると変更ありと判定されるので、`-Force` は要らない）。焼き直すまでは、前の区画がそのまま表示される。
+- Notes: 区画は焼いていないので、重なっていた草原の (3,1) と (3,3) が直ったことは、実物ではなくコードから判断している。裏返る候補を断る分、粗い段の三角形が前より増える区画があり得る。試験と確かめの台本は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るところ: 焼き直した後の草原（`--scene=grassland`）で、区画 (3,1) と (3,3) のあたりを遠くから見て、地表が重なったりちらついたりしないこと。近景と外周の境に隙間が出ないこと。
+
+- U1 丸ごと入る画素が無いコマを持つ絵を読み込み失敗にする: 着地(直し 0 回)
+
+## 2027-01-02 W9-WR47-FLIPBOOK-DRAW-P1 1 コマに丸ごと入る画素が無い連番の絵を、読み込み失敗にする（run 20270102-034837・反復 1、完了）
+
+- Done: U1（305c138a4）。幅 6 画素・5 列のように、丸ごと入る画素が 1 つも無い列か行がある絵を、読み込み時に使えないと判定する。これまでは読み込めて、隣のコマの画素が表示された。
+  - `VfxFlipbookLibrary.cpp` の `IsUsableFlipbookTexture` が、段 0 の幅と列数・高さと行数を、`ParticleFlipbookSampleCell` と同じ整数の式で調べる。主の絵と動きの絵の両方に効く。画素数が分割数より少ない絵も必ずこの判定で失敗するので、前の大小の比較は置き換えた。
+  - 失敗した後の動き（警告、絵を使わない描き方への切り替え、隣のコマとの混ぜ合わせ）とシェーダーは変えていない。
+  - `GpuLayoutRegistry.md` の 19 節「絵の並びと符号化」に、条件・式・例を足した。
+- 手元の計算（台本はリポジトリに入れていない）: 分割数 1〜64、画素数が分割数からその 4 倍までの 6304 組を全部調べた。
+  - 使える 4504 組、失敗 1800 組。失敗した組に、割り切れるものと、1 コマが 2 画素以上のものは無い。
+  - 使える組でシェーダーが読む縮小段は延べ 4749 段。`first >= end` になった段は 0 件で、全部の段で `first < end` になる。
+  - 6 画素・5 列と 8 画素・5 列は失敗。6 画素・4 列、9 画素・5 列、10 画素・5 列、5 画素・5 列は使える。
+- 確かめ: `verify` の Game（Debug）のビルドが終了コード 0。`git diff --numstat` は行末を無視してもしなくても一致（ソース 19/2、文書 3/1）。
+- 証拠: `.harness/relay/W9-WR47-FLIPBOOK-DRAW-P1.verify/verify-1.txt`、`.harness/relay/W9-WR47-FLIPBOOK-DRAW-P1-U1-verify.txt`、`.harness/runs/20270102-034837/flipbook-cells.txt`。
+- Next: このタスクに残りは無い。
+- Notes: 試験は作っていない。撮影・計測の確かめは回さない決まり。今は絵を持つ連番の定義が無いので、画面で見える変化は無く、人が見るところも無い。

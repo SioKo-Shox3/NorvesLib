@@ -846,7 +846,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR49 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR44-GAS-3D: 3次元の煙の計算を足す
-- status: todo
+- status: blocked
 - after: W9-WR44-GAS-2D, W8-WR40-GRID-3D
 - gr: WR44
 - done-when: (1) 2次元と同じ段を3次元で動かす（既定 64³、上限 128³）。(2) 遮る物は球・箱・カプセル。(3) 圧力の繰り返しの回数を品質の段で変える。(4) 領域ごとのメモリを記録に出し、合計の上限を守る。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
@@ -13466,7 +13466,7 @@ TASK にした理由（判断の根拠）:
   W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。
 
 ## W4-WR17-HOLE-FIELD-P1: 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない
-- status: todo
+- status: done
 - after: W4-WR17-HOLE-COOK
 - done-when: (1) `Tools/AssetCook/MeshCooker.cpp` の NVTRN の区画を焼く処理が、穴の有無に関わらず `CookLodGraphMesh` の `bRejectTopViewFolds` に真を渡す。対象は近景の区画（`terrain-tile:nvtrn:<x>,<z>`）、外周の区画、穴の蓋。穴の有無を見るためだけの変数（`bHasHoles`）は、ほかで使っていなければ消す。
   (2) 最細段の三角形が、真上から見てすべて同じ向きであることを、近景と外周の区画を組み立てるコードで確かめる。そのうえで、簡略化した段に採られる候補がどの経路（通常・再試行・非多様体の辺を許す場合）でも `HasTopViewFold` を通ることを確かめる。
@@ -13553,7 +13553,7 @@ TASK にした理由（判断の根拠）:
 - notes: 2 つの提案は同じ不具合。統合ブランチ 8b4c71dc0 のコードを読んで確かめた。実行はしていない。原因: `CookScatterAsset`（`SingleAssetCook.cpp:3075`）は `CookScatterSpecFile` で入力を読んだ後、出力先と比べずに `WriteSkeletalBinaryFile(packagePath, …)` を呼ぶ。手前の `ValidateSingleCookOutputs`（同 3423）は `--out` と `--manifest` どうしを比べるだけで、入力は見ない。P2 の `--manifest` については、散布の JSON を指定した場合、書き出しの前に既存のマニフェストとしての解析（`version` が 1 で `assets` の配列が要る）で失敗するので、今も上書きされない。ただし理由が分かりにくいので、同じ確認で止める。raw と texture は既存のマニフェストを読まずに書くので（`WriteRawOrTextureAsset`、同 239）、`--manifest` でも入力が上書きされる。ナビ（`NavCooker.cpp:812` 付近）は生成元の記録とだけ比べている。直し方の案: `ScatterSpecCookResult` に `InputFiles` を足し、`ScatterSpec.cpp` の `Cook` と `ScatterPlacementList.cpp` の両方で埋めて、既存の `GuardGeneratedOutputs`（同 882）に渡す。`--input` の比較は `CookSingleAsset` の `ValidateSingleCookOutputs` の直後（同 4225 付近）に 1 つ置けば、ナビ以外をまとめて守れる。ナビは生成元の記録との比較に `inputPath` を足す。`W5-WR25-WATER-DESC` のブランチは、草の場の `--input` の比較を `CookWorldSpecAsset` に入れ、`AssetKind::World` の文言を「出力先が入力ファイル「」「入力パスを正規化できません。」に変えている。先に統合されていればそれを使い、まだなら同じ文言にして統合の衝突を避ける。範囲の外: 草の場とナビが参照する別ファイル（種別表・地形・散布など）との比較、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。
 
 ## W9-WR47-FLIPBOOK-DRAW-P1: 連番の絵で、1 コマの中に丸ごと入る画素が無い大きさの絵を読み込み失敗にし、隣のコマを表示しないようにする
-- status: todo
+- status: done
 - done-when: (1) `VfxFlipbookLibrary.cpp` の `IsUsableFlipbookTexture` が、幅と列数、高さと行数のそれぞれについて、丸ごと入る画素が 1 つも無い列か行があれば、その絵を使えないと判定する。判定の式は `ParticleFlipbook.glsl` の `ParticleFlipbookSampleCell` と同じ整数の式（画素数 `n`、分割数 `g`、番号 `c` で `first = (c * n + g - 1) / g`、`end = ((c + 1) * n) / g`）を段 0 の大きさに使い、`first >= end` になる番号が 1 つでもあれば失敗とする。主の絵と動きの絵の両方に効く。(2) 幅 6 画素・5 列と、幅 8 画素・5 列は失敗になる。幅 6 画素・4 列、9 画素・5 列、10 画素・5 列、5 画素・5 列は今と同じく使える。割り切れないという理由だけでは失敗にしない。(3) 失敗した後の動きは今と同じにする。主の絵なら絵を使わない描き方に戻して警告を 1 回出し、動きの絵だけなら隣のコマと混ぜる。(4) シェーダーと、今の条件で使えて全部のコマに丸ごと入る画素がある絵の描き方は変えない。(5) `Docs/Architecture/GpuLayoutRegistry.md` の 19 節「絵の並びと符号化」の、読み込み失敗とする絵の一覧にこの条件を足す。(6) 分割数 1〜64、画素数が分割数からその 4 倍までの全部の組を手元の計算で調べ、判定を通る絵では、シェーダーが読む全部の縮小段で `first < end` になることを確かめ、結果を `PROGRESS.md` に書く。計算の台本はリポジトリに入れない。(7) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Particle/VfxFlipbookLibrary.cpp, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
@@ -13587,3 +13587,12 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W9-WR47-FLIPBOOK-BAKE
 - notes: コードと元のタスクの実行記録（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt` の 272〜274 行と 296 行。時刻 0 秒で「発生源の設定が無効です」、終了コード 4）で確かめた。今回は焼き直していない。原因: `ValidSource`（`SmokeSolver2D.cpp:60–61`）が、計算で使わない時刻にも `NoiseRate` との積の上限を当てる。`end_seconds` を省いたとき（無限大）は通るのに、大きな有限の値では断る。`start_seconds` にも同じ誤りがあり、計算の終わりより後に始まる発生源が 1 つ混ざるだけで全体が失敗する。文書 `Docs/Architecture/FluidFlipbookBake.md` の範囲は `start_seconds` が 0 以上、`end_seconds` が `start_seconds` 以上で、上限は無い。文書の側が正しいので変えない。(2) の検査は `ApplySources`（531〜532 行）に既にあり、そのまま使える。`AssetCook` の記述では計算の長さが最大 1800 秒、`rate` が最大 1000 なので、この検査には掛からない。液体の計算（`LiquidSolver`）には同じ検査が無いので触らない。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+
+## W9-WR49-LIQUID-BAKE-P1: 液体の表面を焼いたメッシュに、法線が面と逆を向く三角形を残さない
+- status: todo
+- done-when: (1) `LiquidSurfaceMesh.cpp` の `AlignFaceNormals` が、法線を直した後に、同じ頂点を使う周りの三角形も含めて確かめ直す。面の法線と、3 頂点の法線の和との内積が 0 以下の三角形が残っていれば、回数に上限を付けて直しを続ける。上限は仮の値とし、コメントにそう書く。(2) `StepFall.liquid.json` をそのまま焼いた `nvvat` を復元して数えると、内積が 0 以下の三角形が 90 コマの合計で 0 枚になる（今はコマ 28 に 1 枚、コマ 72 に 2 枚の計 3 枚）。(3) `StepFall.liquid.json` の写しで `surface.particle_radius_cells` を 0.50、`surface.smoothing_iterations` を 0 にして焼いた `nvvat` でも、合計が 0 枚になる（今はコマ 2・13・18・58 に各 1 枚の計 4 枚）。(4) `StepFall.liquid.json` の写しで `mesh.max_triangles` を 6000 にして焼いた `nvvat` の枚数を、直す前と後で数えて記録し、後の枚数が前より増えていない。(5) 上限まで直しても残る形では、今と同じく焼き付けを失敗させず、有限で長さ 1 の法線を書く。(6) 変わるのは法線だけにする。(2)〜(4) の各出力で、コマごとの頂点数・三角形数・位置・速度・三角形の頂点番号と `nvvat` 全体のバイト数は、直す前と同じ。直す前に `AlignFaceNormals` が 1 枚も直さないコマでは、法線も同じ。(7) スレッド数 1 と 8 で、(2) の出力が全バイト一致する。(8) 同じ記述から出るバイト列が変わるので、`FluidLiquidBaker.cpp` の `BakeVersion` を 2 に上げる。(9) (2)〜(4)・(6)・(7) は、ビルドした `AssetCook` で焼いて確かめ、結果を `PROGRESS.md` に書く。確認用の記述・出力・数える台本はリポジトリの外に置く。(10) Debug の `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/LiquidSurfaceMesh.cpp, Tools/AssetCook/FluidLiquidBaker.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W9-WR49-LIQUID-BAKE
+- notes: 元のタスクの実行で残った `nvvat` とメッシュを復元して確かめた。今回は焼き直していない。提案の設定の 4 枚に加え、同梱の例をそのまま焼いた出力にも 3 枚ある（コマ 28 の三角形 278、コマ 72 の 17067 と 18393。番号は 0 始まり）。原因: `AlignFaceNormals`（`LiquidSurfaceMesh.cpp:654`）は三角形を番号順に 1 回だけ見て、最も内側を向く 1 頂点の法線だけを動かす。そのため、残りの 2 頂点がまだ内側を向いていると直りきらず、後の三角形のために共有の頂点を動かすと、先に見た三角形がまた逆になる。同じ処理を繰り返すだけでは足りない。コマ 2・13・18 は 1 回の追加で 0 枚になるが、コマ 58 は 8 回繰り返しても 1〜2 枚残った。直し方の案: 逆向きの三角形の 3 頂点の法線を、どれも面の法線の 0.05 倍ずつ寄せて正規化し、残りが無くなるまで繰り返す。保存済みの 6 コマで計算すると、1〜7 周で全部 0 枚になり、動いた頂点は 1 コマ 3〜6 個、角度は最大 15.9 度だった。今の余裕（`8 * epsilon`、約 1e-6）は `nvvat` の位置と法線の丸めより小さいので、丸めた後も正になる余裕を取る。数え方: 三角形の頂点番号は時計回りが表なので、面の法線は `(p2 - p0) × (p1 - p0)`。`nvvat` の並びと法線の復元は `Docs/Architecture/NVVATv0.md` にある。簡略化で面が鋭く折り返す頂点では、周りの全部の面と同じ側を向く法線が無いことがある。これは元のタスクの既知の限界で、ここでは三角形ごとの 3 頂点の和だけを見る。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
