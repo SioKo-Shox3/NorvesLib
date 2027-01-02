@@ -111,7 +111,9 @@ namespace NorvesLib::Modules::AI
         WaterShallow = 1u << 1,
         WaterDeep = 1u << 2,
         Cliff = 1u << 3,
-        SteepSlope = 1u << 4
+        SteepSlope = 1u << 4,
+        // 急斜面のうち、進む向きによっては通れる傾斜。必ず SteepSlope と一緒に立つ。
+        DirectionalSlope = 1u << 5
     };
 
     /// 静的障害物、深い水、崖、急斜面のいずれかで通行を阻む。
@@ -125,6 +127,16 @@ namespace NorvesLib::Modules::AI
     inline bool HasNavFlag(uint8_t flags, ENavCellFlags flag)
     {
         return (flags & static_cast<uint8_t>(flag)) != 0;
+    }
+
+    /// セルの印だけで通行を阻むかを判定する。向きを考慮する場合も、崖や深い水、静的障害物は通れない。
+    inline bool IsNavCellBlocked(uint8_t flags, bool bDirectionalSlope)
+    {
+        if (bDirectionalSlope && HasNavFlag(flags, ENavCellFlags::DirectionalSlope))
+        {
+            flags &= ~static_cast<uint8_t>(ENavCellFlags::SteepSlope);
+        }
+        return (flags & kNavBlockingFlags) != 0;
     }
 
     /// 縦横に 1 セル進むときの基本コスト。
@@ -195,13 +207,23 @@ namespace NorvesLib::Modules::AI
         return (flags & kNavBlockingFlags) == 0 && clearanceQ >= thresholdQ;
     }
 
-    /// 経路の問い合わせに使うエージェントの半径と地形別の追加コスト。
+    /// 進む向きの傾きに上限を設けない。
+    inline constexpr float kNavNoSlopeLimitDegrees = -1.0f;
+
+    /// 経路の問い合わせに使うエージェントの半径、傾きの上限、追加コスト。
     struct NavAgentProfile
     {
         Core::Container::String Name;
         float Radius = 0.5f;                  // 問い合わせに使う半径（m）
         uint16_t ShallowWaterExtraPer128 = 0;  // 浅い水に入るときの基本コスト 128 あたりの追加量
         uint16_t GrassExtraPer128 = 0;         // 草の密度が 255 のときの基本コスト 128 あたりの追加量
+        // 一歩の傾きの上限（度）。負の値、NaN、90 度以上は上限なし。
+        float MaxClimbDegrees = kNavNoSlopeLimitDegrees;
+        float MaxDescentDegrees = kNavNoSlopeLimitDegrees;
+        // 水平 1 m あたり 1 m 登る、または下るときの基本コスト 128 あたりの追加量。
+        uint16_t ClimbExtraPer128 = 0;
+        uint16_t DescentExtraPer128 = 0;
+        uint16_t SwitchbackExtraPer128 = 128; // 傾きに上限があり、進む向きが 90 度以上変わるときの追加量
     };
 
     /// 浅い水の追加量と草の密度に比例する追加量を足し、基本コスト 128 あたりの値を返す。
@@ -213,11 +235,15 @@ namespace NorvesLib::Modules::AI
     }
 
     /// 一歩の基本コストに地形分の割増を切り捨てて加え、通行不能を表す値を上限とする。
-    inline uint32_t NavStepCost(bool bDiagonal, uint32_t extraPer128)
+    inline uint32_t NavStepCostFromBase(uint32_t base, uint32_t extraPer128)
     {
-        const uint32_t base = bDiagonal ? kNavCostDiagonal : kNavCostOrthogonal;
         const uint64_t cost = base + static_cast<uint64_t>(base) * extraPer128 / kNavCostOrthogonal;
         return cost >= kNavCostImpassable ? kNavCostImpassable : static_cast<uint32_t>(cost);
+    }
+
+    inline uint32_t NavStepCost(bool bDiagonal, uint32_t extraPer128)
+    {
+        return NavStepCostFromBase(bDiagonal ? kNavCostDiagonal : kNavCostOrthogonal, extraPer128);
     }
 
     /// 経路の要求の実行の仕方。

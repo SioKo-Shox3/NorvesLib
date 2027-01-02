@@ -47,6 +47,11 @@ namespace NorvesLib::Modules::AI
             return static_cast<int32_t>(cell);
         }
 
+        const Core::Container::VariableArray<uint16_t>& GetRegions(const NavTile& tile, bool bDirectionalSlope)
+        {
+            return bDirectionalSlope && !tile.DirectionalRegion.empty() ? tile.DirectionalRegion : tile.Region;
+        }
+
         /// 連結成分の根を探し、たどった節点を根に直接つなぐ。
         size_t FindRoot(Core::Container::VariableArray<size_t>& parents, size_t node)
         {
@@ -295,7 +300,7 @@ namespace NorvesLib::Modules::AI
         return tile ? NavCellRef{tile, CellToLocalIndex(cell)} : NavCellRef{};
     }
 
-    uint32_t NavGrid::GetConnectivityRegion(NavCellCoord cell) const
+    uint32_t NavGrid::GetConnectivityRegion(NavCellCoord cell, bool bDirectionalSlope) const
     {
         const TileEntry* entry = FindTileEntry(CellToTile(cell));
         if (!entry)
@@ -303,11 +308,15 @@ namespace NorvesLib::Modules::AI
             return 0;
         }
         const uint32_t index = CellToLocalIndex(cell);
-        if ((entry->Tile->Flags[index] & kNavBlockingFlags) != 0)
+        if (IsNavCellBlocked(entry->Tile->Flags[index], bDirectionalSlope))
         {
             return 0;
         }
-        const uint16_t region = entry->Tile->Region[index];
+        const uint16_t region = GetRegions(*entry->Tile, bDirectionalSlope)[index];
+        if (bDirectionalSlope && !entry->DirectionalConnectivity.empty())
+        {
+            return entry->DirectionalConnectivity[region];
+        }
         return entry->Connectivity[region];
     }
 
@@ -332,14 +341,39 @@ namespace NorvesLib::Modules::AI
 
     void NavGrid::RebuildConnectivity()
     {
+        RebuildConnectivity(false);
+        for (const TileEntry& entry : m_Tiles)
+        {
+            if (!entry.Tile->DirectionalRegion.empty())
+            {
+                RebuildConnectivity(true);
+                return;
+            }
+        }
+
+        // 最後の対象タイルを外したときは通常の対応表に戻す。
+        for (TileEntry& entry : m_Tiles)
+        {
+            entry.DirectionalConnectivity.clear();
+        }
+    }
+
+    void NavGrid::RebuildConnectivity(bool bDirectionalSlope)
+    {
+        const auto connectivity = [bDirectionalSlope](TileEntry& entry) -> auto&
+        {
+            return bDirectionalSlope ? entry.DirectionalConnectivity : entry.Connectivity;
+        };
         Core::Container::VariableArray<size_t> offsets(m_Tiles.size());
         size_t totalRegions = 0;
         for (size_t i = 0; i < m_Tiles.size(); ++i)
         {
             offsets[i] = totalRegions;
-            const uint32_t regionCount = m_Tiles[i].Tile->RegionCount;
+            const NavTile& tile = *m_Tiles[i].Tile;
+            const uint32_t regionCount = bDirectionalSlope && !tile.DirectionalRegion.empty()
+                ? tile.DirectionalRegionCount : tile.RegionCount;
             totalRegions += regionCount;
-            m_Tiles[i].Connectivity.assign(static_cast<size_t>(regionCount) + 1, 0);
+            connectivity(m_Tiles[i]).assign(static_cast<size_t>(regionCount) + 1, 0);
         }
 
         Core::Container::VariableArray<size_t> parents(totalRegions);
@@ -352,6 +386,7 @@ namespace NorvesLib::Modules::AI
         for (size_t i = 0; i < m_Tiles.size(); ++i)
         {
             const NavTile& tile = *m_Tiles[i].Tile;
+            const auto& regions = GetRegions(tile, bDirectionalSlope);
             for (uint32_t axis = 0; axis < 2; ++axis)
             {
                 NavTileCoord neighborCoord = tile.Coord;
@@ -377,14 +412,15 @@ namespace NorvesLib::Modules::AI
                     continue;
                 }
                 const NavTile& neighbor = *m_Tiles[neighborIndex].Tile;
+                const auto& neighborRegions = GetRegions(neighbor, bDirectionalSlope);
                 for (uint32_t edge = 0; edge < tile.TileCells; ++edge)
                 {
                     const uint32_t local = axis == 0 ? tile.LocalIndex(tile.TileCells - 1, edge)
                                                      : tile.LocalIndex(edge, tile.TileCells - 1);
                     const uint32_t adjacent = axis == 0 ? neighbor.LocalIndex(0, edge)
                                                         : neighbor.LocalIndex(edge, 0);
-                    const uint16_t leftRegion = tile.Region[local];
-                    const uint16_t rightRegion = neighbor.Region[adjacent];
+                    const uint16_t leftRegion = regions[local];
+                    const uint16_t rightRegion = neighborRegions[adjacent];
                     if (leftRegion != 0 && rightRegion != 0)
                     {
                         JoinRegions(parents, ranks, offsets[i] + leftRegion - 1,
@@ -398,15 +434,15 @@ namespace NorvesLib::Modules::AI
         uint32_t nextRegion = 0;
         for (size_t i = 0; i < m_Tiles.size(); ++i)
         {
-            const uint32_t regionCount = m_Tiles[i].Tile->RegionCount;
-            for (uint32_t region = 1; region <= regionCount; ++region)
+            auto& numbers = connectivity(m_Tiles[i]);
+            for (size_t region = 1; region < numbers.size(); ++region)
             {
                 const size_t root = FindRoot(parents, offsets[i] + region - 1);
                 if (rootNumbers[root] == 0)
                 {
                     rootNumbers[root] = ++nextRegion;
                 }
-                m_Tiles[i].Connectivity[region] = rootNumbers[root];
+                numbers[region] = rootNumbers[root];
             }
         }
     }

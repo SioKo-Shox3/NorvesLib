@@ -24,6 +24,8 @@ namespace NorvesLib::Modules::AI
         float DeepWaterDepth = 0.6f;      // 深水とみなす最小水深（m）
         // 距離計算に含めるタイル外のセル数。量子化の上限から決まる最小値（33）より小さい値は最小値に上げ、各辺で最大 256。
         uint32_t ClearanceApronCells = 33;
+        // この角度（度）を超えるとどの向きにも通れない。MaxWalkableSlopeDegrees 以下なら全ての急斜面が通行不能。
+        float AbsoluteMaxSlopeDegrees = 0.0f;
     };
 
     struct NavBakeInput

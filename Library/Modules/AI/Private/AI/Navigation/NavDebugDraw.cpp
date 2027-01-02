@@ -26,6 +26,7 @@ namespace NorvesLib::Modules::AI
         const CellStyle kCellStyles[] = {
             {ENavCellFlags::StaticBlocked, Vector4(1.0f, 0.1f, 0.1f, 1.0f)},
             {ENavCellFlags::Cliff,         Vector4(1.0f, 0.5f, 0.0f, 1.0f)},
+            {ENavCellFlags::DirectionalSlope, Vector4(1.0f, 0.9f, 0.1f, 1.0f)},
             {ENavCellFlags::SteepSlope,    Vector4(0.7f, 0.2f, 0.9f, 1.0f)},
             {ENavCellFlags::WaterDeep,     Vector4(0.0f, 0.2f, 0.8f, 1.0f)},
             {ENavCellFlags::WaterShallow,  Vector4(0.2f, 0.85f, 1.0f, 1.0f)}

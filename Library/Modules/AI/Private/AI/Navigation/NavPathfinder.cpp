@@ -2,11 +2,13 @@
 
 #include "AI/Navigation/NavDynamicOverlay.h"
 #include "AI/Navigation/NavGrid.h"
+#include "AI/Navigation/NavTraversal.h"
 #include "NavBinaryHeap.h"
 #include "Container/UnorderedMap.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace NorvesLib::Modules::AI
 {
@@ -75,7 +77,7 @@ namespace NorvesLib::Modules::AI
         NavPathQuery Query;
         uint64_t GridVersion = 0;
         uint32_t EpsilonQ8 = 256;
-        uint16_t ThresholdQ = 0;
+        NavTraversal Traversal;
         ENavSearchState State = ENavSearchState::Idle;
         uint32_t ExpansionCount = 0;
         uint32_t Stamp = 0;
@@ -127,7 +129,7 @@ namespace NorvesLib::Modules::AI
         NavCellRef FindPassable(NavCellCoord cell, const NavDynamicOverlay* overlay) const
         {
             const NavCellRef ref = Grid->FindCell(cell);
-            if (ref && IsNavCellPassable(ref.Tile->Flags[ref.Index], ref.Tile->ClearanceQ[ref.Index], ThresholdQ)
+            if (Traversal.IsCellPassable(ref)
                 && !(overlay && cell != Query.Start && overlay->IsBlocked(cell)))
             {
                 return ref;
@@ -160,6 +162,18 @@ namespace NorvesLib::Modules::AI
 
         void ExpandNeighbors(NavCellCoord cell, uint64_t cost)
         {
+            float height = 0.0f;
+            uint8_t parent = kNoParent;
+            if (Traversal.bNeedsHeight)
+            {
+                const NavCellRef current = Grid->FindCell(cell);
+                height = current.Tile->Height[current.Index];
+                if (Traversal.SwitchbackExtraPer128 != 0)
+                {
+                    parent = GetPage(*current.Tile).Parents[current.Index];
+                }
+            }
+            const double cellSize = Grid->GetDesc().CellSize;
             bool bPassable[4] = {};
             for (uint8_t i = 0; i < 8; ++i)
             {
@@ -181,13 +195,30 @@ namespace NorvesLib::Modules::AI
                 }
                 if (!bDiagonal)
                 {
+                    // 斜めの両脇はセルの通行可否だけを見る。直登できなくても斜めなら登れることがある。
                     bPassable[i] = true;
                 }
                 const uint32_t terrain = NavCellExtraPer128(Query.Profile, ref.Tile->Flags[ref.Index],
                                                             ref.Tile->GrassQ[ref.Index]);
                 const uint32_t dynamic = Overlay ? Overlay->GetCostExtraPer128(neighbor) : 0;
-                const uint32_t extra = terrain + (std::min)(dynamic, UINT32_MAX - terrain);
-                Relax(neighbor, ref, cost + NavStepCost(bDiagonal, extra), direction.Reverse);
+                uint64_t extra = static_cast<uint64_t>(terrain) + dynamic;
+                if (parent != kNoParent)
+                {
+                    // セルごとに親を一つだけ残すため、折り返しの回数が最少になるとは限らない。
+                    const Direction incoming = kDirections[kDirections[parent].Reverse];
+                    if (incoming.X * direction.X + incoming.Z * direction.Z <= 0)
+                    {
+                        extra += Traversal.SwitchbackExtraPer128;
+                    }
+                }
+                const float nextHeight = Traversal.bNeedsHeight ? ref.Tile->Height[ref.Index] : 0.0f;
+                const double distance = bDiagonal ? cellSize * std::numbers::sqrt2 : cellSize;
+                const uint32_t base = bDiagonal ? kNavCostDiagonal : kNavCostOrthogonal;
+                const auto step = EvaluateNavStep(Traversal, height, nextHeight, distance, base, extra);
+                if (step.bPassable)
+                {
+                    Relax(neighbor, ref, cost + step.Cost, direction.Reverse);
+                }
             }
         }
 
@@ -263,13 +294,14 @@ namespace NorvesLib::Modules::AI
         search.GridVersion = grid.GetVersion();
         search.Query = query;
         search.EpsilonQ8 = QuantizeEpsilon(query.Epsilon);
-        search.ThresholdQ = NavClearanceThresholdQ(query.Profile.Radius, grid.GetDesc().CellSize);
+        search.Traversal = NavTraversal(query.Profile, grid.GetDesc().CellSize);
         search.AdvanceStamp();
 
         // 動的な塞ぎで終点に届かないときも、探索で最も近いセルまでの部分経路を求める。
+        const bool bDirectionalSlope = search.Traversal.bDirectionalSlope;
         const NavCellRef start = search.FindPassable(query.Start, nullptr);
         if (!start || (search.FindPassable(query.Goal, nullptr) &&
-            grid.GetConnectivityRegion(query.Start) != grid.GetConnectivityRegion(query.Goal)))
+            grid.GetConnectivityRegion(query.Start, bDirectionalSlope) != grid.GetConnectivityRegion(query.Goal, bDirectionalSlope)))
         {
             search.State = ENavSearchState::Failed;
             return;

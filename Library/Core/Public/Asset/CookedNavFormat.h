@@ -24,6 +24,12 @@ namespace NorvesLib::Core::Asset
         inline constexpr uint32_t BytesPerCell = 10;
         inline constexpr uint32_t MaxTileCells = 1024;
         inline constexpr uint8_t KnownCellFlagsMask = 0x1F;
+        inline constexpr uint16_t VersionMinorV01 = 1;
+        inline constexpr uint32_t HeaderSizeV01 = 192;
+        inline constexpr uint32_t BytesPerCellV01 = 11;
+        inline constexpr uint8_t SteepSlopeFlag = 0x10;
+        inline constexpr uint8_t DirectionalSlopeFlag = 0x20;
+        inline constexpr uint8_t KnownCellFlagsMaskV01 = KnownCellFlagsMask | DirectionalSlopeFlag;
         // 通行を阻む旗の集合は AI の kNavBlockingFlags と同じ値。
         inline constexpr uint8_t BlockingCellFlagsMask = 0x1D;
         inline constexpr AssetPackageFourCC PackageEntryType = MakeAssetPackageFourCC('N', 'a', 'v', '0');
@@ -56,6 +62,9 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t DeepWaterDepth = 108;
             inline constexpr size_t TileTableOffset = 112;
             inline constexpr size_t PayloadOffset = 120;
+            // 0.1 だけが持つ欄。予約部分はヘッダの末尾まで続く。
+            inline constexpr size_t AbsoluteMaxSlopeDegrees = 128;
+            inline constexpr size_t Reserved = AbsoluteMaxSlopeDegrees + sizeof(float);
         }
 
         namespace TileRecordOffset
@@ -71,12 +80,13 @@ namespace NorvesLib::Core::Asset
 
         static_assert(MagicSize == HeaderOffset::HeaderSize);
         static_assert(HeaderOffset::PayloadOffset + sizeof(uint64_t) == HeaderSize);
+        static_assert(HeaderOffset::AbsoluteMaxSlopeDegrees == HeaderSize);
         static_assert(TileRecordOffset::Layer + sizeof(uint16_t) == TileRecordSize);
     }
 
     enum class CookedNavChannel : uint8_t
     {
-        Height, Flags, SlopeQ, ClearanceQ, GrassQ, Region
+        Height, Flags, SlopeQ, ClearanceQ, GrassQ, Region, DirectionalClearanceQ
     };
 
     [[nodiscard]] constexpr uint64_t GetCookedNavChannelOffset(CookedNavChannel channel, uint32_t cellCount) noexcept
@@ -89,6 +99,7 @@ namespace NorvesLib::Core::Asset
         case CookedNavChannel::ClearanceQ: return 6ull * cellCount;
         case CookedNavChannel::GrassQ:     return 7ull * cellCount;
         case CookedNavChannel::Region:     return 8ull * cellCount;
+        case CookedNavChannel::DirectionalClearanceQ: return 10ull * cellCount;
         }
         return 0;
     }
@@ -101,6 +112,7 @@ namespace NorvesLib::Core::Asset
         case CookedNavChannel::Flags:
         case CookedNavChannel::SlopeQ:
         case CookedNavChannel::ClearanceQ:
+        case CookedNavChannel::DirectionalClearanceQ:
         case CookedNavChannel::GrassQ: return cellCount;
         case CookedNavChannel::Region: return 2ull * cellCount;
         }
@@ -109,6 +121,8 @@ namespace NorvesLib::Core::Asset
 
     static_assert(GetCookedNavChannelOffset(CookedNavChannel::Region, 1) +
                   GetCookedNavChannelSize(CookedNavChannel::Region, 1) == CookedNavFormatV0::BytesPerCell);
+    static_assert(GetCookedNavChannelOffset(CookedNavChannel::DirectionalClearanceQ, 1) +
+                  GetCookedNavChannelSize(CookedNavChannel::DirectionalClearanceQ, 1) == CookedNavFormatV0::BytesPerCellV01);
 
     enum class CookedNavParseStatus : uint8_t
     {
@@ -142,6 +156,8 @@ namespace NorvesLib::Core::Asset
         float CliffStepHeight = 0;
         float ShallowWaterDepth = 0;
         float DeepWaterDepth = 0;
+        // MaxWalkableSlopeDegrees 以下なら、進む向きによらず同じ上限を使う。
+        float AbsoluteMaxSlopeDegrees = 0;
     };
 
     struct CookedNavTile
@@ -172,6 +188,8 @@ namespace NorvesLib::Core::Asset
         Container::VariableArray<CookedNavTile> Tiles;
         // 層 0（地表）の座標から表の添字を引く。欠けたタイルは UINT32_MAX。
         Container::VariableArray<uint32_t> TileIndexByCoord;
+        // タイルの本体だけを読むときも、元のファイルに DirectionalClearanceQ があれば true。
+        bool bHasDirectionalSlope = false;
 
         [[nodiscard]] uint32_t GetCellCount() const noexcept { return TileCells * TileCells; }
         // 見つかったときだけ、全層を通した表の添字を outIndex に返す。
@@ -183,6 +201,8 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] uint8_t ReadFlags(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
         [[nodiscard]] uint8_t ReadSlopeQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
         [[nodiscard]] uint8_t ReadClearanceQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
+        // 0.0 では通常の ClearanceQ を返す。
+        [[nodiscard]] uint8_t ReadDirectionalClearanceQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
         [[nodiscard]] uint8_t ReadGrassQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
         [[nodiscard]] uint16_t ReadRegion(uint32_t tileIndex, uint32_t cellIndex) const noexcept;
     };
@@ -222,6 +242,8 @@ namespace NorvesLib::Core::Asset
         Container::Span<const float> Height;
         Container::Span<const uint8_t> Flags, SlopeQ, ClearanceQ, GrassQ;
         Container::Span<const uint16_t> Region;
+        // 0.1 で空なら ClearanceQ を写す。0.0 では空にする。
+        Container::Span<const uint8_t> DirectionalClearanceQ;
     };
 
     struct CookedNavWriteDesc

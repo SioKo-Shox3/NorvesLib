@@ -20,6 +20,32 @@ namespace NorvesLib::Core::Asset
         using ParseStatus = CookedNavParseStatus;
         using WriteStatus = CookedNavWriteStatus;
 
+        struct NavFormat
+        {
+            uint16_t Minor;
+            uint32_t HeaderBytes;
+            uint32_t CellBytes;
+            uint8_t AllowedFlags;
+
+            bool HasDirectionalSlope() const noexcept { return Minor == VersionMinorV01; }
+
+            bool HasInvalidFlags(Container::Span<const uint8_t> flags) const noexcept
+            {
+                for (uint8_t value : flags)
+                {
+                    if ((value & ~AllowedFlags) != 0 ||
+                        ((value & DirectionalSlopeFlag) != 0 && (value & SteepSlopeFlag) == 0))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
+
+        constexpr NavFormat FormatV00{VersionMinor, HeaderSize, BytesPerCell, KnownCellFlagsMask};
+        constexpr NavFormat FormatV01{VersionMinorV01, HeaderSizeV01, BytesPerCellV01, KnownCellFlagsMaskV01};
+
         // コピー先の整列に依存せず、浮動小数点数も元のビット列のまま運ぶ。
         template<class T>
         T ReadLe(const uint8_t* bytes) noexcept
@@ -52,9 +78,11 @@ namespace NorvesLib::Core::Asset
 
         bool IsValidBake(const CookedNavBakeSettings& bake) noexcept
         {
+            constexpr float verticalDegrees = 90.0f;
             const auto valid = [](float value) { return std::isfinite(value) && value >= 0; };
             return valid(bake.MaxWalkableSlopeDegrees) && valid(bake.CliffStepHeight) &&
-                   valid(bake.ShallowWaterDepth) && valid(bake.DeepWaterDepth);
+                   valid(bake.ShallowWaterDepth) && valid(bake.DeepWaterDepth) &&
+                   valid(bake.AbsoluteMaxSlopeDegrees) && bake.AbsoluteMaxSlopeDegrees <= verticalDegrees;
         }
 
         uint64_t AlignPayload(uint64_t offset) noexcept
@@ -70,9 +98,9 @@ namespace NorvesLib::Core::Asset
             uint64_t DataSize;
             uint64_t Stride;
 
-            TileLayout(uint32_t records, uint32_t cells)
-                : TableEnd(HeaderSize + uint64_t(records) * TileRecordSize),
-                  PayloadOffset(AlignPayload(TableEnd)), DataSize(uint64_t(cells) * BytesPerCell),
+            TileLayout(const NavFormat& format, uint32_t records, uint32_t cells)
+                : TableEnd(format.HeaderBytes + uint64_t(records) * TileRecordSize),
+                  PayloadOffset(AlignPayload(TableEnd)), DataSize(uint64_t(cells) * format.CellBytes),
                   Stride(AlignPayload(DataSize)) {}
 
             uint64_t TileOffset(uint32_t i) const noexcept { return PayloadOffset + i * Stride; }
@@ -88,7 +116,8 @@ namespace NorvesLib::Core::Asset
             return a.TileZ < b.TileZ || (a.TileZ == b.TileZ && a.TileX < b.TileX);
         }
 
-        bool IsValidRecordCount(Container::Span<const uint8_t> bytes, uint64_t gridSize, uint32_t records) noexcept
+        bool IsValidRecordCount(Container::Span<const uint8_t> bytes, const NavFormat& format,
+                                uint64_t gridSize, uint32_t records) noexcept
         {
             // 格子の広さに層数を掛けると u64 を超え得るので、件数を層数で割って切り上げる。
             constexpr uint64_t layerCount = uint64_t(UINT16_MAX) + 1;
@@ -102,12 +131,12 @@ namespace NorvesLib::Core::Asset
             }
 
             // 地表だけの件数超過は InvalidGrid とする。正しい並びなら末尾で別の層が見つかる。
-            const uint64_t tableEnd = HeaderSize + uint64_t(records) * TileRecordSize;
+            const uint64_t tableEnd = format.HeaderBytes + uint64_t(records) * TileRecordSize;
             if (tableEnd > bytes.size())
             {
                 return false;
             }
-            for (uint64_t end = tableEnd; end > HeaderSize; end -= TileRecordSize)
+            for (uint64_t end = tableEnd; end > format.HeaderBytes; end -= TileRecordSize)
             {
                 if (ReadLe<uint16_t>(bytes.data() + end - TileRecordSize + R::Layer) != 0)
                 {
@@ -128,8 +157,6 @@ namespace NorvesLib::Core::Asset
             index = uint64_t(dz) * nav.TileCountX + uint64_t(dx);
             return true;
         }
-
-        bool HasUnknownFlags(uint8_t flags) noexcept { return (flags & ~KnownCellFlagsMask) != 0; }
 
         bool RegionMatchesFlags(uint8_t flags, uint16_t region) noexcept
         {
@@ -183,7 +210,8 @@ namespace NorvesLib::Core::Asset
 
     Container::Span<const uint8_t> CookedNavData::GetChannelBytes(uint32_t tileIndex, Channel channel) const noexcept
     {
-        if (tileIndex >= Tiles.size() || TileCells > MaxTileCells)
+        if (tileIndex >= Tiles.size() || TileCells > MaxTileCells ||
+            (channel == Channel::DirectionalClearanceQ && !bHasDirectionalSlope))
         {
             return {};
         }
@@ -218,6 +246,15 @@ namespace NorvesLib::Core::Asset
         return ReadCell(GetChannelBytes(tileIndex, Channel::ClearanceQ), cellIndex, uint8_t{0});
     }
 
+    uint8_t CookedNavData::ReadDirectionalClearanceQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept
+    {
+        if (!bHasDirectionalSlope)
+        {
+            return ReadClearanceQ(tileIndex, cellIndex);
+        }
+        return ReadCell(GetChannelBytes(tileIndex, Channel::DirectionalClearanceQ), cellIndex, uint8_t{0});
+    }
+
     uint8_t CookedNavData::ReadGrassQ(uint32_t tileIndex, uint32_t cellIndex) const noexcept
     {
         return ReadCell(GetChannelBytes(tileIndex, Channel::GrassQ), cellIndex, uint8_t{0});
@@ -244,15 +281,21 @@ namespace NorvesLib::Core::Asset
         {
             return {ParseStatus::BadMagic};
         }
-        if (ReadLe<uint16_t>(data + H::VersionMajor) != VersionMajor || ReadLe<uint16_t>(data + H::VersionMinor) != VersionMinor)
+        const uint16_t minor = ReadLe<uint16_t>(data + H::VersionMinor);
+        if (ReadLe<uint16_t>(data + H::VersionMajor) != VersionMajor || (minor != FormatV00.Minor && minor != FormatV01.Minor))
         {
             return {ParseStatus::UnsupportedVersion};
+        }
+        const auto& format = minor == FormatV01.Minor ? FormatV01 : FormatV00;
+        if (bytes.size() < format.HeaderBytes)
+        {
+            return {ParseStatus::HeaderTooSmall};
         }
         if (ReadLe<uint32_t>(data + H::EndianMarker) != EndianMarker)
         {
             return {ParseStatus::EndianMismatch};
         }
-        if (ReadLe<uint32_t>(data + H::HeaderSize) != HeaderSize)
+        if (ReadLe<uint32_t>(data + H::HeaderSize) != format.HeaderBytes)
         {
             return {ParseStatus::HeaderSizeMismatch};
         }
@@ -260,12 +303,15 @@ namespace NorvesLib::Core::Asset
         {
             return {ParseStatus::FileSizeMismatch};
         }
-        if (ReadLe<uint32_t>(data + H::Flags) != 0)
+        if (ReadLe<uint32_t>(data + H::Flags) != 0 ||
+            (format.HasDirectionalSlope() &&
+             std::any_of(data + H::Reserved, data + format.HeaderBytes, [](uint8_t b) { return b != 0; })))
         {
             return {ParseStatus::ReservedFieldNonZero};
         }
 
         CookedNavData nav;
+        nav.bHasDirectionalSlope = format.HasDirectionalSlope();
         nav.PayloadHash = ReadLe<uint64_t>(data + H::PayloadHash);
         if (!sourceBlob.IsPackageVerified() && ComputeCookedNavFileHash(bytes) != nav.PayloadHash)
         {
@@ -283,7 +329,7 @@ namespace NorvesLib::Core::Asset
         const uint32_t records = ReadLe<uint32_t>(data + H::TileRecordCount);
         const uint64_t gridSize = uint64_t(nav.TileCountX) * nav.TileCountZ;
         if (!IsValidGrid(nav.OriginX, nav.OriginZ, nav.CellSize, nav.TileCells) ||
-            !IsValidRecordCount(bytes, gridSize, records))
+            !IsValidRecordCount(bytes, format, gridSize, records))
         {
             return {ParseStatus::InvalidGrid};
         }
@@ -291,7 +337,12 @@ namespace NorvesLib::Core::Asset
         nav.Bake.CliffStepHeight = ReadLe<float>(data + H::CliffStepHeight);
         nav.Bake.ShallowWaterDepth = ReadLe<float>(data + H::ShallowWaterDepth);
         nav.Bake.DeepWaterDepth = ReadLe<float>(data + H::DeepWaterDepth);
-        if (!IsValidBake(nav.Bake))
+        if (nav.bHasDirectionalSlope)
+        {
+            nav.Bake.AbsoluteMaxSlopeDegrees = ReadLe<float>(data + H::AbsoluteMaxSlopeDegrees);
+        }
+        if (!IsValidBake(nav.Bake) ||
+            (nav.bHasDirectionalSlope && nav.Bake.AbsoluteMaxSlopeDegrees <= nav.Bake.MaxWalkableSlopeDegrees))
         {
             return {ParseStatus::InvalidBakeSettings};
         }
@@ -300,8 +351,8 @@ namespace NorvesLib::Core::Asset
             return {ParseStatus::RecordSizeMismatch};
         }
         const uint32_t cells = nav.GetCellCount();
-        const TileLayout layout(records, cells);
-        if (ReadLe<uint64_t>(data + H::TileTableOffset) != HeaderSize ||
+        const TileLayout layout(format, records, cells);
+        if (ReadLe<uint64_t>(data + H::TileTableOffset) != format.HeaderBytes ||
             ReadLe<uint64_t>(data + H::PayloadOffset) != layout.PayloadOffset || layout.PayloadOffset > bytes.size())
         {
             return {ParseStatus::TableLayoutMismatch};
@@ -315,7 +366,7 @@ namespace NorvesLib::Core::Asset
         uint64_t regionBase = 0;
         for (uint32_t i = 0; i < records; ++i)
         {
-            const uint8_t* record = data + HeaderSize + uint64_t(i) * TileRecordSize;
+            const uint8_t* record = data + format.HeaderBytes + uint64_t(i) * TileRecordSize;
             const uint64_t offset = layout.TileOffset(i);
             // 詰め物の長さは表の申告値に依存しない。途中で切れた本体は下の範囲検査で返す。
             const auto paddingEnd = std::min<uint64_t>(offset, bytes.size());
@@ -357,7 +408,7 @@ namespace NorvesLib::Core::Asset
             }
             const uint8_t* body = data + offset;
             const uint8_t* flags = body + GetCookedNavChannelOffset(Channel::Flags, cells);
-            if (std::any_of(flags, flags + cells, HasUnknownFlags))
+            if (format.HasInvalidFlags({flags, cells}))
             {
                 return {ParseStatus::InvalidCellData};
             }
@@ -455,9 +506,10 @@ namespace NorvesLib::Core::Asset
             return fail(WriteStatus::IntegerOverflow);
         }
 
+        const auto& format = desc.Bake.AbsoluteMaxSlopeDegrees > desc.Bake.MaxWalkableSlopeDegrees ? FormatV01 : FormatV00;
         const uint32_t records = static_cast<uint32_t>(desc.Tiles.size());
         const uint32_t cells = desc.TileCells * desc.TileCells;
-        const TileLayout layout(records, cells);
+        const TileLayout layout(format, records, cells);
         const uint64_t fileSize = layout.TileOffset(records - 1) + layout.DataSize;
         Container::VariableArray<uint8_t> bytes;
         if (fileSize > bytes.max_size())
@@ -497,12 +549,17 @@ namespace NorvesLib::Core::Asset
             {
                 return fail(WriteStatus::DuplicateTile);
             }
+            if (!format.HasDirectionalSlope() && !tile.DirectionalClearanceQ.empty())
+            {
+                return fail(WriteStatus::InvalidCellData);
+            }
             if (!hasCells(tile.Height) || !hasCells(tile.Flags) || !hasCells(tile.SlopeQ) ||
-                !hasCells(tile.ClearanceQ) || !hasCells(tile.GrassQ) || !hasCells(tile.Region))
+                !hasCells(tile.ClearanceQ) || !hasCells(tile.GrassQ) || !hasCells(tile.Region) ||
+                (!tile.DirectionalClearanceQ.empty() && !hasCells(tile.DirectionalClearanceQ)))
             {
                 return fail(WriteStatus::ChannelSizeMismatch);
             }
-            if (std::any_of(tile.Flags.begin(), tile.Flags.end(), HasUnknownFlags))
+            if (format.HasInvalidFlags(tile.Flags))
             {
                 return fail(WriteStatus::InvalidCellData);
             }
@@ -529,9 +586,9 @@ namespace NorvesLib::Core::Asset
         bytes.resize(static_cast<size_t>(fileSize), 0);
         auto* data = bytes.data();
         std::memcpy(data + H::Magic, Magic, MagicSize);
-        WriteLe(data + H::HeaderSize, HeaderSize);
+        WriteLe(data + H::HeaderSize, format.HeaderBytes);
         WriteLe(data + H::VersionMajor, VersionMajor);
-        WriteLe(data + H::VersionMinor, VersionMinor);
+        WriteLe(data + H::VersionMinor, format.Minor);
         WriteLe(data + H::EndianMarker, EndianMarker);
         WriteLe(data + H::FileSize, fileSize);
         WriteLe(data + H::SourceTerrainHash, desc.SourceTerrainHash);
@@ -549,14 +606,18 @@ namespace NorvesLib::Core::Asset
         WriteLe(data + H::CliffStepHeight, desc.Bake.CliffStepHeight);
         WriteLe(data + H::ShallowWaterDepth, desc.Bake.ShallowWaterDepth);
         WriteLe(data + H::DeepWaterDepth, desc.Bake.DeepWaterDepth);
-        WriteLe(data + H::TileTableOffset, uint64_t(HeaderSize));
+        WriteLe(data + H::TileTableOffset, uint64_t(format.HeaderBytes));
         WriteLe(data + H::PayloadOffset, layout.PayloadOffset);
+        if (format.HasDirectionalSlope())
+        {
+            WriteLe(data + H::AbsoluteMaxSlopeDegrees, desc.Bake.AbsoluteMaxSlopeDegrees);
+        }
 
         uint32_t regionBase = 0;
         for (uint32_t i = 0; i < records; ++i)
         {
             const auto& tile = *ordered[i];
-            auto* record = data + HeaderSize + uint64_t(i) * TileRecordSize;
+            auto* record = data + format.HeaderBytes + uint64_t(i) * TileRecordSize;
             const uint64_t offset = layout.TileOffset(i);
             WriteLe(record + R::TileX, tile.TileX);
             WriteLe(record + R::TileZ, tile.TileZ);
@@ -572,6 +633,11 @@ namespace NorvesLib::Core::Asset
             std::memcpy(body + GetCookedNavChannelOffset(Channel::SlopeQ, cells), tile.SlopeQ.data(), cells);
             std::memcpy(body + GetCookedNavChannelOffset(Channel::ClearanceQ, cells), tile.ClearanceQ.data(), cells);
             std::memcpy(body + GetCookedNavChannelOffset(Channel::GrassQ, cells), tile.GrassQ.data(), cells);
+            if (format.HasDirectionalSlope())
+            {
+                const auto clearance = tile.DirectionalClearanceQ.empty() ? tile.ClearanceQ : tile.DirectionalClearanceQ;
+                std::memcpy(body + GetCookedNavChannelOffset(Channel::DirectionalClearanceQ, cells), clearance.data(), cells);
+            }
             auto* heights = body + GetCookedNavChannelOffset(Channel::Height, cells);
             auto* regions = body + GetCookedNavChannelOffset(Channel::Region, cells);
             for (uint32_t cell = 0; cell < cells; ++cell)

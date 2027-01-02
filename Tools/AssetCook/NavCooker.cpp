@@ -185,7 +185,8 @@ namespace NorvesLib::Tools::AssetCook
 
         void ReadProfile(JsonValue profile, AI::NavBakeInput& bake, AI::NavGrassCostSettings& grass)
         {
-            CheckKeys(profile, {"cell_size_m", "tile_cells", "max_walkable_slope_deg", "cliff_step_height_m",
+            CheckKeys(profile, {"cell_size_m", "tile_cells", "max_walkable_slope_deg", "absolute_max_slope_deg",
+                                "cliff_step_height_m",
                                 "shallow_water_depth_m", "deep_water_depth_m", "grass_reference_height_m"});
             const auto tile = profile.FindMember("tile_cells");
             const double n = tile.AsNumber();
@@ -202,7 +203,19 @@ namespace NorvesLib::Tools::AssetCook
                 throw InputError("cell_size_m は正の数値で指定してください");
             }
             auto& s = bake.Settings;
-            s.MaxWalkableSlopeDegrees = number("max_walkable_slope_deg");
+            const auto walkable = profile.FindMember("max_walkable_slope_deg");
+            s.MaxWalkableSlopeDegrees = ReadFloat(walkable, "max_walkable_slope_deg");
+            if (profile.HasMember("absolute_max_slope_deg"))
+            {
+                constexpr double verticalDegrees = 90.0;
+                const auto absolute = profile.FindMember("absolute_max_slope_deg");
+                if (!absolute.IsNumber() || !std::isfinite(absolute.AsNumber()) ||
+                    absolute.AsNumber() < walkable.AsNumber() || absolute.AsNumber() > verticalDegrees)
+                {
+                    throw InputError("absolute_max_slope_deg には max_walkable_slope_deg 以上、90 以下の有限の数値を指定してください");
+                }
+                s.AbsoluteMaxSlopeDegrees = static_cast<float>(absolute.AsNumber());
+            }
             s.CliffStepHeight = number("cliff_step_height_m");
             s.ShallowWaterDepth = number("shallow_water_depth_m");
             s.DeepWaterDepth = number("deep_water_depth_m");
@@ -654,6 +667,7 @@ namespace NorvesLib::Tools::AssetCook
                 throw InputError("タイル数が NVNAV の上限を超えています");
             }
 
+            result.bDirectionalSlopeEnabled = bake.Settings.AbsoluteMaxSlopeDegrees > bake.Settings.MaxWalkableSlopeDegrees;
             VariableArray<AI::NavTile> tiles;
             tiles.reserve(static_cast<size_t>(count));
             const auto start = std::chrono::steady_clock::now();
@@ -670,6 +684,11 @@ namespace NorvesLib::Tools::AssetCook
                     result.CellCount += tile.GetCellCount();
                     result.BlockedCells += std::count_if(tile.Flags.begin(), tile.Flags.end(),
                         [](uint8_t flags) { return (flags & AI::kNavBlockingFlags) != 0; });
+                    if (result.bDirectionalSlopeEnabled)
+                    {
+                        result.DirectionalCells += std::count_if(tile.Flags.begin(), tile.Flags.end(),
+                            [](uint8_t flags) { return AI::HasNavFlag(flags, AI::ENavCellFlags::DirectionalSlope); });
+                    }
                     result.RegionCount += tile.RegionCount;
                     tiles.push_back(std::move(tile));
                 }
@@ -876,7 +895,12 @@ namespace NorvesLib::Tools::AssetCook
                       << " grass=" << (result.HasGrass ? "yes" : "no") << " bytes=" << result.Bytes.size()
                       << " payload_hash=" << Asset::FormatAssetHashHex(result.PayloadHash).c_str()
                       << " source_terrain_hash=" << Asset::FormatAssetHashHex(result.SourceTerrainHash).c_str()
-                      << " bake_ms=" << result.BakeMilliseconds << "\n";
+                      << " bake_ms=" << result.BakeMilliseconds;
+            if (result.bDirectionalSlopeEnabled)
+            {
+                std::cout << " directional_cells=" << result.DirectionalCells;
+            }
+            std::cout << "\n";
         }
     }
 

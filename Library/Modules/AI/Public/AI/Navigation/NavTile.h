@@ -25,6 +25,12 @@ namespace NorvesLib::Modules::AI
         Core::Container::VariableArray<uint16_t> Region;
         uint16_t RegionCount = 0;
 
+        // 向きによって通れる急斜面を通行可能としたときの余裕と連結成分。
+        // 空の配列はそれぞれ ClearanceQ、Region と同じ値を表す。余裕だけが隣のタイルの影響で変わることもある。
+        Core::Container::VariableArray<uint8_t> DirectionalClearanceQ;
+        Core::Container::VariableArray<uint16_t> DirectionalRegion;
+        uint16_t DirectionalRegionCount = 0;
+
         /// 座標と格子設定を記録し、全セルの属性と連結成分数を 0 に戻す。
         void Reset(NavTileCoord coord, const NavGridDesc& grid)
         {
@@ -39,6 +45,9 @@ namespace NorvesLib::Modules::AI
             GrassQ.assign(cellCount, 0);
             Region.assign(cellCount, 0);
             RegionCount = 0;
+            DirectionalClearanceQ.clear();
+            DirectionalRegion.clear();
+            DirectionalRegionCount = 0;
         }
 
         /// タイル内のセル数を返す。
@@ -63,18 +72,30 @@ namespace NorvesLib::Modules::AI
             const uint64_t cellCount = static_cast<uint64_t>(TileCells) * TileCells;
             if (cellCount > 0xFFFFFFFFu || Height.size() != cellCount || Flags.size() != cellCount ||
                 SlopeQ.size() != cellCount || ClearanceQ.size() != cellCount || GrassQ.size() != cellCount ||
-                Region.size() != cellCount)
+                Region.size() != cellCount ||
+                (!DirectionalClearanceQ.empty() && DirectionalClearanceQ.size() != cellCount) ||
+                (!DirectionalRegion.empty() && DirectionalRegion.size() != cellCount))
             {
                 return false;
             }
-            for (uint16_t region : Region)
+            bool bHasDirectionalSlope = false;
+            for (size_t i = 0; i < cellCount; ++i)
             {
-                if (region > RegionCount)
+                if (Region[i] > RegionCount || (!DirectionalRegion.empty() && DirectionalRegion[i] > DirectionalRegionCount))
                 {
                     return false;
                 }
+                if (HasNavFlag(Flags[i], ENavCellFlags::DirectionalSlope))
+                {
+                    if (!HasNavFlag(Flags[i], ENavCellFlags::SteepSlope))
+                    {
+                        return false;
+                    }
+                    bHasDirectionalSlope = true;
+                }
             }
-            return true;
+            // 格子はこの配列の有無で、もう一度タイル境界を併合するかを決める。
+            return bHasDirectionalSlope == !DirectionalRegion.empty();
         }
     };
 } // namespace NorvesLib::Modules::AI

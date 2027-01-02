@@ -1,6 +1,8 @@
 ﻿// NVNAV のチャンネルと焼いたタイルの属性配列を対応づける。
 #include "AI/Navigation/NavCookedTiles.h"
 
+#include "AI/Navigation/NavRegionLabeling.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -41,6 +43,7 @@ namespace NorvesLib::Modules::AI
             .CliffStepHeight = settings.CliffStepHeight,
             .ShallowWaterDepth = settings.ShallowWaterDepth,
             .DeepWaterDepth = settings.DeepWaterDepth,
+            .AbsoluteMaxSlopeDegrees = settings.AbsoluteMaxSlopeDegrees,
         };
     }
 
@@ -51,6 +54,7 @@ namespace NorvesLib::Modules::AI
             .CliffStepHeight = settings.CliffStepHeight,
             .ShallowWaterDepth = settings.ShallowWaterDepth,
             .DeepWaterDepth = settings.DeepWaterDepth,
+            .AbsoluteMaxSlopeDegrees = settings.AbsoluteMaxSlopeDegrees,
         };
     }
 
@@ -97,6 +101,7 @@ namespace NorvesLib::Modules::AI
                 .ClearanceQ = tile.ClearanceQ,
                 .GrassQ = tile.GrassQ,
                 .Region = tile.Region,
+                .DirectionalClearanceQ = tile.DirectionalClearanceQ,
             });
         }
         return Core::Asset::WriteCookedNav(desc, outBytes);
@@ -129,6 +134,23 @@ namespace NorvesLib::Modules::AI
             return false;
         }
         tile.RegionCount = record.RegionCount;
+        if (nav.bHasDirectionalSlope)
+        {
+            const auto clearance = nav.GetChannelBytes(tileIndex, Channel::DirectionalClearanceQ);
+            if (clearance.size() != tile.ClearanceQ.size())
+            {
+                return false;
+            }
+            // 隣のタイルの急斜面によって、このタイルに印がなくても余裕が変わる。
+            if (!std::equal(clearance.begin(), clearance.end(), tile.ClearanceQ.begin()))
+            {
+                tile.DirectionalClearanceQ.assign(clearance.begin(), clearance.end());
+            }
+            if (!LabelDirectionalRegions(tile))
+            {
+                return false;
+            }
+        }
         if (!tile.IsConsistent())
         {
             return false;

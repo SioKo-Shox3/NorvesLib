@@ -1,5 +1,7 @@
 ﻿#include "AI/Navigation/NavGridBaker.h"
 
+#include "AI/Navigation/NavRegionLabeling.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -48,9 +50,11 @@ namespace NorvesLib::Modules::AI
             return centers.front() >= -limit && centers.back() <= limit;
         }
 
-        void ClassifyTerrain(VariableArray<TerrainCell>& cells, uint32_t width,
+        // 余白を含む範囲に、向きによって通れる急斜面があれば真を返す。
+        bool ClassifyTerrain(VariableArray<TerrainCell>& cells, uint32_t width,
                              double cellSize, const NavBakeSettings& settings)
         {
+            bool bHasDirectionalSlope = false;
             for (uint32_t z = 0; z < width; ++z)
             {
                 for (uint32_t x = 0; x < width; ++x)
@@ -86,6 +90,11 @@ namespace NorvesLib::Modules::AI
                         if (degrees > settings.MaxWalkableSlopeDegrees)
                         {
                             cell.Flags |= static_cast<uint8_t>(ENavCellFlags::SteepSlope);
+                            if (degrees <= settings.AbsoluteMaxSlopeDegrees)
+                            {
+                                cell.Flags |= static_cast<uint8_t>(ENavCellFlags::DirectionalSlope);
+                                bHasDirectionalSlope = true;
+                            }
                         }
 
                         // 4 近傍のうち一つでも段差の上限を超えれば崖にする。
@@ -113,6 +122,7 @@ namespace NorvesLib::Modules::AI
                     }
                 }
             }
+            return bHasDirectionalSlope;
         }
 
         // 足跡の外接矩形を半セル広げて候補を絞り、セルの正方形と箱が 4 軸すべてで重なるかを調べる。
@@ -204,55 +214,38 @@ namespace NorvesLib::Modules::AI
             }
         }
 
-        bool LabelRegions(NavTile& tile)
+        void ComputeClearance(const VariableArray<TerrainCell>& cells, uint32_t width, uint32_t apron,
+                              bool bDirectionalSlope, VariableArray<uint8_t>& clearanceQ)
         {
-            VariableArray<uint32_t> stack;
-            const auto enqueue = [&](uint32_t i)
+            // 通行不能セルからの二乗距離を、行と列の順に厳密な距離変換で求める。負値は無限。
+            VariableArray<int> squaredDistances(cells.size());
+            for (size_t i = 0; i < cells.size(); ++i)
             {
-                if (tile.Region[i] == 0 && (tile.Flags[i] & kNavBlockingFlags) == 0)
-                {
-                    tile.Region[i] = tile.RegionCount;
-                    stack.push_back(i);
-                }
-            };
-            const uint32_t width = tile.TileCells;
-            const uint32_t count = tile.GetCellCount();
-            for (uint32_t seed = 0; seed < count; ++seed)
+                squaredDistances[i] = IsNavCellBlocked(cells[i].Flags, bDirectionalSlope) ? 0 : -1;
+            }
+            const int lineSize = static_cast<int>(width);
+            VariableArray<Parabola> envelope;
+            envelope.reserve(width);
+            for (int z = 0; z < lineSize; ++z)
             {
-                if (tile.Region[seed] != 0 || (tile.Flags[seed] & kNavBlockingFlags) != 0)
+                TransformLine(squaredDistances.data() + z * lineSize, lineSize, 1, envelope);
+            }
+            for (int x = 0; x < lineSize; ++x)
+            {
+                TransformLine(squaredDistances.data() + x, lineSize, lineSize, envelope);
+            }
+
+            // 中心間距離から半セル引く。余白を含めて種がなければ量子化の上限を使う。
+            const uint32_t tileCells = width - 2 * apron;
+            for (uint32_t z = 0; z < tileCells; ++z)
+            {
+                for (uint32_t x = 0; x < tileCells; ++x)
                 {
-                    continue;
-                }
-                if (tile.RegionCount == (std::numeric_limits<uint16_t>::max)())
-                {
-                    return false;
-                }
-                ++tile.RegionCount;
-                enqueue(seed);
-                while (!stack.empty())
-                {
-                    const uint32_t i = stack.back();
-                    stack.pop_back();
-                    const uint32_t x = i % width;
-                    if (x > 0)
-                    {
-                        enqueue(i - 1);
-                    }
-                    if (x + 1 < width)
-                    {
-                        enqueue(i + 1);
-                    }
-                    if (i >= width)
-                    {
-                        enqueue(i - width);
-                    }
-                    if (i + width < count)
-                    {
-                        enqueue(i + width);
-                    }
+                    const int distance = squaredDistances[(z + apron) * width + x + apron];
+                    clearanceQ[z * tileCells + x] = distance < 0 ? 255 :
+                        QuantizeNavClearance(static_cast<float>(std::sqrt(static_cast<double>(distance)) - 0.5));
                 }
             }
-            return true;
         }
     } // namespace
 
@@ -262,7 +255,7 @@ namespace NorvesLib::Modules::AI
         const NavBakeSettings& settings = input.Settings;
         if (!grid.IsValid() || !IsNonnegativeFinite(settings.MaxWalkableSlopeDegrees) ||
             !IsNonnegativeFinite(settings.CliffStepHeight) || !IsNonnegativeFinite(settings.ShallowWaterDepth) ||
-            !IsNonnegativeFinite(settings.DeepWaterDepth))
+            !IsNonnegativeFinite(settings.DeepWaterDepth) || !IsNonnegativeFinite(settings.AbsoluteMaxSlopeDegrees))
         {
             return false;
         }
@@ -301,7 +294,7 @@ namespace NorvesLib::Modules::AI
                 }
             }
         }
-        ClassifyTerrain(cells, width, grid.CellSize, settings);
+        const bool bHasDirectionalSlope = ClassifyTerrain(cells, width, grid.CellSize, settings);
 
         const double halfCell = grid.CellSize * 0.5;
         for (const NavObstacleFootprint& box : input.StaticObstacles)
@@ -309,26 +302,7 @@ namespace NorvesLib::Modules::AI
             MarkObstacle(box, centersX, centersZ, halfCell, cells);
         }
 
-        // 通行不能セルからの二乗距離を、行と列の順に厳密な距離変換で求める。負値は無限。
-        VariableArray<int> squaredDistances(cells.size());
-        for (size_t i = 0; i < cells.size(); ++i)
-        {
-            squaredDistances[i] = (cells[i].Flags & kNavBlockingFlags) != 0 ? 0 : -1;
-        }
-        const int lineSize = static_cast<int>(width);
-        VariableArray<Parabola> envelope;
-        envelope.reserve(width);
-        for (int z = 0; z < lineSize; ++z)
-        {
-            TransformLine(squaredDistances.data() + z * lineSize, lineSize, 1, envelope);
-        }
-        for (int x = 0; x < lineSize; ++x)
-        {
-            TransformLine(squaredDistances.data() + x, lineSize, lineSize, envelope);
-        }
-
-        // 余白を除くセルの属性を写し、中心間距離から半セル引いてクリアランスにする。
-        // 量子化の上限までの遮蔽は余白に含まれるため、計算範囲に種がなければ 255 になる。
+        // 余白を除くセルの属性を写す。
         NavTile tile;
         tile.Reset(input.Tile, grid);
         for (uint32_t z = 0; z < grid.TileCells; ++z)
@@ -342,14 +316,22 @@ namespace NorvesLib::Modules::AI
                 tile.Flags[dest] = cell.Flags;
                 tile.SlopeQ[dest] = cell.Slope;
                 tile.GrassQ[dest] = cell.Grass;
-                const int distance = squaredDistances[source];
-                tile.ClearanceQ[dest] = distance < 0 ? 255 :
-                    QuantizeNavClearance(static_cast<float>(std::sqrt(static_cast<double>(distance)) - 0.5));
             }
         }
 
-        // タイル内の通行可能セルを行優先でたどり、4 連結成分ごとに番号を振る。
-        if (!LabelRegions(tile))
+        ComputeClearance(cells, width, apron, false, tile.ClearanceQ);
+        // タイルの外にだけ向きによって通れる急斜面がある場合も、境界付近の余裕が変わり得る。
+        if (bHasDirectionalSlope)
+        {
+            VariableArray<uint8_t> directionalClearance(tile.GetCellCount());
+            ComputeClearance(cells, width, apron, true, directionalClearance);
+            if (directionalClearance != tile.ClearanceQ)
+            {
+                tile.DirectionalClearanceQ = std::move(directionalClearance);
+            }
+        }
+
+        if (!LabelNavRegions(tile) || (bHasDirectionalSlope && !LabelDirectionalRegions(tile)))
         {
             return false;
         }

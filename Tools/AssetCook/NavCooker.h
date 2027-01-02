@@ -18,9 +18,11 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t TileCount = 0;
         uint64_t CellCount = 0;
         uint64_t BlockedCells = 0;
+        uint64_t DirectionalCells = 0;
         uint64_t RegionCount = 0;
         uint64_t FootprintCount = 0;
         int64_t BakeMilliseconds = 0;
+        bool bDirectionalSlopeEnabled = false;
         bool HasWater = false;
         bool HasGrass = false;
     };

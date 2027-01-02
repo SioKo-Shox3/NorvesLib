@@ -4,6 +4,7 @@
 #include "Text/JsonDocument.h"
 
 #include <cmath>
+#include <utility>
 
 namespace NorvesLib::Modules::AI
 {
@@ -67,11 +68,6 @@ namespace NorvesLib::Modules::AI
         for (size_t i = 0; i < profiles.GetArraySize(); ++i)
         {
             const auto item = profiles.GetArrayElement(i);
-            if (item.GetObjectSize() != 4)
-            {
-                NORVES_LOG_ERROR("AI", "profiles[%zu] には名前、半径、地形別の追加コスト 2 種の計 4 項目が必要です。", i);
-                return false;
-            }
             const auto name = item.FindMember("name");
             if (!name.IsString() || name.AsString().empty() ||
                 name.AsString().find('\0') != Core::Container::String::npos)
@@ -98,8 +94,61 @@ namespace NorvesLib::Modules::AI
                 NORVES_LOG_ERROR("AI", "profiles[%zu] の浅瀬と草の追加コストには 0～1024 の整数が必要です。", i);
                 return false;
             }
-            nextProfiles.push_back({name.AsString(), static_cast<float>(radius),
-                                    static_cast<uint16_t>(water.AsNumber()), static_cast<uint16_t>(grass.AsNumber())});
+            NavAgentProfile profile{name.AsString(), static_cast<float>(radius),
+                                    static_cast<uint16_t>(water.AsNumber()), static_cast<uint16_t>(grass.AsNumber())};
+            size_t fieldCount = 4;
+            const auto readDegrees = [&](const char* key, float& degrees)
+            {
+                const auto value = item.FindMember(key);
+                if (!value.IsValid())
+                {
+                    return true;
+                }
+                ++fieldCount;
+                const double angle = value.AsNumber(kNavNoSlopeLimitDegrees);
+                if (!std::isfinite(angle) || angle < 0.0 || angle >= 90.0)
+                {
+                    NORVES_LOG_ERROR("AI", "profiles[%zu] の %s には 0 以上 90 未満の有限数が必要です。", i, key);
+                    return false;
+                }
+                // 90 度未満の値が float への変換で上限なしに変わるのを防ぐ。
+                degrees = static_cast<float>(angle);
+                if (degrees == 90.0f)
+                {
+                    degrees = std::nextafter(90.0f, 0.0f);
+                }
+                return true;
+            };
+            const auto readExtra = [&](const char* key, uint16_t& extra)
+            {
+                const auto value = item.FindMember(key);
+                if (!value.IsValid())
+                {
+                    return true;
+                }
+                ++fieldCount;
+                if (!IsValidExtraCost(value))
+                {
+                    NORVES_LOG_ERROR("AI", "profiles[%zu] の %s には 0～1024 の整数が必要です。", i, key);
+                    return false;
+                }
+                extra = static_cast<uint16_t>(value.AsNumber());
+                return true;
+            };
+            if (!readDegrees("maxClimbDegrees", profile.MaxClimbDegrees) ||
+                !readDegrees("maxDescentDegrees", profile.MaxDescentDegrees) ||
+                !readExtra("climbExtraPer128", profile.ClimbExtraPer128) ||
+                !readExtra("descentExtraPer128", profile.DescentExtraPer128) ||
+                !readExtra("switchbackExtraPer128", profile.SwitchbackExtraPer128))
+            {
+                return false;
+            }
+            if (item.GetObjectSize() != fieldCount)
+            {
+                NORVES_LOG_ERROR("AI", "profiles[%zu] に未定義または重複した項目があります。", i);
+                return false;
+            }
+            nextProfiles.push_back(std::move(profile));
         }
 
         m_Profiles.swap(nextProfiles);

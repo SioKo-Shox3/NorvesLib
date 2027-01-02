@@ -86,7 +86,8 @@ namespace NorvesLib::Modules::AI
         NavCellRef FindCell(NavCellCoord cell) const;
 
         /// タイルをまたぐ連結成分の番号を返す。未読み込みのセルや通れないセルは 0。
-        uint32_t GetConnectivityRegion(NavCellCoord cell) const;
+        /// bDirectionalSlope が真なら、向きによって通れる急斜面も通行可能とみなす。
+        uint32_t GetConnectivityRegion(NavCellCoord cell, bool bDirectionalSlope = false) const;
 
     private:
         /// 所有するタイルと世代番号、タイル内の成分番号から格子全体の成分番号への対応表。
@@ -95,6 +96,8 @@ namespace NorvesLib::Modules::AI
             Core::Container::TSharedPtr<const NavTile> Tile;
             uint32_t Generation = 0;
             Core::Container::VariableArray<uint32_t> Connectivity;
+            // 格子のどこかに向きによって通れる急斜面がある場合に、全タイルで使う対応表。
+            Core::Container::VariableArray<uint32_t> DirectionalConnectivity;
         };
 
         const TileEntry* FindTileEntry(NavTileCoord coord) const;
@@ -104,6 +107,7 @@ namespace NorvesLib::Modules::AI
 
         /// 同じ層のタイル境界で隣り合う成分を結び、格子全体の連結成分に番号を振り直す。
         void RebuildConnectivity();
+        void RebuildConnectivity(bool bDirectionalSlope);
 
         NavGridDesc m_Desc;
         Core::Container::VariableArray<TileEntry> m_Tiles;

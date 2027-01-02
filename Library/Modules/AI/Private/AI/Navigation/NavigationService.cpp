@@ -123,8 +123,8 @@ namespace NorvesLib::Modules::AI
         slot.GoalLayer = options.GoalLayer;
         slot.Query.Profile = profile;
         slot.Query.Epsilon = epsilon;
-        if (!NavGridQueries::IsWalkable(m_Grid, start, profile.Radius, nullptr, slot.StartLayer)
-            && !NavGridQueries::FindNearestWalkable(m_Grid, start, profile.Radius, 2.0f, slot.Start, nullptr, slot.StartLayer))
+        if (!NavGridQueries::IsWalkable(m_Grid, start, profile, nullptr, slot.StartLayer)
+            && !NavGridQueries::FindNearestWalkable(m_Grid, start, profile, 2.0f, slot.Start, nullptr, slot.StartLayer))
         {
             const NavCellCoord cell = m_Grid.WorldToCell(start.x, start.z, slot.StartLayer);
             slot.Reason = m_Grid.FindTile(m_Grid.CellToTile(cell))
@@ -439,7 +439,8 @@ namespace NorvesLib::Modules::AI
         out = NavPathFinish{};
         const uint32_t serialAtBegin = pathfinder.GetDynamicSerialAtBegin();
         const auto cells = pathfinder.GetPathCells();
-        const float radius = query.Profile.Radius;
+        const auto& profile = query.Profile;
+        const NavTraversal traversal(profile, grid.GetDesc().CellSize);
         const auto unreachableReason = [&]()
         {
             if (!grid.FindTile(grid.CellToTile(query.Goal)))
@@ -453,8 +454,7 @@ namespace NorvesLib::Modules::AI
                     return ENavPathReason::StartTileNotLoaded;
                 }
                 // 探索開始時と同じく、始点では動的な塞ぎを無視する。
-                const auto threshold = NavClearanceThresholdQ(radius, grid.GetDesc().CellSize);
-                if (!NavGridQueries::IsCellPassable(grid, query.Start, threshold))
+                if (!NavGridQueries::IsCellPassable(grid, query.Start, traversal))
                 {
                     return ENavPathReason::StartBlocked;
                 }
@@ -462,7 +462,7 @@ namespace NorvesLib::Modules::AI
             return ENavPathReason::GoalUnreachable;
         };
         if ((state != ENavSearchState::Succeeded && state != ENavSearchState::Partial)
-            || !SmoothNavPath(grid, cells, radius, out.Points, &overlay))
+            || !SmoothNavPath(grid, cells, profile, out.Points, &overlay))
         {
             if (overlay.GetSerial() != serialAtBegin)
             {
@@ -478,24 +478,31 @@ namespace NorvesLib::Modules::AI
         if (out.Points.size() > 1)
         {
             enum class EndpointAction { KeepCenter, ReplaceCenter, KeepBoth };
-            const bool bCheckCost = !overlay.IsEmpty();
+            const bool bCheckDynamic = !overlay.IsEmpty();
+            const auto castSegment = [&](const Math::Vector3& from, const Math::Vector3& to,
+                                         uint64_t& extra, uint64_t& cost)
+            {
+                auto* stepCost = traversal.bNeedsHeight ? &cost : nullptr;
+                return bCheckDynamic
+                    ? NavGridQueries::Raycast(grid, from, to, profile, overlay, extra, layer, stepCost)
+                    : NavGridQueries::Raycast(grid, from, to, profile, &overlay, layer, stepCost);
+            };
             const auto chooseEndpointAction = [&](const Math::Vector3& oldFrom, const Math::Vector3& oldTo,
                                                   const Math::Vector3& newFrom, const Math::Vector3& newTo)
             {
                 uint64_t newExtra = 0;
-                const auto ray = bCheckCost
-                    ? NavGridQueries::Raycast(grid, newFrom, newTo, radius, overlay, newExtra, layer)
-                    : NavGridQueries::Raycast(grid, newFrom, newTo, radius, &overlay, layer);
-                if (ray.bHit)
+                uint64_t newCost = 0;
+                if (castSegment(newFrom, newTo, newExtra, newCost).bHit)
                 {
                     return EndpointAction::KeepCenter;
                 }
-                // 差し替え後の線分で動的な割増が増えるなら、平滑化で選んだセル中心を経由する。
-                if (bCheckCost)
+                // 動的な割増か一歩ごとの合計が増えるなら、平滑化で選んだセル中心を経由する。
+                if (bCheckDynamic || traversal.bNeedsHeight)
                 {
                     uint64_t oldExtra = 0;
-                    NavGridQueries::Raycast(grid, oldFrom, oldTo, radius, overlay, oldExtra, layer);
-                    if (newExtra > oldExtra)
+                    uint64_t oldCost = 0;
+                    castSegment(oldFrom, oldTo, oldExtra, oldCost);
+                    if (newExtra > oldExtra || (traversal.bNeedsHeight && newCost > oldCost))
                     {
                         return EndpointAction::KeepBoth;
                     }
@@ -509,7 +516,7 @@ namespace NorvesLib::Modules::AI
                 out.Points.front() = start;
             }
             else if (startAction == EndpointAction::KeepBoth
-                     && !NavGridQueries::Raycast(grid, start, out.Points.front(), radius, &overlay, layer).bHit)
+                     && !NavGridQueries::Raycast(grid, start, out.Points.front(), profile, &overlay, layer).bHit)
             {
                 out.Points.insert(out.Points.begin(), start);
             }
@@ -524,7 +531,7 @@ namespace NorvesLib::Modules::AI
                     out.Points.back() = goal;
                 }
                 else if (goalAction == EndpointAction::KeepBoth
-                         && !NavGridQueries::Raycast(grid, last, goal, radius, &overlay, layer).bHit)
+                         && !NavGridQueries::Raycast(grid, last, goal, profile, &overlay, layer).bHit)
                 {
                     out.Points.push_back(goal);
                 }
@@ -555,7 +562,7 @@ namespace NorvesLib::Modules::AI
         const auto recordSegment = [&](const Math::Vector3& from, const Math::Vector3& to)
         {
             testedTiles.clear();
-            NavGridQueries::Raycast(grid, from, to, radius, testedTiles, &overlay, layer);
+            NavGridQueries::Raycast(grid, from, to, profile, testedTiles, &overlay, layer);
             for (NavTileCoord coord : testedTiles)
             {
                 recordTile(coord);
@@ -580,18 +587,18 @@ namespace NorvesLib::Modules::AI
     bool NavigationService::FindNearestWalkable(const Math::Vector3& position, const NavAgentProfile& profile,
                                                 float searchRadius, Math::Vector3& outPosition) const
     {
-        return NavGridQueries::FindNearestWalkable(m_Grid, position, profile.Radius, searchRadius, outPosition, &m_Overlay);
+        return NavGridQueries::FindNearestWalkable(m_Grid, position, profile, searchRadius, outPosition, &m_Overlay);
     }
 
     bool NavigationService::IsWalkable(const Math::Vector3& position, const NavAgentProfile& profile) const
     {
-        return NavGridQueries::IsWalkable(m_Grid, position, profile.Radius, &m_Overlay);
+        return NavGridQueries::IsWalkable(m_Grid, position, profile, &m_Overlay);
     }
 
     NavRaycastResult NavigationService::NavRaycast(const Math::Vector3& from, const Math::Vector3& to,
                                                    const NavAgentProfile& profile) const
     {
-        return NavGridQueries::Raycast(m_Grid, from, to, profile.Radius, &m_Overlay);
+        return NavGridQueries::Raycast(m_Grid, from, to, profile, &m_Overlay);
     }
 
     uint32_t NavigationService::SampleCost(const Math::Vector3& position, const NavAgentProfile& profile) const

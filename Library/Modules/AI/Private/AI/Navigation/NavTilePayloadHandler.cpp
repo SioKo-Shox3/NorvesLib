@@ -26,7 +26,8 @@ namespace NorvesLib::Modules::AI
         uint64_t GetTileBytes(const NavTile& tile)
         {
             return tile.Height.size() * sizeof(float) + tile.Flags.size() + tile.SlopeQ.size()
-                + tile.ClearanceQ.size() + tile.GrassQ.size() + tile.Region.size() * sizeof(uint16_t);
+                + tile.ClearanceQ.size() + tile.GrassQ.size() + tile.Region.size() * sizeof(uint16_t)
+                + tile.DirectionalClearanceQ.size() + tile.DirectionalRegion.size() * sizeof(uint16_t);
         }
     }
 
@@ -51,6 +52,7 @@ namespace NorvesLib::Modules::AI
                 view.OriginZ = Nav.OriginZ;
                 view.CellSize = Nav.CellSize;
                 view.TileCells = Nav.TileCells;
+                view.bHasDirectionalSlope = Nav.bHasDirectionalSlope;
                 view.Tiles.resize(1);
             }
             for (uint32_t i = 0; i < Nav.Tiles.size(); ++i)

@@ -2,14 +2,21 @@
 
 NVNAV は地形から焼いたナビゲーション格子をタイル単位で格納する。すべての数値はリトルエンディアン。位置とサイズの単位はバイトで、ファイル内の位置は NVNAV の先頭から数える。
 
-## ヘッダ（128 バイト）
+## 版の選び方
+
+書き手は傾斜の絶対上限 `AbsoluteMaxSlopeDegrees` として 0 度以上 90 度以下の有限値を受け付ける。範囲外の値や非有限値には `InvalidBakeSettings` を返す。
+
+- 絶対上限が通常の上限 `MaxWalkableSlopeDegrees` を超えるときだけ 0.1 で書く。通常の上限より急で絶対上限以下の斜面は進む向きによって通れる。
+- 絶対上限が 0（既定値）または通常の上限以下なら、どの向きにも通常の上限を使い、0.0 で書く。0.0 のバイト列は変わらず、既存のファイルをそのまま読める。読み込んだときの `AbsoluteMaxSlopeDegrees` は 0。
+
+## ヘッダ（0.0 は 128 バイト、0.1 は 192 バイト）
 
 | 位置 | 型 | 名前 | 内容 |
 |---:|---|---|---|
 | 0 | u8[8] | Magic | `N V N A V v 0` の 7 文字と終端の 0 |
-| 8 | u32 | HeaderSize | 128 |
+| 8 | u32 | HeaderSize | 0.0 は 128、0.1 は 192 |
 | 12 | u16 | VersionMajor | 0 |
-| 14 | u16 | VersionMinor | 0 |
+| 14 | u16 | VersionMinor | 0.0 は 0、0.1 は 1 |
 | 16 | u32 | EndianMarker | `0x01020304` |
 | 20 | u32 | Flags | 予約。0 |
 | 24 | u64 | FileSize | ファイル全体の実バイト数 |
@@ -25,12 +32,14 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 | 84 | u32 | TileCountZ | 全層を囲む範囲の Z 方向の幅。1 以上 |
 | 88 | u32 | TileRecordCount | 全層の合計件数。1 以上で、`TileCountX * TileCountZ * 65536` 以下 |
 | 92 | u32 | TileRecordSize | 32 |
-| 96 | f32 | MaxWalkableSlopeDegrees | 歩行できる最大傾斜 [度]。有限で 0 以上 |
+| 96 | f32 | MaxWalkableSlopeDegrees | 通常の傾斜の上限 [度]。有限で 0 以上 |
 | 100 | f32 | CliffStepHeight | 崖とみなす段差 [m]。有限で 0 以上 |
 | 104 | f32 | ShallowWaterDepth | 浅瀬の水深 [m]。有限で 0 以上 |
 | 108 | f32 | DeepWaterDepth | 深水の水深 [m]。有限で 0 以上 |
-| 112 | u64 | TileTableOffset | 128 |
-| 120 | u64 | PayloadOffset | `align64(128 + TileRecordCount * 32)` |
+| 112 | u64 | TileTableOffset | `HeaderSize` と同じ。0.0 は 128、0.1 は 192 |
+| 120 | u64 | PayloadOffset | `align64(HeaderSize + TileRecordCount * 32)` |
+| 128 | f32 | AbsoluteMaxSlopeDegrees | 0.1 のみ。傾斜の絶対上限 [度]。有限で `MaxWalkableSlopeDegrees` より大きく 90 以下 |
+| 132..191 | u8[60] | 予約 | 0.1 のみ。すべて 0 |
 
 `align64(x)` は x 以上の最小の 64 の倍数。FNV-1a64 は初期値 `0xcbf29ce484222325` に各バイトを順に XOR し、その都度 `0x100000001b3` を掛けて下位 64 ビットを保つ。ヘッダの `PayloadHash` 自身の 8 バイトは計算に含めない。
 
@@ -45,7 +54,7 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 | 0 | i32 | TileX | タイル座標 X |
 | 4 | i32 | TileZ | タイル座標 Z |
 | 8 | u64 | DataOffset | 本体の絶対位置。先頭は `PayloadOffset`、以後は `align64(直前の DataOffset + DataSize)` |
-| 16 | u64 | DataSize | `TileCells * TileCells * 10` |
+| 16 | u64 | DataSize | 0.0 は `TileCells * TileCells * 10`、0.1 は `TileCells * TileCells * 11` |
 | 24 | u32 | RegionBase | このタイルより前の `RegionCount` の総和。先頭は 0 |
 | 28 | u16 | RegionCount | タイル内の連結成分数 |
 | 30 | u16 | Layer | 層の番号。0 は地表 |
@@ -54,7 +63,7 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 
 表の末尾から最初の本体までと、隣り合う本体の間の詰め物はすべて 0。ファイルは最後の本体の終端で終わる。同じタイルと焼き設定からは、入力順にかかわらず同じバイト列を生成する。
 
-層 0 だけを格納すると、位置 30 の 2 バイトはどちらも 0 になり、ファイル全体がこの欄を予約していたときと同じバイト列になる。版は 0.0 のまま。層に対応していない読み手は層 1 以上のタイルを予約欄の検査で拒否する（`ReservedFieldNonZero`）。ただし、表の件数が `TileCountX * TileCountZ` を超えると、先に件数の検査で `InvalidGrid` を返す。`Scripts/Level/nvnav_reader.py` もこの読み手に当たり、層 0 だけのファイルを読める。
+0.0 で層 0 だけを格納すると、位置 30 の 2 バイトはどちらも 0 になり、ファイル全体がこの欄を予約していたときと同じバイト列になる。層に対応していない読み手は層 1 以上のタイルを予約欄の検査で拒否する（`ReservedFieldNonZero`）。ただし、表の件数が `TileCountX * TileCountZ` を超えると、先に件数の検査で `InvalidGrid` を返す。`Scripts/Level/nvnav_reader.py` は層 0 だけの 0.0 を読み、0.1 は版の検査で拒否する（`UnsupportedVersion`）。
 
 ## セルのチャンネル
 
@@ -63,11 +72,18 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 | 本体先頭からの位置 | 型 | チャンネル | 内容 |
 |---:|---|---|---|
 | 0 | f32[N] | Height | セル中心の地面の高さ [m]。通れない外側は NaN を許す |
-| 4N | u8[N] | Flags | `ENavCellFlags` のビット。`0x1F` 以外のビットは不正 |
+| 4N | u8[N] | Flags | `ENavCellFlags` のビット。許すビットは 0.0 で `0x1F`、0.1 で `0x3F` |
 | 5N | u8[N] | SlopeQ | 量子化した傾斜 |
 | 6N | u8[N] | ClearanceQ | 量子化したクリアランス |
 | 7N | u8[N] | GrassQ | 量子化した草の値 |
 | 8N | u16[N] | Region | 通れないセル（`(Flags & 0x1D) != 0`）は 0。通れるセルは 1..`RegionCount` のタイル内の 4 連結成分番号 |
+| 10N | u8[N] | DirectionalClearanceQ | 0.1 のみ。進む向きによって通れる斜面を壁とみなさずに測った幅の余裕を量子化した値 |
+
+急斜面の印は `0x10`（`SteepSlope`）。そのうち進む向きによって通れるセルには `0x20`（`DirectionalSlope`）も立てる。`0x10` が立ち、`0x20` がない斜面はどの向きでも通れない。両版とも `Region` は通り手ごとの傾斜の上限を考慮しないため、`0x10` が立つセルの `Region` は常に 0。
+
+0.1 の書き出しで `DirectionalClearanceQ` が空なら `ClearanceQ` を写す。空でなければ N 個の値が必要で、長さが違えば `ChannelSizeMismatch` を返す。0.0 の書き出しで `0x20` が立つセルや空でない `DirectionalClearanceQ` があれば `InvalidCellData` を返す。
+
+`CookedNavData::bHasDirectionalSlope` は 0.1 で真になる。タイルの本体だけを別の `CookedNavData` に渡すときは、この値も写す。0.0 では `GetChannelBytes` に `DirectionalClearanceQ` を指定すると空の範囲を返し、`ReadDirectionalClearanceQ` は `ReadClearanceQ` と同じ値を返す。
 
 大域番号は `Region == 0 ? 0 : RegionBase + Region`。実行時の `NavGrid` と Python の読み手は、タイル境界を挟んで辺を共有する両方のセルが通れるときだけ、その成分を併合する。
 
@@ -75,12 +91,12 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 
 次の順で検査し、最初に該当する状態を返す。
 
-1. 無効・空の入力を `InvalidBlob`、128 バイト未満を `HeaderTooSmall` とする。続いて識別子、版、エンディアン、ヘッダ長、実ファイル長、ヘッダの予約ビットを確認する。対応する状態は順に `BadMagic`、`UnsupportedVersion`、`EndianMismatch`、`HeaderSizeMismatch`、`FileSizeMismatch`、`ReservedFieldNonZero`。
+1. 無効・空の入力を `InvalidBlob`、128 バイト未満を `HeaderTooSmall` とする。識別子が違えば `BadMagic`、版が 0.0 と 0.1 のどちらでもなければ `UnsupportedVersion` を返す。0.1 で 192 バイト未満なら追加の欄を読む前に `HeaderTooSmall` を返す。続いてエンディアン（`EndianMismatch`）、ヘッダ長（`HeaderSizeMismatch`）、実ファイル長（`FileSizeMismatch`）を確認する。ヘッダの `Flags` または 0.1 の位置 132..191 に 0 以外の値があれば `ReservedFieldNonZero` を返す。
 2. パッケージで検証済みの入力を除き、ファイル全体のハッシュを照合する。不一致は `PayloadHashMismatch`。
 3. 格子の原点・セル寸法・タイル寸法と件数を調べる（`InvalidGrid`）。`gridSize = TileCountX * TileCountZ` とする。`gridSize` または件数が 0 の場合と、件数が `gridSize * 65536` を超える場合は拒否する。件数が `gridSize` を超えるときだけ、表がファイルに収まり、層 1 以上のタイルが少なくとも 1 件あることもここで確認する。
-4. 焼き設定（`InvalidBakeSettings`）、表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
+4. 焼き設定を調べる（`InvalidBakeSettings`）。0.1 では絶対上限が有限で、通常の上限より大きく 90 度以下であることも確認する。続いて表の 1 件の長さ（`RecordSizeMismatch`）、表と本体の開始位置および表の収まり（`TableLayoutMismatch`）、配列の大きさが表現可能か（`IntegerOverflow`）を調べる。
 5. 表の順に各タイルを調べる。まず本体の直前の詰め物がすべて 0 か（`ReservedFieldNonZero`）、XZ が範囲に入るか（`TileIndexOutOfRange`）、層 → Z → X の昇順で重複がないか（`TileOrderMismatch`）を確認する。この範囲と順序の検査により、各層の件数は `gridSize` 以下になる。
-6. 同じタイルで本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、未知のフラグ（`InvalidCellData`）の順に確認する。続いてセルごとに成分番号の上限（`RegionOutOfRange`）、フラグと成分番号の整合（`RegionFlagsMismatch`）の順に確認し、次のタイルに進む。書き手も同じ規則でフラグと成分番号の食い違いに `RegionFlagsMismatch` を返す。
+6. 同じタイルで本体の位置・長さ・終端（`TileRangeMismatch`）、成分数の累積（`RegionBaseMismatch`、大域番号の桁あふれは `IntegerOverflow`）、セルのフラグの順に確認する。版が許さないビットがある場合と、`0x10` なしで `0x20` が立つ場合は読み手も書き手も `InvalidCellData` を返す。続いてセルごとに成分番号の上限（`RegionOutOfRange`）、フラグと成分番号の整合（`RegionFlagsMismatch`）の順に確認し、次のタイルに進む。書き手も同じ規則でフラグと成分番号の食い違いに `RegionFlagsMismatch` を返す。
 
 成功時の状態は `Success`。読み手は入力の `AssetBlob` を保持する。`FindTile` は層を省略すると地表を探す。層 0 は長さ `gridSize` の配列 `TileIndexByCoord` を引き、層 1 以上はタイル表を二分探索する。配列では地表のタイルがない座標を `0xFFFFFFFF` で表す。どの層でも、見つかったときだけ `outIndex` にタイル表全体での添字を返す。
 
@@ -113,6 +129,10 @@ NVNAV は地形から焼いたナビゲーション格子をタイル単位で�
 ```
 
 `version`、`terrain`、`profile` は必須。`profile` は例の全項目を指定する。セル幅は有限の正数、タイルの一辺は 1..1024 セル。草の基準高が 0 以下の場合は草による追加コストが 0 になる。地形は NVTRN または地形 spec を指定でき、水深は地形の `WDP0` 層から読む。`grass` には NVGFLD または草の配置 JSON を指定できる。種別表に見つからない種には既定値を使い、該当する種名を標準エラーへ出す。種別表を省略すると全種に既定値を使う。
+
+`profile` には例の必須項目に加えて、傾斜の絶対上限 `absolute_max_slope_deg` を度で指定できる。指定できるのは `max_walkable_slope_deg` 以上、90 以下の有限の数値。省略した場合と `max_walkable_slope_deg` と同じ値を指定した場合は、どの向きにも通常の上限が適用され、同じ NVNAV 0.0 ができる。通常の上限より大きい値を指定すると NVNAV 0.1 になる。通常の上限を超えて絶対上限以下の斜面には、進む向きによって通れることを示す `DirectionalSlope` の印が付く。
+
+段差の上限 `cliff_step_height_m` は傾斜の上限とは別に効く。上下左右のいずれかのセルとの高低差がこの上限を超えると、`DirectionalSlope` の印があっても崖になり、どの向きにも通れない。格子の軸に沿って一様に傾く斜面では、隣のセルとの高低差は `cell_size_m × tan(傾斜)` になる。進む向きによって急斜面を通れるようにするには、この値が `cliff_step_height_m` を超えないようにする。例えばセル幅が 1 m で段差の上限が 1 m なら、45 度より急な斜面は崖になる。
 
 `grass`、`statics`、`bounds_xz` は省略できる。範囲の指定があれば、地形との共通部分に面積を持つタイルを丸ごと焼く。省略時は地形全域を覆う。現在の cook は層 0 だけを Z、X の順に書く。格子は地形の原点を保つ。ナビを焼く座標は単精度なので、その精度で地形原点を保持できない場合はエラーを返す。
 
@@ -162,3 +182,5 @@ AssetCook --input meadow.nav.json --out meadow.nvpkg --manifest manifest.json --
 ```text
 NAV_COOKED tiles=<n> cells=<n> blocked_cells=<n> regions=<n> footprints=<n> water=layer|none grass=yes|no bytes=<n> payload_hash=<16桁> source_terrain_hash=<16桁> bake_ms=<整数>
 ```
+
+`absolute_max_slope_deg` が `max_walkable_slope_deg` より大きいときだけ、`NAV_COOKED` の行末に ` directional_cells=<n>` が付く。値は `DirectionalSlope` の印が付いたセルの数で、該当するセルがなければ 0 になる。`blocked_cells` は傾斜の上限を個別に持たない通り手が通れないセルの数で、`DirectionalSlope` のセルも含む。
