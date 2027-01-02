@@ -13346,7 +13346,7 @@ TASK にした理由（判断の根拠）:
 - from: W0-WR02-CANOPY-DENSITY
 
 ## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
-- status: doing
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
   (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
   (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。

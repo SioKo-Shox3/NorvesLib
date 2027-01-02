@@ -26031,3 +26031,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 次に資産を焼くと、`Assets/AssetSets/GrasslandTerrain.json` の地形の区画が 1 回焼き直しになる。
   - 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
 - U2 TerrainMasks の削除も変更として検出する: 着地(直し 0 回)
+
+## 2027-01-02 W0-WR00-TERRAIN-LAYERS-P1 TerrainMasks を消したときも焼き直しにする（run 20270102-014624・反復 2、完了）
+
+- Done: `TerrainMasks.cpp` か `TerrainMasks.h` を消すと、`Scripts/CookAssets.ps1` が「変更の検出に使うファイルが見つかりません」で止まっていたのを直した。2 ファイルを固定の並びから外し、`Initialize-NvtrnTerrainStampSources` が在るものだけを足す。
+- 差分とコードを読んで確かめたこと（クックは実行していない）:
+  - 消したファイルは並びに入らないので `terrain_stamp` が変わり、`-CheckStamps` では `stale`、`-Force` なしでは焼き直しの判定になる。`Assert-TerrainCookExecutableCurrent` も同じ並びを使うので、消えたファイルでは止まらない。
+  - `TerrainLayers` 直下の列挙、荒野の区画・textures・worlds・ほかのモデルの印の求め方は変えていない。ほかの固定の並びのファイルが無いときは、これまでどおり止まる。
+- 確かめ: Debug の `AssetCook` のビルドは終了コード 0。PowerShell 7 の構文の検査は誤り 0 件（Windows PowerShell 5.1 では未確認）。`git diff --numstat` は行末を無視してもしなくても 12 行追加・6 行削除。C++ を変えていないので Game のビルドは回していない。
+- 証拠: `.harness/runs/20270102-014624/` の `W0-WR00-TERRAIN-LAYERS-P1-iter2-verify.txt` と `W0-WR00-TERRAIN-LAYERS-P1-U2-verify.txt`。後者の先頭の構成の失敗は、作業単位用の作業ツリーで FreeType が未取得だったため。そこでは文字描画を外して構成し、タスクの作業ツリーでは標準の構成で通った。
+- Next: このタスクに残りは無い。
+- Notes: 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
