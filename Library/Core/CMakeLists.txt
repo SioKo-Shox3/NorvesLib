@@ -406,6 +406,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/WorldFieldTypes.cpp
     Private/Rendering/GridSimulationTypes.cpp
     Private/Rendering/GridSimulationPlan.cpp
+    Private/Rendering/GridSimulationMemory.cpp
     Private/Rendering/GridSimulation.cpp
     Private/Rendering/GridSimulationPass.cpp
     Private/Rendering/GrassGenerateReference.cpp
@@ -1124,6 +1125,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/WorldFieldTypes.h
     Public/Rendering/GridSimulationTypes.h
     Public/Rendering/GridSimulationPlan.h
+    Public/Rendering/GridSimulationMemory.h
     Public/Rendering/GridSimulation.h
     Public/Rendering/GridSimulationPass.h
     Public/Rendering/GrassGenerateReference.h
