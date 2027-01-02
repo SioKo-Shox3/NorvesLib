@@ -21,6 +21,8 @@
 #include "TerrainSpec.h"
 #include "FurMaterialCooker.h"
 #include "GrassFieldCooker.h"
+#include "MeshSequenceCooker.h"
+#include "Asset/CookedMeshSequenceFormat.h"
 #include "ScatterSpec.h"
 #include "Scatter/ScatterEdits.h"
 #include "Asset/CookedGrassFieldFormat.h"
@@ -834,7 +836,7 @@ namespace NorvesLib::Tools::AssetCook
                     if (SameModelFile(output, path))
                     {
                         error = kind == AssetKind::Environment ? "出力先が環境マップの入力ファイルまたは生成元の記録「"
-                              : kind == AssetKind::World ? Utf8Text(u8"出力先が地形の入力ファイル「")
+                              : kind == AssetKind::World ? Utf8Text(u8"出力先がワールドの入力ファイル「")
                                                          : Utf8Text(u8"出力先がモデルの入力ファイル「");
                         error += DescribeCookPath(path);
                         error += bManifest ? Utf8Text(u8"」と重なっています。--manifest に別のパスを指定してください。")
@@ -890,7 +892,7 @@ namespace NorvesLib::Tools::AssetCook
                 if (ec)
                 {
                     error = kind == AssetKind::Environment ? "環境マップの入力または生成元の記録のパスを正規化できません。"
-                          : kind == AssetKind::World ? "地形の入力パスを正規化できません。"
+                          : kind == AssetKind::World ? "ワールドの入力パスを正規化できません。"
                                                      : "モデルの入力パスを正規化できません。";
                     return false;
                 }
@@ -3072,6 +3074,120 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool ValidateMeshSequencePackage(const std::filesystem::path& packagePath,
+                                         const Core::Asset::AssetCookedReference& reference,
+                                         Core::Container::VariableArray<uint8_t> expected, std::string& error)
+        {
+            FileStream::Package package;
+            Core::Container::String path;
+            if (!Core::Gltf::NativeSourcePathToUtf8(packagePath, path) || !package.Load(path))
+            {
+                error = "メッシュ列のパッケージを読み戻せません。";
+                return false;
+            }
+            const auto blob = package.OpenEntry(reference.EntryName, reference.EntryType);
+            if (!blob.IsValid() || blob.GetSize() != expected.size() ||
+                std::memcmp(blob.GetData(), expected.data(), expected.size()) != 0)
+            {
+                error = "パッケージから読み戻したメッシュ列が書き出した内容と一致しません。";
+                return false;
+            }
+            Core::Container::VariableArray<uint8_t>{}.swap(expected);
+            const auto parsed = Core::Asset::ParseCookedMeshSequence(blob);
+            if (!parsed.Succeeded())
+            {
+                error = "読み戻したメッシュ列の形式が不正です。";
+                error += Core::Asset::GetCookedMeshSequenceParseStatusName(parsed.Status);
+                return false;
+            }
+            return true;
+        }
+
+        bool CookMeshSequenceAsset(const CookOptions& options, const std::filesystem::path& packagePath,
+                                   const std::filesystem::path& manifestPath, std::string& error)
+        {
+            namespace Format = Core::Asset::CookedMeshSequenceFormatV0;
+            using Core::Container::AnsiString;
+            Core::Asset::AssetCookedReference reference;
+            reference.Variant = options.Variant.empty() ? "default" : options.Variant.c_str();
+            std::filesystem::path inputPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !NormalizeSkeletalManifestPath(options.LogicalPath.c_str(), reference.LogicalPath, error) ||
+                !NormalizeSkeletalManifestPath(options.EntryName.c_str(), reference.EntryName, error) ||
+                !ValidateSkeletalAsciiField(reference.Variant, error) ||
+                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), reference.CookedPackage, error))
+            {
+                return false;
+            }
+
+            MeshSequenceCookResult result;
+            AnsiString cookError;
+            CookProvenanceSourceGuard guard;
+            if (!guard.Open(options.Provenance, inputPath, cookError) ||
+                !CookMeshSequenceSpecFile(inputPath, options.ImportSettings, result, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            guard.Close();
+            for (const auto& warning : result.Warnings)
+            {
+                std::cerr << "警告: " << warning.c_str() << "\n";
+            }
+            if (!GuardGeneratedOutputs(packagePath, manifestPath, AssetKind::World, std::move(result.InputFiles), error))
+            {
+                return false;
+            }
+
+            reference.Kind = AssetKind::World;
+            reference.Format = Format::ManifestFormat;
+            reference.EntryType = Format::PackageEntryType;
+            reference.EntryTypeText = FormatAssetPackageFourCCText(reference.EntryType);
+            reference.CookedVersion = Format::Version;
+            reference.SourceHash = result.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(result.SourceHash);
+            AnsiString manifestJson;
+            {
+                // 無圧縮の本体を直接書き、パッケージ全体の複製を作らない。
+                const PackWriterEntry entry{reference.EntryName, reference.EntryType, result.Bytes, PackCompression::None};
+                PackLayout layout;
+                if (!BuildPackLayout({&entry, 1}, MinimumAlignment, layout, cookError))
+                {
+                    error.assign(cookError.data(), cookError.size());
+                    return false;
+                }
+                reference.CookedHash = layout.PayloadHashes[0];
+                reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
+                ApplyCookProvenance(options.Provenance, reference);
+                if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
+                {
+                    return false;
+                }
+                if (!WritePackFile(packagePath, {&entry, 1}, layout, cookError))
+                {
+                    error.assign(cookError.data(), cookError.size());
+                    return false;
+                }
+            }
+
+            const size_t byteCount = result.Bytes.size();
+            if (!ValidateMeshSequencePackage(packagePath, reference, std::move(result.Bytes), error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error))
+            {
+                return false;
+            }
+            if (result.bHasImportSettings)
+            {
+                std::cout << "sidecar: " << DescribeCookPath(result.ImportSettingsPath) << "\n";
+            }
+            std::cout << "MESH_SEQUENCE_COOKED frames=" << result.FrameCount << " empty=" << result.EmptyFrameCount
+                      << " max_vertices=" << result.MaxVertexCount << " max_triangles=" << result.MaxTriangleCount
+                      << " velocity=" << (result.bHasVelocity ? 1 : 0) << " scale=" << result.AppliedScale
+                      << " bytes=" << byteCount << "\n";
+            return true;
+        }
+
         bool CookScatterAsset(const CookOptions& options, std::string& error)
         {
             std::filesystem::path inputPath, packagePath, manifestPath;
@@ -3782,14 +3898,18 @@ namespace NorvesLib::Tools::AssetCook
                 error = "--skip-if-unchanged は --kind model の場合だけ指定できます。";
                 return false;
             }
-            if (outOptions.Kind != "model" && outOptions.Kind != "audio" && HasImportArguments(outOptions.ImportSettings))
+            const bool bMeshSequence = outOptions.Kind == "world" &&
+                                       outOptions.Format == Core::Asset::CookedMeshSequenceFormatV0::ManifestFormat;
+            if (outOptions.Kind != "model" && outOptions.Kind != "audio" && !bMeshSequence &&
+                HasImportArguments(outOptions.ImportSettings))
             {
-                error = "--import-settings・--no-sidecar・--require-sidecar は --kind model または --kind audio の場合だけ指定できます。";
+                error = "--import-settings・--no-sidecar・--require-sidecar は、"
+                        "--kind model、--kind audio、または --kind world --format nvvat.v0 の場合だけ指定できます。";
                 return false;
             }
 
             if (outOptions.ImportSettings.bUncompressedModelTextures &&
-                HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile))
+                (bMeshSequence || HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile)))
             {
                 error = ModelTexturesSkeletalError;
                 return false;
@@ -3920,9 +4040,19 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     return true;
                 }
+                if (bMeshSequence)
+                {
+                    if (outOptions.EntryTypeText != "Vat0")
+                    {
+                        error = "--format nvvat.v0 には --entry-type Vat0 を指定してください。";
+                        return false;
+                    }
+                    return true;
+                }
                 if (outOptions.Format != NorvesLib::Core::Asset::CookedTerrainFormatV0::ManifestFormat)
                 {
-                    error = "--kind world には --format nvtrn.v0.height16 を指定してください。";
+                    error = "--kind world の --format には nvtrn.v0.height16、nvgfld.v0、nvsct.v0.inst16、"
+                            "nvnav.v0、nvvat.v0 のいずれかを指定してください。";
                     return false;
                 }
                 if (outOptions.EntryTypeText != "Trn0")
@@ -4280,10 +4410,22 @@ namespace NorvesLib::Tools::AssetCook
         }
         else if (options.Kind == "world")
         {
-            bSucceeded = options.Format == Core::Asset::CookedGrassFieldFormatV0::ManifestFormat
-                ? CookGrassFieldAsset(options, error)
-                : options.Format == Core::Asset::CookedScatterFormatV0::ManifestFormat
-                    ? CookScatterAsset(options, error) : CookWorldAsset(options, error);
+            if (options.Format == Core::Asset::CookedGrassFieldFormatV0::ManifestFormat)
+            {
+                bSucceeded = CookGrassFieldAsset(options, error);
+            }
+            else if (options.Format == Core::Asset::CookedScatterFormatV0::ManifestFormat)
+            {
+                bSucceeded = CookScatterAsset(options, error);
+            }
+            else if (options.Format == Core::Asset::CookedMeshSequenceFormatV0::ManifestFormat)
+            {
+                bSucceeded = CookMeshSequenceAsset(options, packagePath, manifestPath, error);
+            }
+            else
+            {
+                bSucceeded = CookWorldAsset(options, error);
+            }
         }
         outError = Core::Container::AnsiString(Core::Container::AnsiStringView(error.data(), error.size()));
         return bSucceeded;
