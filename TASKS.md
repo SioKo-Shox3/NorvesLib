@@ -434,10 +434,13 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
-- status: blocked
+- status: todo
 - after: W4-WR17-HOLE-FIELD
 - gr: WR17
-- done-when: (1) 地下の範囲の中では、球・箱・カプセルの重なりと、凸包との接触で、基準点の真上・真下に地面があるとき、基準点が地表より上か下かを `TerrainHeightField::ClassifySurfaceSide` の結果だけで決める。`Below` ならどの三角形とも当たりにしない。`OnOrAbove` なら、真上から見て基準点を含む三角形では、基準点を面の表側として扱う。次の例で `OverlapSphere` が 0 件を返す: 2 列 2 行の格子、XZ の原点 `(-1023, -400)`、間隔 1600 m、両行の高さ `[-7856, 4431]`、穴なし、世界座標の原点を含む地下の箱を登録、中心 `(0, 0, 0)`・半径 0.25 m の球。(2) 地下の範囲の中から始める球とカプセルの掃引は、始点と、三角形に最初に触れた時点の両方で (1) と同じ規則を使う。始点の基準点が三角形の真上・真下にあって `Below` なら、その三角形を上から横切ったとは数えない。(3) `Docs/Architecture/NVTRNv0.md` の表裏の説明を (1)(2) に合わせ、「判定の限界」に次の 2 つを足す。この 2 つと、文書に既にある 4 つの限界は、不具合として扱わない。(オ) 基準点を含まない三角形の表裏と、掃引の途中で基準点が三角形の真上・真下に入った時点の高さは、単精度の頂点から求める。その丸めより面に近い基準点の表裏は問わない。(カ) レイの始点と地表の高さの差が、レイと三角形の交差を単精度で計算するときの丸めより小さいときは、始点の表裏を問わない。(4) verify のビルドが通る。
+- done-when: (1) 前回の差し戻し（球の中心が地表より 0.625 mm 下にあっても当たりを返す）が直っている。地下の範囲の中の球・箱・カプセルの重なりと、凸包との接触で、基準点の真上・真下に地面があるとき、基準点が地表より上か下かを `TerrainHeightField::ClassifySurfaceSide` の結果だけで決める。`Below` ならどの三角形とも当たりにしない。`OnOrAbove` なら、真上から見て基準点を含む三角形では、基準点を面の表側として扱う。次の例で `OverlapSphere` が 0 件を返す: 2 列 2 行の格子、XZ の原点 `(-1023, -400)`、間隔 1600 m、両行の高さ `[-7856, 4431]`、穴なし、世界座標の原点を含む地下の箱を登録、中心 `(0, 0, 0)`・半径 0.25 m の球。
+  (2) 地下の範囲の中から始める球とカプセルの掃引は、始点と、三角形に最初に触れた時点の両方で (1) と同じ規則を使う。始点の基準点が三角形の真上・真下にあって `Below` なら、その三角形を上から横切ったとは数えない。
+  (3) `Docs/Architecture/NVTRNv0.md` の「判定の限界」にある (ア)〜(カ) は、不具合として扱わない。
+  (4) verify のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
 - weight: heavy
