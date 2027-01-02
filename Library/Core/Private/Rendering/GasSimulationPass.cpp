@@ -3,6 +3,7 @@
 #include "Rendering/ViewRenderContext.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -14,8 +15,17 @@ namespace NorvesLib::Core::Rendering
 
     void GasSimulationPass::Shutdown()
     {
-        // 後ろの GridSimulationPass が先に領域を解放し、破棄される。
-        // ここでもデストラクタでも、借りていた GridSimulation には触れない。
+        // 気体のパスだけが外れたときは、残る格子から自分の登録を外す。
+        if (const auto simulation = m_Simulation.lock())
+        {
+            for (const auto& entry : m_Active)
+            {
+                if (entry.second.IsRegistered(*simulation))
+                {
+                    simulation->UnregisterDomain(entry.second.GridName);
+                }
+            }
+        }
         m_Active.clear();
         m_bInitialized = false;
     }
@@ -35,6 +45,26 @@ namespace NorvesLib::Core::Rendering
 
     void GasSimulationPass::Update(const ViewRenderContext& context)
     {
+        const auto simulation = m_Simulation.lock();
+        if (!simulation)
+        {
+            m_Active.clear();
+            return;
+        }
+        // パスが呼ばれなかった間に格子側で外れた登録は、枠数にも距離の割引にも含めない。
+        for (auto it = m_Active.begin(); it != m_Active.end();)
+        {
+            // 登録が外れた後に別の利用者が同じ名前を使っている場合もある。
+            if (it->second.IsRegistered(*simulation))
+            {
+                ++it;
+            }
+            else
+            {
+                it = m_Active.erase(it);
+            }
+        }
+
         // GridSimulation::Prepare と同じビューでだけ登録を変更する。
         const auto* camera = context.GetActiveCamera();
         if (!camera || !context.CommandList || !std::isfinite(context.TotalTime) ||
@@ -48,73 +78,73 @@ namespace NorvesLib::Core::Rendering
         {
             for (const auto& entry : m_Active)
             {
-                m_Simulation.UnregisterDomain(entry.second.GridName);
+                simulation->UnregisterDomain(entry.second.GridName);
             }
             m_Active.clear();
             return;
         }
 
+        const uint32_t otherCount = simulation->GetDomainCount() - static_cast<uint32_t>(m_Active.size());
+        const uint32_t availableSlots = GridSimulationMaxDomains - otherCount;
         const double position[] = {camera->PositionX, camera->PositionY, camera->PositionZ};
         m_Candidates.clear();
         m_Candidates.reserve(scene->Domains.size());
         for (const auto& desc : scene->Domains)
         {
-            const auto it = m_Active.find(desc.Name);
-            const bool bActive = it != m_Active.end() && m_Simulation.HasDomain(it->second.GridName);
-            m_Candidates.push_back({CalculateGasDomainDistance(desc, position), bActive});
+            const bool bActive = m_Active.find(desc.Name) != m_Active.end();
+            // 添字を場面とそろえたまま、他の利用者と名前が重なる候補を選択から除く。
+            const bool bConflict = otherCount != 0 && !bActive && desc.Settings.bEnabled &&
+                simulation->HasDomain(GetGasGridDomainName(desc.Name));
+            const double distance = bConflict ? std::numeric_limits<double>::infinity() :
+                CalculateGasDomainDistance(desc, position);
+            m_Candidates.push_back({distance, bActive, desc.Settings.bEnabled});
         }
         const uint32_t limit = std::min(scene->Limits.MaxActiveDomains, m_Quality.MaxActiveDomains);
-        SelectGasDomains({m_Candidates.data(), m_Candidates.size()}, scene->Limits, limit, m_Selected);
+        SelectGasDomains({m_Candidates.data(), m_Candidates.size()}, scene->Limits, limit, availableSlots,
+            m_Selected, m_Retained);
 #if NORVES_ENABLE_LOGGING
         if (!m_bLimitWarned && m_Selected.size() < scene->Domains.size())
         {
-            NORVES_LOG_WARNING("GasSimulation", "距離または領域数の上限により気体の領域 %zu 件を停止しました。",
-                scene->Domains.size() - m_Selected.size());
-            m_bLimitWarned = true;
+            const size_t enabled = std::count_if(m_Candidates.begin(), m_Candidates.end(),
+                [](const GasDomainCandidate& candidate) { return candidate.bEnabled; });
+            if (enabled > m_Selected.size())
+            {
+                NORVES_LOG_WARNING("GasSimulation", "距離・稼働数の上限または登録枠・名前の制約により、気体の領域 %zu 件を停止しました。",
+                    enabled - m_Selected.size());
+                m_bLimitWarned = true;
+            }
         }
 #endif
 
-        // 選外の領域を先に外す。同じ更新で空いた枠を使い、登録が消えた領域も新規として扱う。
+        // 選外の登録を先に外し、同じ更新で空いた枠を使う。
         for (auto it = m_Active.begin(); it != m_Active.end();)
         {
-            const bool bKeep = std::any_of(m_Selected.begin(), m_Selected.end(), [&](uint32_t index)
-            {
-                return m_Candidates[index].bActive && scene->Domains[index].Name == it->first;
-            });
-            if (bKeep)
+            const auto matches = [&](uint32_t index) { return scene->Domains[index].Name == it->first; };
+            if (std::any_of(m_Selected.begin(), m_Selected.end(), matches) ||
+                std::any_of(m_Retained.begin(), m_Retained.end(), matches))
             {
                 ++it;
             }
             else
             {
-                m_Simulation.UnregisterDomain(it->second.GridName);
+                simulation->UnregisterDomain(it->second.GridName);
                 it = m_Active.erase(it);
             }
         }
         for (uint32_t index : m_Selected)
         {
-            UpdateDomain(scene->Domains[index]);
+            UpdateDomain(*simulation, scene->Domains[index]);
+        }
+        for (uint32_t index : m_Retained)
+        {
+            UpdateDomain(*simulation, scene->Domains[index]);
         }
     }
 
-    void GasSimulationPass::UpdateDomain(const GasDomainDesc& desc)
+    void GasSimulationPass::UpdateDomain(GridSimulation& simulation, const GasDomainDesc& desc)
     {
         auto it = m_Active.find(desc.Name);
         const bool bNew = it == m_Active.end();
-        // 満杯の間は登録を試みず、ほかの利用者が枠を空けたら再開する。
-        if (bNew && m_Simulation.GetDomainCount() >= GridSimulationMaxDomains)
-        {
-#if NORVES_ENABLE_LOGGING
-            if (!m_bCapacityWarned)
-            {
-                NORVES_LOG_WARNING("GasSimulation", "格子の登録枠が埋まっているため、気体の領域「%s」を停止しました。",
-                    desc.Name.ToString().c_str());
-                m_bCapacityWarned = true;
-            }
-#endif
-            return;
-        }
-
         const float scaled = desc.Settings.PressureIterations * m_Quality.PressureIterationScale;
         const auto iterations = static_cast<uint32_t>(std::clamp(std::round(scaled), 1.0f,
             static_cast<float>(GridSimulationMaxStageIterations)));
@@ -123,28 +153,24 @@ namespace NorvesLib::Core::Rendering
             desc.CellSizeMeters != it->second.CellSizeMeters)
         {
             const auto grid = BuildGasGridDomain(desc, iterations);
-            if (bNew && m_Simulation.HasDomain(grid.Name))
-            {
-                // ほかの利用者が同名で登録した領域を上書きしない。
-                return;
-            }
-            if (!m_Simulation.RegisterDomain(grid))
+            if (!simulation.RegisterDomain(grid))
             {
                 if (!bNew)
                 {
-                    m_Simulation.UnregisterDomain(grid.Name);
+                    simulation.UnregisterDomain(grid.Name);
                     m_Active.erase(it);
                 }
                 return;
             }
-            m_Active[desc.Name] = {grid.Name, desc.Width, desc.Height, desc.CellSizeMeters, iterations, desc.ResetSerial};
+            m_Active[desc.Name] = {grid.Name, simulation.GetDomainRegistrationId(grid.Name),
+                desc.Width, desc.Height, desc.CellSizeMeters, iterations, desc.ResetSerial};
         }
         else
         {
             auto& active = it->second;
             if (iterations != active.PressureIterations)
             {
-                if (!m_Simulation.SetStageIterations(active.GridName, GasPressureStageName, iterations))
+                if (!simulation.SetStageIterations(active.GridName, GasPressureStageName, iterations))
                 {
                     return;
                 }
@@ -152,19 +178,34 @@ namespace NorvesLib::Core::Rendering
             }
             active.ResetSerial = desc.ResetSerial;
         }
-        m_Simulation.SetDomainInput(BuildGasFrameInput(desc, bReset));
+        simulation.SetDomainInput(BuildGasFrameInput(desc, bReset));
     }
 
     bool GasSimulationPass::GetDomainState(Identity name, GasDomainState& outState) const
     {
         outState = {};
+        const auto simulation = m_Simulation.lock();
         const auto it = m_Active.find(name);
-        if (it == m_Active.end())
+        if (!m_bEnabled || !simulation || it == m_Active.end() || !it->second.IsRegistered(*simulation))
         {
             return false;
         }
-        const Identity grid = it->second.GridName;
-        return m_Simulation.GetGridState(grid, GasVelocityGridName, outState.Velocity) &&
-            m_Simulation.GetGridState(grid, GasDensityTemperatureGridName, outState.DensityTemperature);
+        const Identity domain = it->second.GridName;
+        const auto read = [&](Identity currentName, Identity previousName, GridSimulationGridState& state)
+        {
+            GridSimulationGridState previous;
+            if (!simulation->GetGridState(domain, currentName, state) ||
+                !simulation->GetGridState(domain, previousName, previous))
+            {
+                return false;
+            }
+            state.Previous = previous.Current;
+            state.PreviousName = previous.CurrentName;
+            std::copy_n(previous.CurrentOriginXZ, 2, state.PreviousOriginXZ);
+            state.bPreviousValid = previous.bValid;
+            return true;
+        };
+        return read(GasVelocityGridName, GasPreviousVelocityGridName, outState.Velocity) &&
+            read(GasDensityTemperatureGridName, GasPreviousDensityTemperatureGridName, outState.DensityTemperature);
     }
 } // 名前空間 NorvesLib::Core::Rendering

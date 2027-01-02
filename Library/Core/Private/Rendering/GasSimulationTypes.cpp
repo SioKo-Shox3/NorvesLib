@@ -266,6 +266,7 @@ namespace NorvesLib::Core::Rendering
         grid.Height = desc.Height;
         grid.CellSizeMeters = desc.CellSizeMeters;
         grid.bWorldWindow = false;
+        grid.bRequireInputEachUpdate = true;
         grid.MaxInputs = GasSimulationMaxSources + GasSimulationMaxObstacles;
         grid.DefaultSettings = GridSettings(desc);
 
@@ -288,8 +289,10 @@ namespace NorvesLib::Core::Rendering
         constexpr Identity divergence = "Divergence"_id;
         constexpr Identity status = "Status"_id;
         grid.Grids = {
-            {velocity, Format::RG16F, 0u, true},
-            {scalar, Format::RG16F, 0u, true},
+            {velocity, Format::RG16F},
+            {scalar, Format::RG16F},
+            {GasPreviousVelocityGridName, Format::RG16F},
+            {GasPreviousDensityTemperatureGridName, Format::RG16F},
             {pressure, Format::R32F},
             {solid, Format::RGBA16F},
             {velocityWork, Format::RG16F},
@@ -302,7 +305,7 @@ namespace NorvesLib::Core::Rendering
         };
 
         // binding 3 から読み取り、書き込みの順に並ぶ。読み取りはすべて Current。
-        grid.Stages.reserve(12);
+        grid.Stages.reserve(13);
         const auto addStage = [&](Identity name, std::initializer_list<Identity> reads,
             std::initializer_list<Identity> writes, uint32_t iterations = 1u)
         {
@@ -330,6 +333,8 @@ namespace NorvesLib::Core::Rendering
         addStage("GasProject"_id, {velocityWork, pressure, solid}, {velocityWork});
         addStage("GasCheckFinite"_id, {velocityWork, scalarWork, pressure}, {status});
         addStage("GasSpreadStatus"_id, {status}, {status}, 2u);
+        addStage("GasKeepPrevious"_id, {velocity, scalar, status},
+            {GasPreviousVelocityGridName, GasPreviousDensityTemperatureGridName});
         addStage("GasPublish"_id, {velocityWork, scalarWork, pressure, status}, {velocity, scalar, pressure});
 
         // 登録後に圧力の反復を上限まで増やしても、全刻みを実行できる回数を確保する。
@@ -410,17 +415,19 @@ namespace NorvesLib::Core::Rendering
     }
 
     void SelectGasDomains(Container::Span<const GasDomainCandidate> candidates, const GasSimulationLimits& limits,
-        uint32_t maxActive, Container::VariableArray<uint32_t>& outSelected)
+        uint32_t maxActive, uint32_t availableSlots, Container::VariableArray<uint32_t>& outSelected,
+        Container::VariableArray<uint32_t>& outRetained)
     {
         outSelected.clear();
-        if (maxActive == 0)
+        outRetained.clear();
+        if (maxActive == 0 || availableSlots == 0)
         {
             return;
         }
 
         const double factor = 1.0 - limits.HysteresisRatio;
         const double startDistance = limits.MaxDistanceMeters * factor;
-        // ほぼ同じ距離の領域が毎フレーム入れ替わって初期化を繰り返さないよう、稼働中だけ距離を割り引く。
+        // ほぼ同じ距離の領域が毎フレーム入れ替わって初期化を繰り返さないよう、登録済みの領域の距離を割り引く。
         const auto nearer = [&](uint32_t a, uint32_t b)
         {
             const auto& first = candidates[a];
@@ -442,10 +449,27 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            outSelected.push_back(i);
+            if (candidate.bEnabled)
+            {
+                outSelected.push_back(i);
+            }
+            else if (candidate.bActive)
+            {
+                outRetained.push_back(i);
+            }
         }
-        const size_t count = std::min<size_t>(maxActive, outSelected.size());
+        const size_t count = std::min<size_t>(std::min(maxActive, availableSlots), outSelected.size());
         std::partial_sort(outSelected.begin(), outSelected.begin() + count, outSelected.end(), nearer);
         outSelected.resize(count);
+
+        const size_t retained = std::min(availableSlots - count, outRetained.size());
+        std::partial_sort(outRetained.begin(), outRetained.begin() + retained, outRetained.end(),
+            [&](uint32_t a, uint32_t b)
+            {
+                const double x = candidates[a].DistanceMeters;
+                const double y = candidates[b].DistanceMeters;
+                return x != y ? x < y : a < b;
+            });
+        outRetained.resize(retained);
     }
 } // 名前空間 NorvesLib::Core::Rendering

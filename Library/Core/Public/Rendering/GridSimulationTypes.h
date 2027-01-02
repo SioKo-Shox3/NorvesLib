@@ -92,6 +92,8 @@ namespace NorvesLib::Core::Rendering
         GridSimulationSettings DefaultSettings;
         Container::VariableArray<GridSimulationGridDesc> Grids;
         Container::VariableArray<GridSimulationStageDesc> Stages;
+        /** @brief true なら主カメラの更新ごとに SetDomainInput が必要。入力が届かなければ登録を解除する。 */
+        bool bRequireInputEachUpdate = false;
     };
 
     /** @brief 入力 1 件は std430 の vec4 4 個分。各成分の意味は段ごとに決める。 */

@@ -19,6 +19,7 @@
     { "file": "GasSimulation/GasCurl.comp", "stage": "compute", "entry": "main" },
     { "file": "GasSimulation/GasDivergence.comp", "stage": "compute", "entry": "main" },
     { "file": "GasSimulation/GasForces.comp", "stage": "compute", "entry": "main" },
+    { "file": "GasSimulation/GasKeepPrevious.comp", "stage": "compute", "entry": "main" },
     { "file": "GasSimulation/GasObstacles.comp", "stage": "compute", "entry": "main" },
     { "file": "GasSimulation/GasPressure.comp", "stage": "compute", "entry": "main" },
     { "file": "GasSimulation/GasProject.comp", "stage": "compute", "entry": "main" },

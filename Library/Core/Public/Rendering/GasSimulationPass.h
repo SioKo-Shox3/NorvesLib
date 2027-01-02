@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/UnorderedMap.h"
 #include "Rendering/GasSimulationTypes.h"
 #include "Rendering/GridSimulation.h"
@@ -24,7 +25,7 @@ namespace NorvesLib::Core::Rendering
     class GasSimulationPass final : public IViewPass, public IRenderGraphPass
     {
     public:
-        explicit GasSimulationPass(GridSimulation& simulation) : m_Simulation(simulation) {}
+        explicit GasSimulationPass(const Container::TWeakPtr<GridSimulation>& simulation) : m_Simulation(simulation) {}
         ~GasSimulationPass() override = default;
         const char* GetName() const override { return "GasSimulationPass"; }
         bool Initialize(ViewRenderContext& context) override;
@@ -35,31 +36,40 @@ namespace NorvesLib::Core::Rendering
         void Execute(RenderGraphResources&, ViewRenderContext&) override {}
 
         void SetQuality(const QualityGasSettings& quality) { m_Quality = quality; }
-        /** @brief 選択され登録中の領域なら true。画像を読めるかは各格子の bValid で調べる。 */
+        /**
+         * @brief パスが有効で、格子に領域が残っていれば停止中も true。格子の破棄後は false。
+         * 最後の刻みの結果と開始時の画像を返す。読めるかどうかは bValid と bPreviousValid で調べる。
+         */
         bool GetDomainState(Identity name, GasDomainState& outState) const;
 
     private:
         struct Registration
         {
             Identity GridName;
+            uint64_t RegistrationId;
             uint32_t Width;
             uint32_t Height;
             float CellSizeMeters;
             uint32_t PressureIterations;
             uint32_t ResetSerial;
+
+            bool IsRegistered(const GridSimulation& simulation) const
+            {
+                return simulation.GetDomainRegistrationId(GridName) == RegistrationId;
+            }
         };
 
         void Update(const ViewRenderContext& context);
-        void UpdateDomain(const GasDomainDesc& desc);
+        void UpdateDomain(GridSimulation& simulation, const GasDomainDesc& desc);
 
-        GridSimulation& m_Simulation;
+        Container::TWeakPtr<GridSimulation> m_Simulation;
         QualityGasSettings m_Quality;
         Container::UnorderedMap<Identity, Registration, Identity::Hasher> m_Active;
         Container::VariableArray<GasDomainCandidate> m_Candidates;
         Container::VariableArray<uint32_t> m_Selected;
+        Container::VariableArray<uint32_t> m_Retained;
 #if NORVES_ENABLE_LOGGING
         bool m_bLimitWarned = false;
-        bool m_bCapacityWarned = false;
 #endif
     };
 } // 名前空間 NorvesLib::Core::Rendering

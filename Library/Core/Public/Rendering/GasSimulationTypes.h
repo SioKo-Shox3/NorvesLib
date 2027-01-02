@@ -6,6 +6,8 @@ namespace NorvesLib::Core::Rendering
 {
     inline constexpr Identity GasVelocityGridName = "Velocity"_id;
     inline constexpr Identity GasDensityTemperatureGridName = "DensityTemperature"_id;
+    inline constexpr Identity GasPreviousVelocityGridName = "PreviousVelocity"_id;
+    inline constexpr Identity GasPreviousDensityTemperatureGridName = "PreviousDensityTemperature"_id;
     inline constexpr Identity GasPressureStageName = "GasPressure"_id;
 
     inline constexpr float GasInputSource = 1.0f;
@@ -53,7 +55,8 @@ namespace NorvesLib::Core::Rendering
     /** @brief 温度差による浮力の係数を除き、既定値は仮の値。 */
     struct GasSimulationSettings
     {
-        bool bEnabled = true; // false の間は計算を止め、画像を残す。
+        /** @brief false なら計算を止める。登録済みで距離の上限内なら、稼働領域に枠を割り当てた後の空きに画像を残す。 */
+        bool bEnabled = true;
         float FixedStepSeconds = 1.0f / 60.0f;
         uint32_t MaxStepsPerFrame = 2u;
         float TimeScale = 1.0f;
@@ -90,7 +93,10 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<GasObstacle> Obstacles;
     };
 
-    /** @brief 動かす領域の上限。既定値はすべて仮の値。 */
+    /**
+     * @brief 計算する領域の数と距離の上限。停止中の領域は稼働数に含めない。
+     * 場面または品質の稼働数の上限が 0 なら、停止中の画像も残さない。既定値はすべて仮の値。
+     */
     struct GasSimulationLimits
     {
         uint32_t MaxActiveDomains = 4u;
@@ -128,13 +134,20 @@ namespace NorvesLib::Core::Rendering
     /** @brief 軸を直交させて長さを 1 に整えた板と、世界座標の点との最短距離（m）を返す。 */
     double CalculateGasDomainDistance(const GasDomainDesc& desc, const double worldPosition[3]);
 
+    /** @brief 主カメラからの距離と、格子への登録状況、計算の有効・無効を表す。 */
     struct GasDomainCandidate
     {
         double DistanceMeters = 0.0;
-        bool bActive = false;
+        bool bActive = false; // 停止中も含め、格子に登録済みなら true。
+        bool bEnabled = true;
     };
 
-    /** @brief 稼働中の領域の距離を割り引いて近い順に候補の添字を返す。maxActive は場面と品質の上限の小さい方。 */
+    /**
+     * @brief 距離の条件を満たす候補から、計算する領域と停止中に画像を残す領域の添字を別々に返す。
+     * 登録済みの距離を割り引いて近い順に計算し、残った登録枠には停止中の登録済み領域を近い順に残す。
+     * maxActive は場面と品質の上限の小さい方で、0 なら両方とも空。availableSlots は気体が使える登録枠の総数。
+     */
     void SelectGasDomains(Container::Span<const GasDomainCandidate> candidates, const GasSimulationLimits& limits,
-        uint32_t maxActive, Container::VariableArray<uint32_t>& outSelected);
+        uint32_t maxActive, uint32_t availableSlots, Container::VariableArray<uint32_t>& outSelected,
+        Container::VariableArray<uint32_t>& outRetained);
 } // 名前空間 NorvesLib::Core::Rendering

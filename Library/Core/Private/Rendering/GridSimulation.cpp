@@ -172,6 +172,8 @@ namespace NorvesLib::Core::Rendering
     {
         GridSimulationDomainDesc Desc;
         GridSimulationFrameInput RenderInput; // 領域名が無効な間はゲームスレッドの入力を使う。
+        uint64_t RegistrationId = 0;
+        bool bInputReceived = false;
         Container::VariableArray<GridInfo> Grids;
         DomainResources Resources;
         bool bStopped = false;
@@ -290,6 +292,7 @@ namespace NorvesLib::Core::Rendering
             domain->Grids.push_back(info);
         }
 
+        domain->RegistrationId = ++m_LastRegistrationId;
         if (index < m_Domains.size())
         {
             m_Domains[index] = std::move(domain);
@@ -332,6 +335,7 @@ namespace NorvesLib::Core::Rendering
         auto& stored = m_Domains[index]->RenderInput;
         sanitized.front().bReset = stored.bReset || sanitized.front().bReset;
         stored = std::move(sanitized.front());
+        m_Domains[index]->bInputReceived = true;
         return true;
     }
 
@@ -393,6 +397,12 @@ namespace NorvesLib::Core::Rendering
     bool GridSimulation::HasDomain(Identity domain) const
     {
         return FindDomain(domain) != m_Domains.size();
+    }
+
+    uint64_t GridSimulation::GetDomainRegistrationId(Identity domain) const
+    {
+        const size_t index = FindDomain(domain);
+        return index == m_Domains.size() ? 0 : m_Domains[index]->RegistrationId;
     }
 
     bool GridSimulation::HasDomains() const
@@ -814,6 +824,22 @@ namespace NorvesLib::Core::Rendering
         const auto* camera = context ? context->GetActiveCamera() : nullptr;
         const bool bUpdate = camera && context->CommandList && std::isfinite(context->TotalTime) &&
             (!context->MainCamera || camera->CameraId == context->MainCamera->CameraId);
+        if (bUpdate)
+        {
+            // ほかのカメラでは入力を消費しない。最後の登録を外すときはサンプラーも手放す。
+            for (size_t i = m_Domains.size(); i > 0; --i)
+            {
+                auto& domain = *m_Domains[i - 1];
+                if (domain.Desc.bRequireInputEachUpdate && !domain.bInputReceived)
+                {
+                    UnregisterDomain(domain.Desc.Name);
+                }
+                else
+                {
+                    domain.bInputReceived = false;
+                }
+            }
+        }
         bool bDeclared = false;
         for (auto& domain : m_Domains)
         {

@@ -1081,8 +1081,12 @@ set 0 / binding 2、`std140`、16 バイト整列、合計 **64 バイト**。C+
 シェーダーでは U、V がともに最小の角を原点とし、板上の位置を m で表す。x の範囲は 0〜W × h、y は 0〜H × h。
 GameThread が渡す源と遮る物の位置は板の中心が原点なので、C++ で `(W × h / 2, H × h / 2)` を足す。
 
-描画側は `GasSimulationPass::GetDomainState` で領域の状態を取得する。RenderGraph での公開名は
-`GridSimulation.Gas.<領域名>.Velocity` と `GridSimulation.Gas.<領域名>.DensityTemperature`。直前の刻みの画像はそれぞれ末尾に `.Previous` が付く。
+描画側は `GasSimulationPass::GetDomainState` で領域の状態を取得する。RenderGraph の公開名はすべて `GridSimulation.Gas.<領域名>.` で始まる。
+`CurrentName` の末尾は `Velocity` と `DensityTemperature`、`PreviousName` の末尾は `PreviousVelocity` と `PreviousDensityTemperature`。
+1 フレームで複数の刻みを進めても、`Previous` は最後の刻みを始めた時点の画像を指す。
+
+稼働数の上限が 0 でなければ、計算する領域に枠を割り当て、残りの枠で停止中の画像を残す（登録済みで距離の上限内にある領域を近い順に選ぶ）。
+気体の領域では `bRequireInputEachUpdate` が `true` なので、停止中も含め、主カメラの更新ごとに `SetDomainInput` で入力を渡さないと登録が外れる。
 
 板上の位置を `uv = (x / (W × h), y / (H × h))` に直す。`DensityTemperature` は升目の中心の値なので、そのまま `uv` で読む。
 `Velocity` は成分ごとに面の位置が違う。左面の x 成分は `uv + (0.5 / W, 0)`、下面の y 成分は `uv + (0, 0.5 / H)` で読む。
@@ -1090,12 +1094,14 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 ### 領域ごとの格子とメモリ量
 
 全格子の初期値と境界値は 0。縮小は `DownsampleShift` の値で、`s` は `W >> s` と `H >> s` がともに 8 以上になる 0〜3 の最大値。
-`bKeepPrevious` が `true` の格子と、同じ段で読み書きする格子は画像を 2 枚持つ。
+同じ段で読み書きする格子だけが画像を 2 枚持つ。補間に使う刻みの開始時の値は専用の格子に保存する。
 
 | 格子名 | 形式 | 縮小 | `bKeepPrevious` | 枚数 | 中身と単位 |
 |---|---|---|---|---|---|
-| `Velocity` | `RG16F` | 0 | `true` | 2 | x は左面の U 方向の速度、y は下面の V 方向の速度（m/s） |
-| `DensityTemperature` | `RG16F` | 0 | `true` | 2 | 升目の中心の密度（x）と周囲との温度差（y、K） |
+| `Velocity` | `RG16F` | 0 | `false` | 1 | x は左面の U 方向の速度、y は下面の V 方向の速度（m/s） |
+| `DensityTemperature` | `RG16F` | 0 | `false` | 1 | 升目の中心の密度（x）と周囲との温度差（y、K） |
+| `PreviousVelocity` | `RG16F` | 0 | `false` | 1 | 刻みの開始時の面の速度（m/s） |
+| `PreviousDensityTemperature` | `RG16F` | 0 | `false` | 1 | 刻みの開始時の密度と温度差（K） |
 | `Pressure` | `R32F` | 0 | `false` | 2 | q = 圧力 × 刻み時間 ÷ 密度（m²/s）。次の刻みの初期推定に使う |
 | `Solid` | `RGBA16F` | 0 | `false` | 1 | xy は遮る物の速度（m/s）、z は種類（0 は流体、1 は遮る物、2 は開いた縁）、w は 0 |
 | `VelocityWork` | `RG16F` | 0 | `false` | 2 | 計算途中の面の速度（m/s） |
@@ -1106,13 +1112,13 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | `Divergence` | `R32F` | 0 | `false` | 1 | 升目の速度の発散（1/s） |
 | `Status` | `R16F` | s | `false` | 2 | 0 は正常、1 は有限でない値があることを示す |
 
-画像データは元の格子の 1 升目あたり 62 バイトに加え、`Status` の 1 升目あたり 4 バイトを使う。
+13 個の格子で画像は計 17 枚。幅 `W`、高さ `H` の画像 15 枚で 1 升目あたり 62 バイト、`Status` の 2 枚で縮小後の 1 升目あたり 4 バイトを使う。
 既定の 128 × 128 では `s = 3` なので、1 領域の合計は `62 × 128 × 128 + 4 × 16 × 16 = 1,016,832` バイト（993 KiB）。
 
 ### 1 刻みの段と束縛順
 
 表の上から順に `Assets/Shaders/GasSimulation/<段名>.comp` を実行する。各段では読む格子に続けて書く格子を並べ、表の順に binding 3 から割り当てる。
-読み取りはすべて `Current`。段ごとの定数（binding 1）は空。1 刻みの dispatch は圧力の反復回数 ＋ 12 回（既定 52 回）。
+読み取りはすべて `Current`。段ごとの定数（binding 1）は空。1 刻みの dispatch は圧力の反復回数 ＋ 13 回（既定 53 回）。
 
 | 段名 | 読む格子 | 書く格子 | 回数 |
 |---|---|---|---|
@@ -1127,11 +1133,13 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | `GasProject` | VelocityWork, Pressure, Solid | VelocityWork | 1 |
 | `GasCheckFinite` | VelocityWork, ScalarWork, Pressure | Status | 1 |
 | `GasSpreadStatus` | Status | Status | 2 |
+| `GasKeepPrevious` | Velocity, DensityTemperature, Status | PreviousVelocity, PreviousDensityTemperature | 1 |
 | `GasPublish` | VelocityWork, ScalarWork, Pressure, Status | Velocity, DensityTemperature, Pressure | 1 |
 
 `GasCheckFinite` は速度・密度・温度差・圧力に NaN や無限大があれば `Status` に 1 を書く。
-`GasSpreadStatus` が行、列の順で判定を領域全体に広げる。1 升でも異常があれば、`GasPublish` はその領域の速度・密度・温度差・圧力をすべて 0 に戻す。
-判定と初期化は GPU 内で完結し、公開する 2 つの画像に NaN や無限大は出ない。
+`GasSpreadStatus` が行、列の順で判定を領域全体に広げる。正常なら `GasKeepPrevious` が刻みの開始時の値を写し、`GasPublish` が計算結果を書き込む。
+1 升でも異常があれば、同じ刻みで `GasKeepPrevious` は補間元の 2 枚を、`GasPublish` は速度・密度・温度差と圧力を領域全体で 0 に戻す。
+判定と初期化は GPU 内で完結し、次の刻みから源が再び働く。
 
 ### 領域の定数 `uGrid.Params`
 

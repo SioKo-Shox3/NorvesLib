@@ -45,7 +45,8 @@ namespace NorvesLib::Core::Rendering
         bool UnregisterDomain(Identity domain);
         /**
          * 描画スレッドで GridSimulationPass::Declare の前に、登録済みの領域に設定と入力を渡す。
-         * 次に渡すまで毎回、ゲームスレッドからの入力よりもこの指定を優先する。登録解除や再登録で指定は消える。
+         * ゲームスレッドからの入力よりもこの指定を優先する。通常は次の指定または登録解除・再登録まで有効。
+         * bRequireInputEachUpdate が true なら、初回を含む主カメラの各更新前に呼ぶ。停止中も省くと登録が外れる。
          * bReset による初期化は 1 回限り。Execute で記録するまでは、更新を止めても false を渡し直しても要求が残る。
          * 領域名が無効または未登録なら false を返す。
          */
@@ -61,6 +62,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t GetDomainCount() const;
         /** 描画スレッドで GridSimulationPass::Declare の前に、指定した領域が登録済みか調べる。 */
         bool HasDomain(Identity domain) const;
+        /** 同名の再登録を区別する。未登録なら 0 を返す。 */
+        uint64_t GetDomainRegistrationId(Identity domain) const;
         bool HasDomains() const;
         /** 格子が登録されていれば true。Declare 後はそのフレームの公開内容を返す。画像の有効性は bValid で調べる。 */
         bool GetGridState(Identity domain, Identity grid, GridSimulationGridState& outState) const;
@@ -77,6 +80,7 @@ namespace NorvesLib::Core::Rendering
 
         RHI::IDevice* m_Device = nullptr;
         RHI::SamplerPtr m_Sampler;
+        uint64_t m_LastRegistrationId = 0;
         Container::VariableArray<Container::TUniquePtr<Domain>> m_Domains;
     };
 } // 名前空間 NorvesLib::Core::Rendering

@@ -1498,7 +1498,7 @@ namespace NorvesLib::Core::Rendering
 
         // 気体の領域を選んで登録してから、格子を更新して後続の描画パスに公開する。
         auto gridPass = MakeUnique<GridSimulationPass>();
-        AddPass(MakeUnique<GasSimulationPass>(gridPass->GetSimulation()));
+        AddPass(MakeUnique<GasSimulationPass>(gridPass->GetSharedSimulation()));
         AddPass(std::move(gridPass));
 
         // GBufferPass: ジオメトリ→GBuffer MRT
