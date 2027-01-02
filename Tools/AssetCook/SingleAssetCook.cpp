@@ -838,7 +838,7 @@ namespace NorvesLib::Tools::AssetCook
                     if (SameModelFile(output, path))
                     {
                         error = kind == AssetKind::Environment ? "出力先が環境マップの入力ファイルまたは生成元の記録「"
-                              : kind == AssetKind::World ? Utf8Text(u8"出力先がワールドの入力ファイル「")
+                              : kind == AssetKind::World ? Utf8Text(u8"出力先が入力ファイル「")
                                                          : Utf8Text(u8"出力先がモデルの入力ファイル「");
                         error += DescribeCookPath(path);
                         error += bManifest ? Utf8Text(u8"」と重なっています。--manifest に別のパスを指定してください。")
@@ -894,7 +894,7 @@ namespace NorvesLib::Tools::AssetCook
                 if (ec)
                 {
                     error = kind == AssetKind::Environment ? "環境マップの入力または生成元の記録のパスを正規化できません。"
-                          : kind == AssetKind::World ? "ワールドの入力パスを正規化できません。"
+                          : kind == AssetKind::World ? "入力パスを正規化できません。"
                                                      : "モデルの入力パスを正規化できません。";
                     return false;
                 }
@@ -3227,6 +3227,10 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             guard.Close();
+            if (!GuardGeneratedOutputs(packagePath, manifestPath, AssetKind::World, std::move(result.InputFiles), error))
+            {
+                return false;
+            }
             const auto& missed = result.Stats.MissedEdits;
             if (result.Stats.AppliedEditCount || !missed.empty())
             {
@@ -3587,6 +3591,22 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             return GuardCookOutputPair(packageOutput.Path, manifestOutput.Path, package, manifest, bSameFile, error);
+        }
+
+        bool GuardSingleCookInputs(const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                                   AssetKind kind, const Core::Container::VariableArray<std::filesystem::path>& inputs,
+                                   std::string& error)
+        {
+            Core::Container::VariableArray<std::filesystem::path> absoluteInputs;
+            for (const auto& input : inputs)
+            {
+                if (!input.empty() && !MakeAbsolutePath(input, absoluteInputs.emplace_back(), error))
+                {
+                    return false;
+                }
+            }
+            return absoluteInputs.empty() ||
+                   GuardGeneratedOutputs(packagePath, manifestPath, kind, std::move(absoluteInputs), error);
         }
 
         bool MakeCachePackagePath(const std::filesystem::path& package, const std::filesystem::path& parent,
@@ -4380,6 +4400,31 @@ namespace NorvesLib::Tools::AssetCook
         }
         std::filesystem::path packagePath, manifestPath;
         if (!Detail::ValidateSingleCookOutputs(options.PackagePath, options.ManifestPath, packagePath, manifestPath, error))
+        {
+            outError = error;
+            return false;
+        }
+
+        Core::Container::VariableArray<std::filesystem::path> inputs;
+        if (!options.InputPath.empty())
+        {
+            inputs.push_back(options.InputPath);
+        }
+        else if (options.Kind == "texture")
+        {
+            for (const auto* path : options.OrmPaths())
+            {
+                if (!path->empty())
+                {
+                    inputs.push_back(*path);
+                }
+            }
+        }
+        using Core::Asset::AssetKind;
+        const auto kind = options.Kind == "model" ? AssetKind::Model
+                        : options.Kind == "environment" ? AssetKind::Environment
+                                                        : AssetKind::World;
+        if (!Detail::GuardSingleCookInputs(packagePath, manifestPath, kind, inputs, error))
         {
             outError = error;
             return false;

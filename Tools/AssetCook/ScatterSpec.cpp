@@ -621,8 +621,9 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool LoadEdits(const std::filesystem::path& path, bool bPlacement, Core::Scatter::ScatterEditSet& edits,
-                       AnsiString& fileName, AnsiString& error)
+                       AnsiString& fileName, std::filesystem::path& loadedPath, AnsiString& error)
         {
+            loadedPath.clear();
             auto editPath = path;
             if (editPath.extension() == ".json")
             {
@@ -666,6 +667,7 @@ namespace NorvesLib::Tools::AssetCook
                 error = fileName + " の修正を読み込めません。 " + error;
                 return false;
             }
+            loadedPath = std::move(editPath);
             return true;
         }
 
@@ -683,7 +685,8 @@ namespace NorvesLib::Tools::AssetCook
             const bool bParsedPlacement = ParseScatterPlacementListDocument({specBytes.data(), specBytes.size()}, placementDocument, marker, bPlacement, placementError);
             Core::Scatter::ScatterEditSet edits;
             AnsiString editFileName;
-            if (!LoadEdits(path, bPlacement, edits, editFileName, error))
+            std::filesystem::path editPath;
+            if (!LoadEdits(path, bPlacement, edits, editFileName, editPath, error))
             {
                 return false;
             }
@@ -789,6 +792,15 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 HashFile(result.SourceHash, {canonical.data(), canonical.size()});
                 desc.pEdits = &edits;
+            }
+            result.InputFiles.push_back(path);
+            if (!editPath.empty())
+            {
+                result.InputFiles.push_back(std::move(editPath));
+            }
+            for (auto& input : inputs)
+            {
+                result.InputFiles.push_back(std::move(input));
             }
             uint32_t usedMask = 0;
             for (const auto& rule : desc.Species)

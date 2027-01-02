@@ -31,6 +31,9 @@ namespace NorvesLib::Tools::AssetCook
         bool ValidateSingleCookOutputs(const std::filesystem::path& package, const std::filesystem::path& manifest,
                                        std::filesystem::path& packagePath, std::filesystem::path& manifestPath,
                                        std::string& error);
+        bool GuardSingleCookInputs(const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
+                                   AssetKind kind, const Core::Container::VariableArray<std::filesystem::path>& inputs,
+                                   std::string& error);
     }
 
     namespace
@@ -793,7 +796,8 @@ namespace NorvesLib::Tools::AssetCook
                 throw InputError("パスまたは variant が不正です: " + detail);
             }
             if (!Detail::ValidateSingleCookOutputs(find("--out").Value, find("--manifest").Value,
-                                                   packagePath, manifestPath, detail))
+                                                   packagePath, manifestPath, detail) ||
+                !Detail::GuardSingleCookInputs(packagePath, manifestPath, Asset::AssetKind::World, {inputPath}, detail))
             {
                 throw InputError(detail);
             }
