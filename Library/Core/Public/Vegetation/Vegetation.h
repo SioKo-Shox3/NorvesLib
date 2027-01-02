@@ -1,7 +1,6 @@
 ﻿#pragma once
 
 #include "Container/PointerTypes.h"
-#include "Rendering/SkyOcclusion.h"
 #include "Vegetation/DrynessMap.h"
 #include "Vegetation/ProtectionMap.h"
 #include "Vegetation/TrailDepositQueue.h"
@@ -96,7 +95,10 @@ namespace NorvesLib::Core::Vegetation
         const ProtectionMap& GetProtectionMap() const;
         /** @brief World のチャンネルの dt（ポーズとヒットストップに従う）で進める。 */
         void Tick(float worldDeltaSeconds);
-        /** @brief GameThread で変更時だけ草と下草の描画データを公開する。未登録なら草は null、下草は削除する。 */
+        /**
+         * @brief GameThread で変更時だけ、下草の層を含む草の描画用の写しを公開する。
+         * 場が未登録なら写しは null、チャンクがなければ写しの下草の層は null になる。
+         */
         void PublishRenderData(Rendering::RenderWorld& renderWorld);
         /** @brief 毎フレーム GameThread で呼ぶ。焦点の XZ に近い順に GPU の上限まで源を選び、描画へ渡す（0 件でも渡す）。 */
         void PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ);
@@ -104,13 +106,6 @@ namespace NorvesLib::Core::Vegetation
     private:
         friend class Component::TrailDepositComponent;
         friend class Component::TrailDepositGatherer;
-
-        struct Undergrowth
-        {
-            Rendering::SkyOcclusionFieldLayout Layout;
-            Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> Texels;
-            bool bValid = false;
-        };
 
         // 植生と踏み跡が借りる地図は、両方の破棄が終わるまで保持する。
         ProtectionMap m_ProtectionMap;
@@ -125,7 +120,6 @@ namespace NorvesLib::Core::Vegetation
         GrassField* m_pGrassField = nullptr;
         Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> m_GroundHeightField;
         Container::TSharedPtr<const Rendering::GrassFieldRenderData> m_PublishedData;
-        Undergrowth m_Undergrowth;
         bool m_bPublishedOnce = false;
     };
 } // namespace NorvesLib::Core::Vegetation

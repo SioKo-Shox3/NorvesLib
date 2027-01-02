@@ -25,6 +25,7 @@
 #include "Rendering/SunShadowParameters.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/GridSimulationTypes.h"
+#include "Rendering/GasSimulationTypes.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/RenderedObjectHistory.h"
 #include "Rendering/MegaGeometryMirror.h"
@@ -708,6 +709,13 @@ namespace NorvesLib::Core::Rendering
         /** @brief このフレームの枯れ度の源を無害化して置き換える（GameThread）。呼ばれなければ前の源を保つ。 */
         void SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources);
 
+        /**
+         * @brief ゲームスレッドで気体の領域を設定する。次の指定まで保持し、やめるときは空の場面を渡す。
+         * 領域の ResetSerial を変えると、その領域の計算を初期化する。
+         * 領域の件数に上限はなく、毎フレームのコピーにかかる時間は領域・源・遮る物の総数に比例する。
+         */
+        void SetGasSimulationScene(const GasSimulationScene& scene);
+
         /** @brief 手置きの水たまりの源を設定する（GameThread）。呼ばれなければ前の源を保つ。 */
         void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
 
@@ -1080,6 +1088,10 @@ namespace NorvesLib::Core::Rendering
         Container::TSharedPtr<const GrassFieldRenderData> m_GrassField;
         Container::VariableArray<WorldFieldInteractor> m_WorldFieldInteractors;
         Container::VariableArray<WorldFieldDrynessSource> m_WorldFieldDrynessSources;
+        GasSimulationScene m_GasScene;
+#if NORVES_ENABLE_LOGGING
+        bool m_bGasInputWarned = false;
+#endif
         Container::VariableArray<WorldFieldPuddleSource> m_WorldFieldPuddleSources;
         Container::VariableArray<GridSimulationFrameInput> m_GridSimulationInputs;
         RibbonTrailScene m_RibbonTrails;

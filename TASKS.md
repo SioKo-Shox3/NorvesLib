@@ -810,7 +810,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR48 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR44-GAS-2D: 2次元の煙の計算を格子の土台の上に作る
-- status: todo
+- status: done
 - after: W8-WR40-GRID-CORE
 - gr: WR44
 - done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。渡された有効な領域は件数で先に打ち切らず、全部の距離を比べてから数を絞る。ほぼ同じ距離の領域が入れ替わって初期化を繰り返さないよう、登録済みの領域の距離を設定した割合（既定 1 割、0 なら実距離の順）だけ短く見て比べ、登録されていない領域は距離の上限から同じ割合を引いた距離の内側で動かし始める。(4) 刻みをまたいで残る速度・密度・温度・圧力のどれかが有限でなくなったら、同じ刻みのうちにその領域を初期化する。渦度の格子は `R32F` にし、速度が有限なら渦度も有限になるようにする。毎刻み書き直してから読む途中の格子（渦度・発散・途中の速度など）は、判定の対象に加えなくてよく、初期化で 0 に戻さなくてよい。(5) 計画書の「描画の項目に共通の完了条件」を満たす。気体のパスを無効にしたか外したフレームでは、格子のパスを止めて再開した直後も含めて、気体の計算を走らせない。(6) 統合ブランチの `GridSimulation`（3 次元の格子と画像のメモリの上限）を取り込み、画像の割り当てでも、気体の領域の有効・無効を `SetDomainInput` で渡した入力から決める。気体以外の領域の動きは変えない。(7) このタスクで `GridSimulation` に足した公開の関数と欄を `Docs/Architecture/GridSimulation.md` に書く。
@@ -819,7 +819,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR47-FLIPBOOK-BAKE: 2次元の煙を CPU で計算し、連番の絵に焼く
-- status: todo
+- status: done
 - after: W9-WR47-FLIPBOOK-DRAW
 - gr: WR47
 - done-when: (1) `AssetCook --generate fluid-flipbook:<記述>` が、2次元の煙を計算し、密度・温度・動きのベクトルを、格子に並べた絵に焼く。(2) 記述（版つき）に、源・浮力・渦・消え方・長さ・コマ数・解像度・乱数の種を書く。(3) 終わりと始まりを混ぜて、繰り返しの継ぎ目を消せる。(4) 決定的で、スレッド数で結果が変わらない。(5) 一般の素材の例を1つ（煙の塊）足し、書き方を文書に書く。
@@ -13366,7 +13366,7 @@ TASK にした理由（判断の根拠）:
   - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。
 
 ## W1-WR05-VEGETATION-STATE-P1: 草の一部が変わったとき、空の遮蔽の下草の層を、変わった区画だけ描画側と GPU へ渡して作り直す
-- status: todo
+- status: done
 - after: W1-WR06-CHUNK-REVISION
 - done-when: (1) 下草の層（`SkyOcclusionUndergrowthTexel` の格子）を、決まった大きさの区画（例: 64×64 点。仮の値で、定数 1 か所で変えられる）に分けて持つ。区画ごとに、書き換えない共有の配列と版を持つ。草の 1 チャンクが変わったときに確保・複製・比較する点は、そのチャンクと補間の縁が掛かる区画の分だけにする。全域の配列を `SetExtensionArray` へ渡す処理は無くす。
   (2) `SkyOcclusionMapPass` は、最後に GPU へ送った区画の版と今の写しの版を比べて、送る区画を決める。公開した側の「変わった一覧」だけには頼らない。描かれずに飛ばされた公開があっても、変更を取りこぼさない。
@@ -13413,7 +13413,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 草原（`--scene=grassland`）で草の出方が前と同じこと。W1-WR06-GRASS-APPLY の後は、密度を 0 から戻したチャンクに草が戻り、隣のチャンクの草が欠けないこと。
 
 ## W0-WR01-SLEEP-P1: `CopyEditableProperties` が、部品やエンティティを見分ける番号と、実行中の状態の印を写さないようにする
-- status: todo
+- status: done
 - done-when: (1) `Core::CopyEditableProperties(dst, src)` が、プレハブとシーンの復元と同じ除外の規則を使う。除外するのは、部品の `ComponentId` と `bBegunPlay`、エンティティの `ObjectId` と `bPendingDestroy`、`MeshComponent` の `CurrentLODLevel`。判定は既存の `ShouldSkipPrefabRestoreProperty`(`Object/PrefabAsset.h`)を呼んで行い、同じ名前の一覧を別に作らない。
   (2) 同じ型の部品を 2 つ作って呼んでも、`dst` の `ComponentId` と `bBegunPlay` は呼ぶ前の値のまま残る。除外した欄は、戻り値の写した数に入れない。
   (3) 除外しない欄の写し方、型が合わないときに 0 を返すこと、関数の引数は変えない。`ShouldSkipPrefabRestoreProperty` の中身と、プレハブ・シーン・スクリプトの側の動きも変えない。
@@ -13578,3 +13578,12 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W9-WR51-GLTF-SEQUENCE
 - notes: 統合ブランチ c16426e1d のコードを読んで確かめた。実行はしていない。原因: `MeshSequenceSpec.cpp` の `ResolveFiles` は、空と指定した番号のファイルが無いとき、`frame.Path` を入れずに次へ進む（372 行付近）。`MeshSequenceCooker.cpp` の `ReadFrame` も、空のフレームでは `InputFiles` に何も足さずに戻る（118 行付近）。そのため `SingleAssetCook.cpp` の `CookMeshSequenceAsset` が `GuardGeneratedOutputs` に渡す一覧に、その場所が入らない。1 回目はそこへマニフェストかパッケージを書いて成功し、2 回目は「frames.empty で空と指定したのにファイルがある番号」で止まる。(2) も同じ原因。`CheckFrameSettings` と `LoadImportSettingsFile` は設定ファイルが無ければ先へ進み、その場所を `InputFiles` に足さない。そこへマニフェストを書くと、2 回目は「フレームの隣に .import.json があります」か、取り込み設定の読み込みの失敗で止まる。直し方の案: 空のフレームにも `frame.Path` を入れて `InputFiles` に足し、(2) の場所も同じ一覧に足す。空かどうかは今も `bEmpty` で見ており、ハッシュは番号と内容だけから作るので、`Path` を入れても結果は変わらない。比較は既存の呼び出しのままで足りるので、`SingleAssetCook.cpp` は変えない（`W5-WR25-WATER-DESC-P1` が書き換える予定のファイル）。範囲の外: モデルなどほかの種類の cook、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+
+## W9-WR47-FLIPBOOK-BAKE-P1: 煙の発生源の開始・終了時刻が計算の終わりより後でも、ゆらぎの設定で焼き付けを失敗させない
+- status: todo
+- done-when: (1) `SmokeSolver2D.cpp` の `ValidSource` が、`StartTime` と `EndTime` に `NoiseRate` を掛けた値の上限（`INT32_MAX` 未満）を調べない。ほかの検査（有限の値・0 以上・`EndTime >= StartTime`・ゆらぎの格子幅など）は変えない。(2) ゆらぎの時間の番号が 32 ビット整数に収まるかは、今と同じく `ApplySources` が、その歩で実際に使う時刻（歩の終わりと `EndTime` の早い方）で調べる。収まらない歩は今と同じ `NumericalFailure` を返し、直前の状態を保つ。(3) `SmokePuff.fluid.json` の写しで `sources[0].end_seconds` を `1073741824`、`noise.rate` を `2` にした記述が焼ける。絵 2 枚は、同じ写しから `end_seconds` を省いて焼いた絵とバイト単位で一致する。(4) `SmokePuff.fluid.json` の写しに、`start_seconds` が `3000000000` で `noise` を持つ 2 つ目の発生源を足した記述も焼ける。絵 2 枚は、足さずに焼いた絵とバイト単位で一致する。(5) 元の `SmokePuff.fluid.json` を焼いた絵 2 枚は、リポジトリの絵とバイト単位で一致する。(6) (3)〜(5) をビルドした `AssetCook` で焼いて確かめ、結果を `PROGRESS.md` に書く。確認用の記述と出力はリポジトリの外に置く。(7) Debug の `AssetCook` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Library/Core/Private/Simulation/SmokeSolver2D.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W9-WR47-FLIPBOOK-BAKE
+- notes: コードと元のタスクの実行記録（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt` の 272〜274 行と 296 行。時刻 0 秒で「発生源の設定が無効です」、終了コード 4）で確かめた。今回は焼き直していない。原因: `ValidSource`（`SmokeSolver2D.cpp:60–61`）が、計算で使わない時刻にも `NoiseRate` との積の上限を当てる。`end_seconds` を省いたとき（無限大）は通るのに、大きな有限の値では断る。`start_seconds` にも同じ誤りがあり、計算の終わりより後に始まる発生源が 1 つ混ざるだけで全体が失敗する。文書 `Docs/Architecture/FluidFlipbookBake.md` の範囲は `start_seconds` が 0 以上、`end_seconds` が `start_seconds` 以上で、上限は無い。文書の側が正しいので変えない。(2) の検査は `ApplySources`（531〜532 行）に既にあり、そのまま使える。`AssetCook` の記述では計算の長さが最大 1800 秒、`rate` が最大 1000 なので、この検査には掛からない。液体の計算（`LiquidSolver`）には同じ検査が無いので触らない。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。

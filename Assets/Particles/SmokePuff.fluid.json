@@ -1,0 +1,33 @@
+{
+  "format": "norves.fluid_flipbook",
+  "version": 1,
+  "name": "SmokePuff",
+  "seed": 33,
+  "domain": {"width_meters": 4.0},
+  "time": {"duration_seconds": 2.0, "warmup_seconds": 0.08, "cfl": 2.5},
+  "atlas": {
+    "columns": 8, "rows": 4, "frame_count": 32,
+    "frame_width": 128, "frame_height": 128, "cells_per_pixel": 2
+  },
+  "sources": [
+    {
+      "center_meters": [2.0, 1.0],
+      "radius_meters": 0.76,
+      "edge_softness": 0.5,
+      "start_seconds": 0.0,
+      "end_seconds": 0.24,
+      "density_rate": 6.0,
+      "temperature_rate": 6.0,
+      "velocity_mps": [0.0, 3.5],
+      "velocity_rate": 10.0,
+      "noise": {"amount": 0.75, "scale_meters": 0.28, "rate": 1.2}
+    }
+  ],
+  "buoyancy": {"temperature_mps2": 4.0, "density_mps2": 0.2},
+  "vorticity": {"confinement": 1.0},
+  "turbulence": {"strength_mps2": 8.0, "scale_meters": 0.45, "rate": 1.7},
+  "dissipation": {"density_rate": 2.35, "temperature_rate": 1.7, "velocity_rate": 0.68},
+  "pressure": {"tolerance": 0.001},
+  "loop": {"enabled": false},
+  "output": {"edge_fade": 0.08}
+}

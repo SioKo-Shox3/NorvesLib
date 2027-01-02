@@ -281,6 +281,52 @@ namespace NorvesLib::Core::Rendering
         return static_cast<float>((1.0 - fractionZ) * lower + fractionZ * upper);
     }
 
+    SkyOcclusionUndergrowthTileGrid GetSkyOcclusionUndergrowthTileGrid(const SkyOcclusionFieldLayout& layout)
+    {
+        const auto tileCount = [](std::uint32_t extent)
+        {
+            return extent == 0u ? 0u : 1u + (extent - 1u) / SkyOcclusionUndergrowthTileTexels;
+        };
+        return {tileCount(layout.Width), tileCount(layout.Height)};
+    }
+
+    SkyOcclusionUndergrowthTileRect GetSkyOcclusionUndergrowthTileRect(
+        const SkyOcclusionFieldLayout& layout, std::size_t tileIndex)
+    {
+        const auto grid = GetSkyOcclusionUndergrowthTileGrid(layout);
+        if (tileIndex >= static_cast<std::size_t>(grid.Columns) * grid.Rows)
+        {
+            return {};
+        }
+        const auto x = static_cast<std::uint32_t>(tileIndex % grid.Columns) * SkyOcclusionUndergrowthTileTexels;
+        const auto z = static_cast<std::uint32_t>(tileIndex / grid.Columns) * SkyOcclusionUndergrowthTileTexels;
+        return {x, z, std::min(SkyOcclusionUndergrowthTileTexels, layout.Width - x),
+            std::min(SkyOcclusionUndergrowthTileTexels, layout.Height - z)};
+    }
+
+    bool IsValidSkyOcclusionUndergrowthLayer(const SkyOcclusionUndergrowthLayer& layer)
+    {
+        if (!IsValidSkyOcclusionFieldLayout(layer.Layout))
+        {
+            return false;
+        }
+        const auto grid = GetSkyOcclusionUndergrowthTileGrid(layer.Layout);
+        if (layer.Tiles.size() != static_cast<std::size_t>(grid.Columns) * grid.Rows)
+        {
+            return false;
+        }
+        for (std::size_t i = 0; i < layer.Tiles.size(); ++i)
+        {
+            const auto rect = GetSkyOcclusionUndergrowthTileRect(layer.Layout, i);
+            const auto& texels = layer.Tiles[i].Texels;
+            if (!texels || texels->size() != static_cast<std::size_t>(rect.Width) * rect.Height)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     SkyOcclusionUndergrowthTexel ComputeSkyOcclusionUndergrowthLayer(
         float density, float grassHeightMeters)
     {

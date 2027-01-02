@@ -14,6 +14,7 @@
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/GridSimulationTypes.h"
+#include "Rendering/GasSimulationTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
 #include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
@@ -526,6 +527,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 枯れ度の源（最大 WorldFieldDrynessMaxSources 件の値の配列）。SceneRevision に入れない（源の変化で RTGI の履歴を捨てないため）。 */
         Container::VariableArray<WorldFieldDrynessSource> WorldFieldDrynessSources;
 
+        /** @brief 気体の領域と入力を値で保持する。SceneRevision には含めない。 */
+        GasSimulationScene GasScene;
+
         /** @brief 手置きの水たまりの源（最大 WorldFieldPuddleMaxSources 件の値の配列）。SceneRevision に入れない。 */
         Container::VariableArray<WorldFieldPuddleSource> WorldFieldPuddleSources;
 
@@ -652,6 +656,7 @@ namespace NorvesLib::Core::Rendering
             GrassField.reset();
             WorldFieldInteractors.clear();
             WorldFieldDrynessSources.clear();
+            GasScene.Clear();
             WorldFieldPuddleSources.clear();
             GridSimulationInputs.clear();
             TransparentCommandRange = CommandRange{};

@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/PointerTypes.h"
 #include "Rendering/GridSimulation.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
@@ -19,10 +20,11 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
-        GridSimulation& GetSimulation() { return m_Simulation; }
-        const GridSimulation& GetSimulation() const { return m_Simulation; }
+        GridSimulation& GetSimulation() { return *m_Simulation; }
+        const GridSimulation& GetSimulation() const { return *m_Simulation; }
+        Container::TSharedPtr<GridSimulation> GetSharedSimulation() { return m_Simulation; }
 
     private:
-        GridSimulation m_Simulation;
+        Container::TSharedPtr<GridSimulation> m_Simulation = Container::MakeShared<GridSimulation>();
     };
 } // 名前空間 NorvesLib::Core::Rendering

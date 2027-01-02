@@ -104,6 +104,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<GridSimulationGridDesc> Grids;
         Container::VariableArray<GridSimulationStageDesc> Stages;
         uint32_t Depth = 1u; // Y 方向の升目数。3 次元の格子がない領域では 1。
+        /** @brief true なら主カメラの更新時に、そのフレームに SetDomainInput を呼んでいない領域は停止中でも登録を外す。 */
+        bool bRequireInputEachUpdate = false;
     };
 
     /** @brief 入力 1 件は std430 の vec4 4 個分。各成分の意味は段ごとに決める。 */

@@ -8,6 +8,8 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    struct SkyOcclusionUndergrowthLayer;
+
     namespace Terrain
     {
         class TerrainHeightField;
@@ -332,5 +334,7 @@ namespace NorvesLib::Core::Rendering
         /** @brief 草の根元を置く地形の高さ場。null なら生成設定の GroundHeightMeters の平面に置く。
          * 共有した高さ場は書き換えず、複数のスレッドから参照できる。 */
         Container::TSharedPtr<const Terrain::TerrainHeightField> GroundHeightField;
+        /** @brief 空の遮蔽に使う下草の層。null なら下草なし。 */
+        Container::TSharedPtr<const SkyOcclusionUndergrowthLayer> Undergrowth;
     };
 } // namespace NorvesLib::Core::Rendering

@@ -1,0 +1,44 @@
+{
+  "format": "norves.vfx",
+  "version": 1,
+  "name": "SmokePuff",
+  "flipbooks": [
+    {
+      "name": "SmokePuff",
+      "texture": "Particles/SmokePuff_density_temperature.png",
+      "motion_texture": "Particles/SmokePuff_motion.png",
+      "columns": 8,
+      "rows": 4,
+      "frame_count": 32,
+      "frames_per_second": 16,
+      "start_frame": 0,
+      "loop": false,
+      "content": "DensityTemperature",
+      "motion_scale": [0.027407215908169746, 0.049132656306028366],
+      "density_scale": 3.0,
+      "emission_intensity": 0.0,
+      "light_scale": 1.0,
+      "anisotropy": 0.2,
+      "scatter_color": [0.68, 0.7, 0.72]
+    }
+  ],
+  "emitters": [
+    {
+      "name": "Puff",
+      "properties": {
+        "MaxParticles": 1,
+        "Space": "World",
+        "Executor": "Gpu",
+        "RandomStream": "Counter",
+        "Capacity": 1
+      },
+      "modules": [
+        {"type": "SpawnBurst", "Count": 1, "Time": 0.0},
+        {"type": "InitShape", "Shape": "Point"},
+        {"type": "InitLifetime", "Lifetime": 2.0},
+        {"type": "InitSize", "Size": [4.0, 4.0]},
+        {"type": "GpuSpriteRenderer", "Orientation": "Billboard", "Blend": "PremultipliedAlpha", "Pass": "PostTAA", "Flipbook": "SmokePuff"}
+      ]
+    }
+  ]
+}

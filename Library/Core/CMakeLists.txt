@@ -120,6 +120,7 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Simulation/ShallowWaterSolver.cpp
+    Private/Simulation/SmokeSolver2D.cpp
     Private/Simulation/LiquidCollision.h
     Private/Simulation/LiquidCollision.cpp
     Private/Simulation/LiquidGrid.h
@@ -424,6 +425,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/GridSimulationMemory.cpp
     Private/Rendering/GridSimulation.cpp
     Private/Rendering/GridSimulationPass.cpp
+    Private/Rendering/GasSimulationTypes.cpp
+    Private/Rendering/GasSimulationPass.cpp
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
@@ -937,6 +940,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Simulation/ShallowWaterSolver.h
+    Public/Simulation/SmokeSolver2D.h
     Public/Simulation/LiquidSolver.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h
@@ -1145,6 +1149,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/GridSimulationMemory.h
     Public/Rendering/GridSimulation.h
     Public/Rendering/GridSimulationPass.h
+    Public/Rendering/GasSimulationTypes.h
+    Public/Rendering/GasSimulationPass.h
     Public/Rendering/GrassGenerateReference.h
     Public/Rendering/GrassFieldGpuWindow.h
     Public/Rendering/GrassTileSelector.h
