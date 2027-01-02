@@ -35,7 +35,7 @@ namespace NorvesLib::Tools::AssetCook
         // 表面の標本数、半径、平滑化の回数は仮の値。
         uint32_t SamplesPerCell = 2;
         double KernelRadiusCells = 1.5;
-        double ParticleRadiusCells = 0.5;
+        double ParticleRadiusCells = 0.43;
         uint32_t SmoothingIterations = 2;
     };
 

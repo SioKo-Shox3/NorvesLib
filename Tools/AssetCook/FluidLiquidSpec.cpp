@@ -415,8 +415,12 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool ReadDirection(const Field& field, LiquidVector3& direction)
+        bool ReadDirection(const Field& field, LiquidVector3& direction, double speed)
         {
+            if (speed > 0.0 && !field.Value.IsValid())
+            {
+                return field.Fail("speed_mps が 0 より大きいときは向きを指定してください");
+            }
             return field.Vector(direction, Finite, Optional) &&
                    (direction.X != 0 || direction.Y != 0 || direction.Z != 0 ||
                     field.Fail("長さが 0 でない向きを指定してください"));
@@ -429,14 +433,14 @@ namespace NorvesLib::Tools::AssetCook
             return scale == 0.0 ? v : LiquidVector3{v.X / scale, v.Y / scale, v.Z / scale};
         }
 
-        bool ReadBox(Field& object, auto& box)
+        bool ReadBox(Field& object, auto& box, double speed = 0.0)
         {
             if (!object.Get("half_extents_meters").Vector(box.HalfExtents, Positive))
             {
                 return false;
             }
             const auto direction = object.Get("direction");
-            if (!ReadDirection(direction, box.Direction))
+            if (!ReadDirection(direction, box.Direction, speed))
             {
                 return false;
             }
@@ -451,8 +455,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 if (!up.Value.IsValid())
                 {
-                    const auto axis = direction.Value.IsValid() ? direction.Written() : AnsiString("既定の [0,-1,0]");
-                    return up.Fail("既定の [0,1,0] は " + direction.Path + "（" + axis +
+                    return up.Fail("既定の [0,1,0] は " + direction.Path + "（" + direction.Written() +
                                    "）と平行です。どちらかの向きを変えてください");
                 }
                 return up.Fail(direction.Path + " と平行にならないように、長さが 0 でない向きを指定してください");
@@ -468,24 +471,25 @@ namespace NorvesLib::Tools::AssetCook
             constexpr Option<Mode> Modes[] = {{"continuous", Mode::Continuous}, {"once", Mode::Once}};
             if (!object.Get("shape").Choice(source.Shape, Shapes) ||
                 !object.Get("mode").Choice(source.Mode, Modes, Optional) ||
-                !object.Get("center_meters").Vector(source.Center))
+                !object.Get("center_meters").Vector(source.Center) ||
+                !object.Get("speed_mps").Number(source.Speed, NonNegative, Optional))
             {
                 return false;
             }
             if (source.Shape == Shape::Box)
             {
-                if (!ReadBox(object, source))
+                source.Direction = {0.0, 0.0, 1.0};
+                if (!ReadBox(object, source, source.Speed))
                 {
                     return false;
                 }
             }
             else if (!object.Get("radius_meters").Number(source.Radius, Positive) ||
-                     !ReadDirection(object.Get("direction"), source.Direction))
+                     !ReadDirection(object.Get("direction"), source.Direction, source.Speed))
             {
                 return false;
             }
-            if (!object.Get("speed_mps").Number(source.Speed, NonNegative, Optional) ||
-                !object.Get("start_seconds").Number(source.StartTime, NonNegative, Optional))
+            if (!object.Get("start_seconds").Number(source.StartTime, NonNegative, Optional))
             {
                 return false;
             }
