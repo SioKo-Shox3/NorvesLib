@@ -1,0 +1,70 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler2D uScalarWork;
+layout(set = 0, binding = 5) uniform sampler2D uSolid;
+layout(set = 0, binding = 6, rg16f) uniform writeonly image2D outVelocityWork;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image2D outScalarWork;
+
+float GasWeight(vec2 p, vec4 source, float blur)
+{
+    float remaining = source.w - length(p - source.yz);
+    if (remaining <= 0.0)
+    {
+        return 0.0;
+    }
+    float width = source.w * blur;
+    return width > 0.0 ? smoothstep(0.0, width, remaining) : 1.0;
+}
+
+float GasApproach(float value, float target, float rate, float weight)
+{
+    if (rate == 0.0 || weight == 0.0 || !GasFinite(value))
+    {
+        return value;
+    }
+    return mix(value, target, weight * (1.0 - exp(-rate * uGrid.StepSeconds)));
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec2 velocity = texelFetch(uVelocityWork, cell, 0).xy;
+    vec2 scalar = texelFetch(uScalarWork, cell, 0).xy;
+    float h = uGrid.CellSizeMeters;
+    vec2 center = (vec2(cell) + vec2(0.5)) * h;
+    vec2 leftFace = (vec2(cell) + vec2(0.0, 0.5)) * h;
+    vec2 bottomFace = (vec2(cell) + vec2(0.5, 0.0)) * h;
+    for (uint i = 0u; i < uGrid.InputCount; ++i)
+    {
+        vec4 source = GridInputs[i].Data[0];
+        if (source.x != 1.0)
+        {
+            continue;
+        }
+        vec4 target = GridInputs[i].Data[1];
+        vec4 rates = GridInputs[i].Data[2];
+        float left = GasWeight(leftFace, source, rates.w);
+        float bottom = GasWeight(bottomFace, source, rates.w);
+        float weight = GasWeight(center, source, rates.w);
+        velocity.x = GasApproach(velocity.x, target.x, rates.x, left);
+        velocity.y = GasApproach(velocity.y, target.y, rates.x, bottom);
+        scalar.x = GasApproach(scalar.x, target.z, rates.y, weight);
+        scalar.y = GasApproach(scalar.y, target.w, rates.z, weight);
+    }
+    velocity *= exp(-uGrid.Params[1].w * uGrid.StepSeconds);
+    scalar *= exp(-uGrid.Params[1].yz * uGrid.StepSeconds);
+    if (GasKind(uSolid, cell) != GasFluid && GasFinite(scalar))
+    {
+        scalar = vec2(0.0);
+    }
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0, 0.0));
+    imageStore(outScalarWork, cell, vec4(scalar, 0.0, 0.0));
+}

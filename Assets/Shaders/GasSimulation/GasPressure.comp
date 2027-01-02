@@ -1,0 +1,43 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uPressure;
+layout(set = 0, binding = 4) uniform sampler2D uDivergence;
+layout(set = 0, binding = 5) uniform sampler2D uSolid;
+layout(set = 0, binding = 6, r32f) uniform writeonly image2D outPressure;
+
+// 開いた縁は圧力 0 の隣として数え、遮る物は数えない。
+vec2 GasPressureNeighbor(ivec2 cell)
+{
+    float kind = GasKind(uSolid, cell);
+    float q = kind == GasFluid ? texelFetch(uPressure, GasCell(cell), 0).x : 0.0;
+    return vec2(q, kind == GasSolid ? 0.0 : 1.0);
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    float q = 0.0;
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        vec2 horizontal = GasPressureNeighbor(cell - GasX) + GasPressureNeighbor(cell + GasX);
+        vec2 vertical = GasPressureNeighbor(cell - GasY) + GasPressureNeighbor(cell + GasY);
+        vec2 neighbors = horizontal + vertical;
+        if (neighbors.y > 0.0)
+        {
+            float h = uGrid.CellSizeMeters;
+            float scale = uGrid.IterationIndex == 0u ? uGrid.Params[2].y : 1.0;
+            float divergence = texelFetch(uDivergence, cell, 0).x;
+            q = (scale * neighbors.x - h * h * divergence) / neighbors.y;
+        }
+    }
+    // 孤立した升目や縁でも異常値を上書きせず、公開前に領域全体を初期化する。
+    float previous = texelFetch(uPressure, cell, 0).x;
+    imageStore(outPressure, cell, vec4(GasFinite(previous) ? q : previous, 0.0, 0.0, 0.0));
+}

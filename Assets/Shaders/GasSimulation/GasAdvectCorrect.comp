@@ -1,0 +1,100 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocity;
+layout(set = 0, binding = 4) uniform sampler2D uDensityTemperature;
+layout(set = 0, binding = 5) uniform sampler2D uVelocityForward;
+layout(set = 0, binding = 6) uniform sampler2D uScalarForward;
+layout(set = 0, binding = 7) uniform sampler2D uSolid;
+layout(set = 0, binding = 8, rg16f) uniform writeonly image2D outVelocityWork;
+layout(set = 0, binding = 9, rg16f) uniform writeonly image2D outScalarWork;
+
+// 面を補間するときは、その面の反対側の升目も流体でなければ補正しない。
+bool GasCanCorrect(ivec2 origin, vec2 displacement, ivec2 face)
+{
+    vec2 last = vec2(uGrid.Resolution) - vec2(1.0);
+    if (!GasFinite(displacement) || any(lessThan(displacement, -vec2(origin))) ||
+        any(greaterThanEqual(displacement, last - vec2(origin))))
+    {
+        return false;
+    }
+    ivec2 base = origin + ivec2(floor(displacement));
+    for (int i = 0; i < 4; ++i)
+    {
+        ivec2 cell = base + ivec2(i & 1, i >> 1);
+        if (GasKind(uSolid, cell) != GasFluid || GasKind(uSolid, cell - face) != GasFluid)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+vec2 GasCorrect(sampler2D original, sampler2D forwardField, ivec2 cell, ivec2 face, vec2 a)
+{
+    float strength = uGrid.Params[2].x;
+    if (strength == 0.0 || !GasFinite(a))
+    {
+        return a;
+    }
+
+    // どの成分も格子番号は cell から始まり、追跡を始める位置だけが異なる。
+    vec2 p = vec2(cell) + vec2(0.5) - 0.5 * vec2(face);
+    vec2 back = GasDisplacement(uVelocity, p, -1.0);
+    vec2 forward = GasDisplacement(uVelocity, p, 1.0);
+    if (!GasCanCorrect(cell, back, face) || !GasCanCorrect(cell, forward, face))
+    {
+        return a;
+    }
+
+    vec2 b;
+    if (face.x == 0 && face.y == 0)
+    {
+        b = GasScalarSample(forwardField, uSolid, cell, forward, a);
+    }
+    else
+    {
+        // 左面では x、下面では y の補正結果だけを使う。
+        b = GasVelocityAt(forwardField, p + forward);
+    }
+    vec2 value = a + 0.5 * strength * (texelFetch(original, cell, 0).xy - b);
+    ivec2 base = cell + ivec2(floor(back));
+    vec2 low = texelFetch(original, base, 0).xy;
+    if (!GasFinite(low))
+    {
+        return a;
+    }
+    vec2 high = low;
+    for (int i = 1; i < 4; ++i)
+    {
+        vec2 sampleValue = texelFetch(original, base + ivec2(i & 1, i >> 1), 0).xy;
+        if (!GasFinite(sampleValue))
+        {
+            return a;
+        }
+        low = min(low, sampleValue);
+        high = max(high, sampleValue);
+    }
+    return vec2(GasClamp(value.x, low.x, high.x), GasClamp(value.y, low.y, high.y));
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec2 a = texelFetch(uVelocityForward, cell, 0).xy;
+    vec2 velocity = vec2(GasCorrect(uVelocity, uVelocityForward, cell, GasX, a).x,
+                         GasCorrect(uVelocity, uVelocityForward, cell, GasY, a).y);
+    vec2 scalar = texelFetch(uScalarForward, cell, 0).xy;
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        scalar = GasCorrect(uDensityTemperature, uScalarForward, cell, ivec2(0), scalar);
+    }
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0, 0.0));
+    imageStore(outScalarWork, cell, vec4(scalar, 0.0, 0.0));
+}

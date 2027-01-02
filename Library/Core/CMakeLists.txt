@@ -425,6 +425,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/GridSimulationMemory.cpp
     Private/Rendering/GridSimulation.cpp
     Private/Rendering/GridSimulationPass.cpp
+    Private/Rendering/GasSimulationTypes.cpp
+    Private/Rendering/GasSimulationPass.cpp
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
@@ -1147,6 +1149,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/GridSimulationMemory.h
     Public/Rendering/GridSimulation.h
     Public/Rendering/GridSimulationPass.h
+    Public/Rendering/GasSimulationTypes.h
+    Public/Rendering/GasSimulationPass.h
     Public/Rendering/GrassGenerateReference.h
     Public/Rendering/GrassFieldGpuWindow.h
     Public/Rendering/GrassTileSelector.h
