@@ -2,9 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "Particles/ParticleDraw.glsl"
 
-// GPU の粒に手続きの形・深度フェード・環境光・高さ霧・局所霧を適用して色または被覆率を出力する。
+// GPU の粒に連番画像または手続きの形と、深度フェード・環境光・高さ霧・局所霧を適用して色または被覆率を出力する。
 layout(location = 0) in vec2 vQuadUV;
-layout(location = 1) in vec4 vColor;
+layout(location = 1) in vec4 vParticleColor;
 layout(location = 2) in vec3 vWorldPos;
 layout(location = 3) flat in uint vEmitterIndex;
 layout(location = 4) flat in uint vOrientation;
@@ -12,6 +12,7 @@ layout(location = 5) in float vStreakAspect;
 layout(location = 6) flat in float vFlipbookPhase;
 layout(location = 7) flat in float vFlipbookSeed;
 layout(location = 8) flat in uint vParticleSerial;
+layout(location = 9) flat in vec2 vAgeLifetime;
 layout(location = 0) out vec4 outColor;
 
 // 前向き描画の拡散 IBL と同じ経緯度写像を使う。
@@ -25,10 +26,29 @@ vec2 GpuParticleEquirectangularUV(vec3 direction)
 
 void main()
 {
+    // コマの左上を原点にし、分岐や破棄の前に画面上の微分を取る。筋の頭は上側。
+    vec2 cellUV = vec2(0.5) + vQuadUV * vec2(0.5, -0.5);
+    vec2 cellDx = dFdx(cellUV);
+    vec2 cellDy = dFdy(cellUV);
     GpuEmitterParams e = drawEmitters.emitters[vEmitterIndex];
-
+    vec4 vColor = vParticleColor;
+    bool densityTemperature = false;
     float shape;
-    if (e.plateSides >= 3u && e.plateSides <= 8u)
+    if (ParticleFlipbookEnabled(drawFlipbook.params))
+    {
+        vec4 sampled = ParticleFlipbookSample(flipbookTexture, flipbookMotionTexture, drawFlipbook.params,
+                                             cellUV, cellDx, cellDy, vAgeLifetime.x, vAgeLifetime.y);
+        densityTemperature = drawFlipbook.params.mode.x != kParticleFlipbookColorOpacity;
+        if (densityTemperature)
+        {
+            vec3 toCamera = normalize(drawConstants.cameraPositionPreExposure.xyz - vWorldPos);
+            vec3 ambient = ParticleFlipbookAmbientRadiance(drawFlipbook.params, diffuseIrradianceTexture, toCamera);
+            sampled = ParticleFlipbookShade(drawFlipbook.params, sampled, toCamera, ambient);
+        }
+        vColor.rgb *= sampled.rgb;
+        shape = sampled.a;
+    }
+    else if (e.plateSides >= 3u && e.plateSides <= 8u)
     {
         float distanceToEdge = GpuParticlePlateDistance(e, vParticleSerial, vQuadUV);
         // 四角形の境界からはみ出さないよう、輪郭の内側の約１画素だけを滑らかにする。
@@ -123,7 +143,7 @@ void main()
         discard;
     }
 
-    // リアクティブは同じ被覆率を使い、照明と霧の評価を省く。
+    // リアクティブは色と同じ被覆率を使う。
     if (drawConstants.flags.z == kGpuParticleDrawOutputReactive)
     {
         outColor = vec4(1.0, 0.0, 0.0, alpha);
@@ -132,17 +152,21 @@ void main()
 
     const float PI = 3.14159265358979323846;
     vec3 rgb = vColor.rgb;
-    if (GpuParticleLighting(e) == 1u)
+    // 密度と温度の画像は散乱と発光を評価済み。
+    if (!densityTemperature)
     {
-        if (drawConstants.flags.y == 1u)
+        if (GpuParticleLighting(e) == 1u)
         {
-            vec3 n = normalize(drawConstants.cameraPositionPreExposure.xyz - vWorldPos);
-            vec3 irradiance = textureLod(diffuseIrradianceTexture, GpuParticleEquirectangularUV(n), 0.0).rgb;
-            rgb = vColor.rgb * irradiance / PI * drawConstants.ambientColorIblIntensity.w;
-        }
-        else
-        {
-            rgb = vColor.rgb * drawConstants.ambientColorIblIntensity.rgb;
+            if (drawConstants.flags.y == 1u)
+            {
+                vec3 n = normalize(drawConstants.cameraPositionPreExposure.xyz - vWorldPos);
+                vec3 irradiance = textureLod(diffuseIrradianceTexture, GpuParticleEquirectangularUV(n), 0.0).rgb;
+                rgb = vColor.rgb * irradiance / PI * drawConstants.ambientColorIblIntensity.w;
+            }
+            else
+            {
+                rgb = vColor.rgb * drawConstants.ambientColorIblIntensity.rgb;
+            }
         }
     }
     // 非有限の成分だけをゼロにし、ほかの成分への伝播を防ぐ。

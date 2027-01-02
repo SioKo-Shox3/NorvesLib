@@ -1,10 +1,14 @@
 ﻿#include "Particle/VfxEffectSystem.h"
 
+#include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
 #include "Math/QuaternionUtils.h"
+#include "Particle/VfxFlipbookLibrary.h"
 #include "Particle/VfxSchema.h"
 #include "Particle/VfxSimulationMath.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/GpuParticle/GpuParticleFrame.h"
 #include "Rendering/GpuParticle/GpuParticleEmitterAllocator.h"
@@ -172,12 +176,28 @@ namespace NorvesLib::Core::Particle
             {
                 constexpr const char* names[] = {"Orientation", "Blend", "Pass", "SoftDistance", "Lighting", "FogInfluence",
                     "StreakShutterSeconds", "SubPixelCompensation", "NearFadeDistance", "Texture", "DrawInSlotOrder", "FlipbookFrames",
-                    "SpinSpeedMin", "SpinSpeedMax", "PlateSides", "PlateJitter", "MaxSize", "MaxScreenFraction"};
+                    "SpinSpeedMin", "SpinSpeedMax", "PlateSides", "PlateJitter", "MaxSize", "MaxScreenFraction", "Flipbook"};
                 return ArgumentAt(names, index);
             }
             default:
                 return nullptr;
             }
+        }
+
+        int32_t FindFlipbookIndex(const VfxEffectAsset& asset, const Container::String& name)
+        {
+            if (name.empty())
+            {
+                return -1;
+            }
+            for (uint32_t index = 0u; index < asset.Flipbooks.size(); ++index)
+            {
+                if (asset.Flipbooks[index].Name == name)
+                {
+                    return static_cast<int32_t>(index);
+                }
+            }
+            return -1;
         }
 
         float WrapAxis(float position, float center, float halfSize)
@@ -296,6 +316,19 @@ namespace NorvesLib::Core::Particle
     VfxEffectSystem::VfxEffectSystem(VfxEffectSystem&&) noexcept = default;
     VfxEffectSystem& VfxEffectSystem::operator=(VfxEffectSystem&&) noexcept = default;
 
+    uint32_t VfxEffectSystem::InstanceSlot::GetFlipbookRegistration(int32_t index) const
+    {
+        return index < 0 ? Rendering::kInvalidParticleFlipbook : FlipbookRegistrations[static_cast<uint32_t>(index)];
+    }
+
+    void VfxEffectSystem::UpdateFlipbookLibrary()
+    {
+        if (m_FlipbookLibrary && Engine::GEngine)
+        {
+            m_FlipbookLibrary->Update(Engine::GEngine->GetRenderResources().Textures());
+        }
+    }
+
     VfxEffectSystem::GpuExecutionState& VfxEffectSystem::EnsureGpuState()
     {
         if (!m_GpuState)
@@ -342,6 +375,23 @@ namespace NorvesLib::Core::Particle
             Fail(outError, "エミッタまたはモジュールの引数を結び付けられません。");
             return {};
         }
+        slot.FlipbookRegistrations.resize(slot.Asset.Flipbooks.size(), Rendering::kInvalidParticleFlipbook);
+        for (uint32_t i = 0u; i < slot.Asset.Flipbooks.size(); ++i)
+        {
+            const auto& flipbook = slot.Asset.Flipbooks[i];
+            if (flipbook.Texture.empty())
+            {
+                continue;
+            }
+            if (!m_FlipbookLibrary)
+            {
+                m_FlipbookLibrary = MakeUnique<VfxFlipbookLibrary>();
+            }
+            slot.FlipbookRegistrations[i] = m_FlipbookLibrary->Acquire(flipbook);
+        }
+        // AppendBoardProxies は BuildGpuParticleFrame より先に呼ばれる。
+        // キャッシュ済みの絵を最初のフレームから板に使えるよう、生成時にも読み込みを進める。
+        UpdateFlipbookLibrary();
         for (uint32_t emitterIndex = 0u; emitterIndex < slot.Emitters.size(); ++emitterIndex)
         {
             RefreshEmitter(slot, emitterIndex);
@@ -1136,6 +1186,12 @@ namespace NorvesLib::Core::Particle
     void VfxEffectSystem::BuildGpuParticleFrame(Rendering::GpuParticleScene& out)
     {
         out.Clear();
+        UpdateFlipbookLibrary();
+        if (m_FlipbookLibrary)
+        {
+            // GPU のエミッタがなくても、CPU の板がこの表を参照する。
+            m_FlipbookLibrary->BuildFrame(Core::GEngine.GetQualityManager().GetTier(), out.Flipbooks);
+        }
         GpuExecutionState& gpu = EnsureGpuState();
         struct FrameReference
         {
@@ -1205,6 +1261,17 @@ namespace NorvesLib::Core::Particle
             skinSourcesResolved.push_back(bSkinResolved ? 1u : 0u);
             frame.Params.PoolOffset = range.Offset;
             frame.Params.Capacity = range.Capacity;
+            const uint32_t registration = slot.GetFlipbookRegistration(emitter.GpuFlipbookIndex);
+            if (registration != Rendering::kInvalidParticleFlipbook)
+            {
+                const auto state = out.Flipbooks[registration].State;
+                if (state == Rendering::ParticleFlipbookState::Loading || state == Rendering::ParticleFlipbookState::Ready)
+                {
+                    frame.FlipbookIndex = registration;
+                    // 読み込み中も粒の詰め込みから外し、絵ごとに直接描く。
+                    frame.Params.RenderFlags |= 1u << Rendering::kGpuEmitterRenderSlotOrderShift;
+                }
+            }
             out.Emitters.push_back(frame);
 
             float rate = 0.0f;
@@ -1385,6 +1452,13 @@ namespace NorvesLib::Core::Particle
                 {
                     continue;
                 }
+                const uint32_t registration = slot.GetFlipbookRegistration(emitter.FlipbookIndex);
+                const auto state = registration == Rendering::kInvalidParticleFlipbook ?
+                    Rendering::ParticleFlipbookState::Empty : m_FlipbookLibrary->GetState(registration);
+                if (state == Rendering::ParticleFlipbookState::Loading)
+                {
+                    continue;
+                }
                 const uint64_t id = (uint64_t{3} << 62u) |
                     (static_cast<uint64_t>(slot.Generation & 0x3FFFFFFFu) << 32u) |
                     static_cast<uint64_t>((instanceIndex << 8u | emitterIndex) + 1u);
@@ -1420,7 +1494,17 @@ namespace NorvesLib::Core::Particle
                     {
                         proxy.SizeWorld = particle.Size;
                     }
-                    proxy.UVRect = particle.UVRect;
+                    if (state == Rendering::ParticleFlipbookState::Ready)
+                    {
+                        proxy.FlipbookIndex = registration;
+                        proxy.FlipbookAge = particle.Age;
+                        proxy.FlipbookLifetime = particle.Lifetime;
+                        proxy.UVRect = Math::Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+                    }
+                    else
+                    {
+                        proxy.UVRect = particle.UVRect;
+                    }
                     proxy.bVisible = true;
                     outProxies.push_back(proxy);
                 }
@@ -1660,6 +1744,7 @@ namespace NorvesLib::Core::Particle
         emitter.bHasRenderer = false;
         emitter.bHasMeshRenderer = false;
         emitter.FlipbookIndex = -1;
+        emitter.GpuFlipbookIndex = -1;
         bool bGpuRendererRefreshed = false;
         for (uint32_t moduleIndex = 0u; moduleIndex < asset.Modules.size(); ++moduleIndex)
         {
@@ -1765,14 +1850,7 @@ namespace NorvesLib::Core::Particle
                 emitter.Layer = first.UInt;
                 emitter.Blend = module.Values[binding.Arguments[1]].UInt;
                 emitter.SortKey = module.Values[binding.Arguments[2]].UInt;
-                for (uint32_t index = 0u; index < slot.Asset.Flipbooks.size(); ++index)
-                {
-                    if (slot.Asset.Flipbooks[index].Name == module.Values[binding.Arguments[3]].Name)
-                    {
-                        emitter.FlipbookIndex = static_cast<int32_t>(index);
-                        break;
-                    }
-                }
+                emitter.FlipbookIndex = FindFlipbookIndex(slot.Asset, module.Values[binding.Arguments[3]].Name);
                 break;
             case VfxModuleType::GpuSpriteRenderer:
                 if (!bGpuRendererRefreshed)
@@ -1783,6 +1861,7 @@ namespace NorvesLib::Core::Particle
                     emitter.PlateJitter = module.Values[binding.Arguments[15]].Vector.x;
                     emitter.MaxSize = module.Values[binding.Arguments[16]].Vector.x;
                     emitter.MaxScreenFraction = module.Values[binding.Arguments[17]].Vector.x;
+                    emitter.GpuFlipbookIndex = FindFlipbookIndex(slot.Asset, module.Values[binding.Arguments[18]].Name);
                     bGpuRendererRefreshed = true;
                 }
                 break;
@@ -2074,6 +2153,14 @@ namespace NorvesLib::Core::Particle
                 m_GpuState->Allocator.Free({emitter.GpuPoolIndex, emitter.GpuPoolGeneration});
             }
         }
+        for (uint32_t registration : slot.FlipbookRegistrations)
+        {
+            if (registration != Rendering::kInvalidParticleFlipbook)
+            {
+                m_FlipbookLibrary->Release(registration);
+            }
+        }
+        slot.FlipbookRegistrations.clear();
         slot.bHasPreviousGpuPosition = false;
         slot.Asset = VfxEffectAsset{};
         slot.Emitters.clear();

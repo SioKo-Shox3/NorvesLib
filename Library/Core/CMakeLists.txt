@@ -127,6 +127,7 @@ set(PRIVATE_SOURCES
     Private/Particle/FootSplashPlanner.cpp
     Private/Particle/HitEffectEmitter.cpp
     Private/Particle/VfxEffectSystem.cpp
+    Private/Particle/VfxFlipbookLibrary.cpp
     Private/Particle/DefeatBloodSequence.cpp
     Private/Particle/DefeatBloodPresenter.cpp
     Private/Particle/VanishEffectDefinition.cpp
@@ -376,6 +377,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/GpuParticle/GpuParticleEmitterAllocator.cpp
     Private/Rendering/GpuParticle/GpuParticleSimulationPass.cpp
     Private/Rendering/GpuParticle/GpuParticleDrawPass.cpp
+    Private/Rendering/ParticleFlipbook.cpp
     Private/Rendering/Screen.cpp
     Private/Rendering/View.cpp
     Private/Rendering/CanvasView.cpp
@@ -406,6 +408,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/WorldFieldTypes.cpp
     Private/Rendering/GridSimulationTypes.cpp
     Private/Rendering/GridSimulationPlan.cpp
+    Private/Rendering/GridSimulationMemory.cpp
     Private/Rendering/GridSimulation.cpp
     Private/Rendering/GridSimulationPass.cpp
     Private/Rendering/GasSimulationTypes.cpp
@@ -1037,6 +1040,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/GpuParticle/GpuParticleSimulationPass.h
     Public/Rendering/GpuParticle/GpuParticleDrawPass.h
     Public/Rendering/GpuParticle/GpuParticleDraw.h
+    Public/Rendering/ParticleFlipbook.h
     Public/Rendering/TextureAssetTypes.h
     Public/Rendering/TextureAsyncTypes.h
     Public/Rendering/VertexLayout.h
@@ -1126,6 +1130,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/WorldFieldTypes.h
     Public/Rendering/GridSimulationTypes.h
     Public/Rendering/GridSimulationPlan.h
+    Public/Rendering/GridSimulationMemory.h
     Public/Rendering/GridSimulation.h
     Public/Rendering/GridSimulationPass.h
     Public/Rendering/GasSimulationTypes.h

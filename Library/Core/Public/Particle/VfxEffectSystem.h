@@ -18,6 +18,8 @@ namespace NorvesLib::Core::Rendering
 
 namespace NorvesLib::Core::Particle
 {
+    class VfxFlipbookLibrary;
+
     /// 衝突の高さ場。Heights は行優先 [z * Width + x]、XZ の WorldMin から WorldSize の範囲を覆う。
     struct VfxHeightFieldView
     {
@@ -62,6 +64,7 @@ namespace NorvesLib::Core::Particle
     {
         Math::Vector3 Position = Math::Vector3(0.0f, 0.0f, 0.0f);
         uint32_t Seed = 0xC001D00Du;
+        /// 定義のフリップブックに絵があればそちらを優先し、この絵は使わない。
         Rendering::TextureHandle Texture = Rendering::TextureHandle::Invalid();
         bool bEnabled = true;
         Rendering::MeshDataHandle Mesh = Rendering::MeshDataHandle::Invalid();
@@ -163,7 +166,8 @@ namespace NorvesLib::Core::Particle
 
         struct ModuleBinding
         {
-            uint32_t Arguments[18] = {};
+            static constexpr uint32_t kMaxArguments = 19u;
+            uint32_t Arguments[kMaxArguments] = {};
         };
 
         struct WindInfluenceState
@@ -236,6 +240,7 @@ namespace NorvesLib::Core::Particle
             uint32_t Layer = 0u;
             uint32_t Blend = 0u;
             int32_t FlipbookIndex = -1;
+            int32_t GpuFlipbookIndex = -1;
             bool bHasRenderer = false;
             bool bHasMeshRenderer = false;
             bool bAlignToVelocity = false;
@@ -290,6 +295,8 @@ namespace NorvesLib::Core::Particle
         {
             VfxEffectAsset Asset;
             VfxInstanceDesc Desc;
+            /// Asset.Flipbooks と同じ順で、絵のない項目には無効な番号を入れる。
+            VariableArray<uint32_t> FlipbookRegistrations;
             VariableArray<EmitterState> Emitters;
             VariableArray<PendingEvent> Events;
             uint32_t PropertyIndices[8] = {};
@@ -299,12 +306,15 @@ namespace NorvesLib::Core::Particle
             bool bHasPreviousGpuPosition = false;
             bool bActive = false;
             bool bRetired = false;
+
+            uint32_t GetFlipbookRegistration(int32_t index) const;
         };
 
         static uint32_t InitialRandomState(uint32_t seed, uint32_t emitterIndex);
         static float NextUnitFloat(uint32_t& state);
         static bool CacheBindings(InstanceSlot& slot);
         void RefreshEmitter(InstanceSlot& slot, uint32_t emitterIndex);
+        void UpdateFlipbookLibrary();
         GpuExecutionState& EnsureGpuState();
         static Rendering::GpuEmitterParams PackGpuEmitterParams(const InstanceSlot& slot, uint32_t emitterIndex,
             EmitterState& emitter, const VariableArray<uint32_t>& frameIndices, Rendering::GpuParticleScene& out, bool& outSkinResolved);
@@ -318,6 +328,7 @@ namespace NorvesLib::Core::Particle
         void ReleaseSlot(uint32_t index);
 
         TUniquePtr<GpuExecutionState> m_GpuState;
+        TUniquePtr<VfxFlipbookLibrary> m_FlipbookLibrary;
         VariableArray<InstanceSlot> m_Instances;
         VariableArray<uint32_t> m_FreeInstanceIndices;
     };

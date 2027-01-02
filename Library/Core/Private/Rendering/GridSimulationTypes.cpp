@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -66,7 +67,7 @@ namespace NorvesLib::Core::Rendering
             }
 
             bool written[GridSimulationMaxGridsPerDomain] = {};
-            uint32_t writeShift = 0;
+            const GridSimulationGridDesc* firstWrite = nullptr;
             for (size_t i = 0; i < stage.Writes.size(); ++i)
             {
                 const Identity name = stage.Writes[i];
@@ -80,13 +81,21 @@ namespace NorvesLib::Core::Rendering
                     return fail("の書き先に格子" + QuotedName(name) + "が重複しています。");
                 }
                 written[index] = true;
-                // 領域の解像度は各格子の縮小率で割り切れるので、縮小率だけで比較できる。
-                if (i != 0 && desc.Grids[index].DownsampleShift != writeShift)
+                const auto& grid = desc.Grids[index];
+                if (!firstWrite)
                 {
-                    return fail("が書く格子" + QuotedName(stage.Writes.front()) + "と格子" +
+                    firstWrite = &grid;
+                }
+                else if (grid.Dimension != firstWrite->Dimension)
+                {
+                    return fail("が書く格子" + QuotedName(firstWrite->Name) + "と格子" +
+                        QuotedName(name) + "の次元が異なります。");
+                }
+                else if (grid.DownsampleShift != firstWrite->DownsampleShift)
+                {
+                    return fail("が書く格子" + QuotedName(firstWrite->Name) + "と格子" +
                         QuotedName(name) + "の解像度が異なります。");
                 }
-                writeShift = desc.Grids[index].DownsampleShift;
             }
 
             bool readCurrent[GridSimulationMaxGridsPerDomain] = {};
@@ -171,6 +180,10 @@ namespace NorvesLib::Core::Rendering
             {
                 return fail("の格子" + QuotedName(grid.Name) + "の画像形式が不正です。");
             }
+            if (grid.Dimension != GridSimulationDimension::Grid2D && grid.Dimension != GridSimulationDimension::Grid3D)
+            {
+                return fail("の格子" + QuotedName(grid.Name) + "の次元は 2 次元か 3 次元にしてください。");
+            }
             if (grid.DownsampleShift > GridSimulationMaxDownsampleShift)
             {
                 return fail("の格子" + QuotedName(grid.Name) + "の DownsampleShift は 3 以下にしてください。");
@@ -184,6 +197,20 @@ namespace NorvesLib::Core::Rendering
             {
                 return fail("の格子" + QuotedName(grid.Name) + "は縮小後の幅か高さが 8 未満です。");
             }
+            if (grid.Dimension == GridSimulationDimension::Grid3D)
+            {
+                if (desc.Depth % divisor != 0)
+                {
+                    return fail("の奥行きが格子" + QuotedName(grid.Name) + "の縮小率の分母で割り切れません。");
+                }
+                if (desc.Depth / divisor < GridSimulationMinResolution ||
+                    desc.Width / divisor > GridSimulationMaxResolution3D ||
+                    desc.Height / divisor > GridSimulationMaxResolution3D ||
+                    desc.Depth / divisor > GridSimulationMaxResolution3D)
+                {
+                    return fail("の格子" + QuotedName(grid.Name) + "の縮小後の幅、高さ、奥行きはそれぞれ 8〜256 にしてください。");
+                }
+            }
             if (!AllFinite(grid.InitialValue))
             {
                 return fail("の格子" + QuotedName(grid.Name) + "の初期値に有限でない値があります。");
@@ -192,6 +219,10 @@ namespace NorvesLib::Core::Rendering
             {
                 return fail("の格子" + QuotedName(grid.Name) + "の境界値に有限でない値があります。");
             }
+        }
+        if (desc.Depth != 1u && !GridSimulationHas3DGrid(desc))
+        {
+            return fail("には 3 次元の格子がないため、奥行きは 1 にしてください。");
         }
         for (uint32_t i = 0; i < desc.Stages.size(); ++i)
         {
@@ -218,6 +249,14 @@ namespace NorvesLib::Core::Rendering
                 "MaxDispatchesPerFrame を増やすか、段の繰り返し回数を減らしてください。"));
         }
         return true;
+    }
+
+    bool GridSimulationHas3DGrid(const GridSimulationDomainDesc& desc)
+    {
+        return std::any_of(desc.Grids.begin(), desc.Grids.end(), [](const auto& grid)
+        {
+            return grid.Dimension == GridSimulationDimension::Grid3D;
+        });
     }
 
     bool GridSimulationGridHasTwoBuffers(const GridSimulationDomainDesc& desc, uint32_t gridIndex)
@@ -292,12 +331,73 @@ namespace NorvesLib::Core::Rendering
         return desc.Height >> desc.Grids[gridIndex].DownsampleShift;
     }
 
+    uint32_t GetGridSimulationGridDepth(const GridSimulationDomainDesc& desc, uint32_t gridIndex)
+    {
+        if (gridIndex >= desc.Grids.size() || desc.Grids[gridIndex].DownsampleShift > GridSimulationMaxDownsampleShift)
+        {
+            return 0;
+        }
+        const auto& grid = desc.Grids[gridIndex];
+        return grid.Dimension == GridSimulationDimension::Grid3D ? desc.Depth >> grid.DownsampleShift : 1u;
+    }
+
+    uint32_t GetGridSimulationWorkGrid(const GridSimulationDomainDesc& desc, uint32_t gridIndex)
+    {
+        if (gridIndex >= desc.Grids.size())
+        {
+            return gridIndex;
+        }
+        const auto& grid = desc.Grids[gridIndex];
+        for (uint32_t i = 0; i < gridIndex; ++i)
+        {
+            const auto& other = desc.Grids[i];
+            if (other.Format == grid.Format && other.DownsampleShift == grid.DownsampleShift &&
+                other.Dimension == grid.Dimension)
+            {
+                return i;
+            }
+        }
+        return gridIndex;
+    }
+
+    uint64_t GetGridSimulationMemoryBytes(const GridSimulationDomainDesc& desc)
+    {
+        // GridSimulationFormat の順に、1 升のバイト数を並べる。
+        constexpr uint64_t bytesPerCell[] = {2, 4, 8, 4, 16};
+        static_assert(std::size(bytesPerCell) == static_cast<size_t>(GridSimulationFormat::RGBA32F) + 1u);
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < desc.Grids.size(); ++i)
+        {
+            const uint64_t imageBytes = bytesPerCell[static_cast<size_t>(desc.Grids[i].Format)] *
+                GetGridSimulationGridWidth(desc, i) * GetGridSimulationGridHeight(desc, i) * GetGridSimulationGridDepth(desc, i);
+            total += imageBytes * (GridSimulationGridHasTwoBuffers(desc, i) ? 2u : 1u);
+            if (desc.bWorldWindow && GetGridSimulationWorkGrid(desc, i) == i)
+            {
+                total += imageBytes;
+            }
+        }
+        return total;
+    }
+
     uint32_t GetGridSimulationSnapCells(const GridSimulationDomainDesc& desc)
     {
         uint32_t maxShift = 0;
         for (const auto& grid : desc.Grids)
         {
             maxShift = std::max(maxShift, grid.DownsampleShift);
+        }
+        return maxShift <= GridSimulationMaxDownsampleShift ? 1u << maxShift : 0u;
+    }
+
+    uint32_t GetGridSimulationSnapCellsY(const GridSimulationDomainDesc& desc)
+    {
+        uint32_t maxShift = 0;
+        for (const auto& grid : desc.Grids)
+        {
+            if (grid.Dimension == GridSimulationDimension::Grid3D)
+            {
+                maxShift = std::max(maxShift, grid.DownsampleShift);
+            }
         }
         return maxShift <= GridSimulationMaxDownsampleShift ? 1u << maxShift : 0u;
     }
@@ -379,11 +479,13 @@ namespace NorvesLib::Core::Rendering
             target.bOverrideSettings = source.bOverrideSettings;
             target.Settings = SanitizeGridSimulationSettings(source.Settings);
             target.bReset = source.bReset;
-            if (std::isfinite(source.CenterXMeters) && std::isfinite(source.CenterZMeters))
+            if (std::isfinite(source.CenterXMeters) && std::isfinite(source.CenterZMeters) &&
+                std::isfinite(source.CenterYMeters))
             {
                 target.bHasCenter = source.bHasCenter;
                 target.CenterXMeters = source.CenterXMeters;
                 target.CenterZMeters = source.CenterZMeters;
+                target.CenterYMeters = source.CenterYMeters;
             }
             target.Inputs.reserve(std::min<size_t>(source.Inputs.size(), GridSimulationMaxInputs));
             for (const auto& input : source.Inputs)
@@ -496,30 +598,38 @@ namespace NorvesLib::Core::Rendering
 
     GridSimulationWindowResult CalculateGridSimulationWindow(const GridSimulationWindowOrigin& previous,
         double centerXMeters, double centerZMeters, double cellSizeMeters,
-        uint32_t width, uint32_t height, uint32_t snapCells, uint32_t jumpCells)
+        uint32_t width, uint32_t height, uint32_t snapCells, uint32_t jumpCells,
+        double centerYMeters, uint32_t depth, uint32_t snapCellsY)
     {
         GridSimulationWindowResult result;
-        if (!std::isfinite(cellSizeMeters) || cellSizeMeters <= 0.0 || width == 0 || height == 0 || snapCells == 0 ||
+        const bool bUseY = depth > 1u;
+        if (!std::isfinite(cellSizeMeters) || cellSizeMeters <= 0.0 || width == 0 || height == 0 ||
+            snapCells == 0 || (bUseY && snapCellsY == 0) ||
             !SnapWindowAxis(centerXMeters, cellSizeMeters, width, snapCells, result.Origin.X) ||
-            !SnapWindowAxis(centerZMeters, cellSizeMeters, height, snapCells, result.Origin.Z))
+            !SnapWindowAxis(centerZMeters, cellSizeMeters, height, snapCells, result.Origin.Z) ||
+            (bUseY && !SnapWindowAxis(centerYMeters, cellSizeMeters, depth, snapCellsY, result.Origin.Y)))
         {
             return {};
         }
         result.OriginXMeters = static_cast<double>(result.Origin.X) * cellSizeMeters;
         result.OriginZMeters = static_cast<double>(result.Origin.Z) * cellSizeMeters;
-        if (!std::isfinite(result.OriginXMeters) || !std::isfinite(result.OriginZMeters))
+        result.OriginYMeters = static_cast<double>(result.Origin.Y) * cellSizeMeters;
+        if (!std::isfinite(result.OriginXMeters) || !std::isfinite(result.OriginZMeters) || !std::isfinite(result.OriginYMeters))
         {
             return {};
         }
         result.Origin.bValid = true;
         const uint32_t limitX = jumpCells == 0 ? width : std::min(width, jumpCells);
         const uint32_t limitZ = jumpCells == 0 ? height : std::min(height, jumpCells);
+        const uint32_t limitY = jumpCells == 0 ? depth : std::min(depth, jumpCells);
         if (previous.bValid && CellDistance(result.Origin.X, previous.X) < limitX &&
-            CellDistance(result.Origin.Z, previous.Z) < limitZ)
+            CellDistance(result.Origin.Z, previous.Z) < limitZ &&
+            (!bUseY || CellDistance(result.Origin.Y, previous.Y) < limitY))
         {
             result.bReset = false;
             result.ShiftX = result.Origin.X - previous.X;
             result.ShiftZ = result.Origin.Z - previous.Z;
+            result.ShiftY = bUseY ? result.Origin.Y - previous.Y : 0;
         }
         return result;
     }

@@ -21,6 +21,7 @@ layout(std430, set = 0, binding = 7) readonly buffer InstanceBuffer
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec2 fragUV;
 layout(location = 2) out vec3 fragWorldPos;
+layout(location = 3) flat out vec4 fragShadingParams;
 
 void main()
 {
@@ -59,5 +60,6 @@ void main()
     gl_Position = worldBoard.projection * worldBoard.view * vec4(worldPos, 1.0);
     fragWorldPos = worldPos;
     fragColor = instanceData.objectColor;
+    fragShadingParams = instanceData.shadingParams;
     fragUV = uvRect.xy + sampleUV * uvRect.zw;
 }

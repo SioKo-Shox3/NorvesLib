@@ -434,10 +434,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
-- status: blocked
+- status: todo
 - after: W4-WR17-HOLE-FIELD
 - gr: WR17
-- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ・重なり・掃引・凸包との接触・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。形の表裏は、球・箱・凸包は中心、カプセルは三角形に最も近い軸上の点（軸が三角形に触れるか貫くときは軸の中点）を基準点にして決める。基準点が真上・真下の実際の地表より下にあれば、隣の三角形の面を延長した平面の表側にあっても、どの三角形とも当たりにしない。基準点の真上・真下が開いた穴・読み込んでいないタイル・格子の外のときは、三角形の面の表裏だけで決める。掃引は接触時の基準点をこの規則で調べ、始点の基準点が地表より上にあれば、始点が面の裏側にあることを理由に除外しない。高さ場の座標は今と同じ単精度で扱い、その座標へ移すときの丸め（標高 8,849 m で最大 0.49 mm）より地表に近い位置の表裏は問わない。基準点が地表の裏まで進んだ形を押し戻さないことと、この丸めは、判定の限界として文書に書く。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 範囲の判定と、形の基準点が地表より下かの判定は、それぞれ 1 つの関数にまとめ、全部の問い合わせが同じものを使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
+- done-when: (1) 地下の範囲の中では、球・箱・カプセルの重なりと、凸包との接触で、基準点の真上・真下に地面があるとき、基準点が地表より上か下かを `TerrainHeightField::ClassifySurfaceSide` の結果だけで決める。`Below` ならどの三角形とも当たりにしない。`OnOrAbove` なら、真上から見て基準点を含む三角形では、基準点を面の表側として扱う。次の例で `OverlapSphere` が 0 件を返す: 2 列 2 行の格子、XZ の原点 `(-1023, -400)`、間隔 1600 m、両行の高さ `[-7856, 4431]`、穴なし、世界座標の原点を含む地下の箱を登録、中心 `(0, 0, 0)`・半径 0.25 m の球。(2) 地下の範囲の中から始める球とカプセルの掃引は、始点と、三角形に最初に触れた時点の両方で (1) と同じ規則を使う。始点の基準点が三角形の真上・真下にあって `Below` なら、その三角形を上から横切ったとは数えない。(3) `Docs/Architecture/NVTRNv0.md` の表裏の説明を (1)(2) に合わせ、「判定の限界」に次の 2 つを足す。この 2 つと、文書に既にある 4 つの限界は、不具合として扱わない。(オ) 基準点を含まない三角形の表裏と、掃引の途中で基準点が三角形の真上・真下に入った時点の高さは、単精度の頂点から求める。その丸めより面に近い基準点の表裏は問わない。(カ) レイの始点と地表の高さの差が、レイと三角形の交差を単精度で計算するときの丸めより小さいときは、始点の表裏を問わない。(4) verify のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -709,7 +709,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR40 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W8-WR40-GRID-3D: 格子の土台に3次元の格子を足す
-- status: todo
+- status: done
 - after: W8-WR40-GRID-CORE
 - gr: WR40
 - done-when: (1) 3次元のテクスチャの格子（形式・解像度の上限・今と前）を、2次元と同じ登録の形で使える。(2) RHI に足りない機能（3次元のストレージの画像・初期化・障壁）があれば、RHI の境界の決まりに従って足す。(3) メモリの上限を設定で持ち、超えるときは古いものから外すか断る。(4) 文書を直す。
@@ -784,7 +784,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の 「人が見る場所」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR47-FLIPBOOK-DRAW: 粒が、連番の絵のテクスチャを読んで描けるようにする
-- status: todo
+- status: done
 - gr: WR47
 - done-when: (1) GPU と CPU の粒の描画が、VFX の定義のフリップブック（テクスチャ・格子・再生）を実際に読む。(2) コマの間は、動きのベクトルのテクスチャがあればそれで補い、無ければ混ぜる。(3) 絵の種類（色と不透明度、または密度・温度）を定義で選べ、密度・温度は光と色の表で色にする。(4) フリップブックの無い定義の見た目は変わらない。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -13338,7 +13338,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
 
 ## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
-- status: todo
+- status: done
 - done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
@@ -13551,3 +13551,21 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: W5-WR25-WATER-DESC
 - notes: 2 つの提案は同じ不具合。統合ブランチ 8b4c71dc0 のコードを読んで確かめた。実行はしていない。原因: `CookScatterAsset`（`SingleAssetCook.cpp:3075`）は `CookScatterSpecFile` で入力を読んだ後、出力先と比べずに `WriteSkeletalBinaryFile(packagePath, …)` を呼ぶ。手前の `ValidateSingleCookOutputs`（同 3423）は `--out` と `--manifest` どうしを比べるだけで、入力は見ない。P2 の `--manifest` については、散布の JSON を指定した場合、書き出しの前に既存のマニフェストとしての解析（`version` が 1 で `assets` の配列が要る）で失敗するので、今も上書きされない。ただし理由が分かりにくいので、同じ確認で止める。raw と texture は既存のマニフェストを読まずに書くので（`WriteRawOrTextureAsset`、同 239）、`--manifest` でも入力が上書きされる。ナビ（`NavCooker.cpp:812` 付近）は生成元の記録とだけ比べている。直し方の案: `ScatterSpecCookResult` に `InputFiles` を足し、`ScatterSpec.cpp` の `Cook` と `ScatterPlacementList.cpp` の両方で埋めて、既存の `GuardGeneratedOutputs`（同 882）に渡す。`--input` の比較は `CookSingleAsset` の `ValidateSingleCookOutputs` の直後（同 4225 付近）に 1 つ置けば、ナビ以外をまとめて守れる。ナビは生成元の記録との比較に `inputPath` を足す。`W5-WR25-WATER-DESC` のブランチは、草の場の `--input` の比較を `CookWorldSpecAsset` に入れ、`AssetKind::World` の文言を「出力先が入力ファイル「」「入力パスを正規化できません。」に変えている。先に統合されていればそれを使い、まだなら同じ文言にして統合の衝突を避ける。範囲の外: 草の場とナビが参照する別ファイル（種別表・地形・散布など）との比較、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。
+
+## W9-WR47-FLIPBOOK-DRAW-P1: 連番の絵で、1 コマの中に丸ごと入る画素が無い大きさの絵を読み込み失敗にし、隣のコマを表示しないようにする
+- status: todo
+- done-when: (1) `VfxFlipbookLibrary.cpp` の `IsUsableFlipbookTexture` が、幅と列数、高さと行数のそれぞれについて、丸ごと入る画素が 1 つも無い列か行があれば、その絵を使えないと判定する。判定の式は `ParticleFlipbook.glsl` の `ParticleFlipbookSampleCell` と同じ整数の式（画素数 `n`、分割数 `g`、番号 `c` で `first = (c * n + g - 1) / g`、`end = ((c + 1) * n) / g`）を段 0 の大きさに使い、`first >= end` になる番号が 1 つでもあれば失敗とする。主の絵と動きの絵の両方に効く。(2) 幅 6 画素・5 列と、幅 8 画素・5 列は失敗になる。幅 6 画素・4 列、9 画素・5 列、10 画素・5 列、5 画素・5 列は今と同じく使える。割り切れないという理由だけでは失敗にしない。(3) 失敗した後の動きは今と同じにする。主の絵なら絵を使わない描き方に戻して警告を 1 回出し、動きの絵だけなら隣のコマと混ぜる。(4) シェーダーと、今の条件で使えて全部のコマに丸ごと入る画素がある絵の描き方は変えない。(5) `Docs/Architecture/GpuLayoutRegistry.md` の 19 節「絵の並びと符号化」の、読み込み失敗とする絵の一覧にこの条件を足す。(6) 分割数 1〜64、画素数が分割数からその 4 倍までの全部の組を手元の計算で調べ、判定を通る絵では、シェーダーが読む全部の縮小段で `first < end` になることを確かめ、結果を `PROGRESS.md` に書く。計算の台本はリポジトリに入れない。(7) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Particle/VfxFlipbookLibrary.cpp, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W9-WR47-FLIPBOOK-DRAW
+- notes: コードを読み、式を手元で計算して確かめた。アプリでは動かしていない。原因: 幅 6 画素・5 列のコマ 1 は 1.2〜2.4 画素の範囲で、丸ごと入る画素が無い。`first` と `end` がどちらも 2 になり、`upper = max(end - 0.5, lower)` で読む位置が 2.5 に固定されるので、隣のコマ 2 の画素を読む（コマ 2 と 3 でも `first >= end` になる）。今の `IsUsableFlipbookTexture`（`VfxFlipbookLibrary.cpp:45`）は、幅が列数より小さいか、高さが行数より小さい絵だけを断っている。この不具合は、割り切れず、1 コマが 2 画素より小さい絵の一部でだけ起きる。割り切れる絵では起きない。(1) の判定を通る絵では、`ParticleFlipbookLimitLod` が許す縮小段でも違反は 0 件だった。今は絵を持つ連番の定義が 1 つも無いので、画面で見える変化は無い。提案にある `GpuLayoutRegistry.md:1027` の条件は、今は 1123 行目、失敗とする絵の一覧は 1121 行目にある。どちらのファイルも UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+
+## W8-WR40-GRID-3D-P1: テクスチャの作成が途中で失敗したとき、先に作った画像とメモリを解放してから失敗を返す
+- status: todo
+- done-when: (1) `VulkanTexture` の、画像を自分で作るコンストラクタ（`VulkanTexture.cpp:363`）で、`CreateTexture` か `CreateImageView` が例外を投げたとき、それまでに作ったビュー・画像・メモリをこの順に破棄し、同じ例外をそのまま投げ直す。形は `VulkanBuffer` のコンストラクタと `ReleaseHandles`（`VulkanBuffer.cpp:46–61,92–111`）にそろえ、後始末は 1 か所にまとめる。(2) 次の失敗のどれでも、画像とメモリが残らない: メモリの種類が見つからない、メモリの割り当ての失敗、画像とメモリの結び付けの失敗、`CreateSparseTexture` の中の失敗、ビューの作成の失敗。(3) 外から渡された画像を使うコンストラクタ（スワップチェーンの画像）では、失敗しても渡された画像を破棄しない。(4) 作成に成功したときの動き、デストラクタの遅延の破棄、例外の型と文言、`VulkanDevice::CreateTexture` の呼び出し側は変えない。(5) (2) の失敗ごとに、どの行で例外が出てどの行で解放されるかをコードでたどり、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/RHI/Vulkan/VulkanTexture.h, Library/Core/Private/RHI/Vulkan/VulkanTexture.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W8-WR40-GRID-3D
+- notes: コードを読んで確かめた。アプリでは動かしていない。原因: コンストラクタが例外で抜けるとデストラクタは呼ばれないので、`m_image` と `m_memory` に入れた生のハンドルを誰も破棄しない。提案にあるビューの作成の失敗のほか、メモリの割り当ての失敗（`VulkanTexture.cpp:541`）でも画像が残る。例外を受け止めて描画を続ける呼び出し側があり（例: `WorldFieldPass.cpp:147` はパスを無効にして続ける）、その場合は残った分が終了まで解放されない。この不具合は 3 次元の格子を足す前からあり、2 次元の画像でも起きる。作成に失敗した画像はまだ GPU に提出されていないので、遅延の破棄の列へ積まず、その場で破棄してよい。両方のファイルは UTF-8（BOM 付き）で、CRLF と LF の行が混ざっているので、触らない行の行末を変えない。

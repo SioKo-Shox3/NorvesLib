@@ -246,6 +246,13 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.SizeWorld);
         h.Add(p.UVRect);
         h.Add(p.LocalUVRect);
+        // 連番画像を使わない板のハッシュ値は従来どおりに保つ。
+        if (p.FlipbookIndex != kInvalidParticleFlipbook)
+        {
+            h.Add(p.FlipbookIndex);
+            h.Add(p.FlipbookAge);
+            h.Add(p.FlipbookLifetime);
+        }
         h.Add(p.bVisible);
         return h.Value();
     }

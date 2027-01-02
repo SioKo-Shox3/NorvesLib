@@ -20,6 +20,7 @@
 #include "Math/MatrixUtils.h"
 #include <iostream>
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <filesystem>
 #include <limits>
@@ -3096,6 +3097,10 @@ namespace NorvesLib::RHI::Vulkan
         case FormatUsage::Sampled:
             requiredFeatures = vk::FormatFeatureFlagBits::eSampledImage;
             break;
+        case FormatUsage::SampledLinear:
+            requiredFeatures = vk::FormatFeatureFlagBits::eSampledImage |
+                               vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+            break;
         case FormatUsage::RenderTarget:
             requiredFeatures = GetFormatInfo(format).bDepth
                 ? vk::FormatFeatureFlagBits::eDepthStencilAttachment
@@ -3120,6 +3125,73 @@ namespace NorvesLib::RHI::Vulkan
         const vk::FormatFeatureFlags features =
             GetVkPhysicalDevice().getFormatProperties(vkFormat).optimalTilingFeatures;
         return (features & requiredFeatures) == requiredFeatures;
+    }
+
+    bool VulkanDevice::IsTextureSupported(const TextureDesc& desc) const noexcept
+    {
+        if (desc.Width == 0 || desc.Height == 0 || desc.Depth == 0 || desc.MipLevels == 0 || desc.ArraySize == 0)
+        {
+            return false;
+        }
+        if ((desc.Dimension != TextureDimension::Texture3D && desc.Depth != 1) ||
+            (desc.Dimension == TextureDimension::Texture1D && desc.Height != 1) ||
+            (desc.Dimension == TextureDimension::Texture3D && desc.ArraySize != 1))
+        {
+            return false;
+        }
+        if (desc.IsCubemap && (desc.Dimension != TextureDimension::Texture2D || desc.Width != desc.Height ||
+                               desc.ArraySize > UINT32_MAX / 6))
+        {
+            return false;
+        }
+
+        // 形式ごとの上限に加え、この画像の最長辺が 1 になるまでの段数も上限になる。
+        const uint32_t longestSide = std::max({desc.Width, desc.Height, desc.Depth});
+        if (desc.MipLevels > static_cast<uint32_t>(std::bit_width(longestSide)))
+        {
+            return false;
+        }
+
+        vk::ImageCreateInfo imageInfo;
+        if (!TryBuildTextureImageCreateInfo(desc, imageInfo) || imageInfo.format == vk::Format::eUndefined ||
+            (IsBlockCompressedFormat(desc.TextureFormat) && !m_Capabilities.bTextureCompressionBC))
+        {
+            return false;
+        }
+
+        vk::ImageFormatProperties limits;
+        if (desc.bSparse)
+        {
+            // sparse の形式一覧を取得するときにメモリを確保できなければ、対応を確認できない。
+            try
+            {
+                if (!ValidateSparseTextureDesc(desc, false, limits))
+                {
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                return false;
+            }
+        }
+        else if (m_physicalDevice.getImageFormatProperties(imageInfo.format, imageInfo.imageType, imageInfo.tiling,
+                                                          imageInfo.usage, imageInfo.flags, &limits) != vk::Result::eSuccess)
+        {
+            return false;
+        }
+
+        if (imageInfo.extent.width > limits.maxExtent.width || imageInfo.extent.height > limits.maxExtent.height ||
+            imageInfo.extent.depth > limits.maxExtent.depth || imageInfo.mipLevels > limits.maxMipLevels ||
+            imageInfo.arrayLayers > limits.maxArrayLayers || !(limits.sampleCounts & imageInfo.samples))
+        {
+            return false;
+        }
+
+        // キューブは配列の 1 要素につき 6 面を数える。
+        TextureDesc sizeDesc = desc;
+        sizeDesc.ArraySize = imageInfo.arrayLayers;
+        return RHI::EstimateTextureSize(sizeDesc) <= limits.maxResourceSize;
     }
 
     // RHI Format → vk::Format変換
@@ -3474,9 +3546,13 @@ namespace NorvesLib::RHI::Vulkan
             return nullptr;
         }
 
-        if (desc.bSparse && !ValidateSparseTextureDesc(desc))
+        if (desc.bSparse)
         {
-            return nullptr;
+            vk::ImageFormatProperties limits;
+            if (!ValidateSparseTextureDesc(desc, true, limits))
+            {
+                return nullptr;
+            }
         }
 
         auto texture = MakeShared<VulkanTexture>(
@@ -5468,85 +5544,104 @@ namespace NorvesLib::RHI::Vulkan
         return true;
     }
 
-    bool VulkanDevice::ValidateSparseTextureDesc(const TextureDesc &desc) const
+    bool VulkanDevice::ValidateSparseTextureDesc(
+        const TextureDesc& desc, bool bLogErrors, vk::ImageFormatProperties& limits) const
     {
         const char *name = desc.DebugName != nullptr ? desc.DebugName : "";
         const SparseCapabilities &sparse = m_Capabilities.Sparse;
 
         if (!sparse.bSparseBinding || !sparse.bResidencyImage2D)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: デバイスが sparse の結び付けまたは2Dの部分常駐に対応していません name=%s",
-                             name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: デバイスが sparse の結び付けまたは2Dの部分常駐に対応していません name=%s",
+                                 name);
+            }
             return false;
         }
 
         // 2D・配列1枚・サンプル数1の色のテクスチャだけが対象（VT の材質のテクスチャ）
         if (desc.Dimension != TextureDimension::Texture2D || desc.IsCubemap || desc.ArraySize != 1 || desc.Depth != 1)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: 2D・配列1枚・キューブでないものだけ作れます name=%s", name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: 2D・配列1枚・キューブでないものだけ作れます name=%s", name);
+            }
             return false;
         }
 
         if ((desc.Usage & ResourceUsage::RenderTarget) != ResourceUsage::None ||
             (desc.Usage & ResourceUsage::DepthStencil) != ResourceUsage::None)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: レンダーターゲット・深度にはできません name=%s", name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: レンダーターゲット・深度にはできません name=%s", name);
+            }
             return false;
         }
 
         if (desc.MipLevels == 0 || desc.MipLevels > SparseTextureInfo::MaxMipLevels)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: ミップ数 %u は 1〜%u の範囲外です name=%s",
-                             desc.MipLevels, SparseTextureInfo::MaxMipLevels, name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: ミップ数 %u は 1〜%u の範囲外です name=%s",
+                                 desc.MipLevels, SparseTextureInfo::MaxMipLevels, name);
+            }
             return false;
         }
 
         const SparseFormatProperties *format = sparse.FindFormat(desc.TextureFormat);
         if (format == nullptr || !format->bSupported || !format->bStandardBlockShape)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: この形式は標準ブロック形状の sparse に対応していません format=%d name=%s",
-                             static_cast<int>(desc.TextureFormat), name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: この形式は標準ブロック形状の sparse に対応していません format=%d name=%s",
+                                 static_cast<int>(desc.TextureFormat), name);
+            }
             return false;
         }
 
-        // 用途によって sparse に対応しない組がある（例: ストレージ用途）ため、
-        // 実際に作る usage・flags で形式の対応・標準ブロック形状・大きさの上限を照会する
-        const vk::Format vkFormat = ConvertToVkFormat(desc.TextureFormat);
-        const vk::ImageUsageFlags usage = ConvertToVkImageUsageFlags(desc.Usage);
-        const vk::ImageCreateFlags createFlags =
-            vk::ImageCreateFlagBits::eSparseBinding | vk::ImageCreateFlagBits::eSparseResidency;
-
-        // 非対応は異常ではないので、assert する値返し版ではなく Result を返す版で照会する
-        vk::ImageFormatProperties limits;
+        // 作成時と同じ用途とフラグで、形式の対応と大きさの上限を調べる。
+        vk::ImageCreateInfo imageInfo;
+        if (!TryBuildTextureImageCreateInfo(desc, imageInfo))
+        {
+            return false;
+        }
         const vk::Result formatResult = m_physicalDevice.getImageFormatProperties(
-            vkFormat, vk::ImageType::e2D, vk::ImageTiling::eOptimal, usage, createFlags, &limits);
+            imageInfo.format, imageInfo.imageType, imageInfo.tiling, imageInfo.usage, imageInfo.flags, &limits);
         if (formatResult != vk::Result::eSuccess)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: この形式と用途の組は sparse に対応していません "
-                             "format=%d usage=0x%x name=%s",
-                             static_cast<int>(desc.TextureFormat), static_cast<uint32_t>(usage), name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: この形式と用途の組は sparse に対応していません "
+                                 "format=%d usage=0x%x name=%s",
+                                 static_cast<int>(desc.TextureFormat), static_cast<uint32_t>(imageInfo.usage), name);
+            }
             return false;
         }
         if (desc.Width > limits.maxExtent.width || desc.Height > limits.maxExtent.height ||
             desc.MipLevels > limits.maxMipLevels)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: 大きさかミップ数が上限を超えています "
-                             "size=%ux%u mips=%u 上限=%ux%u/%u name=%s",
-                             desc.Width, desc.Height, desc.MipLevels, limits.maxExtent.width,
-                             limits.maxExtent.height, limits.maxMipLevels, name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: 大きさかミップ数が上限を超えています "
+                                 "size=%ux%u mips=%u 上限=%ux%u/%u name=%s",
+                                 desc.Width, desc.Height, desc.MipLevels, limits.maxExtent.width,
+                                 limits.maxExtent.height, limits.maxMipLevels, name);
+            }
             return false;
         }
 
         bool bStandardColor = false;
         const auto sparseProperties = m_physicalDevice.getSparseImageFormatProperties(
-            vkFormat, vk::ImageType::e2D, vk::SampleCountFlagBits::e1, usage, vk::ImageTiling::eOptimal);
+            imageInfo.format, imageInfo.imageType, imageInfo.samples, imageInfo.usage, imageInfo.tiling);
         for (const auto &property : sparseProperties)
         {
             if ((property.aspectMask & vk::ImageAspectFlagBits::eColor) &&
@@ -5558,10 +5653,13 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (!bStandardColor)
         {
-            NORVES_LOG_ERROR("Vulkan",
-                             "sparseテクスチャを作れません: この用途では標準ブロック形状の sparse になりません "
-                             "format=%d usage=0x%x name=%s",
-                             static_cast<int>(desc.TextureFormat), static_cast<uint32_t>(usage), name);
+            if (bLogErrors)
+            {
+                NORVES_LOG_ERROR("Vulkan",
+                                 "sparseテクスチャを作れません: この用途では標準ブロック形状の sparse になりません "
+                                 "format=%d usage=0x%x name=%s",
+                                 static_cast<int>(desc.TextureFormat), static_cast<uint32_t>(imageInfo.usage), name);
+            }
             return false;
         }
 

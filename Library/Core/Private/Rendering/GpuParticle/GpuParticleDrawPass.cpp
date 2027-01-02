@@ -3,6 +3,8 @@
 
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/ParticleFlipbook.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/RenderExtension/RenderExtension.h"
 #include "Rendering/RenderExtension/RenderExtensionHelpers.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -27,6 +29,17 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PoolBytes = kGpuParticlePoolCapacity * sizeof(GpuParticle);
         constexpr uint32_t DrawListBytes = kGpuParticleDrawListCapacity * sizeof(uint32_t);
 
+        // 同じ連番画像を使うエミッタは画像と再生定数を共有し、出力先ごとに記述子を切り替える。
+        struct FlipbookDraw
+        {
+            RHI::TexturePtr Texture;
+            RHI::TexturePtr MotionTexture;
+            FrameUploadAllocation Params;
+            FrameDescriptorAllocation Color;
+            FrameDescriptorAllocation Reactive;
+            bool bNeedsReactive = false;
+        };
+
         RHI::DescriptorSetDesc MakeDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc desc;
@@ -34,10 +47,21 @@ namespace NorvesLib::Core::Rendering
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = index;
-                binding.stages = RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel;
-                binding.type = index == kGpuParticleDrawBindingConstants ? RHI::ResourceBindType::ConstantBuffer
-                    : (index >= kGpuParticleDrawBindingSceneDepth && index <= kGpuParticleDrawBindingHeightFogSky
-                        ? RHI::ResourceBindType::CombinedImageSampler : RHI::ResourceBindType::StructuredBuffer);
+                binding.stages = index >= kGpuParticleDrawBindingFlipbook ? RHI::ShaderStage::Pixel
+                    : RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel;
+                if (index == kGpuParticleDrawBindingConstants || index == kGpuParticleDrawBindingFlipbookParams)
+                {
+                    binding.type = RHI::ResourceBindType::ConstantBuffer;
+                }
+                else if ((index >= kGpuParticleDrawBindingSceneDepth && index <= kGpuParticleDrawBindingHeightFogSky) ||
+                         index == kGpuParticleDrawBindingFlipbook || index == kGpuParticleDrawBindingFlipbookMotion)
+                {
+                    binding.type = RHI::ResourceBindType::CombinedImageSampler;
+                }
+                else
+                {
+                    binding.type = RHI::ResourceBindType::StructuredBuffer;
+                }
                 desc.bindings.push_back(binding);
             }
             return desc;
@@ -55,13 +79,26 @@ namespace NorvesLib::Core::Rendering
             return device.CreateSampler(desc);
         }
 
-        bool IsDrawEmitter(const GpuParticleEmitterFrame& emitter, uint32_t drawPass)
+        bool IsDrawEmitter(const GpuParticleEmitterFrame& emitter, uint32_t drawPass, const GpuParticleScene& scene)
         {
             const GpuEmitterParams& params = emitter.Params;
-            return ((params.RenderFlags >> kGpuEmitterRenderPassShift) & kGpuEmitterRenderPassMask) == drawPass &&
-                params.Capacity > 0 && emitter.PoolSlot < kGpuParticleMaxEmitters &&
-                params.PoolOffset <= kGpuParticlePoolCapacity &&
-                params.Capacity <= kGpuParticlePoolCapacity - params.PoolOffset;
+            if (((params.RenderFlags >> kGpuEmitterRenderPassShift) & kGpuEmitterRenderPassMask) != drawPass ||
+                params.Capacity == 0 || emitter.PoolSlot >= kGpuParticleMaxEmitters ||
+                params.PoolOffset > kGpuParticlePoolCapacity ||
+                params.Capacity > kGpuParticlePoolCapacity - params.PoolOffset)
+            {
+                return false;
+            }
+            if (emitter.FlipbookIndex == kInvalidParticleFlipbook)
+            {
+                return true;
+            }
+            if (emitter.FlipbookIndex >= scene.Flipbooks.size())
+            {
+                return false;
+            }
+            const ParticleFlipbookFrame& frame = scene.Flipbooks[emitter.FlipbookIndex];
+            return frame.State == ParticleFlipbookState::Ready && frame.Texture.IsValid();
         }
 
         void CopyNormalizedDirection(float (&destination)[4], float x, float y, float z,
@@ -199,11 +236,12 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        const GpuParticleScene& scene = context->SnapshotScene->GpuParticles;
         bool bHasEmitters = false;
         bool bHasPremultipliedEmitters = false;
-        for (const GpuParticleEmitterFrame& emitter : context->SnapshotScene->GpuParticles.Emitters)
+        for (const GpuParticleEmitterFrame& emitter : scene.Emitters)
         {
-            if (IsDrawEmitter(emitter, m_DrawPass))
+            if (IsDrawEmitter(emitter, m_DrawPass, scene))
             {
                 bHasEmitters = true;
                 bHasPremultipliedEmitters = bHasPremultipliedEmitters ||
@@ -432,6 +470,11 @@ namespace NorvesLib::Core::Rendering
         const GpuParticleScene& scene = context.SnapshotScene->GpuParticles;
         Container::VariableArray<GpuEmitterParams> emitters;
         emitters.reserve(scene.Emitters.size());
+        Container::VariableArray<const GpuParticleEmitterFrame*> drawEmitters;
+        drawEmitters.reserve(scene.Emitters.size());
+        Container::VariableArray<FlipbookDraw> flipbooks(scene.Flipbooks.size());
+        FlipbookDraw procedural;
+        bool bHasProcedural = false;
         bool bHasBlendEmitters[2] = {};
         bool bHasCompactEmitters[2] = {};
         uint32_t slotToEmitter[kGpuParticleMaxEmitters];
@@ -441,14 +484,51 @@ namespace NorvesLib::Core::Rendering
         }
         for (const GpuParticleEmitterFrame& emitter : scene.Emitters)
         {
-            if (IsDrawEmitter(emitter, m_DrawPass))
+            if (!IsDrawEmitter(emitter, m_DrawPass, scene))
             {
-                slotToEmitter[emitter.PoolSlot] = static_cast<uint32_t>(emitters.size());
-                emitters.push_back(emitter.Params);
-                const uint32_t blend = (emitter.Params.RenderFlags >> kGpuEmitterRenderBlendShift) & kGpuEmitterRenderBlendMask;
+                continue;
+            }
+            const uint32_t blend = (emitter.Params.RenderFlags >> kGpuEmitterRenderBlendShift) & kGpuEmitterRenderBlendMask;
+            const bool bFlipbook = emitter.FlipbookIndex != kInvalidParticleFlipbook;
+            if (bFlipbook)
+            {
+                if (!context.Resources.Textures)
+                {
+                    continue;
+                }
+                const ParticleFlipbookFrame& frame = scene.Flipbooks[emitter.FlipbookIndex];
+                FlipbookDraw& draw = flipbooks[emitter.FlipbookIndex];
+                if (!draw.Texture)
+                {
+                    draw.Texture = context.Resources.Textures->GetRHITexturePtr(frame.Texture);
+                    if (!draw.Texture)
+                    {
+                        continue;
+                    }
+                    if (frame.Interpolation == ParticleFlipbookInterpolation::Motion && frame.MotionTexture.IsValid())
+                    {
+                        draw.MotionTexture = context.Resources.Textures->GetRHITexturePtr(frame.MotionTexture);
+                    }
+                }
+                draw.bNeedsReactive |= blend == 0u;
+            }
+            else
+            {
+                bHasProcedural = true;
+                procedural.bNeedsReactive |= blend == 0u;
                 const uint32_t slotOrder = (emitter.Params.RenderFlags >> kGpuEmitterRenderSlotOrderShift) & kGpuEmitterRenderSlotOrderMask;
-                bHasBlendEmitters[blend] = true;
-                bHasCompactEmitters[blend] = bHasCompactEmitters[blend] || slotOrder == 0u;
+                bHasCompactEmitters[blend] |= slotOrder == 0u;
+            }
+
+            bHasBlendEmitters[blend] = true;
+            slotToEmitter[emitter.PoolSlot] = static_cast<uint32_t>(emitters.size());
+            drawEmitters.push_back(&emitter);
+            emitters.push_back(emitter.Params);
+            if (bFlipbook)
+            {
+                // 詰めた列に画像の情報はない。番号を入れる側で DrawInSlotOrder を立て、詰めから外す。
+                // ビットが抜けても間接描画で重ねないよう、頂点に渡す写しにも立てる。描く順には元の値を使う。
+                emitters.back().RenderFlags |= 1u << kGpuEmitterRenderSlotOrderShift;
             }
         }
         if (emitters.empty())
@@ -552,16 +632,20 @@ namespace NorvesLib::Core::Rendering
                 static_cast<uint32_t>(context.SnapshotScene->LocalFogVolumes.size()),
                 context.Wind, WindClockSeconds(context.ExtensionFrame.GameTotalTime));
         }
-        if (!emitterData.IsValid() || !slotData.IsValid() || !curveData.IsValid())
+        const FrameUploadAllocation colorUniform = lane.AllocateConstants(constants);
+        if (!emitterData.IsValid() || !slotData.IsValid() || !curveData.IsValid() || !colorUniform.IsValid())
         {
             finishWithoutDraw();
             return;
         }
-        const auto makeDescriptor = [&](const GpuParticleDrawConstants& setConstants) -> FrameDescriptorAllocation
+        const auto makeDescriptor = [&](const FrameUploadAllocation& uniform, const FlipbookDraw& draw) -> FrameDescriptorAllocation
         {
-            const FrameUploadAllocation uniform = lane.AllocateConstants(setConstants);
+            if (!uniform.IsValid() || !draw.Params.IsValid())
+            {
+                return {};
+            }
             const FrameDescriptorAllocation descriptor = lane.AllocateDescriptorSet(m_DescriptorSetLayout);
-            if (!uniform.IsValid() || !descriptor.IsValid())
+            if (!descriptor.IsValid())
             {
                 return {};
             }
@@ -578,33 +662,49 @@ namespace NorvesLib::Core::Rendering
             set.BindTexture(kGpuParticleDrawBindingHeightFogSky, sky ? sky : m_BlackTexture);
             set.BindSampler(kGpuParticleDrawBindingHeightFogSky, m_LinearSampler);
             set.BindStorageBuffer(kGpuParticleDrawBindingDrawList, descriptorList, descriptorListOffset, descriptorListSize);
+            set.BindTexture(kGpuParticleDrawBindingFlipbook, draw.Texture ? draw.Texture : m_BlackTexture);
+            set.BindSampler(kGpuParticleDrawBindingFlipbook, m_LinearSampler);
+            set.BindTexture(kGpuParticleDrawBindingFlipbookMotion, draw.MotionTexture ? draw.MotionTexture : m_BlackTexture);
+            set.BindSampler(kGpuParticleDrawBindingFlipbookMotion, m_LinearSampler);
+            set.BindConstantBuffer(kGpuParticleDrawBindingFlipbookParams, draw.Params.Buffer, draw.Params.GetOffset32(), draw.Params.GetSize32());
             set.Update();
             return descriptor;
         };
-        const FrameDescriptorAllocation descriptor = makeDescriptor(constants);
-        if (!descriptor.IsValid())
-        {
-            finishWithoutDraw();
-            return;
-        }
-
-        FrameDescriptorAllocation reactiveDescriptor;
+        FrameUploadAllocation reactiveUniform;
         GpuParticleDrawConstants reactiveConstants = constants;
         reactiveConstants.Flags[2] = kGpuParticleDrawOutputReactive;
-        if (bReactivePrepared)
+        if (bReactivePrepared && bHasBlendEmitters[0])
         {
             if (EnsureReactivePipeline())
             {
-                reactiveDescriptor = makeDescriptor(reactiveConstants);
-                if (!reactiveDescriptor.IsValid())
+                reactiveUniform = lane.AllocateConstants(reactiveConstants);
+                if (!reactiveUniform.IsValid())
                 {
-                    ReportReactiveFailure("定数または記述子を確保できませんでした");
+                    ReportReactiveFailure("定数を確保できませんでした");
                 }
             }
             else
             {
                 ReportReactiveFailure("パイプラインを作成できませんでした");
             }
+        }
+
+        const auto prepareDirect = [&](FlipbookDraw& draw, const GpuParticleFlipbookParams& params)
+        {
+            draw.Params = lane.AllocateConstants(params);
+            draw.Color = makeDescriptor(colorUniform, draw);
+            if (draw.Color.IsValid() && draw.bNeedsReactive && reactiveUniform.IsValid())
+            {
+                draw.Reactive = makeDescriptor(reactiveUniform, draw);
+                if (!draw.Reactive.IsValid())
+                {
+                    ReportReactiveFailure("記述子を確保できませんでした");
+                }
+            }
+        };
+        if (bHasProcedural)
+        {
+            prepareDirect(procedural, {});
         }
 
         FrameDescriptorAllocation compactDescriptors[2];
@@ -617,7 +717,7 @@ namespace NorvesLib::Core::Rendering
                 {
                     GpuParticleDrawConstants compactConstants = constants;
                     compactConstants.Flags[3] = GpuParticleDrawSourceList(GpuParticleDrawBucket(m_DrawPass, blend));
-                    compactDescriptors[blend] = makeDescriptor(compactConstants);
+                    compactDescriptors[blend] = makeDescriptor(lane.AllocateConstants(compactConstants), procedural);
                     if (!compactDescriptors[blend].IsValid())
                     {
                         bUseIndirect = false;
@@ -625,16 +725,41 @@ namespace NorvesLib::Core::Rendering
                     }
                 }
             }
-            if (bUseIndirect && reactiveDescriptor.IsValid() && bHasCompactEmitters[0])
+            if (bUseIndirect && procedural.Reactive.IsValid() && bHasCompactEmitters[0])
             {
                 reactiveConstants.Flags[3] = GpuParticleDrawSourceList(GpuParticleDrawBucket(m_DrawPass, 0u));
-                reactiveCompactDescriptor = makeDescriptor(reactiveConstants);
+                reactiveCompactDescriptor = makeDescriptor(lane.AllocateConstants(reactiveConstants), procedural);
                 bUseIndirect = reactiveCompactDescriptor.IsValid();
             }
             if (!bUseIndirect && !m_bReportedIndirectPreparationFailure)
             {
                 NORVES_LOG_WARNING("GpuParticleDraw", "粒の間接描画の定数または記述子を確保できないため、直描画を使います");
                 m_bReportedIndirectPreparationFailure = true;
+            }
+        }
+
+        if (!flipbooks.empty())
+        {
+            const ParticleFlipbookLighting lighting = BuildSceneParticleFlipbookLighting(
+                context.SnapshotScene, context.SnapshotLightProxies, constants.AmbientColorIblIntensity[3]);
+            for (size_t index = 0; index < flipbooks.size(); ++index)
+            {
+                FlipbookDraw& draw = flipbooks[index];
+                if (!draw.Texture)
+                {
+                    continue;
+                }
+                ParticleFlipbookFrame frame = scene.Flipbooks[index];
+                if (frame.Interpolation == ParticleFlipbookInterpolation::Motion && !draw.MotionTexture)
+                {
+                    frame.Interpolation = ParticleFlipbookInterpolation::Blend;
+                }
+                const GpuParticleFlipbookParams params = BuildParticleFlipbookGpuParams(frame, lighting);
+                // 共通の検査で無効になった画像を手続きの形で描かない。
+                if (params.Grid[2] != 0u)
+                {
+                    prepareDirect(draw, params);
+                }
             }
         }
 
@@ -654,13 +779,12 @@ namespace NorvesLib::Core::Rendering
         scissor.bottom = static_cast<int32_t>(color->GetHeight());
         commands.SetViewport(viewport);
         commands.SetScissor(scissor);
-        // フレームの写しにテクスチャが無いためテクスチャとフリップブック UV は使わず手続きの形だけを描き、粒の深度順は並べ替えない。
+        // 連番画像のある粒は直描画し、番号のない粒は手続きの形で描く。深度順には並べ替えない。
         // 詰めは atomic の順なので描く順が毎フレーム変わりうる。重なりの順に依る premultiplied のエミッタは DrawInSlotOrder を選ぶ。
-        const auto drawBlend = [&](uint32_t blend, const FrameDescriptorAllocation& directSet,
-                                   const FrameDescriptorAllocation& compactSet)
+        const auto drawBlend = [&](uint32_t blend, bool bReactive, const FrameDescriptorAllocation& compactSet)
         {
             bool bDrawCompactDirect = bHasCompactEmitters[blend];
-            if (bDrawCompactDirect && bUseIndirect)
+            if (bDrawCompactDirect && bUseIndirect && compactSet.IsValid())
             {
                 const uint32_t bucket = GpuParticleDrawBucket(m_DrawPass, blend);
                 const uint64_t commandOffset = offsetof(GpuParticleDrawArgs, Commands) +
@@ -687,25 +811,31 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
-            bool bDirectBound = false;
+            const RHI::IDescriptorSet* boundSet = nullptr;
             for (uint32_t slotOrder = 0; slotOrder < 2; ++slotOrder)
             {
-                if (slotOrder == 0u && !bDrawCompactDirect)
+                for (const GpuParticleEmitterFrame* frame : drawEmitters)
                 {
-                    continue;
-                }
-                for (const GpuEmitterParams& emitter : emitters)
-                {
+                    const GpuEmitterParams& emitter = frame->Params;
                     const uint32_t emitterBlend = (emitter.RenderFlags >> kGpuEmitterRenderBlendShift) & kGpuEmitterRenderBlendMask;
                     const uint32_t emitterSlotOrder = (emitter.RenderFlags >> kGpuEmitterRenderSlotOrderShift) & kGpuEmitterRenderSlotOrderMask;
-                    if (emitterBlend != blend || emitterSlotOrder != slotOrder)
+                    const bool bFlipbook = frame->FlipbookIndex != kInvalidParticleFlipbook;
+                    if (emitterBlend != blend || emitterSlotOrder != slotOrder ||
+                        (!bFlipbook && slotOrder == 0u && !bDrawCompactDirect))
                     {
                         continue;
                     }
-                    if (!bDirectBound)
+                    const FlipbookDraw& draw = bFlipbook ? flipbooks[frame->FlipbookIndex] : procedural;
+                    const FrameDescriptorAllocation& directSet = bReactive ? draw.Reactive : draw.Color;
+                    // 反応マスクが必要な画像で記述子や定数が欠けたら、色だけが残らないようにする。
+                    if (!directSet.IsValid() || (bFlipbook && blend == 0u && bReactivePrepared && !draw.Reactive.IsValid()))
+                    {
+                        continue;
+                    }
+                    if (boundSet != directSet.Set.get())
                     {
                         commands.SetDescriptorSet(directSet.Set, 0);
-                        bDirectBound = true;
+                        boundSet = directSet.Set.get();
                     }
                     commands.DrawInstanced(6, emitter.Capacity, 0, emitter.PoolOffset);
                 }
@@ -716,7 +846,7 @@ namespace NorvesLib::Core::Rendering
             if (bHasBlendEmitters[blend])
             {
                 commands.SetPipeline(blend == 0 ? m_PremultipliedPipeline : m_AdditivePipeline);
-                drawBlend(blend, descriptor, compactDescriptors[blend]);
+                drawBlend(blend, false, compactDescriptors[blend]);
             }
         }
         commands.EndRenderPass();
@@ -732,10 +862,10 @@ namespace NorvesLib::Core::Rendering
             reactiveScissor.bottom = static_cast<int32_t>(reactive->GetHeight());
             commands.SetViewport(reactiveViewport);
             commands.SetScissor(reactiveScissor);
-            if (m_ReactivePipeline && reactiveDescriptor.IsValid())
+            if (m_ReactivePipeline && reactiveUniform.IsValid())
             {
                 commands.SetPipeline(m_ReactivePipeline);
-                drawBlend(0u, reactiveDescriptor, reactiveCompactDescriptor);
+                drawBlend(0u, true, reactiveCompactDescriptor);
             }
             commands.EndRenderPass();
         }

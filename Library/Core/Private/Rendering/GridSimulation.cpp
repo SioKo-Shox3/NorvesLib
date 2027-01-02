@@ -1,7 +1,6 @@
 ﻿#include "Rendering/GridSimulation.h"
 #include "Container/UnorderedSet.h"
 #include "Logging/LogMacros.h"
-#include "Rendering/FrameResourceOwner.h"
 #include "Rendering/GridSimulationPlan.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/ShaderManager.h"
@@ -24,15 +23,16 @@ namespace NorvesLib::Core::Rendering
         {
             RHI::Format Format;
             const char* WindowShader;
+            const char* WindowShader3D;
             bool bExtended;
         };
 
         constexpr FormatInfo GridFormats[] = {
-            {RHI::Format::R16_FLOAT, "GridSimulation/GridWindowR16F.comp", true},
-            {RHI::Format::R16G16_FLOAT, "GridSimulation/GridWindowRG16F.comp", true},
-            {RHI::Format::R16G16B16A16_FLOAT, "GridSimulation/GridWindowRGBA16F.comp", false},
-            {RHI::Format::R32_FLOAT, "GridSimulation/GridWindowR32F.comp", false},
-            {RHI::Format::R32G32B32A32_FLOAT, "GridSimulation/GridWindowRGBA32F.comp", false}};
+            {RHI::Format::R16_FLOAT, "GridSimulation/GridWindowR16F.comp", "GridSimulation/GridWindow3DR16F.comp", true},
+            {RHI::Format::R16G16_FLOAT, "GridSimulation/GridWindowRG16F.comp", "GridSimulation/GridWindow3DRG16F.comp", true},
+            {RHI::Format::R16G16B16A16_FLOAT, "GridSimulation/GridWindowRGBA16F.comp", "GridSimulation/GridWindow3DRGBA16F.comp", false},
+            {RHI::Format::R32_FLOAT, "GridSimulation/GridWindowR32F.comp", "GridSimulation/GridWindow3DR32F.comp", false},
+            {RHI::Format::R32G32B32A32_FLOAT, "GridSimulation/GridWindowRGBA32F.comp", "GridSimulation/GridWindow3DRGBA32F.comp", false}};
         static_assert(std::size(GridFormats) == static_cast<size_t>(GridSimulationFormat::RGBA32F) + 1u);
 
         RHI::ResourceState GetGridTextureState(const RHI::ICommandList& commands, const RHI::TexturePtr& texture)
@@ -106,7 +106,7 @@ namespace NorvesLib::Core::Rendering
         {
             RHI::TexturePtr Textures[GridSimulationMaxGridsPerDomain][GridSimulationWorkBuffer + 1u];
             uint8_t WorkOwner[GridSimulationMaxGridsPerDomain] = {};
-            GridPipeline Windows[std::size(GridFormats)];
+            GridPipeline Windows[2][std::size(GridFormats)];
             Container::VariableArray<GridPipeline> Stages;
 
             // 共有する作業画像とその状態は、最初の格子の番号で引く。
@@ -131,6 +131,7 @@ namespace NorvesLib::Core::Rendering
         struct ImageOrigin
         {
             double X = 0.0;
+            double Y = 0.0;
             double Z = 0.0;
             bool bValid = false;
         };
@@ -176,6 +177,10 @@ namespace NorvesLib::Core::Rendering
         bool bInputReceived = false;
         Container::VariableArray<GridInfo> Grids;
         DomainResources Resources;
+        uint64_t MemoryBytes = 0u;
+        uint64_t LastUse = 0u;
+        bool bCanPrepare = false;
+        bool bRefused = false;
         bool bStopped = false;
 #if NORVES_ENABLE_LOGGING
         bool bWarnedFrame = false;
@@ -186,13 +191,37 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::DescriptorSetPtr> Sets;
         bool bPrepared = false;
 
+        bool IsResident() const { return static_cast<bool>(Resources.Textures[0][0]); }
+
+        const GridSimulationSettings& SettingsFor(const GridSimulationFrameInput* input) const
+        {
+            return input && input->bOverrideSettings ? input->Settings : Desc.DefaultSettings;
+        }
+
+        void Evict()
+        {
+            for (auto& grid : Resources.Textures)
+            {
+                for (auto& texture : grid)
+                {
+                    texture.reset();
+                }
+            }
+            Recorded = {};
+            Prepared = {};
+            Plan = {};
+            Sets.clear();
+            bPrepared = false;
+        }
+
         const DomainState& Published() const { return bPrepared ? Prepared : Recorded; }
 
         const GridPipeline& GetPipeline(const GridSimulationDispatch& dispatch) const
         {
             if (dispatch.Kind == GridSimulationDispatchKind::Window)
             {
-                return Resources.Windows[static_cast<size_t>(Desc.Grids[dispatch.Writes[0].Grid].Format)];
+                const auto& grid = Desc.Grids[dispatch.Writes[0].Grid];
+                return Resources.Windows[static_cast<size_t>(grid.Dimension)][static_cast<size_t>(grid.Format)];
             }
             return Resources.Stages[dispatch.StageIndex];
         }
@@ -236,12 +265,48 @@ namespace NorvesLib::Core::Rendering
         return m_Domains.size();
     }
 
+    void GridSimulation::SetMemorySettings(const GridSimulationMemorySettings& settings)
+    {
+        m_MemorySettings = settings;
+    }
+
+    const GridSimulationMemorySettings& GridSimulation::GetMemorySettings() const
+    {
+        return m_MemorySettings;
+    }
+
+    GridSimulationMemoryState GridSimulation::GetMemoryState() const
+    {
+        GridSimulationMemoryState state;
+        state.LimitBytes = m_MemorySettings.LimitBytes;
+        for (const auto& domain : m_Domains)
+        {
+            if (domain->IsResident())
+            {
+                state.UsedBytes += domain->MemoryBytes;
+                ++state.ResidentDomains;
+            }
+            else if (domain->bRefused)
+            {
+                ++state.RefusedDomains;
+            }
+        }
+        return state;
+    }
+
     bool GridSimulation::RegisterDomain(const GridSimulationDomainDesc& desc)
     {
         Container::String error;
         if (!ValidateGridSimulationDomain(desc, error))
         {
             NORVES_LOG_WARNING("GridSimulation", "%s", error.c_str());
+            return false;
+        }
+        const uint64_t bytes = GetGridSimulationMemoryBytes(desc);
+        if (bytes > m_MemorySettings.LimitBytes)
+        {
+            NORVES_LOG_WARNING("GridSimulation", "領域「%s」の画像に必要な %.9g MiB が上限の %.9g MiB を超えるため、登録できません。",
+                desc.Name.ToString().c_str(), bytes / 1048576.0, m_MemorySettings.LimitBytes / 1048576.0);
             return false;
         }
         const size_t index = FindDomain(desc.Name);
@@ -268,6 +333,7 @@ namespace NorvesLib::Core::Rendering
 
         auto domain = Container::MakeUnique<Domain>();
         domain->Desc = desc;
+        domain->MemoryBytes = bytes;
         domain->Grids.reserve(desc.Grids.size());
         domain->Desc.DefaultSettings = SanitizeGridSimulationSettings(desc.DefaultSettings);
         const Container::String prefix = "GridSimulation." + desc.Name.ToString() + ".";
@@ -438,6 +504,10 @@ namespace NorvesLib::Core::Rendering
         outState.CurrentOriginXZ[1] = origin.Z;
         outState.PreviousOriginXZ[0] = oldOrigin.X;
         outState.PreviousOriginXZ[1] = oldOrigin.Z;
+        outState.CurrentOriginY = origin.Y;
+        outState.PreviousOriginY = oldOrigin.Y;
+        outState.Dimension = entry.Desc.Grids[i].Dimension;
+        outState.Depth = GetGridSimulationGridDepth(entry.Desc, i);
         outState.CellSizeMeters = info.CellSizeMeters;
         outState.Width = GetGridSimulationGridWidth(entry.Desc, i);
         outState.Height = GetGridSimulationGridHeight(entry.Desc, i);
@@ -456,64 +526,96 @@ namespace NorvesLib::Core::Rendering
     void GridSimulation::Shutdown()
     {
         m_Domains.clear();
+        m_PreparedGeneration = {};
+        m_UpdateOrder = 0u;
         m_Sampler.reset();
         m_Device = nullptr;
     }
 
     bool GridSimulation::Domain::CreateResources(RHI::IDevice& device, ShaderManager& shaders, RHI::SamplerPtr& sampler)
     {
-        for (uint32_t i = 0; i < Grids.size(); ++i)
+        bool bChecked[std::size(GridFormats)] = {};
+        for (const auto& stage : Desc.Stages)
         {
-            const size_t formatIndex = static_cast<size_t>(Desc.Grids[i].Format);
-            const auto& format = GridFormats[formatIndex];
-            auto& window = Resources.Windows[formatIndex];
-            if (!window.Pipeline)
+            for (const auto& read : stage.Reads)
             {
-                if ((format.bExtended && !device.GetCapabilities().bShaderStorageImageExtendedFormats) ||
-                    !device.IsFormatSupported(format.Format, RHI::FormatUsage::Storage) ||
-                    !device.IsFormatSupported(format.Format, RHI::FormatUsage::Sampled) ||
-                    !window.Create(device, shaders, format.WindowShader, nullptr))
+                const auto& grid = Desc.Grids[FindGridSimulationGrid(Desc, read.Grid)];
+                const size_t formatIndex = static_cast<size_t>(grid.Format);
+                const auto& format = GridFormats[formatIndex];
+                if (!bChecked[formatIndex] && !device.IsFormatSupported(format.Format, RHI::FormatUsage::SampledLinear))
                 {
                     return false;
                 }
+                bChecked[formatIndex] = true;
             }
+        }
 
+        // 作業画像を含め、領域の全画像を作れると分かってから確保する。
+        struct PendingTexture
+        {
+            RHI::TextureDesc Desc;
+            RHI::TexturePtr* Target;
+        };
+        PendingTexture pending[GridSimulationMaxGridsPerDomain * (GridSimulationWorkBuffer + 1u)];
+        size_t count = 0;
+        for (uint32_t i = 0; i < Grids.size(); ++i)
+        {
+            const auto& grid = Desc.Grids[i];
+            const auto& format = GridFormats[static_cast<size_t>(grid.Format)];
+            if (format.bExtended && !device.GetCapabilities().bShaderStorageImageExtendedFormats)
+            {
+                return false;
+            }
             RHI::TextureDesc texture;
             texture.Width = GetGridSimulationGridWidth(Desc, i);
             texture.Height = GetGridSimulationGridHeight(Desc, i);
+            texture.Depth = GetGridSimulationGridDepth(Desc, i);
+            texture.Dimension = grid.Dimension == GridSimulationDimension::Grid3D ?
+                RHI::TextureDimension::Texture3D : RHI::TextureDimension::Texture2D;
             texture.TextureFormat = format.Format;
             texture.Usage = RHI::ResourceUsage::ShaderRead | RHI::ResourceUsage::ShaderWrite;
             for (uint8_t buffer = 0; buffer < Grids[i].BufferCount; ++buffer)
             {
                 texture.DebugName = Grids[i].Names[buffer].GetView().data();
-                Resources.Textures[i][buffer] = device.CreateTexture(texture);
-                if (!Resources.Textures[i][buffer])
-                {
-                    return false;
-                }
+                pending[count++] = {texture, &Resources.Textures[i][buffer]};
             }
-
             if (Desc.bWorldWindow)
             {
-                // 同じ形式と解像度の格子は、書き戻しが済むたびに作業画像を使い回す。
-                uint8_t owner = 0;
-                while (owner < i && (Desc.Grids[owner].Format != Desc.Grids[i].Format ||
-                    Desc.Grids[owner].DownsampleShift != Desc.Grids[i].DownsampleShift))
+                Resources.WorkOwner[i] = static_cast<uint8_t>(GetGridSimulationWorkGrid(Desc, i));
+                if (Resources.WorkOwner[i] == i)
                 {
-                    ++owner;
-                }
-                Resources.WorkOwner[i] = owner;
-                if (owner == i)
-                {
-                    const Identity workName("GridSimulationWork." + Desc.Name.ToString() + "." + Desc.Grids[i].Name.ToString());
+                    const Identity workName("GridSimulationWork." + Desc.Name.ToString() + "." + grid.Name.ToString());
                     texture.DebugName = workName.GetView().data();
-                    auto& work = Resources.Textures[i][GridSimulationWorkBuffer];
-                    work = device.CreateTexture(texture);
-                    if (!work)
-                    {
-                        return false;
-                    }
+                    pending[count++] = {texture, &Resources.Textures[i][GridSimulationWorkBuffer]};
                 }
+            }
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (!device.IsTextureSupported(pending[i].Desc))
+            {
+                return false;
+            }
+        }
+
+        for (const auto& grid : Desc.Grids)
+        {
+            const size_t formatIndex = static_cast<size_t>(grid.Format);
+            const auto& format = GridFormats[formatIndex];
+            auto& window = Resources.Windows[static_cast<size_t>(grid.Dimension)][formatIndex];
+            const char* path = grid.Dimension == GridSimulationDimension::Grid3D ? format.WindowShader3D : format.WindowShader;
+            if (!window.Pipeline && !window.Create(device, shaders, path, nullptr))
+            {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            auto& target = *pending[i].Target;
+            target = device.CreateTexture(pending[i].Desc);
+            if (!target)
+            {
+                return false;
             }
         }
 
@@ -521,7 +623,7 @@ namespace NorvesLib::Core::Rendering
         for (size_t i = 0; i < Desc.Stages.size(); ++i)
         {
             const auto& stage = Desc.Stages[i];
-            if (!Resources.Stages[i].Create(device, shaders, stage.ShaderPath, &stage))
+            if (!Resources.Stages[i].Pipeline && !Resources.Stages[i].Create(device, shaders, stage.ShaderPath, &stage))
             {
                 return false;
             }
@@ -546,7 +648,7 @@ namespace NorvesLib::Core::Rendering
 
     bool GridSimulation::Domain::EnsureResources(RHI::IDevice* device, ShaderManager* shaders, RHI::SamplerPtr& sampler)
     {
-        if (Resources.Textures[0][0])
+        if (IsResident())
         {
             return true;
         }
@@ -563,7 +665,7 @@ namespace NorvesLib::Core::Rendering
         }
         Resources = {};
         bStopped = true;
-        NORVES_LOG_WARNING("GridSimulation", "領域「%s」の画像形式、シェーダーまたはパイプラインを利用できないため、この領域を停止します。",
+        NORVES_LOG_WARNING("GridSimulation", "領域「%s」の画像形式、線形補間、シェーダーまたはパイプラインを利用できないため、この領域を停止します。",
             Desc.Name.ToString().c_str());
         return false;
     }
@@ -577,6 +679,8 @@ namespace NorvesLib::Core::Rendering
         constants.Shift[1] = dispatch.WindowShift[1];
         constants.Resolution[0] = dispatch.Width;
         constants.Resolution[1] = dispatch.Height;
+        constants.ShiftY = dispatch.WindowShift[2];
+        constants.ResolutionY = dispatch.Depth;
         std::copy_n(grid.InitialValue, 4u, constants.InitialValue);
         std::copy_n(grid.BoundaryValue, 4u, constants.BoundaryValue);
         constants.bReset = dispatch.bWindowReset ? 1u : 0u;
@@ -602,6 +706,8 @@ namespace NorvesLib::Core::Rendering
         header.Shift[1] /= divisor;
         header.Resolution[0] = dispatch.Width;
         header.Resolution[1] = dispatch.Height;
+        header.ShiftY = Desc.Grids[grid].Dimension == GridSimulationDimension::Grid3D ? common.ShiftY / divisor : 0;
+        header.ResolutionY = dispatch.Depth;
         header.CellSizeMeters = Grids[grid].CellSizeMeters;
         header.StepIndex = dispatch.StepIndex;
         header.IterationIndex = dispatch.IterationIndex;
@@ -641,11 +747,13 @@ namespace NorvesLib::Core::Rendering
         FrameUploadAllocation inputs;
         if (Prepared.Clock.StepCount > 0u && !Desc.Stages.empty())
         {
-            // 初期化では段を回さない。通常の移動量は窓の幅、高さより小さい。
+            // 初期化では段を回さない。各軸の移動量はその軸の長さより小さい。
             common.Shift[0] = static_cast<int32_t>(window.ShiftX);
             common.Shift[1] = static_cast<int32_t>(window.ShiftZ);
             common.OriginXZ[0] = static_cast<float>(window.OriginXMeters);
             common.OriginXZ[1] = static_cast<float>(window.OriginZMeters);
+            common.ShiftY = static_cast<int32_t>(window.ShiftY);
+            common.OriginY = static_cast<float>(window.OriginYMeters);
             common.StepSeconds = settings.FixedStepSeconds;
             common.InputCount = input ? static_cast<uint32_t>(std::min<size_t>(Desc.MaxInputs, input->Inputs.size())) : 0u;
             common.bReset = window.bReset ? 1u : 0u;
@@ -691,7 +799,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         const auto* input = RenderInput.Domain.IsValid() ? &RenderInput : FindInput(context, Desc.Name);
-        const auto& settings = input && input->bOverrideSettings ? input->Settings : Desc.DefaultSettings;
+        const auto& settings = SettingsFor(input);
         if (!settings.bEnabled)
         {
             if (Recorded.Window.bValid)
@@ -707,9 +815,11 @@ namespace NorvesLib::Core::Rendering
             const bool bHasCenter = input && input->bHasCenter;
             window = CalculateGridSimulationWindow(Recorded.Window,
                 bHasCenter ? input->CenterXMeters : camera.PositionX, bHasCenter ? input->CenterZMeters : camera.PositionZ,
-                Desc.CellSizeMeters, Desc.Width, Desc.Height, GetGridSimulationSnapCells(Desc), settings.WindowJumpCells);
+                Desc.CellSizeMeters, Desc.Width, Desc.Height, GetGridSimulationSnapCells(Desc), settings.WindowJumpCells,
+                bHasCenter ? input->CenterYMeters : camera.PositionY, Desc.Depth, GetGridSimulationSnapCellsY(Desc));
             if (!window.Origin.bValid || !std::isfinite(static_cast<float>(window.OriginXMeters)) ||
-                !std::isfinite(static_cast<float>(window.OriginZMeters)))
+                !std::isfinite(static_cast<float>(window.OriginZMeters)) ||
+                !std::isfinite(static_cast<float>(window.OriginYMeters)))
             {
                 return;
             }
@@ -719,20 +829,16 @@ namespace NorvesLib::Core::Rendering
             window.Origin.bValid = true;
             window.bReset = !Recorded.Window.bValid;
         }
-        if (!context.FrameResources)
-        {
-            WarnFrame();
-            return;
-        }
 
         const double dt = Recorded.Window.bValid ? context.TotalTime - Recorded.LastUpdateTime : 0.0;
-        window.bReset = window.bReset || (input && input->bReset) || dt < 0.0 || !Resources.Textures[0][0];
+        window.bReset = window.bReset || (input && input->bReset) || dt < 0.0 || !IsResident();
         Prepared = Recorded;
         Prepared.StepSeconds = settings.FixedStepSeconds;
         if (window.bReset)
         {
             window.ShiftX = 0;
             window.ShiftZ = 0;
+            window.ShiftY = 0;
             Prepared.Clock = {};
             Prepared.SimulationSeconds = 0.0;
         }
@@ -744,7 +850,8 @@ namespace NorvesLib::Core::Rendering
 
         Prepared.LastUpdateTime = context.TotalTime;
         Prepared.SimulationSeconds += Prepared.Clock.StepCount * static_cast<double>(Prepared.StepSeconds);
-        if (!window.bReset && !window.ShiftX && !window.ShiftZ && (!Prepared.Clock.StepCount || Desc.Stages.empty()))
+        if (!window.bReset && !window.ShiftX && !window.ShiftZ && !window.ShiftY &&
+            (!Prepared.Clock.StepCount || Desc.Stages.empty()))
         {
             // GPU に記録する計算がないので、段がなくても進んだ刻みを含めて時計を確定する。
             Recorded = Prepared;
@@ -758,6 +865,7 @@ namespace NorvesLib::Core::Rendering
         planInput.bReset = window.bReset;
         planInput.ShiftX = window.ShiftX;
         planInput.ShiftZ = window.ShiftZ;
+        planInput.ShiftY = window.ShiftY;
         if (!BuildGridSimulationPlan(planInput, Plan) || !EnsureResources(device, context.ShaderMgr, sampler))
         {
             return;
@@ -774,10 +882,11 @@ namespace NorvesLib::Core::Rendering
             Prepared.CurrentBuffer[i] = Plan.CurrentBuffer[i];
             for (uint8_t buffer = 0; buffer < Grids[i].BufferCount; ++buffer)
             {
-                // 窓の初期化と移動では「今」と「前」の両方を新しい原点にそろえる。
-                if (Plan.bWritten[i][buffer] && Plan.bAtNewOrigin[i][buffer])
+                // Y だけ動いたときも、読み取り可能な 2 次元画像の公開原点をそろえる。
+                auto& origin = Prepared.Origins[i][buffer];
+                if (Plan.bAtNewOrigin[i][buffer] && (Plan.bWritten[i][buffer] || origin.bValid))
                 {
-                    Prepared.Origins[i][buffer] = {window.OriginXMeters, window.OriginZMeters, true};
+                    origin = {window.OriginXMeters, window.OriginYMeters, window.OriginZMeters, true};
                 }
             }
         }
@@ -819,12 +928,56 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void GridSimulation::PlanMemory(const ViewRenderContext& context)
+    {
+        GridSimulationMemoryEntry entries[GridSimulationMaxDomains];
+        GridSimulationMemoryAction actions[GridSimulationMaxDomains];
+        const size_t count = m_Domains.size();
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& domain = *m_Domains[i];
+            const auto* input = FindInput(context, domain.Desc.Name);
+            const bool bWanted = !domain.bStopped && domain.SettingsFor(input).bEnabled;
+            entries[i] = {domain.MemoryBytes, domain.LastUse, domain.IsResident(), bWanted};
+        }
+        PlanGridSimulationMemory({entries, count}, m_MemorySettings.LimitBytes, {actions, count});
+
+        // 作成やグラフへの公開を始める前に、全領域で不要になった画像を手放す。
+        ++m_UpdateOrder;
+        using Action = GridSimulationMemoryAction;
+        for (size_t i = 0; i < count; ++i)
+        {
+            auto& domain = *m_Domains[i];
+            const auto action = actions[i];
+            domain.bCanPrepare = action == Action::Keep || action == Action::Create;
+            if (action == Action::Evict)
+            {
+                domain.Evict();
+                NORVES_LOG_WARNING("GridSimulation", "メモリの上限に収めるため、領域「%s」の画像を手放しました。",
+                    domain.Desc.Name.ToString().c_str());
+            }
+            else if (action == Action::Refuse && !domain.bRefused)
+            {
+                NORVES_LOG_WARNING("GridSimulation", "メモリの上限に収まらないため、領域「%s」の更新を見送ります。",
+                    domain.Desc.Name.ToString().c_str());
+            }
+            domain.bRefused = entries[i].bWanted && !domain.bCanPrepare;
+            if (entries[i].bWanted && domain.bCanPrepare)
+            {
+                domain.LastUse = m_UpdateOrder;
+            }
+        }
+    }
+
     void GridSimulation::Prepare(const ViewRenderContext* context, RenderGraphBuilder* builder)
     {
         const auto* camera = context ? context->GetActiveCamera() : nullptr;
-        const bool bUpdate = camera && context->CommandList && std::isfinite(context->TotalTime) &&
+        const bool bMainView = camera && context->CommandList && std::isfinite(context->TotalTime) &&
             (!context->MainCamera || camera->CameraId == context->MainCamera->CameraId);
-        if (bUpdate)
+        const bool bUpdate = bMainView && context->FrameResources && context->FrameResources->IsRecording();
+        // Setup と Declare が同じフレームで呼ばれたら、先に準備した画像と記述子を使う。
+        const bool bReuse = bUpdate && context->FrameResources->IsCurrent(m_PreparedGeneration);
+        if (bUpdate && !bReuse)
         {
             // ほかのカメラでは入力を消費しない。最後の登録を外すときはサンプラーも手放す。
             for (size_t i = m_Domains.size(); i > 0; --i)
@@ -839,21 +992,32 @@ namespace NorvesLib::Core::Rendering
                     domain.bInputReceived = false;
                 }
             }
+            PlanMemory(*context);
+            m_PreparedGeneration = context->FrameResources->GetGeneration();
         }
+
         bool bDeclared = false;
         for (auto& domain : m_Domains)
         {
-            // 前のグラフが宣言だけで終わった場合も、今回の準備は記録済みの状態から始める。
-            domain->bPrepared = false;
-            domain->Sets.clear();
-            domain->Plan.Dispatches.clear();
-            if (bUpdate)
+            if (!bReuse)
             {
-                try
+                // 前のグラフが宣言だけで終わった場合も、記録済みの状態から始める。
+                domain->bPrepared = false;
+                domain->Sets.clear();
+                domain->Plan.Dispatches.clear();
+                if (bUpdate && domain->bCanPrepare)
                 {
-                    domain->Prepare(*context, *camera, m_Device, m_Sampler);
+                    try
+                    {
+                        domain->Prepare(*context, *camera, m_Device, m_Sampler);
+                    }
+                    catch (const std::exception&)
+                    {
+                        domain->WarnFrame();
+                    }
                 }
-                catch (const std::exception&)
+                else if (bMainView && !bUpdate && !domain->bStopped &&
+                    domain->SettingsFor(FindInput(*context, domain->Desc.Name)).bEnabled)
                 {
                     domain->WarnFrame();
                 }
@@ -932,8 +1096,10 @@ namespace NorvesLib::Core::Rendering
             Sets[i]->Update();
             commands.SetPipeline(GetPipeline(dispatch).Pipeline);
             commands.SetDescriptorSet(Sets[i], 0u);
-            commands.Dispatch((dispatch.Width + GridSimulationGroupSize - 1u) / GridSimulationGroupSize,
-                (dispatch.Height + GridSimulationGroupSize - 1u) / GridSimulationGroupSize, 1u);
+            const bool b3D = Desc.Grids[dispatch.Writes[0].Grid].Dimension == GridSimulationDimension::Grid3D;
+            const uint32_t size = b3D ? GridSimulationGroupSize3D : GridSimulationGroupSize;
+            commands.Dispatch((dispatch.Width + size - 1u) / size, (dispatch.Height + size - 1u) / size,
+                b3D ? (dispatch.Depth + size - 1u) / size : 1u);
         }
 
         for (uint8_t grid = 0; grid < Grids.size(); ++grid)
