@@ -224,6 +224,7 @@ namespace NorvesLib::RHI::Vulkan
         void ThrowIfFatalResult(vk::Result result, const char* site, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
+        bool IsTextureSupported(const TextureDesc& desc) const noexcept override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
         /** @brief 試験専用。論理デバイスで有効でない機能を true にしてはいけない（偽るのは false へだけ）。 */
         void SetCapabilitiesForTesting(const DeviceCapabilities& capabilities) { m_Capabilities = capabilities; }
@@ -623,8 +624,8 @@ namespace NorvesLib::RHI::Vulkan
         void DetectCapabilities();
         void DetectSparseFormatProperties();
 
-        // sparse テクスチャを作れるか確かめる（作れない理由はログに出す）
-        bool ValidateSparseTextureDesc(const TextureDesc &desc) const;
+        // sparse の条件を調べ、形式ごとの上限を返す。作成時だけ失敗の理由を記録する。
+        bool ValidateSparseTextureDesc(const TextureDesc& desc, bool bLogErrors, vk::ImageFormatProperties& limits) const;
 
         // sparse の塊を切り出す DeviceLocal のメモリタイプを選ぶ（失敗の理由はログに出す）
         bool FindSparseMemoryType(uint32_t &outMemoryTypeIndex);
