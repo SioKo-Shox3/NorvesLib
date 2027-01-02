@@ -26376,3 +26376,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR49-LIQUID-BAKE 要起票: `Tools/AssetCook/FluidLiquidBaker.cpp:410–426` で、呼び出し元が `JobSystem::Get().Initialize(2)` を済ませてから `BakeFluidLiquidSpecFile` を2スレッドで呼ぶと、終了時に共有の `JobSystem` も停止し、`GetWorkerThreadCount()` が0になります。
 - W9-WR49-LIQUID-BAKE 要起票: `StepFall.liquid.json` の `surface.particle_radius_cells` を0.50、`surface.smoothing_iterations` を0にして焼くと、コマ番号2、13、18、58で面法線と重心で補間した頂点法線の内積が0以下の三角形が各1枚残ります（`W9-WR49-LIQUID-BAKE-U7-verify.txt:48–51`）。
+- U1 90 度単位の向きで cos と sin をちょうどの値にし、判定と外接矩形で共有する: 着地(直し 0 回)
