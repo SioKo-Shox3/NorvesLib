@@ -26399,3 +26399,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 区画は焼いていないので、重なっていた草原の (3,1) と (3,3) が直ったことは、実物ではなくコードから判断している。裏返る候補を断る分、粗い段の三角形が前より増える区画があり得る。試験と確かめの台本は作っていない。撮影・計測の確かめは回さない決まり。
 - 人が見るところ: 焼き直した後の草原（`--scene=grassland`）で、区画 (3,1) と (3,3) のあたりを遠くから見て、地表が重なったりちらついたりしないこと。近景と外周の境に隙間が出ないこと。
 - U1 単発の cook の出力先を、読んだ入力と比べてから書き出す: 着地(直し 0 回)
+
+## 2027-01-02 W5-WR25-WATER-DESC-P1 単発の cook で、入力と同じファイルを出力先に指定されたら何も書かずに止める（run 20270102-034832・反復 1、完了）
+
+- Done: U1（b19bdd9bf）。`--out` か `--manifest` が入力と同じファイルなら、重なった入力のパスと、どちらの引数に別のパスを指定すればよいかを日本語で出して失敗する。
+  - 共通の確認 `GuardSingleCookInputs`（`SingleAssetCook.cpp:3596`）を足した。`CookSingleAsset` とナビの両方から呼ぶ。
+  - 散布は読んだファイルを `ScatterSpecCookResult::InputFiles` に残し、書き出す前に全部を比べる。
+  - 同じファイルかどうかは、既存の `GuardGeneratedOutputs`（886）→ `NormalizeAndGuardOutputs`（824）→ `SameModelFile`（803）で見る。新しい判定は作っていない。
+  - 文言は「出力先が入力ファイル「…」と重なっています。」にそろえた。モデルと環境マップの文は前のまま。
+- 種類ごとの確かめ（コードを読んだ結果。ファイル名の無い行番号は `Tools/AssetCook/SingleAssetCook.cpp`）:
+
+| 種類 | 比べる入力 | 比較の場所 | 最初の書き出し（パッケージ → マニフェスト） |
+|---|---|---|---|
+| raw | `--input` | 4427 | 281 → 282（310 から呼ぶ） |
+| texture | `--input`。無ければ `--orm-*` の画像の全部（4415 で集める） | 4427 | 281 → 282（492 から呼ぶ） |
+| audio | `--input` と、読み込んだ取り込み設定のファイル | 4427、取り込み設定は 2650 | 2695 → 2696 |
+| 草の場 | `--input` | 4427 | 3066 → 3067 |
+| 散布 | `--input` の JSON（規則と配置の一覧の両方）、読み込んだ `.edits.json`、参照地形のファイルの全部 | 4427（`--input`）と 3230（全部） | 3299 → 3300 |
+| ナビ | `--input` | `NavCooker.cpp:800` | `NavCooker.cpp:861` → `862` |
+
+- 出力が変わらないこと: 散布の `InputFiles` は元データのハッシュを計算した後に作る（`ScatterSpec.cpp:780`・`793` の後の `796`〜`803`、`ScatterPlacementList.cpp:741` の後の `745`〜`748`）。ほかの種類は書き出す前に比較を足しただけで、`CookerRevisions.h` は変えていない。
+- 文書: `Docs/Architecture/AssetCookWorkflow.md` の「単発の cook の出力先」に、止まる条件と、種類ごとに比べる入力の表を足した。
+- 確かめ: `verify` の AssetCook と ImpostorBaker（Debug）のビルドが終了コード 0、警告なし。`git diff --numstat` は行末を無視してもしなくても一致。Game は AssetCook を使わないのでビルドしていない。
+- 証拠: `.harness/relay/W5-WR25-WATER-DESC-P1.verify/verify-1.txt`、`.harness/relay/W5-WR25-WATER-DESC-P1-U1-verify.txt`。
+- 採った判断: `CookSingleAsset` の確認は、挙げられた種類だけでなく、ここを通る全部の種類に効かせた。材質の `--manifest` も `--input` と比べるようになった。
+- Notes: AssetCook は実際には動かしていない。止まることと出力が同じことは、コードを読んで確かめた。草の場とナビが JSON の中で参照する別ファイルは比べない（範囲の外）。`W5-WR25-WATER-DESC` のブランチは同じ 2 行の文言を同じ文に変えているので、そこは衝突しない見込み。
+- Next: なし。
