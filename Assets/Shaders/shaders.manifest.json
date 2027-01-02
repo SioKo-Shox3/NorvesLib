@@ -63,6 +63,7 @@
     { "file": "board2d.frag", "stage": "pixel", "entry": "main" },
     { "file": "board2d.vert", "stage": "vertex", "entry": "main" },
     { "file": "board2d_circle.frag", "stage": "pixel", "entry": "main" },
+    { "file": "board2d_flipbook.frag", "stage": "pixel", "entry": "main" },
     { "file": "board2d_ring.frag", "stage": "pixel", "entry": "main" },
     { "file": "canvas_layer_opacity.frag", "stage": "pixel", "entry": "main" },
     { "file": "cloud_layer.frag", "stage": "pixel", "entry": "main" },

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Rendering/GpuParticle/GpuParticleTypes.h"
+#include "Rendering/ParticleFlipbook.h"
 #include "Math/Matrix4x4.h"
 #include "Container/VariableArray.h"
 
@@ -155,6 +156,7 @@ namespace NorvesLib::Core::Rendering
         GpuEmitterParams Params{};        // 詰めた定数（PoolOffset・Capacity・SerialBase・SpawnCount を含む）。
         bool bEnabled = true;             // 有効の印（無効でも生きている粒の更新は続ける）。
         uint64_t SkinComponentId = 0;     // SkinSurface・Bone の源の部品。Draw.SourceMeshComponentId と同じ値で、0 は無し。
+        uint32_t FlipbookIndex = kInvalidParticleFlipbook;
     };
 
     /// 単発の放出の列。上限 kGpuParticleMaxBursts、溢れは数える。
@@ -182,6 +184,8 @@ namespace NorvesLib::Core::Rendering
         float UnscaledDeltaTime = 0.0f;                 // 同じく無倍率の時間差の合計。
         double ParticleTime = 0.0;                      // Particle のチャンネルの積算の時刻（ゲームの時間）。
         double UnscaledTime = 0.0;                      // 無倍率の積算の時刻。
+        // GPU の粒と CPU の板（BoardProxy）が共通の番号で引く表。エミッタが空でも板が使う。
+        Container::VariableArray<ParticleFlipbookFrame> Flipbooks;
 
         /// Emitters が空かどうかを返す。
         bool IsEmpty() const;
@@ -214,6 +218,7 @@ namespace NorvesLib::Core::Rendering
     inline void GpuParticleScene::Clear()
     {
         Emitters.clear();
+        Flipbooks.clear();
         CurveKeys.clear();
         SpawnJobs.clear();
         Bursts.Clear();

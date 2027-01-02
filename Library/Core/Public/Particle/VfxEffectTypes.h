@@ -218,9 +218,28 @@ namespace NorvesLib::Core::Particle
         VariableArray<VfxModule> Modules;
     };
 
+    /// @brief フリップブックの各画素が表す量。
+    enum class VfxFlipbookContent : uint32_t
+    {
+        /// RGB はアルファを掛ける前の色、A は不透明度。
+        ColorOpacity = 0,
+        /// R は密度、G は温度。
+        DensityTemperature = 1
+    };
+
+    /// @brief 正規化した温度（0～1）と、その温度での線形 RGB の組。
+    struct VfxFlipbookColorKey
+    {
+        float Position = 0.0f;
+        Math::Vector3 Color;
+    };
+
+    inline constexpr uint32_t kVfxMaxFlipbookColorKeys = 8u;
+
     struct VfxFlipbookImportSettings
     {
         Container::String Name;
+        /// Assets からの相対パス。空なら絵なし。
         Container::String Texture;
         uint32_t Columns = 1u;
         uint32_t Rows = 1u;
@@ -228,6 +247,25 @@ namespace NorvesLib::Core::Particle
         float FramesPerSecond = 0.0f;
         uint32_t StartFrame = 0u;
         bool bLoop = true;
+
+        // 以下の数値の既定値はすべて仮の値。
+        VfxFlipbookContent Content = VfxFlipbookContent::ColorOpacity;
+        /// 現在のコマから次のコマへの移動を表す絵の相対パス。空なら隣のコマを混ぜる。
+        Container::String MotionTexture;
+        /// 右と下が正。動きの値 ±1 に対応する移動量をコマの幅・高さの倍率で表す。負の倍率で向きを反転する。
+        Math::Vector2 MotionScale = Math::Vector2(1.0f, 1.0f);
+        /// 密度 1 のときの光学的な厚さ。
+        float DensityScale = 4.0f;
+        /// 色の表の値 1 に対応する発光の輝度（cd/m²）。
+        float EmissionIntensity = 1000.0f;
+        /// 多重散乱を補うために太陽光と環境光に掛ける倍率。
+        float LightScale = 1.0f;
+        /// 太陽光の散乱の偏り（Henyey-Greenstein の g）。
+        float Anisotropy = 0.3f;
+        /// 煙の散乱色（アルベド）。
+        Math::Vector3 ScatterColor = Math::Vector3(0.8f, 0.8f, 0.8f);
+        /// 温度の昇順に並べた色の表。空なら既定の表を使う。
+        VariableArray<VfxFlipbookColorKey> ColorKeys;
     };
 
     struct VfxEffectAsset

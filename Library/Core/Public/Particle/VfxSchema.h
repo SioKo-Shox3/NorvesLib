@@ -33,6 +33,8 @@ namespace NorvesLib::Core::Particle
     const VfxObjectSchema* FindVfxModuleSchemaByName(const char* name);
     const VfxObjectSchema& GetVfxEmitterSchema();
     const VfxObjectSchema& GetVfxFlipbookSchema();
+    /// @brief 温度に応じた既定の色の表を返し、点数を outCount に書く。
+    const VfxFlipbookColorKey* GetVfxDefaultFlipbookColorKeys(uint32_t& outCount);
     int32_t FindVfxParameterIndex(const VfxObjectSchema& schema, const char* name);
 
     VfxValue MakeVfxDefaultValue(const VfxParameterSchema& schema);

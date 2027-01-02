@@ -1,6 +1,7 @@
 ﻿#include "Rendering/CanvasView.h"
 #include "Rendering/DrawCommand.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/ParticleFlipbook.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -29,7 +30,7 @@ namespace NorvesLib::Core::Rendering
     {
         constexpr uint32_t MaxRetainedBoardFrameResources = 8;
         constexpr uint32_t BoardPipelineVariantCount = 3;
-        constexpr uint32_t BoardShaderKindCount = 3;
+        constexpr uint32_t BoardShaderKindCount = static_cast<uint32_t>(BoardShaderKind::Flipbook) + 1u;
         constexpr uint32_t CanvasLayerOpacityParamsSize = 16;
 
         struct SortedBoardEntry
@@ -47,6 +48,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t PipelineIndex = 0;
             BoardSampler Sampler = BoardSampler::Point;
             BoardShaderKind ShaderKind = BoardShaderKind::Standard;
+            uint32_t FlipbookIndex = kInvalidParticleFlipbook;
 
             bool operator==(const BoardBatchKey &other) const
             {
@@ -54,7 +56,8 @@ namespace NorvesLib::Core::Rendering
                        BlendModeProp == other.BlendModeProp &&
                        PipelineIndex == other.PipelineIndex &&
                        Sampler == other.Sampler &&
-                       ShaderKind == other.ShaderKind;
+                       ShaderKind == other.ShaderKind &&
+                       FlipbookIndex == other.FlipbookIndex;
             }
 
             bool operator!=(const BoardBatchKey &other) const
@@ -124,6 +127,7 @@ namespace NorvesLib::Core::Rendering
             {
             case BoardShaderKind::RadialFill:
             case BoardShaderKind::CircleMask:
+            case BoardShaderKind::Flipbook:
                 return kind;
             default:
                 return BoardShaderKind::Standard;
@@ -167,7 +171,7 @@ namespace NorvesLib::Core::Rendering
             return opacity;
         }
 
-        RHI::DescriptorSetDesc CreateBoardDescriptorSetDesc()
+        RHI::DescriptorSetDesc CreateBoardDescriptorSetDesc(BoardShaderKind shaderKind)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
 
@@ -176,6 +180,18 @@ namespace NorvesLib::Core::Rendering
             textureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
             textureBinding.stages = RHI::ShaderStage::Pixel;
             descriptorSetDesc.bindings.push_back(textureBinding);
+
+            if (shaderKind == BoardShaderKind::Flipbook)
+            {
+                textureBinding.binding = 1;
+                descriptorSetDesc.bindings.push_back(textureBinding);
+
+                RHI::DescriptorBinding paramsBinding;
+                paramsBinding.binding = 2;
+                paramsBinding.type = RHI::ResourceBindType::ConstantBuffer;
+                paramsBinding.stages = RHI::ShaderStage::Pixel;
+                descriptorSetDesc.bindings.push_back(paramsBinding);
+            }
 
             RHI::DescriptorBinding instanceBinding;
             instanceBinding.binding = 7;
@@ -234,6 +250,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         void FillBoardInstanceData(const BoardProxy &proxy,
+                                   BoardShaderKind shaderKind,
                                    const ViewportRenderPlan &viewportPlan,
                                    GPUSceneInstanceData &outData)
         {
@@ -251,14 +268,21 @@ namespace NorvesLib::Core::Rendering
             outData.NormalMatrix[3] = proxy.Pivot.y;
             outData.NormalMatrix[4] = NormalizeBoardFlipFlag(proxy.bFlipX);
             outData.NormalMatrix[5] = NormalizeBoardFlipFlag(proxy.bFlipY);
-            outData.NormalMatrix[6] = proxy.UVRect.x;
-            outData.NormalMatrix[7] = proxy.UVRect.y;
-            outData.NormalMatrix[8] = proxy.UVRect.z;
-            outData.NormalMatrix[9] = proxy.UVRect.w;
+
+            // 連番画像はコマ全体を使い、板ごとの経過時間と寿命から読み取るコマを決める。
+            const bool bFlipbook = shaderKind == BoardShaderKind::Flipbook;
+            const Math::Vector4 fullRect(0.0f, 0.0f, 1.0f, 1.0f);
+            const auto &uvRect = bFlipbook ? fullRect : proxy.UVRect;
+            const auto params = bFlipbook ? Math::Vector4(proxy.FlipbookAge, proxy.FlipbookLifetime, 0.0f, 0.0f)
+                                          : proxy.ShaderParams;
+            outData.NormalMatrix[6] = uvRect.x;
+            outData.NormalMatrix[7] = uvRect.y;
+            outData.NormalMatrix[8] = uvRect.z;
+            outData.NormalMatrix[9] = uvRect.w;
             // 板ごとの値を NormalMatrix[10..11] と CustomData[2..3] に格納する。
             // 頂点シェーダーは vec4(normalRows[2].zw, customData.zw) として読む。
-            outData.NormalMatrix[10] = proxy.ShaderParams.x;
-            outData.NormalMatrix[11] = proxy.ShaderParams.y;
+            outData.NormalMatrix[10] = params.x;
+            outData.NormalMatrix[11] = params.y;
 
             const BlendMode normalizedBlendMode = CanvasView::NormalizeBoardBlendMode(proxy.BlendModeProp);
             outData.ObjectColor[0] = proxy.Tint.x;
@@ -271,33 +295,43 @@ namespace NorvesLib::Core::Rendering
             outData.CustomData[1] = viewportPlan.PixelRect.Height > 0.0f
                                         ? viewportPlan.PixelRect.Height
                                         : static_cast<float>(viewportPlan.RenderHeight);
-            outData.CustomData[2] = proxy.ShaderParams.z;
-            outData.CustomData[3] = proxy.ShaderParams.w;
+            outData.CustomData[2] = params.z;
+            outData.CustomData[3] = params.w;
             // Standard の board2d.frag は fragLocalUV を読まないため、従来の -1 を保つ。
             for (float &value : outData.ShadingParams)
             {
                 value = -1.0f;
             }
 
-            // 円弧と円マスクにだけ、board2d.vert が fragLocalUV の補間に使う元の板の UV 範囲（起点 x, y、幅、高さ）を渡す。
-            const BoardShaderKind shaderKind = NormalizeBoardShaderKind(proxy.ShaderKind);
-            if (shaderKind == BoardShaderKind::RadialFill || shaderKind == BoardShaderKind::CircleMask)
+            if (bFlipbook || shaderKind == BoardShaderKind::RadialFill || shaderKind == BoardShaderKind::CircleMask)
             {
-                outData.ShadingParams[0] = proxy.LocalUVRect.x;
-                outData.ShadingParams[1] = proxy.LocalUVRect.y;
-                outData.ShadingParams[2] = proxy.LocalUVRect.z;
-                outData.ShadingParams[3] = proxy.LocalUVRect.w;
+                const auto &localRect = bFlipbook ? fullRect : proxy.LocalUVRect;
+                outData.ShadingParams[0] = localRect.x;
+                outData.ShadingParams[1] = localRect.y;
+                outData.ShadingParams[2] = localRect.z;
+                outData.ShadingParams[3] = localRect.w;
             }
         }
 
         BoardBatchKey MakeBoardBatchKey(const BoardProxy &proxy)
         {
             BoardBatchKey key;
-            key.Texture = proxy.Texture;
             key.BlendModeProp = CanvasView::NormalizeBoardBlendMode(proxy.BlendModeProp);
             key.PipelineIndex = GetBoardBlendPipelineIndex(key.BlendModeProp);
-            key.Sampler = NormalizeBoardSampler(proxy.Sampler);
-            key.ShaderKind = NormalizeBoardShaderKind(proxy.ShaderKind);
+            key.FlipbookIndex = proxy.FlipbookIndex;
+            if (key.FlipbookIndex != kInvalidParticleFlipbook)
+            {
+                key.Sampler = BoardSampler::LinearMipClamp;
+                key.ShaderKind = BoardShaderKind::Flipbook;
+            }
+            else
+            {
+                key.Texture = proxy.Texture;
+                key.Sampler = NormalizeBoardSampler(proxy.Sampler);
+                key.ShaderKind = proxy.ShaderKind == BoardShaderKind::Flipbook
+                                     ? BoardShaderKind::Standard
+                                     : NormalizeBoardShaderKind(proxy.ShaderKind);
+            }
             return key;
         }
 
@@ -317,6 +351,7 @@ namespace NorvesLib::Core::Rendering
             command.Draw.MaterialBlendMode = key.BlendModeProp;
             command.Draw.MaterialIndex = EncodeBoardDrawVariant(key.Sampler, key.ShaderKind);
             command.Draw.Texture = key.Texture;
+            command.Draw.ParticleFlipbookIndex = key.FlipbookIndex;
             command.Draw.ObjectId = proxy.ObjectId;
             command.SortKey = proxy.SortKey;
             return command;
@@ -562,16 +597,93 @@ namespace NorvesLib::Core::Rendering
         }
 
     private:
+        struct BoardBindings
+        {
+            RHI::TexturePtr Texture;
+            RHI::TexturePtr MotionTexture;
+            RHI::BufferPtr FlipbookBuffer;
+            uint32_t FlipbookOffset = 0;
+        };
+
+        bool PrepareBoardFlipbook(uint32_t index, ViewRenderContext &context,
+                                  CanvasView::RetainedBoardFrameResources &retainedResources,
+                                  BoardBindings &bindings)
+        {
+            if (!context.SnapshotScene || !context.Resources.Textures)
+            {
+                return false;
+            }
+            const auto &flipbooks = context.SnapshotScene->GpuParticles.Flipbooks;
+            if (index >= flipbooks.size() || flipbooks[index].State != ParticleFlipbookState::Ready ||
+                !flipbooks[index].Texture.IsValid())
+            {
+                return false;
+            }
+
+            ParticleFlipbookFrame frame = flipbooks[index];
+            bindings.Texture = context.Resources.Textures->GetRHITexturePtr(frame.Texture);
+            if (!bindings.Texture)
+            {
+                return false;
+            }
+
+            if (frame.Interpolation == ParticleFlipbookInterpolation::Motion)
+            {
+                if (frame.MotionTexture.IsValid())
+                {
+                    bindings.MotionTexture = context.Resources.Textures->GetRHITexturePtr(frame.MotionTexture);
+                }
+                if (!bindings.MotionTexture)
+                {
+                    // 同じ写しを読むほかの描画に影響しないよう、この命令の分だけ補間方式を変える。
+                    frame.Interpolation = ParticleFlipbookInterpolation::Blend;
+                }
+            }
+            if (!bindings.MotionTexture)
+            {
+                bindings.MotionTexture = m_Owner->m_BoardFallbackWhiteTexture;
+            }
+
+            const auto params = BuildParticleFlipbookGpuParams(frame, MakeDisplayParticleFlipbookLighting());
+            if (params.Grid[2] == 0u)
+            {
+                return false;
+            }
+            if (context.FrameResources)
+            {
+                const auto allocation = context.FrameResources->AllocateConstants(params);
+                if (!allocation.IsValid())
+                {
+                    return false;
+                }
+                bindings.FlipbookBuffer = allocation.Buffer;
+                bindings.FlipbookOffset = allocation.GetOffset32();
+            }
+            else
+            {
+                bindings.FlipbookBuffer = context.Device->CreateBuffer(
+                    RHI::BufferDesc(sizeof(params), RHI::ResourceUsage::ConstantBuffer, true, "CanvasBoardFlipbookParams"));
+                if (!bindings.FlipbookBuffer)
+                {
+                    return false;
+                }
+                bindings.FlipbookBuffer->Update(&params, sizeof(params), 0u);
+                CanvasView::AddRetainedConstantBuffer(retainedResources, bindings.FlipbookBuffer);
+            }
+            return true;
+        }
+
         // 板 1 枚の記述子セットを用意する。フレームの持ち主がいればこの描画の分を借りる（借りたフレームの回収まで
         // 使えるので保持は要らない）。持ち主の無い文脈では使い回さないセットを作り、保持の組に入れて持つ
         RHI::DescriptorSetPtr CreateBoardDescriptorSet(ViewRenderContext& context,
                                                        CanvasView::RetainedBoardFrameResources &retainedResources,
-                                                       const RHI::TexturePtr &texture,
+                                                       BoardShaderKind shaderKind,
+                                                       const BoardBindings &bindings,
                                                        const RHI::SamplerPtr &sampler)
         {
             if (!context.Device ||
                 !context.InstanceDataBuffer ||
-                !texture ||
+                !bindings.Texture ||
                 !sampler)
             {
                 return nullptr;
@@ -580,14 +692,21 @@ namespace NorvesLib::Core::Rendering
             RHI::DescriptorSetPtr descriptorSet;
             if (FrameResourceLane* frameResources = context.FrameResources)
             {
-                if (m_Owner && m_Owner->m_BoardDescriptorSetLayout)
+                const bool bFlipbook = shaderKind == BoardShaderKind::Flipbook;
+                auto &layout = bFlipbook ? m_Owner->m_BoardFlipbookDescriptorSetLayout
+                                         : m_Owner->m_BoardDescriptorSetLayout;
+                if (bFlipbook && !layout)
                 {
-                    descriptorSet = frameResources->AllocateDescriptorSet(m_Owner->m_BoardDescriptorSetLayout).Set;
+                    layout = context.Device->GetOrCreateDescriptorSetLayout(CreateBoardDescriptorSetDesc(shaderKind));
+                }
+                if (layout)
+                {
+                    descriptorSet = frameResources->AllocateDescriptorSet(layout).Set;
                 }
             }
             else
             {
-                descriptorSet = context.Device->CreateDescriptorSet(CreateBoardDescriptorSetDesc());
+                descriptorSet = context.Device->CreateDescriptorSet(CreateBoardDescriptorSetDesc(shaderKind));
                 if (descriptorSet)
                 {
                     retainedResources.DescriptorSets.push_back(descriptorSet);
@@ -595,12 +714,19 @@ namespace NorvesLib::Core::Rendering
             }
             if (!descriptorSet)
             {
-                NORVES_LOG_ERROR("CanvasView", "板の記述子セットを用意できないため、このフレームは残りの板を描きません");
+                NORVES_LOG_ERROR("CanvasView", "板の記述子セットを用意できません");
                 return nullptr;
             }
 
-            descriptorSet->BindTexture(0, texture);
+            descriptorSet->BindTexture(0, bindings.Texture);
             descriptorSet->BindSampler(0, sampler);
+            if (shaderKind == BoardShaderKind::Flipbook)
+            {
+                descriptorSet->BindTexture(1, bindings.MotionTexture);
+                descriptorSet->BindSampler(1, sampler);
+                descriptorSet->BindConstantBuffer(2, bindings.FlipbookBuffer, bindings.FlipbookOffset,
+                                                  sizeof(GpuParticleFlipbookParams));
+            }
             descriptorSet->BindStorageBuffer(7,
                                              context.InstanceDataBuffer,
                                              0,
@@ -636,7 +762,7 @@ namespace NorvesLib::Core::Rendering
 
             constexpr const char *pixelShaderFiles[BoardShaderKindCount] =
             {
-                "board2d.frag", "board2d_ring.frag", "board2d_circle.frag"
+                "board2d.frag", "board2d_ring.frag", "board2d_circle.frag", "board2d_flipbook.frag"
             };
             constexpr BlendMode boardBlendModes[BoardPipelineVariantCount] =
             {
@@ -669,7 +795,7 @@ namespace NorvesLib::Core::Rendering
                 pipelineDesc.depthStencilState.depthTestEnable = false;
                 pipelineDesc.depthStencilState.depthWriteEnable = false;
                 pipelineDesc.renderPass = renderPass;
-                pipelineDesc.descriptorSetLayouts.push_back(CreateBoardDescriptorSetDesc());
+                pipelineDesc.descriptorSetLayouts.push_back(CreateBoardDescriptorSetDesc(shaderKind));
                 pipelineDesc.blendState.attachments.push_back(
                     CanvasView::CreateBoardBlendAttachmentDesc(boardBlendModes[blendIndex], shaderKind));
                 pipeline = context.Device->CreateGraphicsPipeline(pipelineDesc);
@@ -707,22 +833,34 @@ namespace NorvesLib::Core::Rendering
             {
                 const uint32_t variant = command.Draw.MaterialIndex;
                 const uint32_t blendIndex = GetBoardBlendPipelineIndex(command.Draw.MaterialBlendMode);
+                const BoardShaderKind shaderKind = DecodeBoardDrawShaderKind(variant);
                 const RHI::PipelinePtr pipeline = GetOrCreateBoardPipeline(table, renderPass, context, retainedResources,
-                                                                           blendIndex, DecodeBoardDrawShaderKind(variant));
+                                                                           blendIndex, shaderKind);
                 if (!pipeline)
                 {
                     continue;
                 }
                 const RHI::SamplerPtr sampler = m_Owner->GetBoardSampler(DecodeBoardDrawSampler(variant));
-                const RHI::TexturePtr texture = ResolveBoardTexture(command,
-                                                                    context,
-                                                                    m_Owner->m_BoardFallbackWhiteTexture);
-                RHI::DescriptorSetPtr descriptorSet = CreateBoardDescriptorSet(context,
-                                                                              retainedResources,
-                                                                              texture,
-                                                                              sampler);
+                BoardBindings bindings;
+                if (shaderKind == BoardShaderKind::Flipbook)
+                {
+                    if (!PrepareBoardFlipbook(command.Draw.ParticleFlipbookIndex, context, retainedResources, bindings))
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    bindings.Texture = ResolveBoardTexture(command, context, m_Owner->m_BoardFallbackWhiteTexture);
+                }
+                RHI::DescriptorSetPtr descriptorSet =
+                    CreateBoardDescriptorSet(context, retainedResources, shaderKind, bindings, sampler);
                 if (!descriptorSet)
                 {
+                    if (shaderKind == BoardShaderKind::Flipbook)
+                    {
+                        continue;
+                    }
                     return;
                 }
 
@@ -730,7 +868,11 @@ namespace NorvesLib::Core::Rendering
                 executableCommand.Pipeline = pipeline;
                 executableCommand.DescriptorSet = descriptorSet;
                 executableCommand.DescriptorSetSlot = 0;
-                retainedResources.BoundTextures.push_back(texture);
+                retainedResources.BoundTextures.push_back(bindings.Texture);
+                if (bindings.MotionTexture)
+                {
+                    retainedResources.BoundTextures.push_back(bindings.MotionTexture);
+                }
                 executableCommands.push_back(executableCommand);
             }
 
@@ -938,7 +1080,7 @@ namespace NorvesLib::Core::Rendering
                 if (opacityBuffer)
                 {
                     opacityBuffer->Update(&params, CanvasLayerOpacityParamsSize, 0u);
-                    CanvasView::AddRetainedOpacityBuffer(*m_RetainedResources, opacityBuffer);
+                    CanvasView::AddRetainedConstantBuffer(*m_RetainedResources, opacityBuffer);
                 }
                 descriptorSet = context.Device->CreateDescriptorSet(CreateCanvasLayerCompositeDescriptorSetDesc());
                 if (descriptorSet)
@@ -1081,6 +1223,7 @@ namespace NorvesLib::Core::Rendering
         m_BoardPointClampSampler.reset();
         m_BoardLinearClampSampler.reset();
         m_BoardLinearMipClampSampler.reset();
+        m_BoardFlipbookDescriptorSetLayout.reset();
         View::Shutdown();
     }
 
@@ -1338,11 +1481,11 @@ namespace NorvesLib::Core::Rendering
         for (const SortedBoardEntry &entry : sortedBoards)
         {
             const BoardProxy &proxy = *entry.Proxy;
+            const BoardBatchKey batchKey = MakeBoardBatchKey(proxy);
             GPUSceneInstanceData instanceData;
-            FillBoardInstanceData(proxy, viewportPlan, instanceData);
+            FillBoardInstanceData(proxy, batchKey.ShaderKind, viewportPlan, instanceData);
             const uint32_t instanceIndex = static_cast<uint32_t>(m_BoardInstanceData.size());
             m_BoardInstanceData.push_back(instanceData);
-            const BoardBatchKey batchKey = MakeBoardBatchKey(proxy);
 
             if (!m_bBoardInstanceBatchingEnabled)
             {
@@ -1444,11 +1587,11 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    void CanvasView::AddRetainedOpacityBuffer(RetainedBoardFrameResources &resources, RHI::BufferPtr buffer)
+    void CanvasView::AddRetainedConstantBuffer(RetainedBoardFrameResources &resources, RHI::BufferPtr buffer)
     {
         if (buffer)
         {
-            resources.OpacityBuffers.push_back(buffer);
+            resources.ConstantBuffers.push_back(buffer);
         }
     }
 
@@ -1540,7 +1683,8 @@ namespace NorvesLib::Core::Rendering
         // 描かない（持ち主の無い文脈はレイアウトを使わない）
         if (!m_BoardDescriptorSetLayout)
         {
-            m_BoardDescriptorSetLayout = device->GetOrCreateDescriptorSetLayout(CreateBoardDescriptorSetDesc());
+            m_BoardDescriptorSetLayout =
+                device->GetOrCreateDescriptorSetLayout(CreateBoardDescriptorSetDesc(BoardShaderKind::Standard));
         }
         if (!m_LayerCompositeDescriptorSetLayout)
         {
