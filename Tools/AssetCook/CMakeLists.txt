@@ -154,6 +154,10 @@ add_library(AssetCookLib STATIC
     VideoManifestMetadata.h
     VideoFrameHashes.h
     MeshCooker.cpp
+    MeshSequenceSpec.cpp
+    MeshSequenceSpec.h
+    MeshSequenceCooker.cpp
+    MeshSequenceCooker.h
     MeshProcessing.cpp
     MeshSurfaceDeviation.cpp
     HeightfieldImport.cpp

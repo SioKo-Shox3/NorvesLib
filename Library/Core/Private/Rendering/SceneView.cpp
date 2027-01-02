@@ -15,6 +15,7 @@
 #include "Rendering/ImpostorGBufferPass.h"
 #include "Rendering/GrassPass.h"
 #include "Rendering/WorldFieldPass.h"
+#include "Rendering/GridSimulationPass.h"
 #include "Rendering/SkyAtmospherePass.h"
 #include "Rendering/SkyOcclusionMapPass.h"
 #include "Rendering/OverheadHeightMapPass.h"
@@ -75,6 +76,12 @@ namespace NorvesLib::Core::Rendering
             return bFlip ? 1.0f : 0.0f;
         }
 
+        bool UsesWorldBoardFlipbook(const BoardProxy &proxy)
+        {
+            return proxy.Space == BoardSpace::WorldSpace && proxy.RenderSubtype == BoardRenderSubtype::Standard &&
+                   proxy.FlipbookIndex != kInvalidParticleFlipbook;
+        }
+
         void FillWorldBoardInstanceData(const BoardProxy &proxy,
                                         GPUSceneInstanceData &outData)
         {
@@ -92,10 +99,12 @@ namespace NorvesLib::Core::Rendering
             outData.NormalMatrix[3] = proxy.Pivot.y;
             outData.NormalMatrix[4] = NormalizeBoardFlipFlag(proxy.bFlipX);
             outData.NormalMatrix[5] = NormalizeBoardFlipFlag(proxy.bFlipY);
-            outData.NormalMatrix[6] = proxy.UVRect.x;
-            outData.NormalMatrix[7] = proxy.UVRect.y;
-            outData.NormalMatrix[8] = proxy.UVRect.z;
-            outData.NormalMatrix[9] = proxy.UVRect.w;
+            const bool bFlipbook = UsesWorldBoardFlipbook(proxy);
+            const auto uvRect = bFlipbook ? Math::Vector4(0.0f, 0.0f, 1.0f, 1.0f) : proxy.UVRect;
+            outData.NormalMatrix[6] = uvRect.x;
+            outData.NormalMatrix[7] = uvRect.y;
+            outData.NormalMatrix[8] = uvRect.z;
+            outData.NormalMatrix[9] = uvRect.w;
             outData.NormalMatrix[10] = static_cast<float>(proxy.ImpostorAxisCellCountX);
             outData.NormalMatrix[11] = static_cast<float>(proxy.ImpostorAxisCellCountY);
 
@@ -112,6 +121,11 @@ namespace NorvesLib::Core::Rendering
             for (float &value : outData.ShadingParams)
             {
                 value = -1.0f;
+            }
+            if (bFlipbook)
+            {
+                outData.ShadingParams[0] = proxy.FlipbookAge;
+                outData.ShadingParams[1] = proxy.FlipbookLifetime;
             }
         }
 
@@ -1486,6 +1500,9 @@ namespace NorvesLib::Core::Rendering
 
         // カメラに追従する世界フィールドを、ジオメトリの描画より先に更新する。
         AddPass(MakeUnique<WorldFieldPass>());
+
+        // 登録された領域の格子を更新して、後続の描画パスに公開する。
+        AddPass(MakeUnique<GridSimulationPass>());
 
         // GBufferPass: ジオメトリ→GBuffer MRT
         GBufferPassSettings gbufferSettings;
@@ -3030,6 +3047,12 @@ namespace NorvesLib::Core::Rendering
             command.Type = DrawCommandType::DrawInstanced;
             command.Draw.PayloadKind = DrawPayloadKind::Board;
             command.Draw.BoardSubtype = proxy->RenderSubtype;
+            if (UsesWorldBoardFlipbook(*proxy))
+            {
+                // 連番画像の粒は影を落とさず、半透明の板として RT の形状と可視バッファからも外す。
+                command.Draw.ParticleFlipbookIndex = proxy->FlipbookIndex;
+                command.Draw.bCastShadow = false;
+            }
             command.Draw.VertexOffset = 6;
             command.Draw.InstanceCount = 1;
             command.Draw.FirstInstance = instanceIndex;

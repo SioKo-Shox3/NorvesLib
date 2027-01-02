@@ -13,6 +13,7 @@
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/WorldFieldTypes.h"
+#include "Rendering/GridSimulationTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
 #include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
@@ -528,6 +529,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief 手置きの水たまりの源（最大 WorldFieldPuddleMaxSources 件の値の配列）。SceneRevision に入れない。 */
         Container::VariableArray<WorldFieldPuddleSource> WorldFieldPuddleSources;
 
+        /** @brief このフレームの格子計算に使う領域ごとの設定と入力。SceneRevision に入れない。 */
+        Container::VariableArray<GridSimulationFrameInput> GridSimulationInputs;
+
         /** @brief DrawCommand とインポスターの束が参照する GPU シーンインスタンスデータ */
         Container::VariableArray<GPUSceneInstanceData> InstanceData;
 
@@ -649,6 +653,7 @@ namespace NorvesLib::Core::Rendering
             WorldFieldInteractors.clear();
             WorldFieldDrynessSources.clear();
             WorldFieldPuddleSources.clear();
+            GridSimulationInputs.clear();
             TransparentCommandRange = CommandRange{};
             InstanceData.clear();
 #if NORVES_ENABLE_STATS

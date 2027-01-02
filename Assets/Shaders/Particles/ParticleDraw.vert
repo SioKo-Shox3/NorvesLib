@@ -5,7 +5,7 @@
 // GPU の粒を板または速度に沿った筋として描く。
 
 layout(location = 0) out vec2 vQuadUV;
-layout(location = 1) out vec4 vColor;
+layout(location = 1) out vec4 vParticleColor;
 layout(location = 2) out vec3 vWorldPos;
 layout(location = 3) flat out uint vEmitterIndex;
 layout(location = 4) flat out uint vOrientation;
@@ -13,6 +13,7 @@ layout(location = 5) out float vStreakAspect;
 layout(location = 6) flat out float vFlipbookPhase;
 layout(location = 7) flat out float vFlipbookSeed;
 layout(location = 8) flat out uint vParticleSerial;
+layout(location = 9) flat out vec2 vAgeLifetime;
 
 const vec2 kParticleCorners[6] = vec2[](
     vec2(-1.0, -1.0),
@@ -27,7 +28,7 @@ void main()
     // 無効な粒はすべての頂点を同じ画面外の点に置く。
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vQuadUV = vec2(0.0);
-    vColor = vec4(0.0);
+    vParticleColor = vec4(0.0);
     vWorldPos = vec3(0.0);
     vEmitterIndex = 0u;
     vOrientation = 0u;
@@ -35,6 +36,7 @@ void main()
     vFlipbookPhase = -1.0;
     vFlipbookSeed = 0.0;
     vParticleSerial = 0u;
+    vAgeLifetime = vec2(0.0);
 
     uint instanceIndex = uint(gl_InstanceIndex);
     uint slot = instanceIndex;
@@ -67,6 +69,12 @@ void main()
     }
 
     GpuEmitterParams e = drawEmitters.emitters[emitterIndex];
+    // 直描画する粒が詰めた列にも残っていた場合、画像なしで二重に描かない。
+    if (drawConstants.flags.w != kGpuParticleDrawSourceDirect &&
+        ((e.renderFlags >> kGpuEmitterRenderSlotOrderShift) & kGpuEmitterRenderSlotOrderMask) != 0u)
+    {
+        return;
+    }
     uint poolOffset = e.poolCapacitySeedFlags.x;
     uint capacity = e.poolCapacitySeedFlags.y;
     // 加算の桁あふれを避けて、スロットがエミッタの範囲にあるか調べる。
@@ -229,7 +237,7 @@ void main()
 
         gl_Position = clip;
         vWorldPos = worldPos;
-        vColor = vec4(look.color.rgb, look.color.a * (isHead ? headCoverage : tailCoverage));
+        vParticleColor = vec4(look.color.rgb, look.color.a * (isHead ? headCoverage : tailCoverage));
         vStreakAspect = (pixelLength + averageWidth) / averageWidth;
     }
     else
@@ -257,7 +265,7 @@ void main()
         }
         gl_Position = drawConstants.projection * drawConstants.view * vec4(worldPos, 1.0);
         vWorldPos = worldPos;
-        vColor = look.color;
+        vParticleColor = look.color;
         vStreakAspect = 1.0;
     }
 
@@ -274,4 +282,5 @@ void main()
     vEmitterIndex = emitterIndex;
     vOrientation = orientation;
     vParticleSerial = p.meta.x;
+    vAgeLifetime = vec2(p.posAge.w, p.velLife.w);
 }

@@ -166,6 +166,8 @@ namespace NorvesLib::Core::Rendering
         RHI::GraphicsPipelineDesc m_ReactivePipelineDesc;
         bool m_bReactiveDeclared = false;
         RHI::PipelinePtr m_WorldBoardPipeline;
+        RHI::PipelinePtr m_WorldBoardReactivePipeline;
+        RHI::GraphicsPipelineDesc m_WorldBoardReactivePipelineDesc;
         RibbonTrailRenderer m_RibbonTrailRenderer;
         RHI::ShaderPtr m_TransparentVertexShader;
         RHI::ShaderPtr m_TransparentFragmentShader;
@@ -186,6 +188,7 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_DefaultPointShadowCubeTexture;
         RHI::TexturePtr m_DefaultMidGrayTexture;
         RHI::SamplerPtr m_DefaultLinearSampler;
+        RHI::SamplerPtr m_FlipbookSampler;
         // 高さフォグの空の放射輝度 LUT 用。VolumetricsPass と同じ設定。
         RHI::SamplerPtr m_SkyRadianceSampler;
 

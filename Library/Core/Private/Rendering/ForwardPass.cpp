@@ -2,10 +2,12 @@
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DepthConvention.h"
 #include "Rendering/EnvironmentGpuParams.h"
+#include "Rendering/FrameResourceOwner.h"
 #include "Rendering/GBufferPass.h"
 #include "Rendering/HeightFogGpuParams.h"
 #include "Rendering/LightingPass.h"
 #include "Rendering/LightingPassGpuTypes.h"
+#include "Rendering/ParticleFlipbook.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
@@ -48,6 +50,100 @@ namespace NorvesLib::Core::Rendering
 
         // 板の空の放射輝度 LUT の binding。world_board.frag と同じ。
         constexpr uint32_t WorldBoardHeightFogSkyBindingIndex = 2;
+
+        RHI::DescriptorSetDesc MakeWorldBoardDescriptorSetDesc()
+        {
+            using RHI::ResourceBindType;
+            using RHI::ShaderStage;
+            RHI::DescriptorSetDesc desc;
+            desc.bindings = {
+                {0, ResourceBindType::ConstantBuffer, ShaderStage::Vertex | ShaderStage::Pixel},
+                {1, ResourceBindType::CombinedImageSampler, ShaderStage::Pixel},
+                {WorldBoardHeightFogSkyBindingIndex, ResourceBindType::CombinedImageSampler, ShaderStage::Pixel},
+                {3, ResourceBindType::CombinedImageSampler, ShaderStage::Pixel},
+                {4, ResourceBindType::ConstantBuffer, ShaderStage::Pixel},
+                {5, ResourceBindType::CombinedImageSampler, ShaderStage::Pixel},
+                {7, ResourceBindType::StructuredBuffer, ShaderStage::Vertex}
+            };
+            return desc;
+        }
+
+        const ParticleFlipbookFrame* GetReadyBoardFlipbook(const ViewRenderContext& context, const DrawParams& draw)
+        {
+            if (draw.BoardSubtype != BoardRenderSubtype::Standard ||
+                draw.ParticleFlipbookIndex == kInvalidParticleFlipbook || !context.SnapshotScene)
+            {
+                return nullptr;
+            }
+            const auto& frames = context.SnapshotScene->GpuParticles.Flipbooks;
+            const uint32_t index = draw.ParticleFlipbookIndex;
+            return index < frames.size() && frames[index].State == ParticleFlipbookState::Ready
+                ? &frames[index] : nullptr;
+        }
+
+        struct WorldBoardFlipbook
+        {
+            RHI::TexturePtr Texture;
+            RHI::TexturePtr Motion;
+            RHI::BufferPtr Constants;
+            uint32_t Offset = 0;
+            bool bPrepared = false;
+
+            void Prepare(ViewRenderContext& context, ParticleFlipbookFrame frame, const ParticleFlipbookLighting& lighting)
+            {
+                // 主画像を取得できない場合も、同じ番号の板でフレーム内の結果を揃える。
+                bPrepared = true;
+                auto* textures = context.Resources.Textures;
+                if (!textures || !frame.Texture.IsValid())
+                {
+                    return;
+                }
+                Texture = textures->GetRHITexturePtr(frame.Texture);
+                if (!Texture)
+                {
+                    return;
+                }
+                if (frame.Interpolation == ParticleFlipbookInterpolation::Motion)
+                {
+                    if (frame.MotionTexture.IsValid())
+                    {
+                        Motion = textures->GetRHITexturePtr(frame.MotionTexture);
+                    }
+                    if (!Motion)
+                    {
+                        frame.Interpolation = ParticleFlipbookInterpolation::Blend;
+                    }
+                }
+                const auto params = BuildParticleFlipbookGpuParams(frame, lighting);
+                if (params.Grid[2] != 0u)
+                {
+                    Upload(context, params);
+                }
+            }
+
+            void Upload(ViewRenderContext& context, const GpuParticleFlipbookParams& params)
+            {
+                if (context.FrameResources)
+                {
+                    const auto allocation = context.FrameResources->AllocateConstants(params);
+                    if (allocation.IsValid())
+                    {
+                        Constants = allocation.Buffer;
+                        Offset = allocation.GetOffset32();
+                    }
+                }
+                else if (context.Device)
+                {
+                    // フレームの持ち主がない場合は、板の定数と同様に記述子が保持するバッファを使う。
+                    Constants = context.Device->CreateBuffer(
+                        RHI::BufferDesc(sizeof(params), RHI::ResourceUsage::ConstantBuffer, true, "WorldBoardFlipbook"));
+                    if (Constants)
+                    {
+                        Constants->Update(&params, sizeof(params));
+                    }
+                }
+            }
+        };
 
         static void AddSkyOcclusionBindings(RHI::DescriptorSetDesc& descriptorSetDesc)
         {
@@ -181,7 +277,7 @@ namespace NorvesLib::Core::Rendering
             float cameraPosition[4];
             float cameraRight[4];
             float cameraUp[4];
-            float sceneColorParams[4];
+            float sceneColorParams[4]; // x はプリエクスポージャ、y は反応マスクを出す印
             GPUHeightFogParams heightFog; // 高さフォグ（Common/HeightFog.glsl の HeightFogParams）
             GPULocalFogParams localFog; // 局所霧（Common/HeightFog.glsl の LocalFogParams）
         };
@@ -332,31 +428,10 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            RHI::DescriptorSetDesc boardDescriptorSetDesc;
-
-            RHI::DescriptorBinding boardUboBinding;
-            boardUboBinding.binding = 0;
-            boardUboBinding.type = RHI::ResourceBindType::ConstantBuffer;
-            boardUboBinding.stages = RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel;
-            boardDescriptorSetDesc.bindings.push_back(boardUboBinding);
-
-            RHI::DescriptorBinding boardTextureBinding;
-            boardTextureBinding.binding = 1;
-            boardTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-            boardTextureBinding.stages = RHI::ShaderStage::Pixel;
-            boardDescriptorSetDesc.bindings.push_back(boardTextureBinding);
-
-            RHI::DescriptorBinding boardInstanceBinding;
-            boardInstanceBinding.binding = 7;
-            boardInstanceBinding.type = RHI::ResourceBindType::StructuredBuffer;
-            boardInstanceBinding.stages = RHI::ShaderStage::Vertex;
-            boardDescriptorSetDesc.bindings.push_back(boardInstanceBinding);
-            AddHeightFogSkyBinding(boardDescriptorSetDesc, WorldBoardHeightFogSkyBindingIndex);
-
             constexpr uint32_t WORLD_BOARD_UBO_SIZE = sizeof(WorldBoardForwardUBO);
             if (!m_WorldBoardUniformAllocator.Initialize(m_Device,
                                                          WORLD_BOARD_UBO_SIZE,
-                                                         boardDescriptorSetDesc))
+                                                         MakeWorldBoardDescriptorSetDesc()))
             {
                 NORVES_LOG_ERROR("ForwardPass", "Failed to initialize world-board uniform allocator");
                 return false;
@@ -471,6 +546,20 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
+            RHI::SamplerDesc flipbookSamplerDesc;
+            flipbookSamplerDesc.filterMin = RHI::FilterMode::Linear;
+            flipbookSamplerDesc.filterMag = RHI::FilterMode::Linear;
+            flipbookSamplerDesc.filterMip = RHI::FilterMode::Linear;
+            flipbookSamplerDesc.addressU = RHI::TextureAddressMode::Clamp;
+            flipbookSamplerDesc.addressV = RHI::TextureAddressMode::Clamp;
+            flipbookSamplerDesc.addressW = RHI::TextureAddressMode::Clamp;
+            m_FlipbookSampler = m_Device->CreateSampler(flipbookSamplerDesc);
+            if (!m_FlipbookSampler)
+            {
+                NORVES_LOG_ERROR("ForwardPass", "板の連番画像用サンプラーを作れませんでした");
+                return false;
+            }
+
             RHI::SamplerDesc skyRadianceSamplerDesc;
             skyRadianceSamplerDesc.filterMin = RHI::FilterMode::Linear;
             skyRadianceSamplerDesc.filterMag = RHI::FilterMode::Linear;
@@ -500,6 +589,8 @@ namespace NorvesLib::Core::Rendering
 
         m_ReactivePipeline.reset();
         m_ReactivePipelineDesc = {};
+        m_WorldBoardReactivePipeline.reset();
+        m_WorldBoardReactivePipelineDesc = {};
         m_ReactiveTargetBinder.Reset();
         m_bReactiveDeclared = false;
         m_ColorTexture = nullptr;
@@ -523,6 +614,7 @@ namespace NorvesLib::Core::Rendering
         m_DefaultPointShadowCubeTexture.reset();
         m_DefaultMidGrayTexture.reset();
         m_DefaultLinearSampler.reset();
+        m_FlipbookSampler.reset();
         m_DefaultEnvironmentBuffer.reset();
         m_SkyRadianceSampler.reset();
         m_UniformAllocator.Shutdown();
@@ -664,26 +756,33 @@ namespace NorvesLib::Core::Rendering
                 m_SkyAtmosphereRadianceHandle = skyRadianceHandle.ToResourceHandle();
             }
 
-            // このビューの半透明一覧だけを調べ、板・impostor はリアクティブの対象にしない。
+            // 連番画像の板は絵が動いても速度を書かないため、反応マスクで TAA の残像を抑える。
             const ViewRenderContext* context = builder.GetContext();
-            if (context && context->Resources.Materials)
+            if (context)
             {
                 for (const DrawCommand& command : context->GetActiveTransparentCommands())
                 {
-                    if (command.Draw.PayloadKind == DrawPayloadKind::Board ||
-                        !command.Draw.MaterialHandle.IsValid())
+                    const auto& draw = command.Draw;
+                    if (draw.PayloadKind == DrawPayloadKind::Board)
                     {
-                        continue;
+                        if (!GetReadyBoardFlipbook(*context, draw))
+                        {
+                            continue;
+                        }
                     }
-                    const MaterialResourceData* materialData =
-                        context->Resources.Materials->GetData(command.Draw.MaterialHandle);
-                    if (materialData && materialData->bWritesReactive)
+                    else
                     {
-                        // Execute で初期化する構成でも Declare 済みのハンドルを保つ。
-                        m_ReactiveTargetBinder.Initialize(context->Device);
-                        m_bReactiveDeclared = m_ReactiveTargetBinder.Declare(builder, true);
-                        break;
+                        const auto* material = context->Resources.Materials && draw.MaterialHandle.IsValid()
+                            ? context->Resources.Materials->GetData(draw.MaterialHandle) : nullptr;
+                        if (!material || !material->bWritesReactive)
+                        {
+                            continue;
+                        }
                     }
+                    // Execute で初期化する構成でも Declare 済みのハンドルを保つ。
+                    m_ReactiveTargetBinder.Initialize(context->Device);
+                    m_bReactiveDeclared = m_ReactiveTargetBinder.Declare(builder, true);
+                    break;
                 }
             }
 
@@ -773,16 +872,6 @@ namespace NorvesLib::Core::Rendering
         Container::TSharedPtr<Container::VariableArray<DrawCommand>> reactiveCommands;
         if (m_bReactiveDeclared && m_ReactiveTargetBinder.Prepare(resources))
         {
-            const RHI::RenderPassPtr renderPass = m_ReactiveTargetBinder.GetRenderPass();
-            if (!m_ReactivePipeline || m_ReactivePipelineDesc.renderPass != renderPass)
-            {
-                m_ReactivePipelineDesc.renderPass = renderPass;
-                m_ReactivePipeline = m_Device->CreateGraphicsPipeline(m_ReactivePipelineDesc);
-                if (!m_ReactivePipeline)
-                {
-                    NORVES_LOG_ERROR("ForwardPass", "リアクティブのパイプラインを作れませんでした");
-                }
-            }
             // 宣言後に描画を見送った場合も、最初の書き手のゼロクリアは実行する。
             reactiveCommands = MakeShared<Container::VariableArray<DrawCommand>>();
         }
@@ -1089,29 +1178,8 @@ namespace NorvesLib::Core::Rendering
         boardBlendAttachment.colorWriteMask = RHI::ColorWriteMask::All;
         boardPipelineDesc.blendState.attachments.push_back(boardBlendAttachment);
 
-        RHI::DescriptorSetDesc boardDescriptorSetDesc;
-
-        RHI::DescriptorBinding boardUboBinding;
-        boardUboBinding.binding = 0;
-        boardUboBinding.type = RHI::ResourceBindType::ConstantBuffer;
-        boardUboBinding.stages = RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel;
-        boardDescriptorSetDesc.bindings.push_back(boardUboBinding);
-
-        RHI::DescriptorBinding boardTextureBinding;
-        boardTextureBinding.binding = 1;
-        boardTextureBinding.type = RHI::ResourceBindType::CombinedImageSampler;
-        boardTextureBinding.stages = RHI::ShaderStage::Pixel;
-        boardDescriptorSetDesc.bindings.push_back(boardTextureBinding);
-
-        RHI::DescriptorBinding boardInstanceBinding;
-        boardInstanceBinding.binding = 7;
-        boardInstanceBinding.type = RHI::ResourceBindType::StructuredBuffer;
-        boardInstanceBinding.stages = RHI::ShaderStage::Vertex;
-        boardDescriptorSetDesc.bindings.push_back(boardInstanceBinding);
-        AddHeightFogSkyBinding(boardDescriptorSetDesc, WorldBoardHeightFogSkyBindingIndex);
-
         boardPipelineDesc.renderPass = m_ForwardRenderPass;
-        boardPipelineDesc.descriptorSetLayouts.push_back(boardDescriptorSetDesc);
+        boardPipelineDesc.descriptorSetLayouts.push_back(MakeWorldBoardDescriptorSetDesc());
 
         m_WorldBoardPipeline = m_Device->CreateGraphicsPipeline(boardPipelineDesc);
         if (!m_WorldBoardPipeline)
@@ -1119,6 +1187,14 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("ForwardPass", "Failed to create world-board forward pipeline");
             return false;
         }
+
+        m_WorldBoardReactivePipeline.reset();
+        m_WorldBoardReactivePipelineDesc = boardPipelineDesc;
+        m_WorldBoardReactivePipelineDesc.renderPass.reset();
+        auto& reactiveBlend = m_WorldBoardReactivePipelineDesc.blendState.attachments[0];
+        // 赤は 1 を出すので、被覆率を掛けてから既存値 × (1 - 被覆率) に足す。
+        reactiveBlend.srcColorBlendFactor = RHI::BlendFactor::SrcAlpha;
+        reactiveBlend.colorWriteMask = RHI::ColorWriteMask::R;
 
         if (!m_RibbonTrailRenderer.Initialize(m_Device, m_ShaderManager, m_RibbonTrailRenderPass))
         {
@@ -1275,20 +1351,64 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        bool bHasReadyFlipbook = false;
         bool bHasPhysicalMeshCommand = false;
         for (const DrawCommand& command : activeTransparentCommands)
         {
             if (command.Draw.PayloadKind != DrawPayloadKind::Board)
             {
                 bHasPhysicalMeshCommand = true;
+            }
+            else if (GetReadyBoardFlipbook(context, command.Draw))
+            {
+                bHasReadyFlipbook = true;
+            }
+            if (bHasPhysicalMeshCommand &&
+                (bHasReadyFlipbook || !context.SnapshotScene || context.SnapshotScene->GpuParticles.Flipbooks.empty()))
+            {
                 break;
             }
         }
+
+        if (reactiveCommands)
+        {
+            const RHI::RenderPassPtr renderPass = m_ReactiveTargetBinder.GetRenderPass();
+            const auto preparePipeline = [&](RHI::PipelinePtr& pipeline, RHI::GraphicsPipelineDesc& desc)
+            {
+                if (!pipeline || desc.renderPass != renderPass)
+                {
+                    desc.renderPass = renderPass;
+                    pipeline = m_Device->CreateGraphicsPipeline(desc);
+                    if (!pipeline)
+                    {
+                        NORVES_LOG_ERROR("ForwardPass", "反応マスクのパイプラインを作れませんでした");
+                    }
+                }
+            };
+            if (bHasPhysicalMeshCommand)
+            {
+                preparePipeline(m_ReactivePipeline, m_ReactivePipelineDesc);
+            }
+            if (bHasReadyFlipbook)
+            {
+                preparePipeline(m_WorldBoardReactivePipeline, m_WorldBoardReactivePipelineDesc);
+            }
+        }
+
+        // 板だけのビューでも今のフレームの拡散 IBL を使える。メッシュ専用の光源バッファは要らない。
+        const PhysicalLightingResources& published = context.PhysicalLighting;
+        const bool bCurrentLighting = context.CurrentViewport && context.CurrentViewport->HasDrawableExtent() &&
+            context.CurrentViewport->ViewId != UINT32_MAX && context.CurrentViewport->ViewportId != UINT32_MAX &&
+            published.Matches(context.FrameNumber, context.CurrentViewport->ViewId, context.CurrentViewport->ViewportId) &&
+            published.bLightingPublished;
+        const bool bBoardIblReady = bHasReadyFlipbook && bCurrentLighting && published.bIBLEnabled &&
+            published.DiffuseIrradianceTexture && published.DiffuseIrradianceSampler &&
+            std::isfinite(published.IBLIntensity) && published.IBLIntensity > 0.0f;
+
         PhysicalLightingResources physicalLighting;
         bool bShadowSamplingReady = false;
         if (bHasPhysicalMeshCommand)
         {
-            const PhysicalLightingResources& published = context.PhysicalLighting;
             const uint64_t requiredLightBytes =
                 static_cast<uint64_t>(published.LogicalLightCount) * sizeof(GPULightData);
             bool bCascadedMatricesFinite = true;
@@ -1314,12 +1434,6 @@ namespace NorvesLib::Core::Rendering
                      published.CascadedShadow.SplitDistances[splitIndex] >
                          published.CascadedShadow.SplitDistances[splitIndex - 1u]);
             }
-            const bool bHasValidViewport =
-                context.CurrentViewport != nullptr && context.CurrentViewport->HasDrawableExtent() &&
-                context.CurrentViewport->ViewId != UINT32_MAX &&
-                context.CurrentViewport->ViewportId != UINT32_MAX;
-            const uint32_t viewId = bHasValidViewport ? context.CurrentViewport->ViewId : UINT32_MAX;
-            const uint32_t viewportId = bHasValidViewport ? context.CurrentViewport->ViewportId : UINT32_MAX;
             bShadowSamplingReady =
                 published.bShadowPublished && published.ShadowMapTexture &&
                 published.ShadowSampler &&
@@ -1328,8 +1442,7 @@ namespace NorvesLib::Core::Rendering
                 published.CascadedShadow.CascadeCount == PhysicalLightingShadowCascadeCount &&
                 bCascadedMatricesFinite && bCascadedSplitsValid;
             const bool bPhysicalLightingReady =
-                bHasValidViewport && published.Matches(context.FrameNumber, viewId, viewportId) &&
-                published.bLightingPublished && published.LightBuffer &&
+                bCurrentLighting && published.LightBuffer &&
                 published.EnvironmentRadianceTexture && published.EnvironmentRadianceSampler &&
                 published.DiffuseIrradianceTexture && published.DiffuseIrradianceSampler &&
                 published.PrefilteredSpecularTexture && published.PrefilteredSpecularSampler &&
@@ -1341,15 +1454,22 @@ namespace NorvesLib::Core::Rendering
                     published.LightBuffer->GetSize();
             if (!bPhysicalLightingReady)
             {
-                NORVES_LOG_ERROR("ForwardPass",
-                                 "Physical transparent lighting publication is incomplete");
-                if (bUseRenderGraphManagedStates)
+                NORVES_LOG_ERROR("ForwardPass", "半透明メッシュの照明データが不足しています");
+                if (!bHasReadyFlipbook)
                 {
-                    EnqueueEmptyTransparentPass(context);
+                    if (bUseRenderGraphManagedStates)
+                    {
+                        EnqueueEmptyTransparentPass(context);
+                    }
+                    return;
                 }
-                return;
+                // メッシュの照明が揃わなくても連番画像は描ける。
+                bShadowSamplingReady = false;
             }
-            physicalLighting = published;
+            else
+            {
+                physicalLighting = published;
+            }
         }
 
         auto* materials = context.Resources.Materials;
@@ -1499,6 +1619,17 @@ namespace NorvesLib::Core::Rendering
 
         const FrameUploadAllocation environmentConstants = AcquireEnvironmentConstants(context);
 
+        // 同じ番号の板と反応マスクで画像と再生定数を共有する。番号なしの全ゼロ定数も一度だけ借りる。
+        WorldBoardFlipbook noFlipbook;
+        Container::VariableArray<WorldBoardFlipbook> flipbooks;
+        ParticleFlipbookLighting flipbookLighting;
+        if (bHasReadyFlipbook)
+        {
+            flipbooks.resize(context.SnapshotScene->GpuParticles.Flipbooks.size());
+            flipbookLighting = BuildSceneParticleFlipbookLighting(
+                context.SnapshotScene, context.SnapshotLightProxies, bBoardIblReady ? published.IBLIntensity : 0.0f);
+        }
+
         auto transparentCommands = MakeShared<Container::VariableArray<DrawCommand>>();
         transparentCommands->reserve(activeTransparentCommands.size());
 
@@ -1512,45 +1643,93 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
 
-                auto allocation = m_WorldBoardUniformAllocator.Allocate(context.FrameResources);
-                if (!allocation.UniformBuffer)
+                const bool bFlipbook = cmd.Draw.ParticleFlipbookIndex != kInvalidParticleFlipbook;
+                const WorldBoardFlipbook* bindings = &noFlipbook;
+                RHI::TexturePtr boardTexture;
+                if (bFlipbook)
                 {
-                    NORVES_LOG_WARNING("ForwardPass",
-                                       "World-board UBO allocation failed, skipping remaining objects");
-                    break;
-                }
-
-                allocation.Write(&worldBoardFrameUBO, sizeof(WorldBoardForwardUBO));
-
-                RHI::TexturePtr boardTexture = m_DefaultWhiteTexture;
-                if (textures && cmd.Draw.Texture.IsValid())
-                {
-                    RHI::TexturePtr resolvedTexture = textures->GetRHITexturePtr(cmd.Draw.Texture);
-                    if (resolvedTexture)
+                    const auto* frame = GetReadyBoardFlipbook(context, cmd.Draw);
+                    if (!frame)
                     {
-                        boardTexture = resolvedTexture;
+                        continue;
+                    }
+                    auto& entry = flipbooks[cmd.Draw.ParticleFlipbookIndex];
+                    if (!entry.bPrepared)
+                    {
+                        entry.Prepare(context, *frame, flipbookLighting);
+                    }
+                    bindings = &entry;
+                    boardTexture = entry.Texture;
+                }
+                else
+                {
+                    if (!noFlipbook.Constants)
+                    {
+                        noFlipbook.Upload(context, {});
+                    }
+                    if (textures && cmd.Draw.Texture.IsValid())
+                    {
+                        boardTexture = textures->GetRHITexturePtr(cmd.Draw.Texture);
+                    }
+                    if (!boardTexture)
+                    {
+                        boardTexture = m_DefaultWhiteTexture;
                     }
                 }
+                if (!bindings->Constants)
+                {
+                    continue;
+                }
 
-                allocation.DescriptorSet->BindTexture(1, boardTexture);
-                allocation.DescriptorSet->BindSampler(1, m_DefaultLinearSampler);
-                allocation.DescriptorSet->BindStorageBuffer(7,
-                                                            context.InstanceDataBuffer,
-                                                            0,
-                                                            instanceDataSize);
-                allocation.DescriptorSet->BindTexture(WorldBoardHeightFogSkyBindingIndex, heightFogSkyTexture);
-                allocation.DescriptorSet->BindSampler(WorldBoardHeightFogSkyBindingIndex, m_SkyRadianceSampler);
-                allocation.DescriptorSet->Update();
+                const auto bindBoard = [&](const RHI::DescriptorSetPtr& set)
+                {
+                    set->BindTexture(1, boardTexture);
+                    set->BindSampler(1, bFlipbook ? m_FlipbookSampler : m_DefaultLinearSampler);
+                    set->BindTexture(WorldBoardHeightFogSkyBindingIndex, heightFogSkyTexture);
+                    set->BindSampler(WorldBoardHeightFogSkyBindingIndex, m_SkyRadianceSampler);
+                    set->BindTexture(3, bindings->Motion ? bindings->Motion : m_DefaultBlackTexture);
+                    set->BindSampler(3, m_FlipbookSampler);
+                    set->BindConstantBuffer(4, bindings->Constants, bindings->Offset, sizeof(GpuParticleFlipbookParams));
+                    set->BindTexture(5, bFlipbook && bBoardIblReady ? published.DiffuseIrradianceTexture : m_DefaultBlackTexture);
+                    set->BindSampler(5, m_FlipbookSampler);
+                    set->BindStorageBuffer(7, context.InstanceDataBuffer, 0, instanceDataSize);
+                    set->Update();
+                };
 
+                auto allocation = m_WorldBoardUniformAllocator.Allocate(context.FrameResources);
+                if (!allocation.IsValid())
+                {
+                    NORVES_LOG_WARNING("ForwardPass", "板の描画定数を確保できないため、残りの描画を省きます");
+                    break;
+                }
+                allocation.Write(&worldBoardFrameUBO, sizeof(WorldBoardForwardUBO));
+                bindBoard(allocation.DescriptorSet);
                 DrawCommand drawCommand = cmd;
                 drawCommand.Pipeline = m_WorldBoardPipeline;
                 drawCommand.DescriptorSet = allocation.DescriptorSet;
                 drawCommand.DescriptorSetSlot = 0;
                 transparentCommands->push_back(drawCommand);
+
+                if (bFlipbook && reactiveCommands && m_WorldBoardReactivePipeline)
+                {
+                    auto reactiveAllocation = m_WorldBoardUniformAllocator.Allocate(context.FrameResources);
+                    if (!reactiveAllocation.IsValid())
+                    {
+                        NORVES_LOG_WARNING("ForwardPass", "板の反応マスクの描画定数を確保できませんでした");
+                        continue;
+                    }
+                    WorldBoardForwardUBO reactiveUBO = worldBoardFrameUBO;
+                    reactiveUBO.sceneColorParams[1] = 1.0f;
+                    reactiveAllocation.Write(&reactiveUBO, sizeof(reactiveUBO));
+                    bindBoard(reactiveAllocation.DescriptorSet);
+                    drawCommand.Pipeline = m_WorldBoardReactivePipeline;
+                    drawCommand.DescriptorSet = reactiveAllocation.DescriptorSet;
+                    reactiveCommands->push_back(drawCommand);
+                }
                 continue;
             }
 
-            if (!materials || !textures || !meshes)
+            if (!physicalLighting.bLightingPublished || !materials || !textures || !meshes)
             {
                 continue;
             }

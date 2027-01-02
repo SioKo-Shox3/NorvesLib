@@ -42,7 +42,11 @@ namespace NorvesLib::Core::Rendering
     inline constexpr uint32_t kGpuParticleDrawBindingHeightFogSky = 7u;
     /// 生きている粒を詰めたスロットの列は頂点で読む。
     inline constexpr uint32_t kGpuParticleDrawBindingDrawList = 8u;
-    inline constexpr uint32_t kGpuParticleDrawBindingCount = 9u;
+    /// 連番画像と動きの画像、再生・照明の定数は断片で読む。
+    inline constexpr uint32_t kGpuParticleDrawBindingFlipbook = 9u;
+    inline constexpr uint32_t kGpuParticleDrawBindingFlipbookMotion = 10u;
+    inline constexpr uint32_t kGpuParticleDrawBindingFlipbookParams = 11u;
+    inline constexpr uint32_t kGpuParticleDrawBindingCount = 12u;
 
     /// 描画の段と出力の方式。
     inline constexpr uint32_t kGpuParticleDrawPassPreTAA = 0u;

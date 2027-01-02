@@ -34,7 +34,9 @@
 # orm に別々の元画像を使う場合は、ao・roughness・metallic・occlusion の順で最初に指定のある画像を主な入力とする。
 # generate のないモデルでは、ソースの隣に取り込み設定 <ソース>.import.json があれば、その内容も印に含める。
 # 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
-# NVTRN の区画と蓋は、さらに高さ入力・NVTRN の生成と読み取りに使うソースの内容も含む。
+# NVTRN の区画と蓋の印には、高さ入力や NVTRN の生成と読み取りに使うソースに加え、
+# TerrainLayers 直下の .cpp と .h をすべて含める。TerrainMasks.cpp と TerrainMasks.h もそれぞれ存在すれば加える。
+# これらのファイルを追加・変更・削除すると印が変わる。
 # それ以外の印は AssetCook の exe の内容を含む。一覧外のソースやビルド設定・コンパイラの変更による出力差は
 # ReferenceCheck.py --cook-coverage の代表区画の焼き比べで検出する。
 # <RuntimeRoot>/.cookstate/ の stamp は今の exe による旧形式の印で、旧スクリプトとの互換用に残す。
@@ -177,6 +179,7 @@ $TerrainStampSourcePaths = @(
     "Library/ThirdParty/meshoptimizer/upstream/vfetchoptimizer.cpp"
 )
 # NVTRN の区画と蓋だけに加える。地形スペックの高さ入力から NVTRN を作り、高さ場へ戻す経路を変更検出に含める。
+# 以下のファイルは必須。EXR の読み取りと地形の層に使うソース、存在する TerrainMasks.cpp と TerrainMasks.h は実行時に追加する。
 $NvtrnTerrainStampSourcePaths = @(
     "Tools/AssetCook/HeightfieldImport.cpp",
     "Tools/AssetCook/HeightfieldImport.h",
@@ -212,7 +215,8 @@ function Resolve-RepoPath {
     return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $Path))
 }
 
-# EXR の読み取り先は取り漏れを避け、ソース全体を名前順で追加する。NVTRN の対象があるときだけ読む。
+# NVTRN の区画か蓋の印を初めて求めるときに、EXR と TerrainLayers のソースをフォルダごとに名前順で追加する。
+# 続いて TerrainMasks のファイルを .cpp、.h の順に確認する。
 function Initialize-NvtrnTerrainStampSources {
     if ($script:NvtrnTerrainSourcesInitialized) {
         return
@@ -226,6 +230,27 @@ function Initialize-NvtrnTerrainStampSources {
     }
     foreach ($sourceFile in $sourceFiles) {
         $script:NvtrnTerrainStampSourcePaths += "$relativeDir/$($sourceFile.Name)"
+    }
+
+    $relativeDir = "Tools/AssetCook/TerrainLayers"
+    $layerDir = Resolve-RepoPath $relativeDir
+    if (-not (Test-Path -LiteralPath $layerDir -PathType Container)) {
+        throw "地形の層のソースを収めたフォルダ $relativeDir が見つかりません。"
+    }
+    $sourceFiles = @(Get-ChildItem -LiteralPath $layerDir -File |
+        Where-Object { $_.Extension -in @(".cpp", ".h") } | Sort-Object -Property Name)
+    if ($sourceFiles.Count -eq 0) {
+        throw "$relativeDir 直下に地形の層のソース（.cpp または .h）が見つかりません。"
+    }
+    foreach ($sourceFile in $sourceFiles) {
+        $script:NvtrnTerrainStampSourcePaths += "$relativeDir/$($sourceFile.Name)"
+    }
+
+    # 削除も印の変化として検出するため、存在しないファイルは一覧に加えない。
+    foreach ($maskPath in @("Tools/AssetCook/TerrainMasks.cpp", "Tools/AssetCook/TerrainMasks.h")) {
+        if (Test-Path -LiteralPath (Resolve-RepoPath $maskPath) -PathType Leaf) {
+            $script:NvtrnTerrainStampSourcePaths += $maskPath
+        }
     }
     $script:NvtrnTerrainSourcesInitialized = $true
 }
@@ -256,7 +281,8 @@ function Get-TerrainImageStampTexts
 {
     param([object]$TerrainSpec, [string]$TerrainSpecPath, [string]$Context)
 
-    # AssetCook の ReadSpecPath と同じく、相対パスは地形スペックの親から解く。
+    # Tools/AssetCook/TerrainLayers/TerrainSpecInput.cpp の ReadSpecPath と同じく、
+    # 相対パスは地形スペックがあるフォルダを基準に解決する。
     # 印にはリポジトリからの相対パスを使い、別のドライブなどで相対化できないときは絶対パスを使う。
     $specDirectory = Split-Path -Parent $TerrainSpecPath
     $repoUri = [System.Uri]::new($RepoRoot + [System.IO.Path]::DirectorySeparatorChar)

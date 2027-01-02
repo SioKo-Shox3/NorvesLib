@@ -3,6 +3,7 @@
 #include "RenderTypes.h"
 #include "HighlightTag.h"
 #include "Rendering/FurTypes.h"
+#include "Rendering/ParticleFlipbook.h"
 #include "SkinnedMeshTypes.h"
 #include "MaterialTypes.h"
 #include "MeshTypes.h"
@@ -151,6 +152,7 @@ namespace NorvesLib::Core::Rendering
         // カスタムデータ
         float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // シェーダーに渡すカスタムデータ
         float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+        uint32_t ParticleFlipbookIndex = kInvalidParticleFlipbook;
     };
 
     // ========================================

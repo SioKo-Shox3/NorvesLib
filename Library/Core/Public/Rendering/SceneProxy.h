@@ -358,6 +358,11 @@ namespace NorvesLib::Core::Rendering
 
         bool bVisible = true;
 
+        // GPU の粒と同じ規則でコマを選ぶため、経過時間と寿命を秒で渡す。
+        uint32_t FlipbookIndex = kInvalidParticleFlipbook;
+        float FlipbookAge = 0.0f;
+        float FlipbookLifetime = 0.0f;
+
         static constexpr uint64_t ComputeSortKey(uint32_t layerPriority, uint32_t orderInLayer)
         {
             return (static_cast<uint64_t>(layerPriority) << 32u) |

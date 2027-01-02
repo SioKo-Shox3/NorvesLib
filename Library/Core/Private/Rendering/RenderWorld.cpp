@@ -676,6 +676,11 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetWorldFieldPuddles(sources);
     }
 
+    void RenderWorld::SetGridSimulationInputs(Container::Span<const GridSimulationFrameInput> inputs)
+    {
+        m_RenderingCoordinator.SetGridSimulationInputs(inputs);
+    }
+
     void RenderWorld::SetRibbonTrails(const RibbonTrailScene& trails)
     {
         m_RenderingCoordinator.SetRibbonTrails(trails);

@@ -264,7 +264,9 @@ namespace NorvesLib::Core::Rendering
         RadialFill,
         /// 板に内接する円の外を透明にする（board2d_circle.frag）。ShaderParams は予約用で全成分を 0 にする。
         /// テクスチャは UVRect の範囲から引く。小地図の表示位置と拡大率は UVRect で調整する。
-        CircleMask
+        CircleMask,
+        /// 画面用の板に連番画像を描く。FlipbookIndex が有効なときにエンジンが選ぶ。
+        Flipbook
     };
 
     inline RenderLayer operator|(RenderLayer a, RenderLayer b)

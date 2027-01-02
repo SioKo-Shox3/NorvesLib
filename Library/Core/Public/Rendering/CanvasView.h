@@ -65,7 +65,7 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<RHI::TexturePtr> BoundTextures;
             Container::VariableArray<RHI::DescriptorSetPtr> DescriptorSets;
             Container::VariableArray<RHI::PipelinePtr> Pipelines;
-            Container::VariableArray<RHI::BufferPtr> OpacityBuffers;
+            Container::VariableArray<RHI::BufferPtr> ConstantBuffers;
             Container::VariableArray<RHI::SamplerPtr> Samplers;
         };
 
@@ -85,7 +85,7 @@ namespace NorvesLib::Core::Rendering
         static void AddRetainedRenderPass(RetainedBoardFrameResources &resources, RHI::RenderPassPtr renderPass);
         static void AddRetainedFramebuffer(RetainedBoardFrameResources &resources, RHI::FramebufferPtr framebuffer);
         static void AddRetainedSampler(RetainedBoardFrameResources &resources, RHI::SamplerPtr sampler);
-        static void AddRetainedOpacityBuffer(RetainedBoardFrameResources &resources, RHI::BufferPtr buffer);
+        static void AddRetainedConstantBuffer(RetainedBoardFrameResources &resources, RHI::BufferPtr buffer);
 
         Container::VariableArray<BoardProxy> m_BoardProxies;
         Container::VariableArray<BoardProxy> m_TransientBoardProxies;
@@ -103,6 +103,8 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_BoardLinearMipClampSampler;
         // フレームの持ち主から板の記述子セットを借りるときの共有のレイアウト（EnsureBoardSharedResources で 1 回引く）
         RHI::DescriptorSetLayoutPtr m_BoardDescriptorSetLayout;
+        // 動きの画像と再生定数を含むレイアウトは、連番画像を初めて描くときに用意する。
+        RHI::DescriptorSetLayoutPtr m_BoardFlipbookDescriptorSetLayout;
         // フレームの持ち主から層の合成の記述子セットを借りるときの共有のレイアウト（EnsureBoardSharedResources で 1 回引く）
         RHI::DescriptorSetLayoutPtr m_LayerCompositeDescriptorSetLayout;
         bool m_bBoardInstanceBatchingEnabled = true;
