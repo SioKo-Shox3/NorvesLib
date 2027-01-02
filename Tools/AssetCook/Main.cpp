@@ -15,6 +15,7 @@
 #include "VfxEffectCookCli.h"
 #include "ShaderBakeCli.h"
 #include "DfgLutBakeCli.h"
+#include "FluidFlipbookCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -451,7 +452,7 @@ namespace
                 // 区画の番号の形と範囲は SingleAssetCook の検査が確かめる
                 if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
                 {
-                    error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
+                    error = "--generate は fluid-flipbook:<記述のパス>・displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
                             "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z>・"
                             "terrain-tile:nvtrn:hole-lid:<id>（id は 1～4294967295 の整数）を指定できます";
                     return false;
@@ -744,6 +745,7 @@ namespace
             << "         マニフェストは今回の spec の参照だけで作り直します。既存の参照は引き継ぎません。\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>] [--require-provenance] [--strict-provenance]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --generate fluid-flipbook:<記述のパス> [--out <フォルダ>] [--threads <1～64>]\n"
             << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
@@ -910,6 +912,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int fluidExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunFluidFlipbookCommand(argc, argv, fluidExitCode))
+    {
+        return fluidExitCode;
+    }
     int packExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunPackSpecCommand(argc, argv, packExitCode))
     {
