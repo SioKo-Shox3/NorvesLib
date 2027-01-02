@@ -38,6 +38,8 @@ namespace NorvesLib::Core::Rendering
     };
 
     /** @brief 各領域の扱いを outActions に書き、残す画像と作る画像の合計バイト数を返す。合計は limitBytes を超えない。
+     *  更新対象の画像を優先して残し、次に新規作成を登録順に判定し、残りの容量に更新対象外の画像を残す。
+     *  既存の画像は各組で古い順に外す。更新対象の画像を外したら、更新対象外の画像もすべて外す。
      *  入出力の件数が異なるか、GridSimulationMaxDomains を超えたら、出力をすべて None にして 0 を返す。
      */
     uint64_t PlanGridSimulationMemory(Container::Span<const GridSimulationMemoryEntry> entries, uint64_t limitBytes,

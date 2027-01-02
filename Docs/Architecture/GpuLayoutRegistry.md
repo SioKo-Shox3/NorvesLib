@@ -1073,5 +1073,6 @@ set 0 / binding 2、`std140`、16 バイト整列、合計 **64 バイト**。C+
 | `RGBA32F` | `R32G32B32A32_FLOAT` | `rgba32f` | `GridWindowRGBA32F.comp` | `GridWindow3DRGBA32F.comp` |
 
 どの形式も `FormatUsage::Storage` と `FormatUsage::Sampled` の両方に対応している必要がある。
+段の `Reads` に指定した格子の形式には `FormatUsage::SampledLinear`（線形補間）も必要になる。
 `R16F` と `RG16F` ではさらに `bShaderStorageImageExtendedFormats` が必要になる。
 作業用を含む全画像の作成前に、`IDevice::IsTextureSupported` で次元・形式・用途の組み合わせと画像の大きさが装置の制限に収まるかを調べる。メモリの空きはこの関数では調べない。

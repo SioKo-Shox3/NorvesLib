@@ -26,6 +26,8 @@ namespace NorvesLib::Core::Rendering
             return true;
         };
 
+        // 更新対象を 1 つでも外したら、更新対象外の画像もすべて外す。
+        bool bEvictRemaining = false;
         const auto planResidents = [&](bool bWanted)
         {
             uint32_t order[GridSimulationMaxDomains];
@@ -51,7 +53,15 @@ namespace NorvesLib::Core::Rendering
             for (uint32_t pos = 0; pos < count; ++pos)
             {
                 const uint32_t i = order[pos];
-                outActions[i] = tryReserve(entries[i].Bytes) ? Action::Keep : Action::Evict;
+                if (!bEvictRemaining && tryReserve(entries[i].Bytes))
+                {
+                    outActions[i] = Action::Keep;
+                }
+                else
+                {
+                    bEvictRemaining = true;
+                    outActions[i] = Action::Evict;
+                }
             }
         };
 
