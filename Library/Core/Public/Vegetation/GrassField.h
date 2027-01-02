@@ -118,6 +118,8 @@ namespace NorvesLib::Core::Vegetation
          * 画素が同じでも進み、RemoveChunk と SetSpeciesTable は呼び出すたびに 1 進む。
          */
         uint64_t GetRevision() const;
+        /** @brief 種の表を最後に設定したときの場の版を返す。 */
+        uint64_t GetSpeciesRevision() const;
         /** @brief 描画用の写しと共通の、プロセス内で一意な場の番号を返す。 */
         uint64_t GetFieldId() const;
         /** @brief いずれかの層の画素が最後に変わったときの場の版を返す。チャンクがなければ 0。 */
@@ -161,25 +163,27 @@ namespace NorvesLib::Core::Vegetation
          * 画素の領域とチャンクの一覧の根を共有する。更新時に共有中の節だけを複製する。
          */
         Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderData() const;
-        /** @brief 指定した地面の高さ場を含む描画用の写しを作る。 */
+        /** @brief 指定した地面の高さ場と下草の層を含む描画用の写しを作る。 */
         Container::TSharedPtr<const Rendering::GrassFieldRenderData> BuildRenderDataWithGround(
-            Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField) const;
+            Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField,
+            Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> undergrowth = nullptr) const;
         /**
          * @brief 保持する全チャンクを覆う下草の層を、テクセル中心の草丈と密度から作る。
-         * 不正な幅・解像度、チャンクなし、配置を表せない場合は false を返し、出力を変更しない。
+         * 同じ場と配置なら値が変わらない区画を共有し、全区画が同じなら前の層を返す。
+         * 不正な幅・解像度、チャンクなし、配置を表せない場合は nullptr を返す。
          * 解像度の上限は配置の制約に合わせて最大 8192 とする。
          */
-        bool BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
-            Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
+        Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> BuildSkyOcclusionUndergrowth(
+            const Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer>& previous = nullptr,
             float texelMeters = 1.0f, uint32_t maxResolution = 1024u) const;
         /**
-         * @brief 前回の層を、追加・除去・画素変更のあったチャンクとその縁だけ更新する。
-         * 同じ場と種の表で作った層を渡すこと。配置や点数が変われば全域を作り直す。
-         * 失敗条件は BuildSkyOcclusionUndergrowth と同じで、失敗時は引数を変更しない。
+         * @brief 追加・除去・画素変更のあったチャンクとその縁だけを再計算し、値が変わった区画を差し替える。
+         * 前の層が使えない場合は全域を作り直す。種の表が変わった場合は呼び手が BuildSkyOcclusionUndergrowth を使う。
+         * 失敗時は BuildSkyOcclusionUndergrowth と同じ条件で nullptr を返す。
          */
-        bool UpdateSkyOcclusionUndergrowth(Container::Span<const GrassChunkCoord> changedChunks,
-            Rendering::SkyOcclusionFieldLayout& inOutLayout,
-            Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& inOutTexels,
+        Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> UpdateSkyOcclusionUndergrowth(
+            const Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer>& previous,
+            Container::Span<const GrassChunkCoord> changedChunks,
             float texelMeters = 1.0f, uint32_t maxResolution = 1024u) const;
 
     private:
@@ -239,7 +243,8 @@ namespace NorvesLib::Core::Vegetation
         bool ComputeUndergrowthLayout(Rendering::SkyOcclusionFieldLayout& outLayout,
             float texelMeters, uint32_t maxResolution) const;
         void FillUndergrowth(const Rendering::SkyOcclusionFieldLayout& layout,
-            Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels, UndergrowthRect rect) const;
+            Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels,
+            Rendering::SkyOcclusionUndergrowthTileRect tile, UndergrowthRect rect) const;
 
         void Swap(GrassField& other) noexcept;
         void PreparePixelUpdate();

@@ -3,6 +3,7 @@
 
 #include "Logging/LogMacros.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderExtension/RenderExtensionData.h"
 #include "Rendering/ShaderManager.h"
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <utility>
@@ -95,6 +97,14 @@ namespace NorvesLib::Core::Rendering
         {
             return static_cast<int64_t>(std::ceil(std::clamp(
                 value, -static_cast<double>(kCoordinateLimit), static_cast<double>(kCoordinateLimit))));
+        }
+
+        // Vulkan では丸めの向きが決まらないため、単精度の丸め 1 回につき 1 目盛り（絶対値の 2^-23 倍）を見込む。
+        // 写し込みの座標と UV 変換（定数を含む）も、積分の標本位置の計算（除算は最大 2.5 目盛り）も
+        // 約 7 回分の誤差があるため、余裕を取って 8 回分とする。
+        double FloatRoundingErrorMeters(double maxAbsMeters)
+        {
+            return maxAbsMeters * 8.0 / (1u << 23);
         }
 
         Rect Intersect(const Rect& lhs, const Rect& rhs)
@@ -183,6 +193,39 @@ namespace NorvesLib::Core::Rendering
                                 FloorCoordinate(bounds.MinZ / scale) - 1,
                                 FloorCoordinate(bounds.MaxX / scale) + 2,
                                 FloorCoordinate(bounds.MaxZ / scale) + 2}, bFineOnly);
+        }
+
+        void AddUndergrowthRects(TileGrid* grids, const float* texelMeters, uint32_t levelCount,
+                                 const SkyOcclusionFieldLayout& layout,
+                                 const Container::VariableArray<RHI::TextureRegionCopy>& regions)
+        {
+            const double scale = layout.TexelMeters;
+            const double originX = layout.OriginX;
+            const double originZ = layout.OriginZ;
+            // 線形補間のための入力 1 点分に、各軸で最も遠い端の丸め誤差を加える。
+            const double errorX = FloatRoundingErrorMeters(
+                std::max(std::abs(originX), std::abs(originX + layout.Width * scale)));
+            const double errorZ = FloatRoundingErrorMeters(
+                std::max(std::abs(originZ), std::abs(originZ + layout.Height * scale)));
+            for (size_t i = 0; i < regions.size();)
+            {
+                // 転送順は行優先。同じ行で隣り合う区画をまとめる。
+                const auto& first = regions[i++];
+                uint32_t endX = first.OffsetX + first.Width;
+                while (i < regions.size() && regions[i].OffsetY == first.OffsetY && regions[i].OffsetX == endX)
+                {
+                    endX += regions[i++].Width;
+                }
+                const WorldBounds bounds{
+                    originX + (first.OffsetX - 1.0) * scale - errorX,
+                    originZ + (first.OffsetY - 1.0) * scale - errorZ,
+                    originX + (endX + 1.0) * scale + errorX,
+                    originZ + (first.OffsetY + first.Height + 1.0) * scale + errorZ};
+                for (uint32_t level = 0; level < levelCount; ++level)
+                {
+                    AddOccluderBoundsRect(grids[level], bounds, texelMeters[level], false);
+                }
+            }
         }
 
         void AddOccluderRect(TileGrid& grid, const SkyOccluderProxy& proxy, float texelMeters,
@@ -322,12 +365,14 @@ namespace NorvesLib::Core::Rendering
         }
 
         void AddIntegrationFromSplat(TileGrid* grids, const float* texelMeters,
-                                     uint32_t levelCount, float maxHorizonMeters)
+                                     uint32_t levelCount, float maxHorizonMeters,
+                                     const size_t* undergrowthRectBegin)
         {
             for (uint32_t source = 0u; source < levelCount; ++source)
             {
-                for (const Rect& rect : grids[source].SplatRects)
+                for (size_t index = 0u; index < grids[source].SplatRects.size(); ++index)
                 {
+                    const Rect& rect = grids[source].SplatRects[index];
                     // タイル境界まで広げた実際の書き込みを、標本し得る他の段にも反映する。
                     const Rect clipped = GetWrittenSplatRect(grids[source], rect);
                     for (uint32_t target = 0u; target < levelCount; ++target)
@@ -339,7 +384,24 @@ namespace NorvesLib::Core::Rendering
                                                 CeilCoordinate(clipped.MaxZ * ratio)};
                         const int64_t margin = CeilCoordinate(
                             static_cast<double>(maxHorizonMeters) / texelMeters[target]) + 1;
-                        MarkTiles(grids[target], Expand(projected, margin), grids[target].Integrate);
+                        // 散布の遮蔽物と窓の移動の矩形は、水平線までの距離の分だけ広げる。
+                        if (index < undergrowthRectBegin[source])
+                        {
+                            MarkTiles(grids[target], Expand(projected, margin), grids[target].Integrate);
+                            continue;
+                        }
+                        // 丸め誤差の余白は、下草が追加した矩形にだけ使う。
+                        const double scale = texelMeters[target];
+                        const double farX =
+                            std::max(std::abs(projected.MinX), std::abs(projected.MaxX)) * scale + maxHorizonMeters;
+                        const double farZ =
+                            std::max(std::abs(projected.MinZ), std::abs(projected.MaxZ)) * scale + maxHorizonMeters;
+                        // 点の中心から数えると +1 に半点の余裕があるため、誤差の端数は切り捨てる。
+                        const int64_t marginX = margin + FloorCoordinate(FloatRoundingErrorMeters(farX) / scale);
+                        const int64_t marginZ = margin + FloorCoordinate(FloatRoundingErrorMeters(farZ) / scale);
+                        const Rect expanded = {projected.MinX - marginX, projected.MinZ - marginZ,
+                                               projected.MaxX + marginX, projected.MaxZ + marginZ};
+                        MarkTiles(grids[target], expanded, grids[target].Integrate);
                     }
                 }
             }
@@ -686,6 +748,7 @@ namespace NorvesLib::Core::Rendering
         m_LastChunkRanges.clear();
         m_PreparedChunkRanges.clear();
         m_PreparedGroundUpload = {};
+        m_PreparedUndergrowthRegions.clear();
         m_PreparedUndergrowthUpload = {};
         m_PreparedEmptyUndergrowthUpload = {};
         m_UndergrowthInputTexture.reset();
@@ -730,14 +793,8 @@ namespace NorvesLib::Core::Rendering
         m_bPreparedHasGround = false;
         m_bLastHasGround = false;
         m_bEmptyGroundInitialized = false;
-        m_PreparedUndergrowthLayout = {};
-        m_LastUndergrowthLayout = {};
-        m_PreparedUndergrowthLayoutRevision = 0u;
-        m_PreparedUndergrowthRevision = 0u;
-        m_LastUndergrowthLayoutRevision = 0u;
-        m_LastUndergrowthRevision = 0u;
-        m_bPreparedHasUndergrowth = false;
-        m_bLastHasUndergrowth = false;
+        m_PreparedUndergrowth.reset();
+        m_LastUndergrowth.reset();
         m_bEmptyUndergrowthInitialized = false;
         m_bHasAnchor = false;
         m_bHasValidData = false;
@@ -786,6 +843,55 @@ namespace NorvesLib::Core::Rendering
         m_VisibilityTexture = visibility;
         m_AuxTexture = aux;
         m_bHasValidData = false;
+        return true;
+    }
+
+    bool SkyOcclusionMapPass::PrepareUndergrowthUpload(FrameResourceLane* resources, bool bUploadAll)
+    {
+        const auto& layer = *m_PreparedUndergrowth;
+        Container::VariableArray<size_t> changedTiles;
+        uint64_t uploadBytes = 0u;
+        for (size_t i = 0; i < layer.Tiles.size(); ++i)
+        {
+            const auto& tile = layer.Tiles[i];
+            if (bUploadAll || tile.Revision != m_LastUndergrowth->Tiles[i].Revision)
+            {
+                changedTiles.push_back(i);
+                uploadBytes += tile.Texels->size() * sizeof(SkyOcclusionUndergrowthTexel);
+            }
+        }
+        if (changedTiles.empty())
+        {
+            return true;
+        }
+        if (!resources)
+        {
+            return false;
+        }
+        m_PreparedUndergrowthUpload = resources->AllocateUpload(uploadBytes, FrameUploadUsage::Vertex);
+        if (!m_PreparedUndergrowthUpload.IsValid())
+        {
+            return false;
+        }
+
+        auto* destination = static_cast<uint8_t*>(m_PreparedUndergrowthUpload.CPUAddress);
+        size_t offset = 0u;
+        m_PreparedUndergrowthRegions.reserve(changedTiles.size());
+        for (const size_t index : changedTiles)
+        {
+            const auto& texels = *layer.Tiles[index].Texels;
+            const size_t bytes = texels.size() * sizeof(SkyOcclusionUndergrowthTexel);
+            std::memcpy(destination + offset, texels.data(), bytes);
+            const auto rect = GetSkyOcclusionUndergrowthTileRect(layer.Layout, index);
+            RHI::TextureRegionCopy region;
+            region.OffsetX = rect.BeginX;
+            region.OffsetY = rect.BeginZ;
+            region.Width = rect.Width;
+            region.Height = rect.Height;
+            region.BufferOffset = m_PreparedUndergrowthUpload.Offset + offset;
+            m_PreparedUndergrowthRegions.push_back(region);
+            offset += bytes;
+        }
         return true;
     }
 
@@ -911,23 +1017,12 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        const SkyOcclusionFieldLayout* undergrowthLayout =
-            FindRenderExtensionValue(extensions, kSkyOcclusionUndergrowthLayoutKey);
-        const Container::Span<const SkyOcclusionUndergrowthTexel> undergrowth =
-            FindRenderExtensionArray(extensions, kSkyOcclusionUndergrowthKey);
-        const RenderExtensionBlob* undergrowthLayoutBlob = FindRenderExtensionBlob(extensions,
-            kSkyOcclusionUndergrowthLayoutKey.Name, ComputeRenderExtensionLayoutHash<SkyOcclusionFieldLayout>());
-        const RenderExtensionBlob* undergrowthBlob = FindRenderExtensionBlob(extensions,
-            kSkyOcclusionUndergrowthKey.Name, ComputeRenderExtensionLayoutHash<SkyOcclusionUndergrowthTexel>());
-        m_PreparedUndergrowthLayoutRevision = undergrowthLayoutBlob ? undergrowthLayoutBlob->Revision : 0u;
-        m_PreparedUndergrowthRevision = undergrowthBlob ? undergrowthBlob->Revision : 0u;
-        m_bPreparedHasUndergrowth = undergrowthLayout && IsValidSkyOcclusionFieldLayout(*undergrowthLayout) &&
-            undergrowth.size() == static_cast<size_t>(undergrowthLayout->Width) * undergrowthLayout->Height;
-        m_PreparedUndergrowthLayout = m_bPreparedHasUndergrowth ? *undergrowthLayout : SkyOcclusionFieldLayout{};
-        const bool bUndergrowthChanged = m_bPreparedHasUndergrowth != m_bLastHasUndergrowth ||
-            m_PreparedUndergrowthLayoutRevision != m_LastUndergrowthLayoutRevision ||
-            m_PreparedUndergrowthRevision != m_LastUndergrowthRevision ||
-            !AreGroundLayoutsEqual(m_PreparedUndergrowthLayout, m_LastUndergrowthLayout);
+        m_PreparedUndergrowth = context.SnapshotGrassField ? context.SnapshotGrassField->Undergrowth : nullptr;
+        if (m_PreparedUndergrowth && m_PreparedUndergrowth != m_LastUndergrowth &&
+            !IsValidSkyOcclusionUndergrowthLayer(*m_PreparedUndergrowth))
+        {
+            m_PreparedUndergrowth.reset();
+        }
 
         // 下草と世界の場の未接続時に共用する。RG32 の B 成分は常に 0 になる。
         if (!m_EmptyUndergrowthTexture)
@@ -956,31 +1051,47 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
         }
-        if (m_bPreparedHasUndergrowth && (bUndergrowthChanged || !m_UndergrowthInputTexture))
+        bool bFullUndergrowth = false;
+        if (m_PreparedUndergrowth)
         {
-            RHI::TextureDesc desc;
-            desc.Width = undergrowthLayout->Width;
-            desc.Height = undergrowthLayout->Height;
-            desc.TextureFormat = RHI::Format::R32G32_FLOAT;
-            desc.Usage = RHI::ResourceUsage::ShaderRead | RHI::ResourceUsage::TransferDst;
-            desc.DebugName = "SkyOcclusion.UndergrowthInput";
-            m_PreparedUndergrowthTexture = m_Device->CreateTexture(desc);
-            if (!m_PreparedUndergrowthTexture || !context.FrameResources)
+            const auto& layout = m_PreparedUndergrowth->Layout;
+            // 転送に失敗した直後は比較する層が無い。寸法が合えば同じ画像を全面上書きできる。
+            const bool bNewTexture = !m_UndergrowthInputTexture ||
+                (m_LastUndergrowth ? !AreGroundLayoutsEqual(layout, m_LastUndergrowth->Layout)
+                                   : m_UndergrowthInputTexture->GetWidth() != layout.Width ||
+                                     m_UndergrowthInputTexture->GetHeight() != layout.Height);
+            if (bNewTexture)
             {
-                return false;
+                RHI::TextureDesc desc;
+                desc.Width = layout.Width;
+                desc.Height = layout.Height;
+                desc.TextureFormat = RHI::Format::R32G32_FLOAT;
+                desc.Usage = RHI::ResourceUsage::ShaderRead | RHI::ResourceUsage::TransferDst;
+                desc.DebugName = "SkyOcclusion.UndergrowthInput";
+                m_PreparedUndergrowthTexture = m_Device->CreateTexture(desc);
+                if (!m_PreparedUndergrowthTexture)
+                {
+                    return false;
+                }
             }
-            m_PreparedUndergrowthUpload = context.FrameResources->AllocateUploadData(
-                undergrowth.data(), static_cast<uint64_t>(undergrowth.size()) * sizeof(SkyOcclusionUndergrowthTexel),
-                FrameUploadUsage::Vertex);
-            if (!m_PreparedUndergrowthUpload.IsValid())
+            else
+            {
+                m_PreparedUndergrowthTexture = m_UndergrowthInputTexture;
+            }
+
+            // 描画を飛ばした公開も含め、最後に記録した層との差だけで送信を決める。
+            bFullUndergrowth = bNewTexture || !m_LastUndergrowth ||
+                m_PreparedUndergrowth->FieldId != m_LastUndergrowth->FieldId;
+            if ((bFullUndergrowth || m_PreparedUndergrowth != m_LastUndergrowth) &&
+                !PrepareUndergrowthUpload(context.FrameResources, bFullUndergrowth))
             {
                 return false;
             }
         }
         else
         {
-            m_PreparedUndergrowthTexture = m_bPreparedHasUndergrowth
-                ? m_UndergrowthInputTexture : m_EmptyUndergrowthTexture;
+            bFullUndergrowth = m_LastUndergrowth != nullptr;
+            m_PreparedUndergrowthTexture = m_EmptyUndergrowthTexture;
         }
 
         m_PreparedParameters = parameters;
@@ -1009,9 +1120,9 @@ namespace NorvesLib::Core::Rendering
             ComputeSkyOcclusionFieldWorldToUv(m_PreparedGroundLayout, constants.groundUv);
             constants.inputs[0] = 1.0f;
         }
-        if (m_bPreparedHasUndergrowth)
+        if (m_PreparedUndergrowth)
         {
-            ComputeSkyOcclusionFieldWorldToUv(m_PreparedUndergrowthLayout, constants.undergrowthUv);
+            ComputeSkyOcclusionFieldWorldToUv(m_PreparedUndergrowth->Layout, constants.undergrowthUv);
             constants.inputs[1] = 1.0f;
         }
         if (m_WorldFieldHandle.IsValid())
@@ -1030,7 +1141,7 @@ namespace NorvesLib::Core::Rendering
                                        std::abs(m_PreparedSkyWeight[1] - m_LastSkyWeight[1]) > 0.01f;
         TileGrid grids[SkyOcclusionMaxLevelCount];
         const bool bFull = !m_bHasValidData || NeedsFullRebuild(m_LastParameters, parameters) ||
-            bGroundChanged || bUndergrowthChanged;
+            bGroundChanged || bFullUndergrowth;
         m_bPreparedFullSkyIntegration = bFull || bSkyWeightChanged;
         for (uint32_t level = 0u; level < SkyOcclusionMaxLevelCount; ++level)
         {
@@ -1074,6 +1185,16 @@ namespace NorvesLib::Core::Rendering
         }
         if (!bFull)
         {
+            size_t undergrowthRectBegin[SkyOcclusionMaxLevelCount] = {};
+            for (uint32_t level = 0u; level < parameters.LevelCount; ++level)
+            {
+                undergrowthRectBegin[level] = grids[level].SplatRects.size();
+            }
+            if (!m_PreparedUndergrowthRegions.empty())
+            {
+                AddUndergrowthRects(grids, m_PreparedTexelMeters, parameters.LevelCount,
+                                     m_PreparedUndergrowth->Layout, m_PreparedUndergrowthRegions);
+            }
             for (const SkyOccluderProxy& proxy : m_LastDynamicOccluders)
             {
                 AddOccluderRect(grids[0], proxy, m_PreparedTexelMeters[0], true);
@@ -1086,7 +1207,8 @@ namespace NorvesLib::Core::Rendering
             {
                 AddFlattenInteractorRects(grids[0], m_PreparedTexelMeters[0], context.SnapshotWorldFieldInteractors);
             }
-            AddIntegrationFromSplat(grids, m_PreparedTexelMeters, parameters.LevelCount, parameters.MaxHorizonMeters);
+            AddIntegrationFromSplat(grids, m_PreparedTexelMeters, parameters.LevelCount, parameters.MaxHorizonMeters,
+                                    undergrowthRectBegin);
             if (!grids[0].FineSplatRects.empty())
             {
                 // 段が一つなら最も粗い段として到達距離の先も水平線の上限まで標本される。
@@ -1210,10 +1332,12 @@ namespace NorvesLib::Core::Rendering
         m_SplatDispatches.clear();
         m_IntegrateDispatches.clear();
         m_PreparedGroundUpload = {};
+        m_PreparedUndergrowthRegions.clear();
         m_PreparedUndergrowthUpload = {};
         m_PreparedEmptyUndergrowthUpload = {};
         m_PreparedGroundTexture.reset();
         m_PreparedUndergrowthTexture.reset();
+        m_PreparedUndergrowth.reset();
         m_GroundHandle = {};
         m_UndergrowthInputHandle = {};
         m_EmptyUndergrowthHandle = {};
@@ -1240,6 +1364,7 @@ namespace NorvesLib::Core::Rendering
                 m_OccludersTexture.reset();
                 m_UndergrowthTexture.reset();
                 m_UndergrowthInputTexture.reset();
+                m_LastUndergrowth.reset();
                 m_EmptyUndergrowthTexture.reset();
                 m_bEmptyUndergrowthInitialized = false;
                 m_VisibilityTexture.reset();
@@ -1280,7 +1405,7 @@ namespace NorvesLib::Core::Rendering
             GetTextureState(*context, m_PreparedGroundTexture), "SkyOcclusion.GroundHeight");
         m_EmptyUndergrowthHandle = builder.ImportTexture(m_EmptyUndergrowthTexture,
             GetTextureState(*context, m_EmptyUndergrowthTexture), "SkyOcclusion.EmptyUndergrowth");
-        m_UndergrowthInputHandle = m_bPreparedHasUndergrowth
+        m_UndergrowthInputHandle = m_PreparedUndergrowth
             ? builder.ImportTexture(m_PreparedUndergrowthTexture,
                 GetTextureState(*context, m_PreparedUndergrowthTexture), "SkyOcclusion.UndergrowthInput")
             : m_EmptyUndergrowthHandle;
@@ -1317,7 +1442,7 @@ namespace NorvesLib::Core::Rendering
         {
             builder.Read(m_EmptyUndergrowthHandle, RHI::ResourceState::ShaderResource);
         }
-        if (m_bPreparedHasUndergrowth)
+        if (m_PreparedUndergrowth)
         {
             if (m_PreparedUndergrowthUpload.IsValid())
             {
@@ -1382,16 +1507,35 @@ namespace NorvesLib::Core::Rendering
         const bool bGroundUpload = m_PreparedGroundUpload.IsValid();
         const bool bUndergrowthUpload = m_PreparedUndergrowthUpload.IsValid();
         const bool bEmptyUndergrowthUpload = m_PreparedEmptyUndergrowthUpload.IsValid();
-        const auto uploadUndergrowth = [&](const FrameUploadAllocation& upload, const RHI::TexturePtr& texture)
+        const bool bDispatch = !m_SplatDispatches.empty() || !m_IntegrateDispatches.empty();
+        const RHI::TexturePtr worldField = bDispatch && m_WorldFieldHandle.IsValid()
+            ? resources.GetTexture(m_WorldFieldHandle) : m_EmptyUndergrowthTexture;
+        if (!worldField)
         {
-            if (upload.IsValid())
+            return;
+        }
+        if (bEmptyUndergrowthUpload)
+        {
+            commands.CopyBufferToTexture(m_PreparedEmptyUndergrowthUpload.Buffer, m_EmptyUndergrowthTexture,
+                m_EmptyUndergrowthTexture->GetWidth(), m_EmptyUndergrowthTexture->GetHeight(),
+                m_PreparedEmptyUndergrowthUpload.Offset);
+            commands.TextureBarrier(m_EmptyUndergrowthTexture, RHI::ResourceState::CopyDest,
+                                    RHI::ResourceState::ShaderResource);
+        }
+        bool bUndergrowthCopied = true;
+        if (bUndergrowthUpload)
+        {
+            for (const auto& region : m_PreparedUndergrowthRegions)
             {
-                commands.CopyBufferToTexture(upload.Buffer, texture, texture->GetWidth(), texture->GetHeight(), upload.Offset);
-                commands.TextureBarrier(texture, RHI::ResourceState::CopyDest, RHI::ResourceState::ShaderResource);
+                if (!commands.CopyBufferToTextureRegion(m_PreparedUndergrowthUpload.Buffer,
+                                                        m_PreparedUndergrowthTexture, region))
+                {
+                    bUndergrowthCopied = false;
+                }
             }
-        };
-        uploadUndergrowth(m_PreparedEmptyUndergrowthUpload, m_EmptyUndergrowthTexture);
-        uploadUndergrowth(m_PreparedUndergrowthUpload, m_PreparedUndergrowthTexture);
+            commands.TextureBarrier(m_PreparedUndergrowthTexture, RHI::ResourceState::CopyDest,
+                                    RHI::ResourceState::ShaderResource);
+        }
         if (bGroundUpload)
         {
             // グラフが CopyDest へ移した後、写し込みより先に高さを転送して読み取り状態へ戻す。
@@ -1401,14 +1545,8 @@ namespace NorvesLib::Core::Rendering
             commands.TextureBarrier(m_PreparedGroundTexture, RHI::ResourceState::CopyDest,
                                     RHI::ResourceState::ShaderResource);
         }
-        if (!m_SplatDispatches.empty() || !m_IntegrateDispatches.empty())
+        if (bDispatch)
         {
-            const RHI::TexturePtr worldField = m_WorldFieldHandle.IsValid()
-                ? resources.GetTexture(m_WorldFieldHandle) : m_EmptyUndergrowthTexture;
-            if (!worldField)
-            {
-                return;
-            }
             commands.SetPipeline(m_SplatPipeline);
             for (const PreparedDispatch& dispatch : m_SplatDispatches)
             {
@@ -1440,8 +1578,7 @@ namespace NorvesLib::Core::Rendering
             commands.TextureBarrier(m_AuxTexture, RHI::ResourceState::UnorderedAccess,
                                     RHI::ResourceState::ShaderResource);
         }
-        if (bGroundUpload || bUndergrowthUpload || bEmptyUndergrowthUpload ||
-            !m_SplatDispatches.empty() || !m_IntegrateDispatches.empty())
+        if (bGroundUpload || bUndergrowthUpload || bEmptyUndergrowthUpload || bDispatch)
         {
             // 借りる口が提出の成否を保持し、中止された更新の再利用を防ぐ。
             m_LastUpdateSubmission = context.FrameResources->GetGeneration();
@@ -1458,12 +1595,13 @@ namespace NorvesLib::Core::Rendering
                 m_bEmptyGroundInitialized = true;
             }
         }
-        m_UndergrowthInputTexture = m_bPreparedHasUndergrowth ? m_PreparedUndergrowthTexture : RHI::TexturePtr{};
+        m_UndergrowthInputTexture = m_PreparedUndergrowth ? m_PreparedUndergrowthTexture : RHI::TexturePtr{};
         if (bEmptyUndergrowthUpload)
         {
             m_bEmptyUndergrowthInitialized = true;
         }
         m_PreparedGroundUpload = {};
+        m_PreparedUndergrowthRegions.clear();
         m_PreparedUndergrowthUpload = {};
         m_PreparedEmptyUndergrowthUpload = {};
         m_AnchorX = m_PreparedAnchorX;
@@ -1478,10 +1616,7 @@ namespace NorvesLib::Core::Rendering
         m_LastGroundLayout = m_PreparedGroundLayout;
         m_LastGroundLayoutRevision = m_PreparedGroundLayoutRevision;
         m_LastGroundHeightsRevision = m_PreparedGroundHeightsRevision;
-        m_LastUndergrowthLayout = m_PreparedUndergrowthLayout;
-        m_LastUndergrowthLayoutRevision = m_PreparedUndergrowthLayoutRevision;
-        m_LastUndergrowthRevision = m_PreparedUndergrowthRevision;
-        m_bLastHasUndergrowth = m_bPreparedHasUndergrowth;
+        m_LastUndergrowth = bUndergrowthCopied ? m_PreparedUndergrowth : nullptr;
         if (m_bPreparedFullSkyIntegration)
         {
             // 全段の積分時だけ更新し、小さな係数変化を次の全段更新まで蓄える。
@@ -1493,7 +1628,8 @@ namespace NorvesLib::Core::Rendering
         m_LastDynamicOccluders = std::move(m_PreparedDynamicOccluders);
         m_LastChunkRanges = std::move(m_PreparedChunkRanges);
         m_bHasAnchor = true;
-        m_bHasValidData = true;
+        // コピーに失敗したら、次のフレームで下草が無くなっても全段を作り直す。
+        m_bHasValidData = bUndergrowthCopied;
         PublishContextResources(resources, context);
     }
 

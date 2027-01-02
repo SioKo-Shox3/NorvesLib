@@ -240,7 +240,6 @@ namespace NorvesLib::Core::Vegetation
         m_pGrassField = nullptr;
         m_GroundHeightField.reset();
         m_PublishedData.reset();
-        m_Undergrowth = {};
         m_bPublishedOnce = false;
         return true;
     }
@@ -326,47 +325,30 @@ namespace NorvesLib::Core::Vegetation
             return;
         }
 
-        auto data = m_pGrassField ? m_pGrassField->BuildRenderDataWithGround(m_GroundHeightField) : nullptr;
-        bool bPublishUndergrowth = true;
-        if (!data || data->Chunks.empty())
+        Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> undergrowth;
+        if (m_pGrassField && m_pGrassField->GetChunkCount() != 0u)
         {
-            m_Undergrowth = {};
-        }
-        else
-        {
+            const auto previous = m_PublishedData ? m_PublishedData->Undergrowth : nullptr;
             Container::VariableArray<GrassChunkCoord> changedChunks;
-            const bool bCanUpdate = m_bPublishedOnce && m_PublishedData && m_Undergrowth.bValid &&
-                m_PublishedData->FieldId == data->FieldId && m_PublishedData->SpeciesRevision == data->SpeciesRevision &&
+            const bool bCanUpdate = m_bPublishedOnce && previous &&
+                m_PublishedData->FieldId == m_pGrassField->GetFieldId() &&
+                m_PublishedData->SpeciesRevision == m_pGrassField->GetSpeciesRevision() &&
                 m_pGrassField->CollectChangedChunks(m_PublishedData->ContentRevision, changedChunks);
             if (!bCanUpdate)
             {
-                m_Undergrowth.bValid = m_pGrassField->BuildSkyOcclusionUndergrowth(
-                    m_Undergrowth.Layout, m_Undergrowth.Texels);
-            }
-            else if (!changedChunks.empty())
-            {
-                m_Undergrowth.bValid = m_pGrassField->UpdateSkyOcclusionUndergrowth(
-                    changedChunks, m_Undergrowth.Layout, m_Undergrowth.Texels);
+                undergrowth = m_pGrassField->BuildSkyOcclusionUndergrowth(previous);
             }
             else
             {
-                bPublishUndergrowth = false;
+                undergrowth = changedChunks.empty() ? previous :
+                    m_pGrassField->UpdateSkyOcclusionUndergrowth(previous, changedChunks);
             }
         }
 
+        auto data = m_pGrassField ? m_pGrassField->BuildRenderDataWithGround(
+            m_GroundHeightField, std::move(undergrowth)) : nullptr;
         renderWorld.SetGrassField(data);
         m_PublishedData = std::move(data);
-        if (!m_Undergrowth.bValid)
-        {
-            renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey.Name);
-            renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthKey.Name);
-        }
-        else if (bPublishUndergrowth)
-        {
-            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, m_Undergrowth.Layout);
-            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
-                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{m_Undergrowth.Texels});
-        }
         m_bPublishedOnce = true;
     }
 } // namespace NorvesLib::Core::Vegetation
