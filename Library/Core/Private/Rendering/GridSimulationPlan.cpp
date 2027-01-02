@@ -48,8 +48,9 @@ namespace NorvesLib::Core::Rendering
         bool AppendWindows(const GridSimulationPlanInput& input, bool* bTwoBuffers, GridSimulationPlan& plan)
         {
             const auto& desc = *input.Domain;
-            const bool bMove = !input.bReset && (input.ShiftX != 0 || input.ShiftZ != 0);
-            if (bMove && !desc.bWorldWindow)
+            const bool bMoveXZ = !input.bReset && (input.ShiftX != 0 || input.ShiftZ != 0);
+            const bool bMoveY = !input.bReset && input.ShiftY != 0;
+            if (((bMoveXZ || bMoveY) && !desc.bWorldWindow) || (bMoveY && !GridSimulationHas3DGrid(desc)))
             {
                 return false;
             }
@@ -63,6 +64,8 @@ namespace NorvesLib::Core::Rendering
                     return false;
                 }
                 plan.CurrentBuffer[grid] = current;
+                const bool b3D = desc.Grids[grid].Dimension == GridSimulationDimension::Grid3D;
+                const bool bMove = bMoveXZ || (b3D && bMoveY);
                 if (!input.bReset && !bMove)
                 {
                     plan.bAtNewOrigin[grid][0] = true;
@@ -76,6 +79,7 @@ namespace NorvesLib::Core::Rendering
                 window.WriteCount = 1;
                 window.Width = GetGridSimulationGridWidth(desc, grid);
                 window.Height = GetGridSimulationGridHeight(desc, grid);
+                window.Depth = GetGridSimulationGridDepth(desc, grid);
                 window.bWindowReset = input.bReset;
 
                 GridSimulationDispatch shifted = window;
@@ -83,7 +87,8 @@ namespace NorvesLib::Core::Rendering
                 {
                     const int64_t divisor = 1LL << desc.Grids[grid].DownsampleShift;
                     if (!ConvertShift(input.ShiftX, divisor, shifted.WindowShift[0]) ||
-                        !ConvertShift(input.ShiftZ, divisor, shifted.WindowShift[1]))
+                        !ConvertShift(input.ShiftZ, divisor, shifted.WindowShift[1]) ||
+                        (b3D && !ConvertShift(input.ShiftY, divisor, shifted.WindowShift[2])))
                     {
                         return false;
                     }
@@ -131,6 +136,7 @@ namespace NorvesLib::Core::Rendering
             dispatch.WriteCount = static_cast<uint32_t>(stage.Writes.size());
             dispatch.Width = GetGridSimulationGridWidth(desc, grids.Writes[0]);
             dispatch.Height = GetGridSimulationGridHeight(desc, grids.Writes[0]);
+            dispatch.Depth = GetGridSimulationGridDepth(desc, grids.Writes[0]);
 
             for (uint32_t iteration = 0; iteration < stage.Iterations; ++iteration)
             {
@@ -194,7 +200,7 @@ namespace NorvesLib::Core::Rendering
 
         bool bTwoBuffers[GridSimulationMaxGridsPerDomain] = {};
         const uint32_t windows = input.bReset ? GetGridSimulationResetDispatches(desc) :
-            (input.ShiftX || input.ShiftZ) ? GetGridSimulationMoveDispatches(desc) : 0u;
+            (input.ShiftX || input.ShiftZ || input.ShiftY) ? GetGridSimulationMoveDispatches(desc) : 0u;
         plan.Dispatches.reserve(windows + input.StepCount * GetGridSimulationDispatchesPerStep(desc));
         if (!AppendWindows(input, bTwoBuffers, plan))
         {

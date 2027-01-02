@@ -21,6 +21,9 @@ namespace NorvesLib::RHI::Vulkan
     vk::Format ConvertToVkFormat(Format format);
     vk::ImageUsageFlags ConvertToVkImageUsageFlags(ResourceUsage usage);
 
+    // 作成と対応状況の問い合わせに使う画像の設定を組み立てる。未対応の次元なら false を返す。
+    bool TryBuildTextureImageCreateInfo(const TextureDesc& desc, vk::ImageCreateInfo& outInfo) noexcept;
+
     /**
      * @brief テクスチャの Vulkan 実装 (vulkan.hpp使用)
      */

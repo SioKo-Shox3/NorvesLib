@@ -434,10 +434,10 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR22 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR17-UNDERGROUND: 地下の空間の中では、高さ場を「表から来たときだけ当たる薄い面」として扱う
-- status: blocked
+- status: todo
 - after: W4-WR17-HOLE-FIELD
 - gr: WR17
-- done-when: (1) 「地下の空間」の範囲（箱と粗い立体の格子）を登録・解除する仕組みを `TerrainSystem` の隣に置く。(2) 範囲の中の点・レイの始点・掃引の始点では、高さ場のレイ・重なり・掃引・凸包との接触・剛体との接触・`CharacterMover`・地面の標本が、地表の下にいるだけでは当たりにしない。表の側から地表へ向かうものは当たる。形の表裏は、形ごとに 1 つの基準点で決める。基準点は球・箱・凸包では中心、カプセルでは軸の中点とし、三角形ごとに選び直さない。基準点が真上・真下の実際の地表より下にあれば、どの三角形とも当たりにしない。地表と同じ高さは地表より上とみなす。それ以外は、形が触れた三角形のうち、基準点が面の表側にあるものを当たりにする。基準点の真上・真下が開いた穴・読み込んでいないタイル・格子の外のときは、三角形の面の表裏だけで決める。掃引は三角形に最初に触れた時点の基準点をこの規則で調べ、始点の基準点が地表より上にあれば、始点が面の裏側にあることを理由に除外しない。掃引の途中で上から三角形を横切ったかどうかも、同じ基準点で調べる。高さ場の座標は今と同じ単精度で扱う。次の 4 つは判定の限界として文書に書き、不具合として扱わない。(ア) 基準点が地表の裏まで進んだ形は、カプセルの端などが地表の上に出ていても押し戻さない。(イ) 基準点の真上・真下に地面が無いとき、基準点が縁の三角形の面の裏側にあれば、上から触れても当たりにしない。(ウ) 始点の基準点が地表より下にある掃引では、基準点が地表の上に出る前に触れた三角形との当たりを、基準点がその三角形を上から横切るまで返さず、横切らなければ返さない。(エ) 高さ場の座標へ移すときの丸め（標高 8,849 m で最大 0.49 mm）と、掃引の距離から接触時の位置を求めるときの単精度の丸めより地表に近い基準点の表裏は問わない。(3) 入口をまたぐ掃引は、開いた穴の升目では高さ場に当たらない。(4) 範囲の判定と、形の基準点が地表より下かの判定は、それぞれ 1 つの関数にまとめ、全部の問い合わせが同じものを使う。(5) 範囲が1つも無ければ、判定を通らず、結果も費用も今と同じ。(6) 規則の表を地形の文書に書く。
+- done-when: (1) 地下の範囲の中では、球・箱・カプセルの重なりと、凸包との接触で、基準点の真上・真下に地面があるとき、基準点が地表より上か下かを `TerrainHeightField::ClassifySurfaceSide` の結果だけで決める。`Below` ならどの三角形とも当たりにしない。`OnOrAbove` なら、真上から見て基準点を含む三角形では、基準点を面の表側として扱う。次の例で `OverlapSphere` が 0 件を返す: 2 列 2 行の格子、XZ の原点 `(-1023, -400)`、間隔 1600 m、両行の高さ `[-7856, 4431]`、穴なし、世界座標の原点を含む地下の箱を登録、中心 `(0, 0, 0)`・半径 0.25 m の球。(2) 地下の範囲の中から始める球とカプセルの掃引は、始点と、三角形に最初に触れた時点の両方で (1) と同じ規則を使う。始点の基準点が三角形の真上・真下にあって `Below` なら、その三角形を上から横切ったとは数えない。(3) `Docs/Architecture/NVTRNv0.md` の表裏の説明を (1)(2) に合わせ、「判定の限界」に次の 2 つを足す。この 2 つと、文書に既にある 4 つの限界は、不具合として扱わない。(オ) 基準点を含まない三角形の表裏と、掃引の途中で基準点が三角形の真上・真下に入った時点の高さは、単精度の頂点から求める。その丸めより面に近い基準点の表裏は問わない。(カ) レイの始点と地表の高さの差が、レイと三角形の交差を単精度で計算するときの丸めより小さいときは、始点の表裏を問わない。(4) verify のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/Terrain, Library/Core/Private/Rendering/Terrain, Library/Core/Public/Scene, Library/Core/Private/Scene, Library/Modules/Physics, Docs/Architecture, TASKS.md, PROGRESS.md
 - weight: heavy
@@ -709,7 +709,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR40 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W8-WR40-GRID-3D: 格子の土台に3次元の格子を足す
-- status: todo
+- status: done
 - after: W8-WR40-GRID-CORE
 - gr: WR40
 - done-when: (1) 3次元のテクスチャの格子（形式・解像度の上限・今と前）を、2次元と同じ登録の形で使える。(2) RHI に足りない機能（3次元のストレージの画像・初期化・障壁）があれば、RHI の境界の決まりに従って足す。(3) メモリの上限を設定で持ち、超えるときは古いものから外すか断る。(4) 文書を直す。
@@ -801,7 +801,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR50 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR48-APIC: 焼き付け用の液体の計算（APIC）を CPU で作る
-- status: todo
+- status: done
 - gr: WR48
 - done-when: (1) `Library/Core/Public/Simulation/LiquidSolver.h` に、粒と格子を組み合わせた液体の計算（APIC）を置く。源（形・向き・速さ・時間）、遮る物（符号付き距離の関数）、重力、開いた境を持つ。(2) 圧力は、前処理つきの共役勾配法で解く。(3) 粒の数の偏りを直す処理を持つ。(4) 決定的で、スレッド数で結果が変わらない（足し合わせの順番を固定する）。(5) 1 歩の刻みを速さから決める。(6) 描画・AssetCook に頼らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -813,9 +813,9 @@
 - status: todo
 - after: W8-WR40-GRID-CORE
 - gr: WR44
-- done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。(4) 値が有限でなくなったら、その領域を初期化する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。渡された有効な領域は件数で先に打ち切らず、全部の距離を比べてから数を絞る。ほぼ同じ距離の領域が入れ替わって初期化を繰り返さないよう、登録済みの領域の距離を設定した割合（既定 1 割、0 なら実距離の順）だけ短く見て比べ、登録されていない領域は距離の上限から同じ割合を引いた距離の内側で動かし始める。(4) 刻みをまたいで残る速度・密度・温度・圧力のどれかが有限でなくなったら、同じ刻みのうちにその領域を初期化する。渦度の格子は `R32F` にし、速度が有限なら渦度も有限になるようにする。毎刻み書き直してから読む途中の格子（渦度・発散・途中の速度など）は、判定の対象に加えなくてよく、初期化で 0 に戻さなくてよい。(5) 計画書の「描画の項目に共通の完了条件」を満たす。気体のパスを無効にしたか外したフレームでは、格子のパスを止めて再開した直後も含めて、気体の計算を走らせない。(6) 統合ブランチの `GridSimulation`（3 次元の格子と画像のメモリの上限）を取り込み、画像の割り当てでも、気体の領域の有効・無効を `SetDomainInput` で渡した入力から決める。気体以外の領域の動きは変えない。(7) このタスクで `GridSimulation` に足した公開の関数と欄を `Docs/Architecture/GridSimulation.md` に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/GridSimulation.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR47-FLIPBOOK-BAKE: 2次元の煙を CPU で計算し、連番の絵に焼く
@@ -828,7 +828,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR51-GLTF-SEQUENCE: 連番の glTF から `nvvat` を焼く
-- status: todo
+- status: done
 - after: W9-WR50-NVVAT-FORMAT
 - gr: WR51
 - done-when: (1) `AssetCook` が、番号付きの glTF/GLB の列を読み、`nvvat` に焼く。位置・法線・（あれば）速さの属性を使い、速さが無ければ 0 にして警告する。(2) 座標系と縮尺は、既存の取り込みの設定に従う。(3) 欠けた番号・大きさの上限を超えたフレームは、番号を添えて誤りにする。(4) 手順を文書に書く（ほかの道具で流体を計算して書き出すときの条件を含む）。
@@ -13338,7 +13338,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
 
 ## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
-- status: todo
+- status: done
 - done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
@@ -13346,7 +13346,7 @@ TASK にした理由（判断の根拠）:
 - from: W0-WR02-CANOPY-DENSITY
 
 ## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
   (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
   (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
@@ -13389,7 +13389,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
 
 ## W1-WR06-GRASS-APPLY-P1: 草の一部が変わったとき、タイルの選別に使う密度の最大値を、変わったチャンクだけ求め直す
-- status: todo
+- status: done
 - after: W1-WR06-CHUNK-REVISION
 - done-when: (1) `GrassTileSelector::UpdateDensityCache` が、前回求めた最大値をチャンクの座標と版（`GrassFieldChunkRenderData::ContentRevision`）と一緒に持つ。場の番号（`FieldId`）と LayerA の解像度が前回と同じなら、座標と版が一致するチャンクの最大値を使い回し、画素を読むのは追加されたチャンクと版が変わったチャンクだけにする。
   (2) チャンクの追加や除去で一覧の位置がずれても、最大値が別のチャンクに付かない。除去されたチャンクの値は残さない。
@@ -13560,3 +13560,21 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W9-WR47-FLIPBOOK-DRAW
 - notes: コードを読み、式を手元で計算して確かめた。アプリでは動かしていない。原因: 幅 6 画素・5 列のコマ 1 は 1.2〜2.4 画素の範囲で、丸ごと入る画素が無い。`first` と `end` がどちらも 2 になり、`upper = max(end - 0.5, lower)` で読む位置が 2.5 に固定されるので、隣のコマ 2 の画素を読む（コマ 2 と 3 でも `first >= end` になる）。今の `IsUsableFlipbookTexture`（`VfxFlipbookLibrary.cpp:45`）は、幅が列数より小さいか、高さが行数より小さい絵だけを断っている。この不具合は、割り切れず、1 コマが 2 画素より小さい絵の一部でだけ起きる。割り切れる絵では起きない。(1) の判定を通る絵では、`ParticleFlipbookLimitLod` が許す縮小段でも違反は 0 件だった。今は絵を持つ連番の定義が 1 つも無いので、画面で見える変化は無い。提案にある `GpuLayoutRegistry.md:1027` の条件は、今は 1123 行目、失敗とする絵の一覧は 1121 行目にある。どちらのファイルも UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+
+## W8-WR40-GRID-3D-P1: テクスチャの作成が途中で失敗したとき、先に作った画像とメモリを解放してから失敗を返す
+- status: todo
+- done-when: (1) `VulkanTexture` の、画像を自分で作るコンストラクタ（`VulkanTexture.cpp:363`）で、`CreateTexture` か `CreateImageView` が例外を投げたとき、それまでに作ったビュー・画像・メモリをこの順に破棄し、同じ例外をそのまま投げ直す。形は `VulkanBuffer` のコンストラクタと `ReleaseHandles`（`VulkanBuffer.cpp:46–61,92–111`）にそろえ、後始末は 1 か所にまとめる。(2) 次の失敗のどれでも、画像とメモリが残らない: メモリの種類が見つからない、メモリの割り当ての失敗、画像とメモリの結び付けの失敗、`CreateSparseTexture` の中の失敗、ビューの作成の失敗。(3) 外から渡された画像を使うコンストラクタ（スワップチェーンの画像）では、失敗しても渡された画像を破棄しない。(4) 作成に成功したときの動き、デストラクタの遅延の破棄、例外の型と文言、`VulkanDevice::CreateTexture` の呼び出し側は変えない。(5) (2) の失敗ごとに、どの行で例外が出てどの行で解放されるかをコードでたどり、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/RHI/Vulkan/VulkanTexture.h, Library/Core/Private/RHI/Vulkan/VulkanTexture.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W8-WR40-GRID-3D
+- notes: コードを読んで確かめた。アプリでは動かしていない。原因: コンストラクタが例外で抜けるとデストラクタは呼ばれないので、`m_image` と `m_memory` に入れた生のハンドルを誰も破棄しない。提案にあるビューの作成の失敗のほか、メモリの割り当ての失敗（`VulkanTexture.cpp:541`）でも画像が残る。例外を受け止めて描画を続ける呼び出し側があり（例: `WorldFieldPass.cpp:147` はパスを無効にして続ける）、その場合は残った分が終了まで解放されない。この不具合は 3 次元の格子を足す前からあり、2 次元の画像でも起きる。作成に失敗した画像はまだ GPU に提出されていないので、遅延の破棄の列へ積まず、その場で破棄してよい。両方のファイルは UTF-8（BOM 付き）で、CRLF と LF の行が混ざっているので、触らない行の行末を変えない。
+
+## W9-WR51-GLTF-SEQUENCE-P1: 連番の glTF の cook が、空と指定した番号のファイルの場所を `--out` や `--manifest` に指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) `--kind world --format nvvat.v0` の cook が、`frames.empty` に入れた番号のファイルの場所（`frames.pattern` から決まるパス。ファイルは無い）も、最初の書き出しより前に `--out` と `--manifest` の両方と比べる。同じ場所なら、どのファイルも作らず、変えず、0 以外で終わる。手順書の 2 つ目の例（10 番が空）で `--manifest f0010.glb` や `--out f0010.glb` を指定すると、1 回目から止まる。(2) 取り込み設定を自動で探すとき（`--import-settings` も `--no-sidecar` も無いとき）は、無いことを確かめた設定ファイルの場所も同じように比べる。対象は、空でない各フレームの隣の `<フレーム>.import.json` と、列の記述の隣の `<記述>.import.json` とする。(3) 比べ方とエラー文は既存の `GuardGeneratedOutputs` のものを使い、新しい判定を作らない。エラー文には、重なったパスと、`--out` と `--manifest` のどちらを変えればよいかが出る。(4) 出力先が重ならない cook の動きは変えない。`nvvat` のバイト列・マニフェスト・元データのハッシュ・警告・`MESH_SEQUENCE_COOKED` の行は今と同じで、`MeshSequenceCookVersion` は上げない。空と指定した番号にファイルがあるときのエラーと、フレームの誤りに付く名前（空のフレームでは `frames.empty`）も今と同じにする。(5) `MeshSequenceSpec.h` の `Path` の説明と `MeshSequenceCooker.h` の `InputFiles` の説明を、実装に合わせて直す。(6) `Docs/Architecture/AssetCookWorkflow.md` の「連番の glTF から形が変わるメッシュの列を焼く」に、入力のファイルに加えて、空と指定した番号のファイルの場所と、自動で探す取り込み設定の場所も出力先にできないことを書く。(7) (1)〜(4) を差分とコードを読んで確かめ、比べるパスを集める場所・比較の場所・最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/MeshSequenceSpec.h, Tools/AssetCook/MeshSequenceSpec.cpp, Tools/AssetCook/MeshSequenceCooker.h, Tools/AssetCook/MeshSequenceCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W9-WR51-GLTF-SEQUENCE
+- notes: 統合ブランチ c16426e1d のコードを読んで確かめた。実行はしていない。原因: `MeshSequenceSpec.cpp` の `ResolveFiles` は、空と指定した番号のファイルが無いとき、`frame.Path` を入れずに次へ進む（372 行付近）。`MeshSequenceCooker.cpp` の `ReadFrame` も、空のフレームでは `InputFiles` に何も足さずに戻る（118 行付近）。そのため `SingleAssetCook.cpp` の `CookMeshSequenceAsset` が `GuardGeneratedOutputs` に渡す一覧に、その場所が入らない。1 回目はそこへマニフェストかパッケージを書いて成功し、2 回目は「frames.empty で空と指定したのにファイルがある番号」で止まる。(2) も同じ原因。`CheckFrameSettings` と `LoadImportSettingsFile` は設定ファイルが無ければ先へ進み、その場所を `InputFiles` に足さない。そこへマニフェストを書くと、2 回目は「フレームの隣に .import.json があります」か、取り込み設定の読み込みの失敗で止まる。直し方の案: 空のフレームにも `frame.Path` を入れて `InputFiles` に足し、(2) の場所も同じ一覧に足す。空かどうかは今も `bEmpty` で見ており、ハッシュは番号と内容だけから作るので、`Path` を入れても結果は変わらない。比較は既存の呼び出しのままで足りるので、`SingleAssetCook.cpp` は変えない（`W5-WR25-WATER-DESC-P1` が書き換える予定のファイル）。範囲の外: モデルなどほかの種類の cook、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。

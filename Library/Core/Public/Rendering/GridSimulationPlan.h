@@ -30,10 +30,11 @@ namespace NorvesLib::Core::Rendering
         // 窓の処理では先頭の 1 組だけを使う。初期化時は同じ画像を指定し、読み取りを省く。
         GridSimulationBufferRef Reads[GridSimulationMaxStageReads];
         GridSimulationBufferRef Writes[GridSimulationMaxStageWrites];
-        int32_t WindowShift[2] = {}; // 書き先の格子の升目で数えた X、Z の移動量
+        int32_t WindowShift[3] = {}; // 書き先の格子の升目で数えた X、Z、Y の移動量
         bool bWindowReset = false;
         uint32_t Width = 0u;
         uint32_t Height = 0u;
+        uint32_t Depth = 1u;
     };
 
     struct GridSimulationPlanInput
@@ -42,9 +43,10 @@ namespace NorvesLib::Core::Rendering
         uint8_t CurrentBuffer[GridSimulationMaxGridsPerDomain] = {}; // 実行前の「今」の画像番号
         uint32_t StepCount = 0u;
         bool bReset = false;
-        // 最も細かい升目で数えた窓の移動量。初期化時は両軸とも無視する。
+        // 最も細かい升目で数えた窓の移動量。初期化時は全軸で無視する。
         int64_t ShiftX = 0;
         int64_t ShiftZ = 0;
+        int64_t ShiftY = 0;
     };
 
     struct GridSimulationPlan

@@ -210,7 +210,8 @@ namespace NorvesLib::RHI
         Sampled,
         RenderTarget,
         Storage,
-        LinearMipGeneration
+        LinearMipGeneration,
+        SampledLinear
     };
 
     /**
@@ -234,10 +235,21 @@ namespace NorvesLib::RHI
          * @brief 指定した形式が用途に対応しているかを返す
          * @note Vulkan では物理デバイスの optimal tiling の形式特性を照会する。
          *       LinearMipGeneration は GenerateMipmaps を呼べるかを示す。
+         *       SampledLinear はシェーダーから線形補間で読めるかを示す。
          */
         virtual bool IsFormatSupported(Format format, FormatUsage) const
         {
             return format != Format::UNKNOWN;
+        }
+
+        /**
+         * @brief この記述の画像を作れるかを返す
+         * @note 次元・形式・用途の組み合わせへの対応と、幅・高さ・深さ・ミップ数・配列数・大きさの上限をまとめて調べる。
+         *       メモリの空きは調べない。
+         */
+        virtual bool IsTextureSupported(const TextureDesc& desc) const
+        {
+            return desc.TextureFormat != Format::UNKNOWN;
         }
 
         /**
