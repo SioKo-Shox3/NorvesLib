@@ -26044,3 +26044,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: このタスクに残りは無い。
 - Notes: 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
 - U1 下草の層を区画に分けて持ち、草の描画の写しに載せる: 着地(直し 0 回)
+
+## 2027-01-02 W1-WR05-VEGETATION-STATE-P1 下草の変わった区画だけを描画側と GPU へ渡す（run 20270102-021650・反復 1、途中）
+
+- Done: U1。下草の層を 64×64 点の区画（`SkyOcclusionUndergrowthTileTexels`。仮の値）に分け、区画ごとに書き換えない共有の配列と版を持たせた。層は `GrassFieldRenderData::Undergrowth` に載せて渡す。草のチャンクが変わったときは、変わった範囲と縁が掛かる区画だけを複製して計算し直し、値が変わらなかった区画は前の配列と版を残す。全域の配列を `SetExtensionArray` へ渡す処理は無くした。
+- In progress: 描画パス `SkyOcclusionMapPass` はまだ古い拡張データの鍵を読むので、この時点のブランチでは下草が空の遮蔽に効かない。U2 でつなぐ。
+- 証拠: `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U1-verify.txt`（Debug の `Game` のビルドが終了コード 0、`git diff --numstat` は行末を無視してもしなくても一致）。
+- Next: U2（変わった区画だけを GPU へ送り、遮蔽のマップをその範囲だけ作り直す）。指示書は `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U2.brief.md` にあり、そのまま渡せる。
