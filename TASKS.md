@@ -846,7 +846,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR49 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR44-GAS-3D: 3次元の煙の計算を足す
-- status: todo
+- status: blocked
 - after: W9-WR44-GAS-2D, W8-WR40-GRID-3D
 - gr: WR44
 - done-when: (1) 2次元と同じ段を3次元で動かす（既定 64³、上限 128³）。(2) 遮る物は球・箱・カプセル。(3) 圧力の繰り返しの回数を品質の段で変える。(4) 領域ごとのメモリを記録に出し、合計の上限を守る。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
@@ -13445,7 +13445,7 @@ TASK にした理由（判断の根拠）:
 - notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 
 ## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
-- status: blocked
+- status: todo
 - after: W2-WR10-SCATTER-EDITS
 - done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
   (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。
@@ -13481,7 +13481,7 @@ TASK にした理由（判断の根拠）:
 - notes: `bRejectTopViewFolds` と `HasTopViewFold` は、W4-WR17-HOLE-COOK のブランチにだけある（`CookMeshDag.cpp`）。そのタスクが統合されてから始める。不具合の記録は同じタスクの U5 の確かめにある。穴の掛からない 9 区画のうち草原の (3,1) と (3,3) の 2 区画で、升目の中の標本が延べ 45 点重なっていた。穴の掛かる 15 区画は、裏返る候補を断る処理を通したので重なりが 0 点だった。
 
 ## W4-WR17-HOLE-COOK-P1: 90 度単位で回した保護の領域で、境界の上の点を内側と判定する
-- status: todo
+- status: done
 - done-when: (1) `Library/Core/Private/Vegetation/ProtectionRegion.cpp` で、`Yaw` から cos と sin を求める処理を 1 か所にまとめ、`EvaluateProtectionCoverage` と `GetProtectionBounds` の両方が使う。
   (2) `Yaw` が 90 度の整数倍を `float` に丸めた値とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 1 か所に置き、理由をコメントに書く。幅は、記述の `yaw_degrees` を `float` のラジアンにした誤差と、`ProtectionRegionComponent` が持ち主の回転から `atan2` で求めた誤差（1e-7 ラジアン程度）を吸収できる大きさにする。360 度を超える角度では、`float` の刻みが粗くなる分も見込む。
   (3) 中心 `[4,4]`・`half_extents_m` `[2,2]`・`falloff_m` 0 の箱で、`yaw_degrees` が 90・180・270・-90 のどれでも、境界の上の点 (6,6)・(2,2)・(2,6)・(6,2) の強さが 1 になる。多角形も、90 度単位で回したときに、辺と頂点の上の点が回さないときと同じく 1 になる。
@@ -13553,7 +13553,7 @@ TASK にした理由（判断の根拠）:
 - notes: 2 つの提案は同じ不具合。統合ブランチ 8b4c71dc0 のコードを読んで確かめた。実行はしていない。原因: `CookScatterAsset`（`SingleAssetCook.cpp:3075`）は `CookScatterSpecFile` で入力を読んだ後、出力先と比べずに `WriteSkeletalBinaryFile(packagePath, …)` を呼ぶ。手前の `ValidateSingleCookOutputs`（同 3423）は `--out` と `--manifest` どうしを比べるだけで、入力は見ない。P2 の `--manifest` については、散布の JSON を指定した場合、書き出しの前に既存のマニフェストとしての解析（`version` が 1 で `assets` の配列が要る）で失敗するので、今も上書きされない。ただし理由が分かりにくいので、同じ確認で止める。raw と texture は既存のマニフェストを読まずに書くので（`WriteRawOrTextureAsset`、同 239）、`--manifest` でも入力が上書きされる。ナビ（`NavCooker.cpp:812` 付近）は生成元の記録とだけ比べている。直し方の案: `ScatterSpecCookResult` に `InputFiles` を足し、`ScatterSpec.cpp` の `Cook` と `ScatterPlacementList.cpp` の両方で埋めて、既存の `GuardGeneratedOutputs`（同 882）に渡す。`--input` の比較は `CookSingleAsset` の `ValidateSingleCookOutputs` の直後（同 4225 付近）に 1 つ置けば、ナビ以外をまとめて守れる。ナビは生成元の記録との比較に `inputPath` を足す。`W5-WR25-WATER-DESC` のブランチは、草の場の `--input` の比較を `CookWorldSpecAsset` に入れ、`AssetKind::World` の文言を「出力先が入力ファイル「」「入力パスを正規化できません。」に変えている。先に統合されていればそれを使い、まだなら同じ文言にして統合の衝突を避ける。範囲の外: 草の場とナビが参照する別ファイル（種別表・地形・散布など）との比較、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。
 
 ## W9-WR47-FLIPBOOK-DRAW-P1: 連番の絵で、1 コマの中に丸ごと入る画素が無い大きさの絵を読み込み失敗にし、隣のコマを表示しないようにする
-- status: todo
+- status: done
 - done-when: (1) `VfxFlipbookLibrary.cpp` の `IsUsableFlipbookTexture` が、幅と列数、高さと行数のそれぞれについて、丸ごと入る画素が 1 つも無い列か行があれば、その絵を使えないと判定する。判定の式は `ParticleFlipbook.glsl` の `ParticleFlipbookSampleCell` と同じ整数の式（画素数 `n`、分割数 `g`、番号 `c` で `first = (c * n + g - 1) / g`、`end = ((c + 1) * n) / g`）を段 0 の大きさに使い、`first >= end` になる番号が 1 つでもあれば失敗とする。主の絵と動きの絵の両方に効く。(2) 幅 6 画素・5 列と、幅 8 画素・5 列は失敗になる。幅 6 画素・4 列、9 画素・5 列、10 画素・5 列、5 画素・5 列は今と同じく使える。割り切れないという理由だけでは失敗にしない。(3) 失敗した後の動きは今と同じにする。主の絵なら絵を使わない描き方に戻して警告を 1 回出し、動きの絵だけなら隣のコマと混ぜる。(4) シェーダーと、今の条件で使えて全部のコマに丸ごと入る画素がある絵の描き方は変えない。(5) `Docs/Architecture/GpuLayoutRegistry.md` の 19 節「絵の並びと符号化」の、読み込み失敗とする絵の一覧にこの条件を足す。(6) 分割数 1〜64、画素数が分割数からその 4 倍までの全部の組を手元の計算で調べ、判定を通る絵では、シェーダーが読む全部の縮小段で `first < end` になることを確かめ、結果を `PROGRESS.md` に書く。計算の台本はリポジトリに入れない。(7) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Particle/VfxFlipbookLibrary.cpp, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md

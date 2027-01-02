@@ -4,12 +4,38 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace NorvesLib::Core::Vegetation
 {
     namespace
     {
         using Error = ProtectionRegionError;
+
+        struct YawRotation
+        {
+            double Cos, Sin;
+        };
+
+        YawRotation GetYawRotation(float yaw)
+        {
+            constexpr double quarterTurn = std::numbers::pi / 2;
+            constexpr double fullTurn = 2 * std::numbers::pi;
+            // 持ち主の回転から atan2 で求めた向きには約 1e-7 rad の誤差があり、親子の回転を重ねると少し増える。
+            constexpr double baseTolerance = 8 * std::numeric_limits<float>::epsilon();
+            const double angle = static_cast<double>(yaw);
+            // 1 周を超えると float の刻みが粗くなる。度とラジアンを float に丸める誤差は各々最大 |yaw| × ε / 2。
+            // 幅を約 1.27 × |yaw| × ε に広げ、合計の |yaw| × ε を上回るようにする。
+            const double tolerance = baseTolerance * std::max(1.0, std::abs(angle) / fullTurn);
+            const double k = std::round(angle / quarterTurn);
+            if (std::abs(angle - k * quarterTurn) <= tolerance)
+            {
+                constexpr YawRotation rotations[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+                const int remainder = static_cast<int>(std::fmod(k, 4.0));
+                return rotations[remainder < 0 ? remainder + 4 : remainder];
+            }
+            return {std::cos(angle), std::sin(angle)};
+        }
 
         struct Point
         {
@@ -235,8 +261,7 @@ namespace NorvesLib::Core::Vegetation
         }
         else
         {
-            const double c = std::cos(static_cast<double>(region.Yaw));
-            const double s = std::sin(static_cast<double>(region.Yaw));
+            const auto [c, s] = GetYawRotation(region.Yaw);
             const Point local(dx * c - dz * s, dx * s + dz * c);
             if (region.Shape == ProtectionShape::Box)
             {
@@ -273,8 +298,7 @@ namespace NorvesLib::Core::Vegetation
             return {x - radius - width, z - radius - width, x + radius + width, z + radius + width};
         }
 
-        const double c = std::cos(static_cast<double>(region.Yaw));
-        const double s = std::sin(static_cast<double>(region.Yaw));
+        const auto [c, s] = GetYawRotation(region.Yaw);
         if (region.Shape == ProtectionShape::Box)
         {
             const double ex = std::abs(c) * region.HalfExtentX + std::abs(s) * region.HalfExtentZ;

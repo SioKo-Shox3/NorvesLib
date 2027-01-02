@@ -42,14 +42,31 @@ namespace NorvesLib::Core::Particle
             return true;
         }
 
+        bool HasWholePixelInEveryCell(uint32_t n, uint32_t g)
+        {
+            // シェーダーの ParticleFlipbookSampleCell と同じ式で、コマに丸ごと入る画素の範囲を求める。
+            // その範囲が空だと、シェーダーは隣のコマの画素を読む。
+            for (uint32_t c = 0; c < g; ++c)
+            {
+                const uint32_t first = (c * n + g - 1u) / g;
+                const uint32_t end = ((c + 1u) * n) / g;
+                if (first >= end)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         bool IsUsableFlipbookTexture(const RHI::ITexture* texture, const VfxFlipbookImportSettings& settings, bool bLinear)
         {
-            // sampler2D で読める 1 枚の絵で、各コマに縦横 1 画素以上が必要。
+            // sampler2D で読める 1 枚の絵で、各コマに丸ごと入る画素が段 0 に 1 つ以上必要。
             if (!texture || texture->GetArraySize() != 1 || texture->GetDepth() > 1 || texture->IsCubemap())
             {
                 return false;
             }
-            if (texture->GetWidth() < settings.Columns || texture->GetHeight() < settings.Rows)
+            if (!HasWholePixelInEveryCell(texture->GetWidth(), settings.Columns) ||
+                !HasWholePixelInEveryCell(texture->GetHeight(), settings.Rows))
             {
                 return false;
             }
