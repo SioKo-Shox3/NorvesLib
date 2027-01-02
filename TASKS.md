@@ -810,7 +810,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR48 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR44-GAS-2D: 2次元の煙の計算を格子の土台の上に作る
-- status: todo
+- status: blocked
 - after: W8-WR40-GRID-CORE
 - gr: WR44
 - done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。渡された有効な領域は件数で先に打ち切らず、全部の距離を比べてから数を絞る。ほぼ同じ距離の領域が入れ替わって初期化を繰り返さないよう、登録済みの領域の距離を設定した割合（既定 1 割、0 なら実距離の順）だけ短く見て比べ、登録されていない領域は距離の上限から同じ割合を引いた距離の内側で動かし始める。(4) 値が有限でなくなったら、その領域を初期化する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。気体のパスを無効にしたか外したフレームでは、格子のパスを止めて再開した直後も含めて、気体の計算を走らせない。(6) 統合ブランチの `GridSimulation`（3 次元の格子と画像のメモリの上限）を取り込み、画像の割り当てでも、気体の領域の有効・無効を `SetDomainInput` で渡した入力から決める。気体以外の領域の動きは変えない。(7) このタスクで `GridSimulation` に足した公開の関数と欄を `Docs/Architecture/GridSimulation.md` に書く。
@@ -13346,7 +13346,7 @@ TASK にした理由（判断の根拠）:
 - from: W0-WR02-CANOPY-DENSITY
 
 ## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
   (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
   (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
