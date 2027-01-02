@@ -4,7 +4,9 @@
 
 ## 記述を書いて焼く
 
-記述例は `Assets/Particles/SmokePuff.fluid.json` を参照。必須の欄だけで始めるには、次の最小例を UTF-8 の JSON として `Assets/Particles/Smoke.fluid.json` に保存する。下辺に近い中央から煙が上がる 1 秒間を 16 コマに分け、縦横に 4 コマずつ並べる。
+`Assets/Particles/SmokePuff.fluid.json` は、丸い煙の塊が上がりながら薄れる例。0.08 秒の助走を入れ、計算開始から 0.24 秒で煙の発生を止める。`SmokePuff.vfx.json` ではカメラを向く粒を 1 つ出し、32 コマを 2 秒で再生する。煙の動きや濃さを調整する数値は仮の値。
+
+必須の欄だけで始めるには、次の最小例を UTF-8 の JSON として `Assets/Particles/Smoke.fluid.json` に保存する。下辺に近い中央から煙が上がる 1 秒間を 16 コマに分け、縦横に 4 コマずつ並べる。
 
 ```json
 {
@@ -31,7 +33,7 @@ AssetCook --generate fluid-flipbook:<記述のパス> [--out <フォルダ>] [--
 AssetCook --generate fluid-flipbook:Assets/Particles/Smoke.fluid.json
 ```
 
-`--out` を省くと記述と同じフォルダに書き出す。`--threads` を省くと、その機械で同時に実行できるスレッド数を使う。終了コードは成功が 0、処理の失敗が 1、コマンドの使い方の誤りが 2。
+`--generate=fluid-flipbook:<記述のパス>` とも書ける。`--out` を省くと記述と同じフォルダに書き出す。`--threads` を省くと、その機械で同時に実行できるスレッド数を 1〜64 の範囲に収めて使う。終了コードは成功が 0、処理の失敗が 1、コマンドの使い方の誤りが 2。
 
 ## 出力を粒の定義に付ける
 
@@ -43,8 +45,8 @@ AssetCook --generate fluid-flipbook:Assets/Particles/Smoke.fluid.json
 | `<name>_motion.png` | R は横、G は縦の移動量。右と下が正で、8 ビット値の 128 が静止 |
 | `<name>.flipbook.json` | 粒の定義ファイル（`.vfx.json`）の `flipbooks` 配列に入れる 1 要素 |
 
-1. `Smoke.flipbook.json` の中のオブジェクトを丸ごと `flipbooks` に追加する。名前（`name`）、画像のパス（`texture`、`motion_texture`）、列数と行数（`columns`、`rows`）、コマ数（`frame_count`）、毎秒のコマ数（`frames_per_second`）、繰り返し（`loop`）、絵の種類（`content` は `DensityTemperature`）、動きの倍率（`motion_scale`）が入っている。
-2. 画像の出力先が `Assets` の下なら、パスは `Assets` からの相対パスになる。たとえば主画像は `Particles/Smoke_density_temperature.png` になる。ほかの場所に出力するとファイル名だけが入るので、画像を `Assets` の下に置き、両方のパスを置き場所に合わせる。
+1. `Smoke.flipbook.json` の中のオブジェクトを丸ごと `flipbooks` に追加する。名前（`name`）、画像のパス（`texture`、`motion_texture`）、列数と行数（`columns`、`rows`）、コマ数（`frame_count`）、毎秒のコマ数（`frames_per_second`）、開始コマ（`start_frame` は 0）、繰り返し（`loop`）、絵の種類（`content` は `DensityTemperature`）、動きの倍率（`motion_scale`）が入っている。
+2. 画像の出力先が `Assets` の下なら、パスは絶対パスの中で最後に現れる `Assets` からの相対パスになる。たとえば主画像は `Particles/Smoke_density_temperature.png` になる。ほかの場所に出力するとファイル名だけが入るので、画像を `Assets` の下に置き、両方のパスを置き場所に合わせる。
 3. 煙を出す `emitters` の要素を選び、`modules` 内の `SpriteRenderer` または `GpuSpriteRenderer` に `"Flipbook": "Smoke"` を加える。ここには `name` と同じ名前を書く。粒が生まれると再生が始まり、繰り返しが無効なら末尾で止まる。例の 1 秒間を通して見るには粒の寿命を 1 秒以上にする。
 4. 濃さは `flipbooks` に加えた要素の `density_scale`、発光の明るさは `emission_intensity` で調整する。温度に応じて発光色を変えるには、`color_keys` に温度の位置（`position`）と色（`color`）の組を温度の低い順に並べる。
 

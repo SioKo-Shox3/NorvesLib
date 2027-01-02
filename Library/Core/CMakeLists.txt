@@ -120,6 +120,7 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Simulation/ShallowWaterSolver.cpp
+    Private/Simulation/SmokeSolver2D.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
     Private/Particle/VfxSchema.cpp
@@ -923,6 +924,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Simulation/ShallowWaterSolver.h
+    Public/Simulation/SmokeSolver2D.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h
     Public/Particle/DecalPool.h

@@ -1,0 +1,16 @@
+{
+  "name": "SmokePuff",
+  "texture": "Particles/SmokePuff_density_temperature.png",
+  "motion_texture": "Particles/SmokePuff_motion.png",
+  "columns": 8,
+  "rows": 4,
+  "frame_count": 32,
+  "frames_per_second": 16,
+  "start_frame": 0,
+  "loop": false,
+  "content": "DensityTemperature",
+  "motion_scale": [
+    0.027407215908169746,
+    0.049132656306028366
+  ]
+}
