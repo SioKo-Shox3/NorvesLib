@@ -13586,8 +13586,17 @@ TASK にした理由（判断の根拠）:
 - notes: コードと元のタスクの実行記録（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt` の 272〜274 行と 296 行。時刻 0 秒で「発生源の設定が無効です」、終了コード 4）で確かめた。今回は焼き直していない。原因: `ValidSource`（`SmokeSolver2D.cpp:60–61`）が、計算で使わない時刻にも `NoiseRate` との積の上限を当てる。`end_seconds` を省いたとき（無限大）は通るのに、大きな有限の値では断る。`start_seconds` にも同じ誤りがあり、計算の終わりより後に始まる発生源が 1 つ混ざるだけで全体が失敗する。文書 `Docs/Architecture/FluidFlipbookBake.md` の範囲は `start_seconds` が 0 以上、`end_seconds` が `start_seconds` 以上で、上限は無い。文書の側が正しいので変えない。(2) の検査は `ApplySources`（531〜532 行）に既にあり、そのまま使える。`AssetCook` の記述では計算の長さが最大 1800 秒、`rate` が最大 1000 なので、この検査には掛からない。液体の計算（`LiquidSolver`）には同じ検査が無いので触らない。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
 
 ## W9-WR49-LIQUID-BAKE-P1: 液体の表面を焼いたメッシュに、法線が面と逆を向く三角形を残さない
-- status: blocked
-- done-when: (1) `LiquidSurfaceMesh.cpp` の `AlignFaceNormals` が、法線を直した後に、同じ頂点を使う周りの三角形も含めて確かめ直す。面の法線と、3 頂点の法線の和との内積が 0 以下の三角形が残っていれば、回数に上限を付けて直しを続ける。上限は仮の値とし、コメントにそう書く。(2) `StepFall.liquid.json` をそのまま焼いた `nvvat` を復元して数えると、内積が 0 以下の三角形が 90 コマの合計で 0 枚になる（今はコマ 28 に 1 枚、コマ 72 に 2 枚の計 3 枚）。(3) `StepFall.liquid.json` の写しで `surface.particle_radius_cells` を 0.50、`surface.smoothing_iterations` を 0 にして焼いた `nvvat` でも、合計が 0 枚になる（今はコマ 2・13・18・58 に各 1 枚の計 4 枚）。(4) `StepFall.liquid.json` の写しで `mesh.max_triangles` を 6000 にして焼いた `nvvat` の枚数を、直す前と後で数えて記録し、後の枚数が前より増えていない。(5) 上限まで直しても残る形では、今と同じく焼き付けを失敗させず、有限で長さ 1 の法線を書く。(6) 変わるのは法線だけにする。(2)〜(4) の各出力で、コマごとの頂点数・三角形数・位置・速度・三角形の頂点番号と `nvvat` 全体のバイト数は、直す前と同じ。直す前に `AlignFaceNormals` が 1 枚も直さないコマでは、法線も同じ。(7) スレッド数 1 と 8 で、(2) の出力が全バイト一致する。(8) 同じ記述から出るバイト列が変わるので、`FluidLiquidBaker.cpp` の `BakeVersion` を 2 に上げる。(9) (2)〜(4)・(6)・(7) は、ビルドした `AssetCook` で焼いて確かめ、結果を `PROGRESS.md` に書く。確認用の記述・出力・数える台本はリポジトリの外に置く。(10) Debug の `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- status: todo
+- done-when: (1) `LiquidSurfaceMesh.cpp` の `AlignFaceNormals` が、法線を直した後に、同じ頂点を使う周りの三角形も含めて確かめ直す。確かめるのは、面の法線と 3 頂点の法線の和との内積で、`nvvat` に書くときの丸めをした後の位置と法線でも見る。内積が 0 以下の三角形が残っていれば、回数に上限を付けて直しを続ける。丸めた後の面積が 0 の三角形は、丸めた後の判定から外す。上限は仮の値とし、コメントにそう書く。
+  (2) `StepFall.liquid.json` をそのまま焼いた `nvvat` を復元して数えると、内積が 0 以下の三角形が 90 コマの合計で 0 枚になる（今はコマ 28 に 1 枚、コマ 72 に 2 枚の計 3 枚）。
+  (3) `StepFall.liquid.json` の写しで `surface.particle_radius_cells` を 0.50、`surface.smoothing_iterations` を 0 にして焼いた `nvvat` でも、合計が 0 枚になる（今はコマ 2・13・18・58 に各 1 枚の計 4 枚）。
+  (4) `StepFall.liquid.json` の写しで `mesh.max_triangles` を 6000 にして焼いた `nvvat` の枚数を、直す前と後で数えて記録し、後の枚数が前（129 枚）より増えていない。
+  (5) 上限まで直しても残る形では、今と同じく焼き付けを失敗させず、有限で長さ 1 の法線を書く。
+  (6) 変わるのは法線だけにする。(2)〜(4) の各出力で、コマごとの頂点数・三角形数・位置・速度・三角形の頂点番号と `nvvat` 全体のバイト数は、直す前と同じ。直す前の出力に内積が 0 以下の三角形が 1 枚も無く、直す前の `AlignFaceNormals` も 1 枚も直さないコマでは、法線も同じ。法線が変わったコマのすべてに、直す前の出力で内積が 0 以下の三角形があれば、この条件を満たすとみなす。
+  (7) スレッド数 1 と 8 で、(2) の出力が全バイト一致する。
+  (8) 同じ記述から出るバイト列が変わるので、`FluidLiquidBaker.cpp` の `BakeVersion` を 2 に上げる。
+  (9) (2)〜(4)・(6)・(7) は、ビルドした `AssetCook` で焼いて確かめ、結果を `PROGRESS.md` に書く。直す前の出力は、直す前のコードからビルドした `AssetCook` で焼いた保存済みのものを使ってよい。確認用の記述・出力・数える台本は git に載せない。
+  (10) Debug の `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/LiquidSurfaceMesh.cpp, Tools/AssetCook/FluidLiquidBaker.cpp, TASKS.md, PROGRESS.md
 - effort: medium
