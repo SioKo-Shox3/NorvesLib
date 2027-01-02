@@ -13589,7 +13589,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードと元のタスクの実行記録（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt` の 272〜274 行と 296 行。時刻 0 秒で「発生源の設定が無効です」、終了コード 4）で確かめた。今回は焼き直していない。原因: `ValidSource`（`SmokeSolver2D.cpp:60–61`）が、計算で使わない時刻にも `NoiseRate` との積の上限を当てる。`end_seconds` を省いたとき（無限大）は通るのに、大きな有限の値では断る。`start_seconds` にも同じ誤りがあり、計算の終わりより後に始まる発生源が 1 つ混ざるだけで全体が失敗する。文書 `Docs/Architecture/FluidFlipbookBake.md` の範囲は `start_seconds` が 0 以上、`end_seconds` が `start_seconds` 以上で、上限は無い。文書の側が正しいので変えない。(2) の検査は `ApplySources`（531〜532 行）に既にあり、そのまま使える。`AssetCook` の記述では計算の長さが最大 1800 秒、`rate` が最大 1000 なので、この検査には掛からない。液体の計算（`LiquidSolver`）には同じ検査が無いので触らない。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
 
 ## W9-WR49-LIQUID-BAKE-P1: 液体の表面を焼いたメッシュに、法線が面と逆を向く三角形を残さない
-- status: doing
+- status: done
 - done-when: (1) `LiquidSurfaceMesh.cpp` の `AlignFaceNormals` が、法線を直した後に、同じ頂点を使う周りの三角形も含めて確かめ直す。確かめるのは、面の法線と 3 頂点の法線の和との内積で、`nvvat` に書くときの丸めをした後の位置と法線でも見る。内積が 0 以下の三角形が残っていれば、回数に上限を付けて直しを続ける。丸めた後の面積が 0 の三角形は、丸めた後の判定から外す。上限は仮の値とし、コメントにそう書く。
   (2) `StepFall.liquid.json` をそのまま焼いた `nvvat` を復元して数えると、内積が 0 以下の三角形が 90 コマの合計で 0 枚になる（今はコマ 28 に 1 枚、コマ 72 に 2 枚の計 3 枚）。
   (3) `StepFall.liquid.json` の写しで `surface.particle_radius_cells` を 0.50、`surface.smoothing_iterations` を 0 にして焼いた `nvvat` でも、合計が 0 枚になる（今はコマ 2・13・18・58 に各 1 枚の計 4 枚）。

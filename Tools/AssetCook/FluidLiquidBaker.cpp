@@ -403,7 +403,7 @@ namespace NorvesLib::Tools::AssetCook
         MeshSequenceCookResult result;
         result.InputFiles.push_back(specPath);
         // メッシュ列と同じく、版を下位バイトから 8 バイト、次に記述の長さと全バイトを加える。
-        constexpr uint8_t BakeVersion[8] = {1};
+        constexpr uint8_t BakeVersion[8] = {2};
         result.SourceHash = Asset::ComputeAssetPackagePayloadHash(BakeVersion, sizeof(BakeVersion));
         TerrainSpecInput::HashFile(result.SourceHash, spec.SourceBytes);
 

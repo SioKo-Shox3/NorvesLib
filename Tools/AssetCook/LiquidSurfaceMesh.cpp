@@ -649,6 +649,153 @@ namespace NorvesLib::Tools::AssetCook
             return best;
         }
 
+        // nvvat を読み戻したときの位置で求めた面の法線。丸めて面積が 0 になった面は長さ 0 のまま返す。
+        VariableArray<Vector3> RoundedFaceNormals(const LiquidSurfaceMesh& mesh)
+        {
+            float minimum[3];
+            float maximum[3];
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                minimum[axis] = maximum[axis] = mesh.Vertices[0].Position[axis];
+                for (const auto& vertex : mesh.Vertices)
+                {
+                    minimum[axis] = std::min(minimum[axis], vertex.Position[axis]);
+                    maximum[axis] = std::max(maximum[axis], vertex.Position[axis]);
+                }
+            }
+            VariableArray<Vector3> positions(mesh.Vertices.size());
+            for (size_t i = 0; i < positions.size(); ++i)
+            {
+                float p[3];
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    const auto value = Core::Asset::QuantizeCookedMeshSequenceValue(
+                        mesh.Vertices[i].Position[axis], minimum[axis], maximum[axis]);
+                    p[axis] = Core::Asset::DequantizeCookedMeshSequenceValue(value, minimum[axis], maximum[axis]);
+                }
+                positions[i] = {p[0], p[1], p[2]};
+            }
+            VariableArray<Vector3> faces(mesh.Indices.size() / 3);
+            for (size_t i = 0; i < faces.size(); ++i)
+            {
+                const auto* t = mesh.Indices.data() + 3 * i;
+                faces[i] = FaceNormal(positions[t[0]], positions[t[2]], positions[t[1]]).Unit();
+            }
+            return faces;
+        }
+
+        // 面の法線と 3 頂点の法線の和との内積。bRounded なら nvvat を読み戻したときの法線を使う。
+        double CornerNormalDot(const LiquidSurfaceMesh& mesh, size_t triangle, const Vector3& face, bool bRounded)
+        {
+            double sum = 0.0;
+            for (size_t j = 0; j < 3; ++j)
+            {
+                const auto& source = mesh.Vertices[mesh.Indices[3 * triangle + j]].Normal;
+                float n[3] = {source[0], source[1], source[2]};
+                int16_t encoded[2];
+                if (bRounded && Core::Asset::EncodeCookedMeshSequenceNormal(source, encoded))
+                {
+                    static_cast<void>(Core::Asset::DecodeCookedMeshSequenceNormal(encoded, n));
+                }
+                sum += Dot({n[0], n[1], n[2]}, face);
+            }
+            return sum;
+        }
+
+        // 直しきれていない面の数。丸めた後の逆向きを最も重く見るので、宣言の順に比べる。
+        struct RemainingFaces
+        {
+            size_t RoundedOpposed = 0;
+            size_t Opposed = 0;
+            size_t BelowMargin = 0;
+
+            auto operator<=>(const RemainingFaces&) const = default;
+        };
+
+        // 頂点を共有する面を直すと、先に直した面がまた逆を向くことがある。
+        // また、細い面は位置を丸めると向きが数度変わる。そこで丸める前と後の両方を、残りが無くなるまで確かめ直す。
+        void RepairOpposedFaces(LiquidSurfaceMesh& mesh, const VariableArray<Vector3>& faces)
+        {
+            constexpr int MaxPasses = 64; // 仮の値。全ての面を同時に直せない形でも打ち切る。
+            constexpr double Step = 0.05; // 仮の値。1 回に法線を面の方向へ寄せる割合。
+            constexpr double Margin = 1.0e-5; // 仮の値。直した面が計算の誤差で逆向きに戻らないための余裕。
+            if (faces.empty())
+            {
+                return;
+            }
+            const auto roundedFaces = RoundedFaceNormals(mesh);
+            const auto count = [&]()
+            {
+                RemainingFaces remaining;
+                for (size_t i = 0; i < faces.size(); ++i)
+                {
+                    const double original = CornerNormalDot(mesh, i, faces[i], false);
+                    // 丸めて面積が 0 になった面には向きがないので、丸めた後の判定から外す。
+                    const double rounded = roundedFaces[i] == Vector3{}
+                                               ? original
+                                               : CornerNormalDot(mesh, i, roundedFaces[i], true);
+                    remaining.RoundedOpposed += roundedFaces[i] != Vector3{} && rounded <= 0.0;
+                    remaining.Opposed += original <= 0.0;
+                    remaining.BelowMargin += std::min(original, rounded) <= Margin;
+                }
+                return remaining;
+            };
+            const auto pull = [&](size_t triangle, const Vector3& face, bool bRounded)
+            {
+                if (face == Vector3{} || CornerNormalDot(mesh, triangle, face, bRounded) > Margin)
+                {
+                    return;
+                }
+                for (size_t j = 0; j < 3; ++j)
+                {
+                    auto& n = mesh.Vertices[mesh.Indices[3 * triangle + j]].Normal;
+                    const auto adjusted = Direction{n[0] + Step * face.x, n[1] + Step * face.y,
+                                                    n[2] + Step * face.z}.Unit();
+                    n[0] = adjusted.x;
+                    n[1] = adjusted.y;
+                    n[2] = adjusted.z;
+                }
+            };
+
+            auto best = count();
+            if (best.RoundedOpposed == 0 && best.Opposed == 0)
+            {
+                return;
+            }
+            VariableArray<Vector3> bestNormals(mesh.Vertices.size());
+            const auto keep = [&]()
+            {
+                for (size_t i = 0; i < bestNormals.size(); ++i)
+                {
+                    const auto& n = mesh.Vertices[i].Normal;
+                    bestNormals[i] = {n[0], n[1], n[2]};
+                }
+            };
+            keep();
+            for (int pass = 0; pass < MaxPasses && best.BelowMargin != 0; ++pass)
+            {
+                for (size_t i = 0; i < faces.size(); ++i)
+                {
+                    pull(i, roundedFaces[i], true);
+                    pull(i, faces[i], false);
+                }
+                const auto remaining = count();
+                if (remaining < best)
+                {
+                    best = remaining;
+                    keep();
+                }
+            }
+            // 残りが無くならなくても、直す前より悪くしないように、残りが最も少なかった時点の法線を採る。
+            for (size_t i = 0; i < bestNormals.size(); ++i)
+            {
+                auto& n = mesh.Vertices[i].Normal;
+                n[0] = bestNormals[i].x;
+                n[1] = bestNormals[i].y;
+                n[2] = bestNormals[i].z;
+            }
+        }
+
         // 鋭く折り返す面では、共有頂点に全ての面と同じ側を向く法線を置けないことがある。
         // 重心で補間した法線まで逆向きになる面だけ、最も内側を向く法線を面の方向へ寄せる。
         void AlignFaceNormals(LiquidSurfaceMesh& mesh, const VariableArray<Vector3>& faces)
@@ -683,6 +830,7 @@ namespace NorvesLib::Tools::AssetCook
                     n[2] = adjusted.z;
                 }
             }
+            RepairOpposedFaces(mesh, faces);
         }
 
         bool MakeVertices(const LiquidSurfaceMeshInput& input, bool bHasVelocity, const IsoSurfaceMesh& surface,
