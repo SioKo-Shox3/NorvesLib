@@ -21,6 +21,8 @@
 #include "TerrainSpec.h"
 #include "FurMaterialCooker.h"
 #include "GrassFieldCooker.h"
+#include "FluidLiquidBaker.h"
+#include "FluidLiquidCli.h"
 #include "MeshSequenceCooker.h"
 #include "Asset/CookedMeshSequenceFormat.h"
 #include "ScatterSpec.h"
@@ -3123,8 +3125,15 @@ namespace NorvesLib::Tools::AssetCook
             MeshSequenceCookResult result;
             AnsiString cookError;
             CookProvenanceSourceGuard guard;
-            if (!guard.Open(options.Provenance, inputPath, cookError) ||
-                !CookMeshSequenceSpecFile(inputPath, options.ImportSettings, result, cookError))
+            if (!guard.Open(options.Provenance, inputPath, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            const bool bCooked = IsFluidLiquidGenerate(options.Generate)
+                ? BakeFluidLiquidSpecFile(inputPath, options.FluidLiquidThreads, PrintFluidLiquidFrame, result, cookError)
+                : CookMeshSequenceSpecFile(inputPath, options.ImportSettings, result, cookError);
+            if (!bCooked)
             {
                 error.assign(cookError.data(), cookError.size());
                 return false;
@@ -3600,6 +3609,7 @@ namespace NorvesLib::Tools::AssetCook
             options.LuminanceScaleNits = request.LuminanceScaleNits;
             options.Quality = request.Quality;
             options.Generate = request.Generate;
+            options.FluidLiquidThreads = request.FluidLiquidThreads;
             options.OrmAoPath = request.OrmAoPath;
             options.OrmRoughnessPath = request.OrmRoughnessPath;
             options.OrmMetallicPath = request.OrmMetallicPath;
@@ -3850,6 +3860,24 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
+            const bool bMeshSequence = outOptions.Kind == "world" &&
+                                       outOptions.Format == Core::Asset::CookedMeshSequenceFormatV0::ManifestFormat;
+            const bool bFluidLiquid = IsFluidLiquidGenerate(outOptions.Generate);
+            if (outOptions.FluidLiquidThreads && !bFluidLiquid)
+            {
+                error = "--threads は --generate fluid-liquid:<記述のパス> のときだけ指定できます。";
+                return false;
+            }
+            if (bFluidLiquid && !bMeshSequence)
+            {
+                error = "液体の生成には --kind world と --format nvvat.v0 を指定してください。";
+                return false;
+            }
+            if (bFluidLiquid && HasImportArguments(outOptions.ImportSettings))
+            {
+                error = "液体の生成には取り込み設定を指定できません。";
+                return false;
+            }
             const bool lodGraph = outOptions.Format == LodGraphFormat;
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
@@ -3858,7 +3886,7 @@ namespace NorvesLib::Tools::AssetCook
                 outOptions.Generate == "displaced-sphere" ||
                 TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(outOptions.Generate),
                                             terrainTileX, terrainTileZ, terrainSource);
-            if ((!outOptions.Generate.empty() && (!bKnownGenerate || !lodGraph || outOptions.Kind != "model")) ||
+            if ((!outOptions.Generate.empty() && !bFluidLiquid && (!bKnownGenerate || !lodGraph || outOptions.Kind != "model")) ||
                 (outOptions.FallbackMinTriangles && !lodGraph) || outOptions.FallbackMinTriangles > 1000000 ||
                 (outOptions.DagRootMaxClusters && !lodGraph) || outOptions.DagRootMaxClusters > 1000 ||
                 (outOptions.bSkipIfUnchanged && (lodGraph || !outOptions.Generate.empty())) ||
@@ -3898,8 +3926,6 @@ namespace NorvesLib::Tools::AssetCook
                 error = "--skip-if-unchanged は --kind model の場合だけ指定できます。";
                 return false;
             }
-            const bool bMeshSequence = outOptions.Kind == "world" &&
-                                       outOptions.Format == Core::Asset::CookedMeshSequenceFormatV0::ManifestFormat;
             if (outOptions.Kind != "model" && outOptions.Kind != "audio" && !bMeshSequence &&
                 HasImportArguments(outOptions.ImportSettings))
             {
@@ -4083,6 +4109,7 @@ namespace NorvesLib::Tools::AssetCook
             request.LuminanceScaleNits = options.LuminanceScaleNits;
             request.Quality = options.Quality;
             request.Generate = options.Generate;
+            request.FluidLiquidThreads = options.FluidLiquidThreads;
             request.OrmAoPath = options.OrmAoPath;
             request.OrmRoughnessPath = options.OrmRoughnessPath;
             request.OrmMetallicPath = options.OrmMetallicPath;

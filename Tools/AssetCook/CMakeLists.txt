@@ -158,6 +158,16 @@ add_library(AssetCookLib STATIC
     MeshSequenceSpec.h
     MeshSequenceCooker.cpp
     MeshSequenceCooker.h
+    FluidLiquidCli.cpp
+    FluidLiquidCli.h
+    FluidLiquidSpec.cpp
+    FluidLiquidSpec.h
+    LiquidSurfaceField.cpp
+    LiquidSurfaceField.h
+    LiquidSurfaceMesh.cpp
+    LiquidSurfaceMesh.h
+    FluidLiquidBaker.cpp
+    FluidLiquidBaker.h
     MeshProcessing.cpp
     MeshSurfaceDeviation.cpp
     HeightfieldImport.cpp

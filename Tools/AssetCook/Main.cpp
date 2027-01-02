@@ -1,6 +1,7 @@
 ﻿#include "AssetCookLegacyOptions.h"
 #include "AssetCookOutput.h"
 #include "CookedTerrainQuery.h"
+#include "FluidLiquidCli.h"
 #include "GrassFieldCooker.h"
 #include "NavCooker.h"
 #include "MeshCooker.h"
@@ -162,6 +163,8 @@ namespace
         }
 
         bool bAudioOffsetGiven = false;
+        bool bInputGiven = false;
+        bool bEmptyLiquidOption = false;
         for (int index = 1; index < argc; ++index)
         {
             const char* importError = nullptr;
@@ -217,12 +220,16 @@ namespace
 
             auto readValue = [&]() -> bool
             {
-                if (equals != std::string::npos)
+                if (equals == argument.npos && !ReadNextValue(argc, argv, index, value, error))
                 {
-                    return true;
+                    return false;
                 }
-
-                return ReadNextValue(argc, argv, index, value, error);
+                if (value.empty() && (argument == "--out" || argument == "--manifest" || argument == "--logical" ||
+                                      argument == "--entry" || argument == "--kind" || argument == "--entry-type"))
+                {
+                    bEmptyLiquidOption = true;
+                }
+                return true;
             };
 
             const bool bClipFlag = argument == "--clip-optimize" || argument == "--clip-quantize";
@@ -249,6 +256,7 @@ namespace
                 {
                     return false;
                 }
+                bInputGiven = true;
                 outOptions.InputPath = value;
             }
             else if (argument == "--out")
@@ -442,6 +450,14 @@ namespace
                 }
                 outOptions.DagRootMaxClusters = static_cast<uint32_t>(parsed);
             }
+            else if (argument == "--threads")
+            {
+                if (!readValue() || !ParseFluidLiquidThreads(value, outOptions.FluidLiquidThreads))
+                {
+                    error = "--threads には 1〜64 の整数を指定してください。";
+                    return false;
+                }
+            }
             else if (argument == "--generate")
             {
                 if (!readValue())
@@ -449,11 +465,12 @@ namespace
                     return false;
                 }
                 // 区画の番号の形と範囲は SingleAssetCook の検査が確かめる
-                if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
+                if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0 && !IsFluidLiquidGenerate(value))
                 {
                     error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
                             "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z>・"
-                            "terrain-tile:nvtrn:hole-lid:<id>（id は 1～4294967295 の整数）を指定できます";
+                            "terrain-tile:nvtrn:hole-lid:<id>（id は 1～4294967295 の整数）・"
+                            "fluid-liquid:<記述のパス> を指定できます";
                     return false;
                 }
                 outOptions.Generate = NorvesLib::Core::Container::AnsiString(value.c_str());
@@ -523,6 +540,25 @@ namespace
             else
             {
                 error = "unknown argument: " + argument;
+                return false;
+            }
+        }
+
+        if (IsFluidLiquidGenerate(outOptions.Generate))
+        {
+            if (bInputGiven)
+            {
+                error = "--generate fluid-liquid: と --input は併用できません。";
+                return false;
+            }
+            if (bEmptyLiquidOption)
+            {
+                error = "液体の生成では出力先や資産の名前・種類に空の値を指定できません。";
+                return false;
+            }
+            if (const char* reason = ApplyFluidLiquidDefaults(outOptions))
+            {
+                error = reason;
                 return false;
             }
         }
@@ -750,6 +786,9 @@ namespace
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
             << "       AssetCook --input <配置.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvgfld> --entry-type Gfd0 --format nvgfld.v0  (草の場を焼く)\n"
+            << "       AssetCook --generate fluid-liquid:<記述のパス> [--out <package>] [--manifest <manifest.json>] "
+            << "[--logical <path>] [--entry <名前>] [--variant <名前>] [--threads <1〜64>]\n"
+            << "         --kind world --format nvvat.v0 --entry-type Vat0 は固定です。取り込み設定は指定できません。\n"
             << "       AssetCook --input <列.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvvat> --entry-type Vat0 --format nvvat.v0 [--variant <名前>]\n"
             << "       AssetCook --input <nav.json> --out <package> --manifest <manifest.json> "
