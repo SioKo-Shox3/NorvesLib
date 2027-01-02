@@ -271,7 +271,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR14 と「段をまたぐ決まり」。踏み跡を求める間だけ、仮のナビの格子を作って捨てる。割引は cook の中の計算として持つ。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W3-WR15-TRAIL-LOOK: 踏み跡で草を薄くし、地面の層を土へ寄せる
-- status: doing
+- status: todo
 - after: W3-WR12-TRAIL-FIELD, W1-WR06-GRASS-APPLY
 - gr: WR15
 - done-when: (1) 分類のパス（`MaterialTileClassifyPass`）に ID のラスタの参照が無いとき、`IsClassifyReady()` が偽を返し、最初のフレームから、描く前に通常の GBuffer の描画を選ぶ。(2) 踏み跡の地図は、升目の境界まで外側に広げた縦横がどちらも 16,777,216 升以内の地形にだけ作る。どちらかがこれを超える地形では、地形ごとに 1 回警告し、地面の描画にも足元の照会にも踏み跡を使わない。この上限と理由を `Docs/Architecture/TerrainTrail.md` に書き、同じ文書の「すべて描ける」という説明をこの上限と食い違わせない。(3) verify の Debug ビルドが通る。
@@ -13562,7 +13562,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読み、式を手元で計算して確かめた。アプリでは動かしていない。原因: 幅 6 画素・5 列のコマ 1 は 1.2〜2.4 画素の範囲で、丸ごと入る画素が無い。`first` と `end` がどちらも 2 になり、`upper = max(end - 0.5, lower)` で読む位置が 2.5 に固定されるので、隣のコマ 2 の画素を読む（コマ 2 と 3 でも `first >= end` になる）。今の `IsUsableFlipbookTexture`（`VfxFlipbookLibrary.cpp:45`）は、幅が列数より小さいか、高さが行数より小さい絵だけを断っている。この不具合は、割り切れず、1 コマが 2 画素より小さい絵の一部でだけ起きる。割り切れる絵では起きない。(1) の判定を通る絵では、`ParticleFlipbookLimitLod` が許す縮小段でも違反は 0 件だった。今は絵を持つ連番の定義が 1 つも無いので、画面で見える変化は無い。提案にある `GpuLayoutRegistry.md:1027` の条件は、今は 1123 行目、失敗とする絵の一覧は 1121 行目にある。どちらのファイルも UTF-8（BOM 付き）・CRLF なので、行末を変えない。
 
 ## W8-WR40-GRID-3D-P1: テクスチャの作成が途中で失敗したとき、先に作った画像とメモリを解放してから失敗を返す
-- status: todo
+- status: doing
 - done-when: (1) `VulkanTexture` の、画像を自分で作るコンストラクタ（`VulkanTexture.cpp:363`）で、`CreateTexture` か `CreateImageView` が例外を投げたとき、それまでに作ったビュー・画像・メモリをこの順に破棄し、同じ例外をそのまま投げ直す。形は `VulkanBuffer` のコンストラクタと `ReleaseHandles`（`VulkanBuffer.cpp:46–61,92–111`）にそろえ、後始末は 1 か所にまとめる。(2) 次の失敗のどれでも、画像とメモリが残らない: メモリの種類が見つからない、メモリの割り当ての失敗、画像とメモリの結び付けの失敗、`CreateSparseTexture` の中の失敗、ビューの作成の失敗。(3) 外から渡された画像を使うコンストラクタ（スワップチェーンの画像）では、失敗しても渡された画像を破棄しない。(4) 作成に成功したときの動き、デストラクタの遅延の破棄、例外の型と文言、`VulkanDevice::CreateTexture` の呼び出し側は変えない。(5) (2) の失敗ごとに、どの行で例外が出てどの行で解放されるかをコードでたどり、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/RHI/Vulkan/VulkanTexture.h, Library/Core/Private/RHI/Vulkan/VulkanTexture.cpp, TASKS.md, PROGRESS.md
