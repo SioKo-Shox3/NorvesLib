@@ -133,6 +133,13 @@ namespace NorvesLib::Core::Rendering
         uint32_t FogOnlySteps = 24u;
     };
 
+    // 気体の計算に使う領域数と圧力の反復倍率。各段の既定値は仮の値。
+    struct QualityGasSettings
+    {
+        uint32_t MaxActiveDomains = 4u; // 0 なら全領域を外す。
+        float PressureIterationScale = 1.0f;
+    };
+
     struct QualityExtraKnobValue
     {
         Identity Key;
@@ -152,6 +159,7 @@ namespace NorvesLib::Core::Rendering
         QualityMotionBlurSettings MotionBlur;
         QualityTemporalAASettings TAA;
         QualityVolumetricsSettings Volumetrics;
+        QualityGasSettings Gas;
         // MegaGeometryPass が LOD の段を選ぶときの誤差の閾値（画素）。大きいほど粗い段を選ぶ。
         float LodBias = 1.0f;
         // 草の密度や毛のシェル数、雨粒の数など、各機能が QualityManager に登録する値。

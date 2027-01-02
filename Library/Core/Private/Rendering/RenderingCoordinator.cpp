@@ -6232,6 +6232,7 @@ namespace NorvesLib::Core::Rendering
         packet.WorldFieldPuddleSources.clear();
         packet.WorldFieldPuddleSources.insert(packet.WorldFieldPuddleSources.end(),
                                               m_WorldFieldPuddleSources.begin(), m_WorldFieldPuddleSources.end());
+        packet.GasScene = m_GasScene;
         packet.GridSimulationInputs.clear();
         packet.GridSimulationInputs.insert(packet.GridSimulationInputs.end(),
                                            m_GridSimulationInputs.begin(), m_GridSimulationInputs.end());
@@ -8024,6 +8025,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotWorldFieldInteractors = &packet->WorldFieldInteractors;
         viewContext.SnapshotWorldFieldDrynessSources = &packet->WorldFieldDrynessSources;
         viewContext.SnapshotWorldFieldPuddleSources = &packet->WorldFieldPuddleSources;
+        viewContext.SnapshotGasScene = &packet->GasScene;
         viewContext.SnapshotGridSimulationInputs = &packet->GridSimulationInputs;
         viewContext.SnapshotRibbonTrails = &packet->Scene.RibbonTrails;
         viewContext.SnapshotDecals = &packet->Scene.Decals;
@@ -9217,6 +9219,20 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources)
     {
         SanitizeWorldFieldDrynessSources(sources, m_WorldFieldDrynessSources);
+    }
+
+    void RenderingCoordinator::SetGasSimulationScene(const GasSimulationScene& scene)
+    {
+        [[maybe_unused]] const auto dropped = SanitizeGasSimulationScene(scene, m_GasScene);
+#if NORVES_ENABLE_LOGGING
+        if (!m_bGasInputWarned && (dropped.DroppedDomains || dropped.DroppedSources || dropped.DroppedObstacles))
+        {
+            NORVES_LOG_WARNING("GasSimulation",
+                "気体の入力から領域 %zu 件、源 %zu 件、遮る物 %zu 件を除きました。",
+                dropped.DroppedDomains, dropped.DroppedSources, dropped.DroppedObstacles);
+            m_bGasInputWarned = true;
+        }
+#endif
     }
 
     void RenderingCoordinator::SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources)

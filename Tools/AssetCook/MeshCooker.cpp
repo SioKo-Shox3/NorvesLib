@@ -745,15 +745,21 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool ResolveCookBuffers(const JsonValue& root, const Gltf::ContainerView& container,
-                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error)
+                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error,
+                                uint64_t maxReadBytes = UINT64_MAX)
         {
-            Gltf::BufferFileContext context{sourcePath};
+            Gltf::BufferFileContext context{sourcePath, maxReadBytes};
             const auto outcome = Gltf::ResolveJsonBuffers(root, container, Gltf::ReadBufferFile, &context, buffers);
             if (outcome.Result == Gltf::BufferResolveResult::Success)
             {
                 return true;
             }
-            // 既存の相対path診断を維持し、percent復号後の違反は共有resolverの結果で拒否する。
+            if (context.bLimitExceeded)
+            {
+                error = "外部バッファを含めた入力の合計バイト数が上限を超えます。";
+                return false;
+            }
+            // 相対パスの診断を維持し、パーセント復号後の違反は共通処理の結果で拒否する。
             if (outcome.Result == Gltf::BufferResolveResult::InvalidUri)
             {
                 AnsiString uri;
@@ -1084,6 +1090,301 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t index = 0; index < outIndices.size(); index += 3)
             {
                 std::swap(outIndices[index + 1], outIndices[index + 2]);
+            }
+            return true;
+        }
+
+        bool FindSequencePrimitive(const JsonValue& root, JsonValue& primitive, AnsiString& error)
+        {
+            const auto animations = root.FindMember("animations");
+            const auto skins = root.FindMember("skins");
+            if ((animations.IsValid() && (!animations.IsArray() || animations.GetArraySize() != 0)) ||
+                (skins.IsValid() && (!skins.IsArray() || skins.GetArraySize() != 0)) || Gltf::HasMorphData(root))
+            {
+                error = "スキン・モーフ・アニメーションを含む場合は、各時刻の形を確定させて書き出してください。";
+                return false;
+            }
+            const auto nodes = root.FindMember("nodes");
+            for (size_t i = 0; i < nodes.GetArraySize(); ++i)
+            {
+                if (nodes.GetArrayElement(i).HasMember("skin"))
+                {
+                    error = "スキン付きのノードがあります。各時刻の形を確定させて書き出してください。";
+                    return false;
+                }
+            }
+
+            const auto meshes = root.FindMember("meshes");
+            if (meshes.IsValid() && !meshes.IsArray())
+            {
+                error = "meshes は配列で指定してください。";
+                return false;
+            }
+            if (meshes.GetArraySize() == 0)
+            {
+                primitive = {};
+                return true;
+            }
+            if (meshes.GetArraySize() != 1)
+            {
+                error = AnsiString("メッシュが ") + FormatInteger(meshes.GetArraySize()) + " 個あります。1 個にしてください。";
+                return false;
+            }
+            const auto primitives = meshes.GetArrayElement(0).FindMember("primitives");
+            if (primitives.GetArraySize() != 1)
+            {
+                error = AnsiString("primitive の数は ") + FormatInteger(primitives.GetArraySize()) + " 個です。1 個にしてください。";
+                return false;
+            }
+            primitive = primitives.GetArrayElement(0);
+            uint32_t mode = GltfTrianglesMode;
+            if (!primitive.IsObject() || !TryReadOptionalUInt32(primitive, "mode", GltfTrianglesMode, mode))
+            {
+                error = "primitive または mode の形式が不正です。";
+                return false;
+            }
+            if (mode != GltfTrianglesMode)
+            {
+                error = AnsiString("primitive の mode が ") + FormatInteger(mode) + " です。TRIANGLES (4) を指定してください。";
+                return false;
+            }
+            return true;
+        }
+
+        // ParseAccessors が作った配列から、フレームに使う項目だけを借りる。
+        struct SequenceAccessors
+        {
+            const AccessorInfo* Position = nullptr;
+            const AccessorInfo* Normal = nullptr;
+            const AccessorInfo* Velocity = nullptr;
+            const AccessorInfo* Indices = nullptr;
+
+            uint32_t IndexCount() const
+            {
+                return Indices ? Indices->Count : Position->Count;
+            }
+        };
+
+        bool SelectSequenceAccessors(const JsonValue& primitive, const VariableArray<AccessorInfo>& accessors,
+                                     const GltfSequenceFrameOptions& options, SequenceAccessors& selected, AnsiString& error)
+        {
+            const auto attributes = primitive.FindMember("attributes");
+            const auto lookup = [&](const JsonValue& value) -> const AccessorInfo*
+            {
+                uint64_t index = 0;
+                return TryReadUnsigned(value, UINT32_MAX, index) && index < accessors.size() ? &accessors[index] : nullptr;
+            };
+            selected.Position = lookup(attributes.FindMember("POSITION"));
+            selected.Normal = lookup(attributes.FindMember("NORMAL"));
+            if (!selected.Position || !selected.Normal)
+            {
+                error = "POSITION と NORMAL に有効なアクセサ番号を指定してください。";
+                return false;
+            }
+            for (size_t i = 0; i < attributes.GetObjectSize(); ++i)
+            {
+                const auto& name = attributes.GetMemberName(i);
+                if (!options.VelocityAttribute.empty() && name.size() == options.VelocityAttribute.size() &&
+                    std::equal(name.begin(), name.end(), options.VelocityAttribute.begin()))
+                {
+                    selected.Velocity = lookup(attributes.GetMemberValue(i));
+                    if (!selected.Velocity)
+                    {
+                        error = "速さのアクセサ番号が不正です。";
+                        return false;
+                    }
+                    break;
+                }
+            }
+            const auto indices = primitive.FindMember("indices");
+            if (indices.IsValid())
+            {
+                selected.Indices = lookup(indices);
+                if (!selected.Indices)
+                {
+                    error = "indices のアクセサ番号が不正です。";
+                    return false;
+                }
+            }
+
+            const uint32_t count = selected.Position->Count;
+            if (count > options.MaxVertexCount)
+            {
+                error = AnsiString("頂点数 ") + FormatInteger(count) + " が上限 " +
+                        FormatInteger(options.MaxVertexCount) + " を超えます。";
+                return false;
+            }
+            if (count == 0 || selected.Normal->Count != count)
+            {
+                error = "POSITION と NORMAL の要素数は同じ正の数にしてください。";
+                return false;
+            }
+            if (selected.Velocity && selected.Velocity->Count != count)
+            {
+                error = AnsiString("速さの要素数 ") + FormatInteger(selected.Velocity->Count) +
+                        " が POSITION の要素数 " + FormatInteger(count) + " と一致しません。";
+                return false;
+            }
+            if (selected.IndexCount() == 0 || selected.IndexCount() % 3 != 0)
+            {
+                error = selected.Indices ? "頂点番号の数は正の 3 の倍数にしてください。"
+                                         : "indices がない場合、頂点数は 3 の倍数にしてください。";
+                return false;
+            }
+            const uint32_t triangles = selected.IndexCount() / 3;
+            if (triangles > options.MaxTriangleCount)
+            {
+                error = AnsiString("三角形の数 ") + FormatInteger(triangles) + " が上限 " +
+                        FormatInteger(options.MaxTriangleCount) + " を超えます。";
+                return false;
+            }
+            return true;
+        }
+
+        bool ReadSequenceVector(const AccessorLayout& layout, size_t index, float (&values)[3],
+                                const char* label, AnsiString& error)
+        {
+            const uint8_t* data = layout.pData + index * layout.Stride;
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                values[axis] = ReadFloat32(data + axis * sizeof(float));
+                if (!std::isfinite(values[axis]))
+                {
+                    error = AnsiString("頂点 ") + FormatInteger(index) + " の " + label + " に有限でない値があります。";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool ExtractSequenceMesh(const SequenceAccessors& selected, const VariableArray<BufferViewInfo>& views,
+                                 const Gltf::BufferSet& buffers, GltfSequenceFrame& frame, AnsiString& error)
+        {
+            const auto vectorLayout = [&](const AccessorInfo& accessor, const char* label, AccessorLayout& layout)
+            {
+                if (accessor.bNormalized)
+                {
+                    error = AnsiString(label) + " の normalized は false にしてください。";
+                    return false;
+                }
+                return ValidateAccessorLayout(accessor, views, buffers, GltfFloatComponent, "VEC3", 3, label,
+                                              AccessorUsage::VertexAttribute, layout, error);
+            };
+            AccessorLayout positions, normals, velocities, indices;
+            if (!vectorLayout(*selected.Position, "POSITION", positions) ||
+                !vectorLayout(*selected.Normal, "NORMAL", normals) ||
+                (selected.Velocity && !vectorLayout(*selected.Velocity, "速さ", velocities)))
+            {
+                return false;
+            }
+            if (selected.Indices)
+            {
+                const auto type = selected.Indices->ComponentType;
+                if (selected.Indices->bNormalized ||
+                    (type != GltfUInt8Component && type != GltfUInt16Component && type != GltfUInt32Component))
+                {
+                    error = "indices は正規化しない符号なし 8・16・32 ビット整数で指定してください。";
+                    return false;
+                }
+                if (!ValidateAccessorLayout(*selected.Indices, views, buffers, type, "SCALAR", 1,
+                                            "indices", AccessorUsage::Index, indices, error))
+                {
+                    return false;
+                }
+            }
+
+            frame.bHasVelocity = selected.Velocity != nullptr;
+            frame.Vertices.resize(selected.Position->Count);
+            for (size_t i = 0; i < frame.Vertices.size(); ++i)
+            {
+                auto& vertex = frame.Vertices[i];
+                if (!ReadSequenceVector(positions, i, vertex.Position, "POSITION", error) ||
+                    !ReadSequenceVector(normals, i, vertex.Normal, "NORMAL", error) ||
+                    (frame.bHasVelocity && !ReadSequenceVector(velocities, i, vertex.Velocity, "速さ", error)))
+                {
+                    return false;
+                }
+                if (vertex.Normal[0] == 0 && vertex.Normal[1] == 0 && vertex.Normal[2] == 0)
+                {
+                    error = AnsiString("頂点 ") + FormatInteger(i) + " の法線の長さが 0 です。";
+                    return false;
+                }
+            }
+
+            frame.Indices.resize(selected.IndexCount());
+            for (size_t i = 0; i < frame.Indices.size(); ++i)
+            {
+                uint32_t value = static_cast<uint32_t>(i);
+                if (selected.Indices)
+                {
+                    const auto* data = indices.pData + i * indices.Stride;
+                    value = indices.Stride == 1 ? *data : (indices.Stride == 2 ? ReadUInt16(data) : ReadUInt32(data));
+                    if (value >= frame.Vertices.size())
+                    {
+                        error = AnsiString("indices[") + FormatInteger(i) + "] の値 " + FormatInteger(value) +
+                                " が頂点の範囲を超えています。";
+                        return false;
+                    }
+                }
+                frame.Indices[i] = value;
+            }
+            // glTF の反時計回りを時計回りにする。ノードの鏡映による反転は BakeMeshNodeTransform が補う。
+            for (size_t i = 0; i < frame.Indices.size(); i += 3)
+            {
+                std::swap(frame.Indices[i + 1], frame.Indices[i + 2]);
+            }
+            return true;
+        }
+
+        bool BakeSequenceTransform(const JsonValue& root, GltfSequenceFrame& frame, AnsiString& error)
+        {
+            const auto transform = Gltf::ResolveMeshNodeTransform(root, 0);
+            const AssetImport::ImportVertexLayout layout{sizeof(GltfSequenceVertex), offsetof(GltfSequenceVertex, Position),
+                offsetof(GltfSequenceVertex, Normal), offsetof(GltfSequenceVertex, TexCoord)};
+            const auto result = Gltf::BakeMeshNodeTransform(transform,
+                {reinterpret_cast<uint8_t*>(frame.Vertices.data()), frame.Vertices.size() * sizeof(GltfSequenceVertex)},
+                frame.Vertices.size(), layout, frame.Indices);
+            if (result == Gltf::NodeTransformResult::NonFiniteBakedVertex)
+            {
+                // 一括変換は失敗時に入力を保つ。失敗したときだけ個別に変換して頂点番号を特定する。
+                for (size_t i = 0; i < frame.Vertices.size(); ++i)
+                {
+                    auto vertex = frame.Vertices[i];
+                    if (Gltf::BakeMeshNodeTransform(transform, {reinterpret_cast<uint8_t*>(&vertex), sizeof(vertex)},
+                            1, layout, {}) != Gltf::NodeTransformResult::Success)
+                    {
+                        error = AnsiString("頂点 ") + FormatInteger(i) + " の位置または法線を変換できません。";
+                        return false;
+                    }
+                }
+            }
+            if (result != Gltf::NodeTransformResult::Success)
+            {
+                error = AnsiString("ノード変換に失敗しました。") + Gltf::NodeTransformResultName(result);
+                return false;
+            }
+            if (!frame.bHasVelocity || transform.bIdentity)
+            {
+                return true;
+            }
+            // 速さには列優先の行列の左上 3×3 だけを掛ける。全成分を読み終えてから元の値を置き換える。
+            const auto& matrix = transform.Matrix;
+            for (size_t i = 0; i < frame.Vertices.size(); ++i)
+            {
+                auto& velocity = frame.Vertices[i].Velocity;
+                float transformed[3];
+                for (size_t row = 0; row < 3; ++row)
+                {
+                    const double value = matrix[row] * velocity[0] + matrix[4 + row] * velocity[1] +
+                                         matrix[8 + row] * velocity[2];
+                    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+                    {
+                        error = AnsiString("頂点 ") + FormatInteger(i) + " の変換後の速さを有限の float で表せません。";
+                        return false;
+                    }
+                    transformed[row] = static_cast<float>(value);
+                }
+                std::copy_n(transformed, 3, velocity);
             }
             return true;
         }
@@ -3518,25 +3819,15 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookGltfToNvmeshInternal(const uint8_t *sourceBytes, size_t sourceSize, AnsiStringView format,
-                                      const std::filesystem::path &sourcePath, AnsiStringView logicalPath,
-                                      MeshCookResult &outResult, AnsiString &error,
-                                      const AssetImport::ImportSettingsFileOptions *importOptions,
-                                      uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters, bool bCollisionOnly)
+        bool ParseCookGltfDocument(Core::Container::Span<const uint8_t> source, const AnsiStringView* logicalPath,
+                                   Gltf::ContainerView& container, JsonDocument& document, AnsiString& error)
         {
-            if (format != SupportedMeshFormat && format != SupportedMeshFormatV1 &&
-                format != SupportedMeshFormatLodGraph)
-            {
-                error = AnsiString("unsupported mesh format: ") + AnsiString(format);
-                return false;
-            }
-            if (sourceBytes == nullptr || sourceSize == 0)
+            if (source.data() == nullptr || source.empty())
             {
                 error = "glTF JSON input is empty";
                 return false;
             }
-            Gltf::ContainerView container;
-            const auto containerResult = Gltf::ParseContainer({sourceBytes, sourceSize}, container);
+            const auto containerResult = Gltf::ParseContainer(source, container);
             if (containerResult != Gltf::ContainerParseResult::Success &&
                 containerResult != Gltf::ContainerParseResult::NotGlb)
             {
@@ -3553,13 +3844,12 @@ namespace NorvesLib::Tools::AssetCook
                 error = "glTF JSON input contains an embedded NUL byte";
                 return false;
             }
-            if (!ValidateRelativePath(logicalPath, "model logical path", error))
+            if (logicalPath && !ValidateRelativePath(*logicalPath, "model logical path", error))
             {
                 return false;
             }
 
             // JSONだけを厳密UTF8で解析し、BINは元sourceから借用する。hashにはBOMも残す。
-            JsonDocument document;
             NorvesLib::Core::Container::String parseError;
             if (!JsonDocument::TryParseUtf8(container.Json, document, &parseError))
             {
@@ -3573,10 +3863,28 @@ namespace NorvesLib::Tools::AssetCook
                 error = "glTF root must be an object";
                 return false;
             }
-            if (!ValidateRequiredExtensions(root, error))
+            return ValidateRequiredExtensions(root, error);
+        }
+
+        bool CookGltfToNvmeshInternal(const uint8_t *sourceBytes, size_t sourceSize, AnsiStringView format,
+                                      const std::filesystem::path &sourcePath, AnsiStringView logicalPath,
+                                      MeshCookResult &outResult, AnsiString &error,
+                                      const AssetImport::ImportSettingsFileOptions *importOptions,
+                                      uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters, bool bCollisionOnly)
+        {
+            if (format != SupportedMeshFormat && format != SupportedMeshFormatV1 &&
+                format != SupportedMeshFormatLodGraph)
+            {
+                error = AnsiString("unsupported mesh format: ") + AnsiString(format);
+                return false;
+            }
+            Gltf::ContainerView container;
+            JsonDocument document;
+            if (!ParseCookGltfDocument({sourceBytes, sourceSize}, &logicalPath, container, document, error))
             {
                 return false;
             }
+            const JsonValue root = document.GetRoot();
 
             VariableArray<AccessorInfo> accessors;
             VariableArray<BufferViewInfo> bufferViews;
@@ -6026,6 +6334,68 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         return InspectGltfModelInternal(sourceBytes, sourceSize, sourcePath, outInspection, error);
+    }
+
+    bool ReadGltfSequenceFrame(Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
+                               const GltfSequenceFrameOptions& options, GltfSequenceFrame& out, AnsiString& error)
+    {
+        if (IsFbxModelSource(sourcePath, source))
+        {
+            error = reinterpret_cast<const char*>(UnsupportedFbxSourceReason);
+            return false;
+        }
+        if (!ValidateNativeCookPaths(sourcePath, nullptr, error))
+        {
+            return false;
+        }
+        if (source.size() > options.MaxInputBytes)
+        {
+            error = AnsiString("入力本体の長さ ") + FormatInteger(source.size()) + " バイトが上限 " +
+                    FormatInteger(options.MaxInputBytes) + " バイトを超えます。";
+            return false;
+        }
+        Gltf::ContainerView container;
+        JsonDocument document;
+        if (!ParseCookGltfDocument(source, nullptr, container, document, error))
+        {
+            return false;
+        }
+        const auto root = document.GetRoot();
+        JsonValue primitive;
+        if (!FindSequencePrimitive(root, primitive, error))
+        {
+            return false;
+        }
+
+        VariableArray<AccessorInfo> accessors;
+        VariableArray<BufferViewInfo> views;
+        SequenceAccessors selected;
+        const bool bHasMesh = primitive.IsValid();
+        if (bHasMesh && (!ParseAccessors(root, accessors, error) ||
+                         !SelectSequenceAccessors(primitive, accessors, options, selected, error) ||
+                         !ParseBufferViews(root, views, error)))
+        {
+            return false;
+        }
+
+        // 空フレームでも外部バッファがあれば、入力の長さとハッシュに含める。
+        Gltf::BufferSet buffers;
+        const auto descriptors = root.FindMember("buffers");
+        const bool bNoBuffers = !descriptors.IsValid() || (descriptors.IsArray() && descriptors.GetArraySize() == 0);
+        if ((bHasMesh || !bNoBuffers) &&
+            !ResolveCookBuffers(root, container, sourcePath, buffers, error, options.MaxInputBytes - source.size()))
+        {
+            return false;
+        }
+        GltfSequenceFrame frame;
+        if (bHasMesh && (!ExtractSequenceMesh(selected, views, buffers, frame, error) ||
+                         !BakeSequenceTransform(root, frame, error)))
+        {
+            return false;
+        }
+        frame.SourceHash = ComputeGltfSourceHash(source.data(), source.size(), buffers);
+        out = std::move(frame);
+        return true;
     }
 
     bool CollectGltfExternalFilePaths(Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,

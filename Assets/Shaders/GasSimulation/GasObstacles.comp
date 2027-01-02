@@ -1,0 +1,46 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D outSolid;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    ivec2 last = ivec2(uGrid.Resolution) - ivec2(1);
+    int edges = (cell.x == 0 ? 1 : 0) | (cell.x == last.x ? 2 : 0)
+              | (cell.y == 0 ? 4 : 0) | (cell.y == last.y ? 8 : 0);
+    int closed = int(uGrid.Params[2].w);
+    float kind = edges == 0 ? GasFluid : ((edges & closed) != 0 ? GasSolid : GasOpen);
+    vec4 result = vec4(0.0, 0.0, kind, 0.0);
+    vec2 center = (vec2(cell) + vec2(0.5)) * uGrid.CellSizeMeters;
+    for (uint i = 0u; i < uGrid.InputCount; ++i)
+    {
+        vec4 shape = GridInputs[i].Data[0];
+        vec2 r = center - shape.yz;
+        bool inside = false;
+        if (shape.x == 2.0)
+        {
+            inside = dot(r, r) <= shape.w * shape.w;
+        }
+        else if (shape.x == 3.0)
+        {
+            vec4 box = GridInputs[i].Data[2];
+            vec2 local = vec2(box.z * r.x + box.w * r.y, box.z * r.y - box.w * r.x);
+            inside = abs(local.x) <= box.x && abs(local.y) <= box.y;
+        }
+        if (inside)
+        {
+            vec4 motion = GridInputs[i].Data[1];
+            vec2 velocity = motion.xy + motion.z * vec2(-r.y, r.x);
+            float maxSpeed = uGrid.Params[2].z;
+            result = vec4(clamp(velocity, vec2(-maxSpeed), vec2(maxSpeed)), GasSolid, 0.0);
+        }
+    }
+    imageStore(outSolid, cell, result);
+}

@@ -154,6 +154,10 @@ add_library(AssetCookLib STATIC
     VideoManifestMetadata.h
     VideoFrameHashes.h
     MeshCooker.cpp
+    MeshSequenceSpec.cpp
+    MeshSequenceSpec.h
+    MeshSequenceCooker.cpp
+    MeshSequenceCooker.h
     MeshProcessing.cpp
     MeshSurfaceDeviation.cpp
     HeightfieldImport.cpp
@@ -257,6 +261,12 @@ add_library(AssetCookLib STATIC
     ShaderBakeCli.h
     DfgLutBakeCli.cpp
     DfgLutBakeCli.h
+    FluidFlipbookSpec.cpp
+    FluidFlipbookSpec.h
+    FluidFlipbookBaker.cpp
+    FluidFlipbookBaker.h
+    FluidFlipbookCli.cpp
+    FluidFlipbookCli.h
 )
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)

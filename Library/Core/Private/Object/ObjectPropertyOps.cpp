@@ -1,5 +1,6 @@
 #include "Object/ObjectPropertyOps.h"
 #include "Object/Object.h"
+#include "Object/PrefabAsset.h"
 
 namespace NorvesLib::Core
 {
@@ -105,6 +106,11 @@ namespace NorvesLib::Core
 
             const ClassProperty *dstProperty = dstClass->GetProperty(srcProperty->GetName());
             if (!dstProperty)
+            {
+                continue;
+            }
+
+            if (ShouldSkipPrefabRestoreProperty(*dstClass, *dstProperty))
             {
                 continue;
             }

@@ -1,0 +1,25 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uStatus;
+layout(set = 0, binding = 4, r16f) uniform writeonly image2D outStatus;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    bool row = uGrid.IterationIndex == 0u;
+    int count = int(row ? uGrid.Resolution.x : uGrid.Resolution.y);
+    bool invalid = false;
+    for (int i = 0; i < count; ++i)
+    {
+        ivec2 p = row ? ivec2(i, cell.y) : ivec2(cell.x, i);
+        invalid = invalid || texelFetch(uStatus, p, 0).x != 0.0;
+    }
+    imageStore(outStatus, cell, vec4(invalid ? 1.0 : 0.0, 0.0, 0.0, 0.0));
+}

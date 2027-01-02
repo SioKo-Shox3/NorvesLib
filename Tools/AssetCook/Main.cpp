@@ -15,6 +15,7 @@
 #include "VfxEffectCookCli.h"
 #include "ShaderBakeCli.h"
 #include "DfgLutBakeCli.h"
+#include "FluidFlipbookCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -451,7 +452,7 @@ namespace
                 // 区画の番号の形と範囲は SingleAssetCook の検査が確かめる
                 if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
                 {
-                    error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
+                    error = "--generate は fluid-flipbook:<記述のパス>・displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
                             "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z>・"
                             "terrain-tile:nvtrn:hole-lid:<id>（id は 1～4294967295 の整数）を指定できます";
                     return false;
@@ -744,12 +745,15 @@ namespace
             << "         マニフェストは今回の spec の参照だけで作り直します。既存の参照は引き継ぎません。\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>] [--require-provenance] [--strict-provenance]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --generate fluid-flipbook:<記述のパス> [--out <フォルダ>] [--threads <1～64>]\n"
             << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
             << "       AssetCook --input <配置.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvgfld> --entry-type Gfd0 --format nvgfld.v0  (草の場を焼く)\n"
+            << "       AssetCook --input <列.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind world --entry <entry.nvvat> --entry-type Vat0 --format nvvat.v0 [--variant <名前>]\n"
             << "       AssetCook --input <nav.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvnav> --entry-type Nav0 --format nvnav.v0 [--variant <name>]\n"
             << "       AssetCook --input <file> --out <package> --manifest <manifest.json> "
@@ -808,7 +812,7 @@ namespace
             << "高さの範囲: [--height-range <min>,<max>]（height16 のみ。有限の min < max）\n"
             << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
             << "単体の cook の生成元の記録: [--provenance <file>] [--require-provenance] [--strict-provenance]\n"
-            << "model・audio の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
+            << "model・audio・world（nvvat.v0 のみ）の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
             << "model のみ: [--skip-if-unchanged]\n"
             << "  --model-textures=rgba8  モデルの材質画像を無圧縮の RGBA8 で出力\n"
             << "  --model-external-images=reference  外部画像を焼かずに元の論理パスを材質に残す（nvmesh v0 と lodgraph）\n"
@@ -908,6 +912,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int fluidExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunFluidFlipbookCommand(argc, argv, fluidExitCode))
+    {
+        return fluidExitCode;
+    }
     int packExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunPackSpecCommand(argc, argv, packExitCode))
     {
