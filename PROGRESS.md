@@ -26275,3 +26275,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 仮の値: 混ぜる長さの目安は全コマ数の 4 分の 1 以上。24 コマの例では、隣り合うコマの密度の差の最大が、2 コマで 6.01、3 コマで 4.73、4 コマで 4.19 だった(混ぜないと 10.98)。5 コマ以上では、煙の動きだけによる差の最大 4.04 を超えなかった。2 や 3 も指定できるが、切り替わりが目に付くことがある。
 
 - W9-WR47-FLIPBOOK-BAKE 要起票: `SmokePuff.fluid.json` の `sources[0].end_seconds` を `1073741824`、同じ源の `noise.rate` を `2` にして焼くと、文書上は範囲内でも時刻0秒で「発生源の設定が無効です」となります。`SmokeSolver2D.cpp:60–61` が計算期間を超えた終了時刻にも積の上限を適用するためです（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt:272–274,296`）。
+- U1 CopyEditableProperties に復元と同じ除外を入れる: 着地(直し 0 回)
