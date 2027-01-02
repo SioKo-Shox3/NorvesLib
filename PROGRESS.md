@@ -26153,3 +26153,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 段のある場面で崩れる水の柱 900 歩は、粒の数が初めの -5.03% まで下がる(この直しの前は -4.64%。上の記録の -4.7% はこの直しの前の値)。870 歩目より後で -5% を少し超える。消した数は 1,408 → 1,454、足した数は 681 → 665。液体の升目の数は 2,115 → 2,119 でほぼ同じ。
   - 既知の限界: 中心が遮る物の中にある升目は圧力を解かない。面が升目の途中にあってそこに入った粒には圧力が効かず、粒の数の上限だけが効く(公開ヘッダの `SetObstacles` に書いた)。
   - 源が出し続ける流れの場面(24³、60 歩)は、この直しの前後で粒の数・足した数・消した数が同じ(27,987 個、足す 73、消す 37)。
+
+## 2027-01-02 W9-WR47-FLIPBOOK-BAKE(run 20270102-005447 の反復 5、完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込み、`Library/Core/CMakeLists.txt` の衝突を解いた。煙の計算(`SmokeSolver2D`)と液体の計算(`LiquidSolver` ほか)が、ソースの一覧の同じ場所に足されていたので、両方を残した。
+  - 確かめ: `verify` の AssetCook(Debug)は終了コード 0(`.harness/relay/W9-WR47-FLIPBOOK-BAKE.verify/verify-1.txt`)。Game(Debug)と AssetCook(RelWithDebInfo)のビルドも終了コード 0(`.harness/runs/20270102-005447/build-game-debug-iter5.txt`・`build-rwdi-iter5.txt`)。
+  - 確かめ: 取り込んだ後の AssetCook で煙の塊と繰り返しの例を 1 と 8 スレッドで焼き、どちらも取り込む前とバイト単位で一致した。煙の塊の絵 2 枚はリポジトリの絵とも一致した(`.harness/runs/20270102-005447/flipbook-cli-iter5.txt`)。
+- Next: `W9-SCENE`(確認用の地形に連番の絵の煙を置く)。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見る場所と見どころは、このタスクの反復 1〜3 と反復 4 の記録のとおり。
