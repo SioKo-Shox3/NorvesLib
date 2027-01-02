@@ -13602,3 +13602,26 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W9-WR49-LIQUID-BAKE
 - notes: 元のタスクの実行で残った `nvvat` とメッシュを復元して確かめた。今回は焼き直していない。提案の設定の 4 枚に加え、同梱の例をそのまま焼いた出力にも 3 枚ある（コマ 28 の三角形 278、コマ 72 の 17067 と 18393。番号は 0 始まり）。原因: `AlignFaceNormals`（`LiquidSurfaceMesh.cpp:654`）は三角形を番号順に 1 回だけ見て、最も内側を向く 1 頂点の法線だけを動かす。そのため、残りの 2 頂点がまだ内側を向いていると直りきらず、後の三角形のために共有の頂点を動かすと、先に見た三角形がまた逆になる。同じ処理を繰り返すだけでは足りない。コマ 2・13・18 は 1 回の追加で 0 枚になるが、コマ 58 は 8 回繰り返しても 1〜2 枚残った。直し方の案: 逆向きの三角形の 3 頂点の法線を、どれも面の法線の 0.05 倍ずつ寄せて正規化し、残りが無くなるまで繰り返す。保存済みの 6 コマで計算すると、1〜7 周で全部 0 枚になり、動いた頂点は 1 コマ 3〜6 個、角度は最大 15.9 度だった。今の余裕（`8 * epsilon`、約 1e-6）は `nvvat` の位置と法線の丸めより小さいので、丸めた後も正になる余裕を取る。数え方: 三角形の頂点番号は時計回りが表なので、面の法線は `(p2 - p0) × (p1 - p0)`。`nvvat` の並びと法線の復元は `Docs/Architecture/NVVATv0.md` にある。簡略化で面が鋭く折り返す頂点では、周りの全部の面と同じ側を向く法線が無いことがある。これは元のタスクの既知の限界で、ここでは三角形ごとの 3 頂点の和だけを見る。Debug の exe は wine で起動できないので、焼いて確かめるときは RelWithDebInfo の `AssetCook` を使う。ソースは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+
+## W0-WR01-SLEEP-P2: 地表の穴を開け閉めしたとき、その地形に触れて休んでいる剛体を起こす
+- status: todo
+- after: W0-WR01-SLEEP
+- done-when: (1) `PhysicsModule::WakeBeforeIntegration` が、高さ場のコライダーごとに `TerrainSystem::GetHoleStates` の返す写しを前の固定歩と比べ、違えばそのコライダーを「接触の条件が変わった」(`bContactChanged`)とみなす。塞いである穴の上で休んでいる剛体は、`TerrainComponent::SetHoleOpen(holeId, true)` の次の固定歩で積分の前に起き、穴へ落ち始める。その剛体に積み重なって一緒に休んでいる剛体も起きる。
+  (2) 前の歩の写しは共有ポインタ(`TSharedPtr`)のまま持つ。生のポインタやアドレスの値だけを控えない。
+  (3) 穴を閉じたときは、戻った地表に触れる休んだ剛体が、既存の `WakeBeforeContacts` の判定で起きる。
+  (4) 穴を切り替えていない別の高さ場に触れて休んでいる剛体は、この変更では起こさない。`m_Engine` が無いときと、穴の無い地形では、休み方も起き方も今と同じ。
+  (5) 次の 4 つの場合をコードの追跡で確かめ、`PROGRESS.md` に書く。穴を開ける、閉じる、ほかの穴が開いたまま 1 つを切り替える、固定歩の途中(通知の受け手の中)で切り替える。
+  (6) `PROGRESS.md` に、W0-WR01-SLEEP の起こす条件の表に足す行として「地表の穴の開閉」を、見つける場所の行番号と動き始める歩を付けて書く。Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Physics/Private/Physics/PhysicsModuleSleep.cpp, Library/Modules/Physics/Private/Physics/PhysicsModule.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W0-WR01-SLEEP
+- notes: コードを読んで確かめた不具合。動かしてはいない。W0-WR01-SLEEP のブランチには穴の開閉がまだ入っておらず、統合ブランチには休ませる処理がまだ無い。両方がそろう統合の後に起きるので、統合の後に始める。
+  - 起き方: `WakeBeforeIntegration` が地形について比べるのは、`GetTileResidency()` の返すタイルの出入りだけ。`TerrainSystem::SetHoleOpen`(`TerrainSystem.cpp` 218 行から)は地形ごとの `HoleStates` だけを差し替えるので、変化に気づけない。当たりの側は `BuildBroadphase`(`PhysicsModule.cpp` 2572 行)で新しい写しを使うため、地面は無くなるのに剛体は休んだまま宙に残る。
+  - 元のタスクの notes にある「足場が動いた・消えたことを取り逃すと、物が宙に浮いたままになる」に当たる取りこぼし。
+  - 直し方の案: `ColliderState` に `TSharedPtr<const TerrainHoleStates>` の欄を足し、高さ場のコライダーのときだけ `GetHoleStates(*m_HeightField)` を入れる。既存の `state != m_ColliderStates[i]` の比較がそのまま効き、`ResetTransientState` の消去にも含まれる。
+  - `SetHoleOpen` は状態が変わるたびに新しい写しを作り、全部閉じると空に戻す。前の写しを共有ポインタで持っていれば、解放された番地の使い回しで変化を見落とすことはない。
+  - 穴を 1 つ切り替えると、その地形に触れて休んでいる剛体は全部起き、動かなければ約 0.5 秒後にまた休む。タイルの出入りと同じ扱いで、穴の近くだけに絞る処理は足さない。
+  - 地下の範囲の登録と解除(W4-WR17-UNDERGROUND)は、このタスクでは扱わない。
+  - 物理は危険地帯なので評価者を通す。対象のソースは UTF-8 の BOM と CRLF。
+  - 人が後で見るところ: 穴のある地形で、塞いである穴の上に箱を置いて約 0.5 秒待ち、穴を開けると箱がすぐ落ちること。
