@@ -144,28 +144,52 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        const bool bCanReuse = field.FieldId != 0 && field.FieldId == m_CachedFieldId &&
+            field.LayerAResolution == m_CachedLayerAResolution;
+        const auto previousEnd = m_CachedChunkDensities.cend();
+        auto previous = bCanReuse ? m_CachedChunkDensities.cbegin() : previousEnd;
+
         m_ChunkMaxDensities.clear();
-        m_ChunkMaxDensities.resize(field.Chunks.size(), 0);
+        m_ChunkMaxDensities.reserve(field.Chunks.size());
+        m_NextChunkDensities.reserve(field.Chunks.size());
         const uint64_t pixelCount = static_cast<uint64_t>(field.LayerAResolution) * field.LayerAResolution;
-        for (size_t chunkIndex = 0; chunkIndex < field.Chunks.size(); ++chunkIndex)
+        for (const auto& chunk : field.Chunks)
         {
-            const uint64_t offset = field.Chunks[chunkIndex].LayerAByteOffset;
-            // CPU の生成の写しと同じく、画素が欠けたチャンクは使わない。
-            if (offset > field.LayerAPixels.size() || pixelCount > (field.LayerAPixels.size() - offset) / 4)
+            // 版が同じでも画素の位置や領域の大きさは変わり得る。
+            const uint64_t offset = chunk.LayerAByteOffset;
+            const bool bHasPixels = offset <= field.LayerAPixels.size() &&
+                pixelCount <= (field.LayerAPixels.size() - offset) / 4;
+
+            // 両方とも (ChunkZ, ChunkX) 順なので、今の座標より前の記録はもう使わない。
+            while (previous != previousEnd && (previous->ChunkZ < chunk.ChunkZ ||
+                (previous->ChunkZ == chunk.ChunkZ && previous->ChunkX < chunk.ChunkX)))
             {
-                continue;
+                ++previous;
             }
+
             uint8_t maximum = 0;
-            for (uint64_t pixel = 0; pixel < pixelCount; ++pixel)
+            if (bHasPixels && previous != previousEnd && previous->bReusable &&
+                previous->ChunkZ == chunk.ChunkZ && previous->ChunkX == chunk.ChunkX &&
+                previous->ContentRevision == chunk.ContentRevision)
             {
-                const uint8_t density = field.LayerAPixels[static_cast<size_t>(offset + pixel * 4)];
-                if (density > maximum)
+                maximum = previous->MaxDensity;
+            }
+            else if (bHasPixels)
+            {
+                for (uint64_t pixel = 0; pixel < pixelCount; ++pixel)
                 {
-                    maximum = density;
+                    const uint8_t density = field.LayerAPixels[static_cast<size_t>(offset + pixel * 4)];
+                    if (density > maximum)
+                    {
+                        maximum = density;
+                    }
                 }
             }
-            m_ChunkMaxDensities[chunkIndex] = maximum;
+            m_ChunkMaxDensities.push_back(maximum);
+            m_NextChunkDensities.push_back({chunk.ChunkX, chunk.ChunkZ, chunk.ContentRevision, maximum, bHasPixels});
         }
+        m_CachedChunkDensities.swap(m_NextChunkDensities);
+        m_NextChunkDensities.clear();
         m_CachedField = &field;
         m_CachedFieldId = field.FieldId;
         m_CachedLayerAPixels = field.LayerAPixels.data();
@@ -179,11 +203,15 @@ namespace NorvesLib::Core::Rendering
     {
         outTiles.clear();
         assert(input.WindowSize > 0);
-        if (input.WindowSize == 0 || field.Chunks.empty())
+        if (input.WindowSize == 0)
         {
             return 0;
         }
         UpdateDensityCache(field);
+        if (field.Chunks.empty())
+        {
+            return 0;
+        }
 
         const Terrain::TerrainHeightField* heightField = GetGrassGroundHeightField(field.GroundHeightField.get(), settings);
         const float tileSize = settings.TileSizeMeters;
