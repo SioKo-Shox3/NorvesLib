@@ -26276,3 +26276,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR47-FLIPBOOK-BAKE 要起票: `SmokePuff.fluid.json` の `sources[0].end_seconds` を `1073741824`、同じ源の `noise.rate` を `2` にして焼くと、文書上は範囲内でも時刻0秒で「発生源の設定が無効です」となります。`SmokeSolver2D.cpp:60–61` が計算期間を超えた終了時刻にも積の上限を適用するためです（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt:272–274,296`）。
 - U1 CopyEditableProperties に復元と同じ除外を入れる: 着地(直し 0 回)
+
+## W0-WR01-SLEEP-P1（2027-01-02）
+
+- Done: `CopyEditableProperties` が、プレハブとシーンの復元と同じ規則（`ShouldSkipPrefabRestoreProperty`）で欄を除外するようにした。写さないのは、部品の `ComponentId`・`bBegunPlay`、エンティティの `ObjectId`・`bPendingDestroy`、`MeshComponent` の `CurrentLODLevel`。`ObjectPropertyOps.h` の宣言に、写さない欄と戻り値の意味を書いた。
+  - 差分とコードを読んだ確かめ: (1) 除外の判定には写す先のクラスと欄を渡し、名前の一覧は別に作っていない。(2) 除外した欄は値を書く前に飛ばすので、写す先の値が残り、写した数にも入らない。(3) 除外しない欄の写し方、型が合わないときに 0 を返すこと、引数、`ShouldSkipPrefabRestoreProperty` とそれを使うほかの場所は変えていない。
+  - ビルド: Debug の `Game` が通った（`.harness/relay/W0-WR01-SLEEP-P1.verify/verify-1.txt`）。行末の比較も一致した。
+- Next: なし。
+- Notes: 実行での確かめはしていない（試験・起動は回さない決まり）。リポジトリの中にこの関数を呼ぶ所は無いので、画面で見る所も無い。
