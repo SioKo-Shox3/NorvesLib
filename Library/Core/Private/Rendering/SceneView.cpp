@@ -15,6 +15,7 @@
 #include "Rendering/ImpostorGBufferPass.h"
 #include "Rendering/GrassPass.h"
 #include "Rendering/WorldFieldPass.h"
+#include "Rendering/GasSimulationPass.h"
 #include "Rendering/GridSimulationPass.h"
 #include "Rendering/SkyAtmospherePass.h"
 #include "Rendering/SkyOcclusionMapPass.h"
@@ -70,6 +71,24 @@ namespace NorvesLib::Core::Rendering
         // ディファードのLightingPassとパストレーサーが共有する環境マップの設定。
         constexpr const char* DefaultEnvironmentMapPath = "Textures/Atmosphere/grasslands_sunset_4k.hdr";
         constexpr float DefaultEnvironmentIntensity = 1.0f;
+
+        void ShutdownScenePasses(Container::VariableArray<Container::TUniquePtr<IViewPass>>& passes,
+                                 Container::TUniquePtr<PostProcessStack>& postProcess)
+        {
+            if (postProcess)
+            {
+                postProcess->Shutdown();
+                postProcess.reset();
+            }
+            while (!passes.empty())
+            {
+                if (passes.back() && passes.back()->IsInitialized())
+                {
+                    passes.back()->Shutdown();
+                }
+                passes.pop_back();
+            }
+        }
 
         float NormalizeBoardFlipFlag(bool bFlip)
         {
@@ -381,6 +400,7 @@ namespace NorvesLib::Core::Rendering
         m_Batcher.Clear();
 
         m_RenderExtensions.ShutdownShadowCasters();
+        ShutdownScenePasses(m_Passes, m_PostProcessStack);
         View::Shutdown();
     }
 
@@ -1443,19 +1463,7 @@ namespace NorvesLib::Core::Rendering
         // ソフトに回せない）。振り分けの要求は --sw-raster=on なら出し、使えない理由（Debug・64bit アトミックが無いなど）は
         // MegaGeometryPass が SW_RASTER_FALLBACK として 1 回だけログへ出す
         const bool bSwRaster = bVisibilityResolve && swRaster == SwRasterMode::On;
-        // 既存のパスをクリア
-        while (GetPassCount() > 0)
-        {
-            auto &passes = m_Passes;
-            if (!passes.empty())
-            {
-                if (passes.back() && passes.back()->IsInitialized())
-                {
-                    passes.back()->Shutdown();
-                }
-                passes.pop_back();
-            }
-        }
+        ShutdownScenePasses(m_Passes, m_PostProcessStack);
 
         // ShadowMapPass: ライト視点の深度描画
         ShadowMapPassSettings shadowSettings;
@@ -1488,8 +1496,10 @@ namespace NorvesLib::Core::Rendering
         // カメラに追従する世界フィールドを、ジオメトリの描画より先に更新する。
         AddPass(MakeUnique<WorldFieldPass>());
 
-        // 登録された領域の格子を更新して、後続の描画パスに公開する。
-        AddPass(MakeUnique<GridSimulationPass>());
+        // 気体の領域を選んで登録してから、格子を更新して後続の描画パスに公開する。
+        auto gridPass = MakeUnique<GridSimulationPass>();
+        AddPass(MakeUnique<GasSimulationPass>(gridPass->GetSimulation()));
+        AddPass(std::move(gridPass));
 
         // GBufferPass: ジオメトリ→GBuffer MRT
         GBufferPassSettings gbufferSettings;
@@ -1999,6 +2009,11 @@ namespace NorvesLib::Core::Rendering
             volumetricsPass->SetStepCount(settings.Volumetrics.Steps, settings.Volumetrics.FogOnlySteps);
         }
 
+        if (auto* gasPass = dynamic_cast<GasSimulationPass*>(sceneView.FindPass("GasSimulationPass")))
+        {
+            gasPass->SetQuality(settings.Gas);
+        }
+
         if (auto *megaGeometryPass = dynamic_cast<MegaGeometryPass *>(sceneView.FindPass("MegaGeometryPass")))
         {
             megaGeometryPass->SetLODBias(settings.LodBias);
@@ -2030,19 +2045,8 @@ namespace NorvesLib::Core::Rendering
                                              PathTracingDebugOutput debugOutput,
                                              uint32_t sampleBatch)
     {
-        if (m_PostProcessStack)
-        {
-            m_PostProcessStack->Shutdown();
-            m_PostProcessStack.reset();
-        }
-        for (auto& pass : m_Passes)
-        {
-            if (pass && pass->IsInitialized())
-            {
-                pass->Shutdown();
-            }
-        }
-        m_Passes.clear();
+        ShutdownScenePasses(m_Passes, m_PostProcessStack);
+
         AddPass(MakeUnique<SkyAtmospherePass>());
         auto pathTracingPass = MakeUnique<PathTracingPass>();
         PathTracingEnvironmentMapSource environmentMap;

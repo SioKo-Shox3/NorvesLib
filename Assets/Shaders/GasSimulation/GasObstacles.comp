@@ -38,7 +38,8 @@ void main()
         {
             vec4 motion = GridInputs[i].Data[1];
             vec2 velocity = motion.xy + motion.z * vec2(-r.y, r.x);
-            result = vec4(velocity, GasSolid, 0.0);
+            float maxSpeed = uGrid.Params[2].z;
+            result = vec4(clamp(velocity, vec2(-maxSpeed), vec2(maxSpeed)), GasSolid, 0.0);
         }
     }
     imageStore(outSolid, cell, result);

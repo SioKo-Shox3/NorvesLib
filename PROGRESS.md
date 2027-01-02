@@ -25912,3 +25912,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 本物のシェーダーの文を CPU で動かし、120 刻みで有限のまま上へ昇ること、圧力の 40 回で発散の二乗平均が射影前の 0.03〜0.8% に下がること、遮る物の中の密度が 0 で面の速度が一致すること、NaN・Inf・16 bit のあふれを入れた 384 件の全部で領域が 0 に戻って次の刻みから動くことを見た（`.harness/runs/20270101-235603/W9-WR44-GAS-2D-U2-verify.txt`）。Core の Debug ビルドは U3 の単位の中で終了コード 0。
 - Next: U4（`FramePacket` への配線、領域を選んで登録する `GasSimulationPass`、品質の 3 段階、ビルドへの登録）と U5（`GpuLayoutRegistry.md` の第 19 節）を同時に渡す。指示書は `.harness/relay/W9-WR44-GAS-2D-U4.brief.md` と `-U5.brief.md` にできている。そのあとタスクの `verify`。
 - Notes: U4 で直す点が 2 つある。箱の遮る物が、使わない半径の欄が 0 だと外される。遮る物の速度が回転を含めると上限で絞られない。
+- U4 領域を FramePacket で渡し、選んで登録するパスと品質の段を足してビルドを通す: 着地(直し 0 回)

@@ -671,6 +671,11 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetWorldFieldDryness(sources);
     }
 
+    void RenderWorld::SetGasSimulationScene(const GasSimulationScene& scene)
+    {
+        m_RenderingCoordinator.SetGasSimulationScene(scene);
+    }
+
     void RenderWorld::SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources)
     {
         m_RenderingCoordinator.SetWorldFieldPuddles(sources);

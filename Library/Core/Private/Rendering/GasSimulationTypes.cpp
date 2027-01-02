@@ -146,6 +146,16 @@ namespace NorvesLib::Core::Rendering
 
         bool SanitizeInput(GasObstacle& obstacle, float maxSpeed)
         {
+            // 使わない寸法を先に既定値へ戻し、指定した形の寸法だけを検査する。
+            const GasObstacle defaults;
+            if (obstacle.Shape == GasObstacleShape::Box)
+            {
+                obstacle.RadiusMeters = defaults.RadiusMeters;
+            }
+            else
+            {
+                std::copy_n(defaults.HalfSizeMeters, 2, obstacle.HalfSizeMeters);
+            }
             if ((obstacle.Shape != GasObstacleShape::Circle && obstacle.Shape != GasObstacleShape::Box) ||
                 !AllFinite(obstacle.PositionMeters) || !AllFinite(obstacle.VelocityMetersPerSecond) ||
                 !std::isfinite(obstacle.RadiusMeters) || obstacle.RadiusMeters <= 0.0f ||

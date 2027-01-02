@@ -3,6 +3,7 @@
 #include "RenderTypes.h"
 #include "WorldFieldTypes.h"
 #include "GridSimulationTypes.h"
+#include "GasSimulationTypes.h"
 #include "FrameCaptureTypes.h"
 #include "FoliageTypes.h"
 #include "DDGIVolume.h"
@@ -400,6 +401,12 @@ namespace NorvesLib::Core::Rendering
          * Vegetation が毎フレーム呼ぶ。呼ばれなければ前の源を保つ。
          */
         void SetWorldFieldDryness(Container::Span<const WorldFieldDrynessSource> sources);
+
+        /**
+         * @brief ゲームスレッドで気体の領域を設定する。次の指定まで保持し、やめるときは空の場面を渡す。
+         * 領域の ResetSerial を変えると、その領域の計算を初期化する。
+         */
+        void SetGasSimulationScene(const GasSimulationScene& scene);
 
         /** @brief 手置きの水たまりの源を設定する（GameThread）。呼ばれなければ前の源を保つ。 */
         void SetWorldFieldPuddles(Container::Span<const WorldFieldPuddleSource> sources);
