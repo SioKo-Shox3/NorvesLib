@@ -168,12 +168,23 @@ namespace NorvesLib::Tools::AssetCook
             return low == i || high == i ? delta : delta * 0.5;
         }
 
-        Vector3 Gradient(const IsoSurfaceGrid& grid, const Cell& cell, bool bDifferentiateInterpolant)
+        enum class EGradientMode
         {
+            GridDifferences,
+            Interpolant,
+            None
+        };
+
+        Vector3 Gradient(const IsoSurfaceGrid& grid, const Cell& cell, EGradientMode mode)
+        {
+            if (mode == EGradientMode::None)
+            {
+                return {};
+            }
             Direction g;
             cell.ForEachCorner(grid, [&](size_t i, size_t x, size_t y, size_t z, double wx, double wy, double wz)
             {
-                if (bDifferentiateInterpolant)
+                if (mode == EGradientMode::Interpolant)
                 {
                     // 辺を横切る方向の成分は、両端の値の大小と一致する。
                     const double value = grid.Values[i];
@@ -204,13 +215,20 @@ namespace NorvesLib::Tools::AssetCook
             const size_t repairs = settings.MaxRepairTriangleCount;
             struct Attempt
             {
-                bool bDifferentiateInterpolant;
+                EGradientMode Mode;
                 float Inset;
                 size_t Repairs;
             };
             // 逆向きが残るときは、勾配の求め方を替え、さらに頂点を升目の中央に寄せる。
-            const Attempt attempts[] = {{false, settings.Inset, 0}, {true, settings.Inset, repairs},
-                                        {true, 0.25f, repairs}, {false, 0.25f, repairs}};
+            const Attempt attempts[] =
+            {
+                {EGradientMode::GridDifferences, settings.Inset, 0},
+                {EGradientMode::Interpolant, settings.Inset, repairs},
+                {EGradientMode::Interpolant, 0.25f, repairs},
+                {EGradientMode::GridDifferences, 0.25f, repairs},
+                // 勾配と面の向きが合わない 1 コマで長い焼き付けが止まらないよう、最後だけ勾配を使わず交点の平均を取る。
+                {EGradientMode::None, settings.Inset, 0}
+            };
             Math::IsoSurfaceResult result;
             for (const auto& attempt : attempts)
             {
@@ -219,7 +237,7 @@ namespace NorvesLib::Tools::AssetCook
                 Math::IsoSurfaceField field;
                 field.Gradient = [&](const Vector3& p)
                 {
-                    return Gradient(grid, Cell(grid, p), attempt.bDifferentiateInterpolant);
+                    return Gradient(grid, Cell(grid, p), attempt.Mode);
                 };
                 result = Math::BuildIsoSurface(grid, field, surface, settings);
                 if (result.Error == Math::EIsoSurfaceError::None)
@@ -724,8 +742,8 @@ namespace NorvesLib::Tools::AssetCook
                 vertex.Position[1] = p.y;
                 vertex.Position[2] = p.z;
                 const Cell cell(input.Distance, p);
-                const Vector3 normal = OutwardNormal(Gradient(input.Distance, cell, false), surface.Normals[source],
-                                                     first[i], next, faces);
+                const Vector3 gradient = Gradient(input.Distance, cell, EGradientMode::GridDifferences);
+                const Vector3 normal = OutwardNormal(gradient, surface.Normals[source], first[i], next, faces);
                 vertex.Normal[0] = normal.x;
                 vertex.Normal[1] = normal.y;
                 vertex.Normal[2] = normal.z;
