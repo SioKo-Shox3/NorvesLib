@@ -1,0 +1,29 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler2D uScalarWork;
+layout(set = 0, binding = 5) uniform sampler2D uPressure;
+layout(set = 0, binding = 6) uniform sampler2D uStatus;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image2D outVelocity;
+layout(set = 0, binding = 8, rg16f) uniform writeonly image2D outDensityTemperature;
+layout(set = 0, binding = 9, r32f) uniform writeonly image2D outPressure;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    // 行と列に広げた後はどの升目にも領域全体の判定が入っている。
+    bool reset = texelFetch(uStatus, ivec2(0), 0).x != 0.0;
+    vec4 velocity = reset ? vec4(0.0) : texelFetch(uVelocityWork, cell, 0);
+    vec4 scalar = reset ? vec4(0.0) : texelFetch(uScalarWork, cell, 0);
+    vec4 pressure = reset ? vec4(0.0) : texelFetch(uPressure, cell, 0);
+    imageStore(outVelocity, cell, velocity);
+    imageStore(outDensityTemperature, cell, scalar);
+    imageStore(outPressure, cell, pressure);
+}

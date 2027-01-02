@@ -1,0 +1,34 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler2D uScalarWork;
+layout(set = 0, binding = 5) uniform sampler2D uPressure;
+layout(set = 0, binding = 6, r16f) uniform writeonly image2D outStatus;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    // 書き先は縮小した格子。両端を別々に求め、割り切れない場合も最後の升目まで調べる。
+    ivec2 size = textureSize(uVelocityWork, 0);
+    ivec2 begin = cell * size / ivec2(uGrid.Resolution);
+    ivec2 end = (cell + ivec2(1)) * size / ivec2(uGrid.Resolution);
+    bool invalid = false;
+    for (int y = begin.y; y < end.y; ++y)
+    {
+        for (int x = begin.x; x < end.x; ++x)
+        {
+            ivec2 p = ivec2(x, y);
+            invalid = invalid || !GasFinite(texelFetch(uVelocityWork, p, 0).xy)
+                              || !GasFinite(texelFetch(uScalarWork, p, 0).xy)
+                              || !GasFinite(texelFetch(uPressure, p, 0).x);
+        }
+    }
+    imageStore(outStatus, cell, vec4(invalid ? 1.0 : 0.0, 0.0, 0.0, 0.0));
+}

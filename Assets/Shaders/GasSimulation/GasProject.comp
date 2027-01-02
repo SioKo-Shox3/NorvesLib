@@ -1,0 +1,31 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler2D uPressure;
+layout(set = 0, binding = 5) uniform sampler2D uSolid;
+layout(set = 0, binding = 6, rg16f) uniform writeonly image2D outVelocityWork;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec2 velocity = texelFetch(uVelocityWork, cell, 0).xy;
+    float kind = GasKind(uSolid, cell);
+    float q = texelFetch(uPressure, cell, 0).x;
+    for (int axis = 0; axis < 2; ++axis)
+    {
+        ivec2 other = GasCell(cell - (axis == 0 ? GasX : GasY));
+        float neighbor = GasKind(uSolid, other);
+        if (kind != GasSolid && neighbor != GasSolid && (kind == GasFluid || neighbor == GasFluid))
+        {
+            velocity[axis] -= (q - texelFetch(uPressure, other, 0).x) / uGrid.CellSizeMeters;
+        }
+    }
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0, 0.0));
+}

@@ -1,0 +1,57 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler2D uScalarWork;
+layout(set = 0, binding = 5) uniform sampler2D uCurl;
+layout(set = 0, binding = 6) uniform sampler2D uSolid;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image2D outVelocityWork;
+
+float GasCurlAt(ivec2 cell)
+{
+    return texelFetch(uCurl, GasCell(cell), 0).x;
+}
+
+// z は面で平均を取るときに数える流体の升目の数。
+vec3 GasForce(ivec2 cell)
+{
+    if (GasKind(uSolid, cell) != GasFluid)
+    {
+        return vec3(0.0);
+    }
+    vec2 scalar = texelFetch(uScalarWork, GasCell(cell), 0).xy;
+    vec4 buoyancy = uGrid.Params[0];
+    vec2 force = buoyancy.xy * (buoyancy.w * scalar.y - buoyancy.z * scalar.x);
+
+    // 正規化で消える共通の分母 2h は省く。
+    vec2 gradient = vec2(abs(GasCurlAt(cell + GasX)) - abs(GasCurlAt(cell - GasX)),
+                         abs(GasCurlAt(cell + GasY)) - abs(GasCurlAt(cell - GasY)));
+    // R16F の最小の非ゼロ差は 2 の -24 乗で、二乗しても単精度で表せる。
+    float magnitude = length(gradient);
+    if (magnitude > 0.0)
+    {
+        vec2 n = gradient / magnitude;
+        force += uGrid.Params[1].x * uGrid.CellSizeMeters * GasCurlAt(cell) * vec2(n.y, -n.x);
+    }
+    return vec3(force, 1.0);
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec3 here = GasForce(cell);
+    vec3 left = GasForce(GasCell(cell - GasX));
+    vec3 bottom = GasForce(GasCell(cell - GasY));
+    vec2 force = vec2((here.x + left.x) / max(1.0, here.z + left.z),
+                      (here.y + bottom.y) / max(1.0, here.z + bottom.z));
+    vec2 velocity = texelFetch(uVelocityWork, cell, 0).xy + uGrid.StepSeconds * force;
+    float limit = uGrid.Params[2].z;
+    velocity = vec2(GasClamp(velocity.x, -limit, limit), GasClamp(velocity.y, -limit, limit));
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0, 0.0));
+}
