@@ -26052,3 +26052,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U1-verify.txt`（Debug の `Game` のビルドが終了コード 0、`git diff --numstat` は行末を無視してもしなくても一致）。
 - Next: U2（変わった区画だけを GPU へ送り、遮蔽のマップをその範囲だけ作り直す）。指示書は `.harness/relay/W1-WR05-VEGETATION-STATE-P1-U2.brief.md` にあり、そのまま渡せる。
 - U2 変わった区画だけを GPU へ送り、遮蔽のマップをその範囲だけ作り直す: 着地(直し 0 回)
+
+## 2027-01-02 W1-WR05-VEGETATION-STATE-P1 下草の変わった区画だけを描画側と GPU へ渡す（run 20270102-021650・反復 2、完了）
+
+- Done: U2（656ef32ba）。描画パス `SkyOcclusionMapPass` が、最後に GPU へ送った下草の層と今の層を区画ごとの版で比べ、違う区画だけを送る。遮蔽のマップも、その範囲だけを作り直す。これで U1 の層が描画までつながった。
+- 完了条件の確かめ（差分とコードを読んだ。行番号は断りが無ければ `SkyOcclusionMapPass.cpp`）:
+  - (1) 下草の層は 64×64 点の区画ごとに、書き換えない共有の配列と版を持つ。大きさは `SkyOcclusion.h` 227 行の `SkyOcclusionUndergrowthTileTexels` 1 か所で変えられる。草のチャンクが変わったときに確保・複製・比較するのは、そのチャンクと補間の縁が掛かる区画だけ（`GrassField::UpdateSkyOcclusionUndergrowth`）。全域の配列を `SetExtensionArray` へ渡す処理と、下草用の拡張データの鍵 2 つは無くした。
+  - (2) 送る区画は、最後に記録した層（`m_LastUndergrowth`）との版の比較だけで決める（815〜861 行）。この層を更新するのは `Execute` で記録した後だけ（1579 行）なので、描かれずに飛ばされた公開があっても差が残る。
+  - (3) 配置が同じ間は `SkyOcclusion.UndergrowthInput` を作り直さず、`CopyBufferToTextureRegion` で区画ごとに送る（1025〜1052・1490 行）。
+  - (4) 一部だけの変化は全段の作り直しに入らない（1109 行）。変わった区画を四方へ入力 1 点分広げて写し直し（190 行）、積分は既存の `AddIntegrationFromSplat` に任せる（1171 行）。
+  - (5) 初回、配置・下草の有無・草の場が変わったとき、前の提出が中止されたときは、全域を送って全段を作り直す（1049・1059・1327 行）。下草が無くなったときは送るものが無いので、全段の作り直しだけをする。
+  - (6) シェーダーと、草の描画・地形の高さ・散布の遮蔽物の扱いは変えていない。下草が変わらないフレームでは、下草を理由にした送信も作り直しもしない。
+- 確かめ: Debug の `Game` のビルドが終了コード 0。`git diff --numstat` は行末を無視してもしなくても一致。変えた 9 ファイルとも BOM と CRLF のまま。
+- 証拠: `.harness/relay/W1-WR05-VEGETATION-STATE-P1.verify/verify-1.txt`、`.harness/relay/W1-WR05-VEGETATION-STATE-P1-U2-verify.txt`。
+- Next: このタスクに残りは無い。
+- Notes: 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。採った判断は 2 つ。草の場だけが替わって配置が同じときは、同じテクスチャへ全区画を送り直す。区画のコピーが失敗したときは、次のフレームで全域を送り直して全段を作り直す（失敗したそのフレームだけは、古い値が残った区画で描かれることがある）。
+- 人が見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
