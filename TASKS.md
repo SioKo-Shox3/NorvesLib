@@ -13413,7 +13413,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 草原（`--scene=grassland`）で草の出方が前と同じこと。W1-WR06-GRASS-APPLY の後は、密度を 0 から戻したチャンクに草が戻り、隣のチャンクの草が欠けないこと。
 
 ## W0-WR01-SLEEP-P1: `CopyEditableProperties` が、部品やエンティティを見分ける番号と、実行中の状態の印を写さないようにする
-- status: todo
+- status: done
 - done-when: (1) `Core::CopyEditableProperties(dst, src)` が、プレハブとシーンの復元と同じ除外の規則を使う。除外するのは、部品の `ComponentId` と `bBegunPlay`、エンティティの `ObjectId` と `bPendingDestroy`、`MeshComponent` の `CurrentLODLevel`。判定は既存の `ShouldSkipPrefabRestoreProperty`(`Object/PrefabAsset.h`)を呼んで行い、同じ名前の一覧を別に作らない。
   (2) 同じ型の部品を 2 つ作って呼んでも、`dst` の `ComponentId` と `bBegunPlay` は呼ぶ前の値のまま残る。除外した欄は、戻り値の写した数に入れない。
   (3) 除外しない欄の写し方、型が合わないときに 0 を返すこと、関数の引数は変えない。`ShouldSkipPrefabRestoreProperty` の中身と、プレハブ・シーン・スクリプトの側の動きも変えない。
