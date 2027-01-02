@@ -801,7 +801,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR50 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR48-APIC: 焼き付け用の液体の計算（APIC）を CPU で作る
-- status: done
+- status: blocked
 - gr: WR48
 - done-when: (1) `Library/Core/Public/Simulation/LiquidSolver.h` に、粒と格子を組み合わせた液体の計算（APIC）を置く。源（形・向き・速さ・時間）、遮る物（符号付き距離の関数）、重力、開いた境を持つ。(2) 圧力は、前処理つきの共役勾配法で解く。(3) 粒の数の偏りを直す処理を持つ。(4) 決定的で、スレッド数で結果が変わらない（足し合わせの順番を固定する）。(5) 1 歩の刻みを速さから決める。(6) 描画・AssetCook に頼らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
