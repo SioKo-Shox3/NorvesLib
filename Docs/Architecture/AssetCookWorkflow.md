@@ -16,6 +16,10 @@ This workflow separates an asset-set spec from the runtime manifest consumed by 
 
 `logical_path` と `entry_name` にはGame向けの `Assets/...` 表記も使える。native側が先頭の `Assets/` を除くため、例えば `Assets/Textures/Silver/silver_albedo.png` はruntime manifestでは `Textures/Silver/silver_albedo.png` になる。
 
+## 煙を連番の絵に焼く
+
+`AssetCook --generate fluid-flipbook:<記述のパス>` で、煙の密度と温度を記録した画像、動きの画像、粒の再生設定を作る。[煙を連番の絵に焼いて粒で再生する](FluidFlipbookBake.md)に、記述の書き方、粒の定義に付ける手順、spec v2 の `generators` から焼く例を示す。
+
 ## Runtime Manifest
 
 包みは `AssetCook --asset-set` を1回呼び出す。specの検証、増分判定、全entryを含むmanifestの書き出しはnative側が行う。

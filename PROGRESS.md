@@ -25947,3 +25947,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W9-WR47-FLIPBOOK-DRAW 要起票: `PROGRESS.md:25909` が参照する反復1・2の記録は、統合コミット `03dd3dd72` で消えています。`git diff 03dd3dd72^1 03dd3dd72 -- PROGRESS.md` で、人が確認する場所と見どころの記述が削除されたことを確認できます。
 - U1 2次元の煙を CPU で計算する部品を足す: 着地(直し 1 回)
 - U2 連番の絵の記述(版 1 の JSON)を読んで検査する: 着地(直し 1 回)
+- U4 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
