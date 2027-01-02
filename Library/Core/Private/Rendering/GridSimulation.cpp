@@ -171,6 +171,7 @@ namespace NorvesLib::Core::Rendering
     struct GridSimulation::Domain
     {
         GridSimulationDomainDesc Desc;
+        GridSimulationFrameInput RenderInput; // 領域名が無効な間はゲームスレッドの入力を使う。
         Container::VariableArray<GridInfo> Grids;
         DomainResources Resources;
         bool bStopped = false;
@@ -315,6 +316,25 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool GridSimulation::SetDomainInput(const GridSimulationFrameInput& input)
+    {
+        const size_t index = FindDomain(input.Domain);
+        if (index == m_Domains.size())
+        {
+            return false;
+        }
+
+        Container::VariableArray<GridSimulationFrameInput> sanitized;
+        if (SanitizeGridSimulationFrameInputs({&input, 1u}, sanitized) == 0u)
+        {
+            return false;
+        }
+        auto& stored = m_Domains[index]->RenderInput;
+        sanitized.front().bReset = stored.bReset || sanitized.front().bReset;
+        stored = std::move(sanitized.front());
+        return true;
+    }
+
     bool GridSimulation::SetStageConstants(Identity domain, Identity stage, Container::Span<const uint8_t> bytes)
     {
         const size_t index = FindDomain(domain);
@@ -334,6 +354,45 @@ namespace NorvesLib::Core::Rendering
             std::copy_n(bytes.data(), bytes.size(), desc.Stages[stageIndex].Constants.data());
         }
         return true;
+    }
+
+    bool GridSimulation::SetStageIterations(Identity domain, Identity stage, uint32_t iterations)
+    {
+        const size_t index = FindDomain(domain);
+        if (index == m_Domains.size())
+        {
+            return false;
+        }
+        auto& desc = m_Domains[index]->Desc;
+        const int32_t stageIndex = FindGridSimulationStage(desc, stage);
+        if (stageIndex < 0)
+        {
+            return false;
+        }
+        if (desc.Stages[stageIndex].Iterations == iterations)
+        {
+            return true;
+        }
+
+        auto candidate = desc;
+        candidate.Stages[stageIndex].Iterations = iterations;
+        Container::String error;
+        if (!ValidateGridSimulationDomain(candidate, error))
+        {
+            return false;
+        }
+        desc.Stages[stageIndex].Iterations = iterations;
+        return true;
+    }
+
+    uint32_t GridSimulation::GetDomainCount() const
+    {
+        return static_cast<uint32_t>(m_Domains.size());
+    }
+
+    bool GridSimulation::HasDomain(Identity domain) const
+    {
+        return FindDomain(domain) != m_Domains.size();
     }
 
     bool GridSimulation::HasDomains() const
@@ -621,7 +680,7 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        const auto* input = FindInput(context, Desc.Name);
+        const auto* input = RenderInput.Domain.IsValid() ? &RenderInput : FindInput(context, Desc.Name);
         const auto& settings = input && input->bOverrideSettings ? input->Settings : Desc.DefaultSettings;
         if (!settings.bEnabled)
         {
@@ -859,6 +918,11 @@ namespace NorvesLib::Core::Rendering
             }
         }
         Recorded = Prepared;
+        // 初期化のフレームには全画像を初期化する処理だけが並ぶ。
+        if (Plan.Dispatches.front().bWindowReset)
+        {
+            RenderInput.bReset = false;
+        }
         bPrepared = false;
         Sets.clear();
     }
