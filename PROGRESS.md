@@ -25999,3 +25999,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W8-WR40-GRID-3D 要起票: 奥行き9の3次元画像を `RenderGraph.cpp:984–992` で取り込むと、内部の記述が `Depth=9` でも `Dimension=Texture2D` のままになります。今回の読み取りには影響しません。
 - W8-WR40-GRID-3D 要起票: `VulkanTexture.cpp:363–369,515–554,767–770` で画像とメモリを確保した後に `createImageView` が失敗すると、コンストラクタが例外を投げ、デストラクタの解放処理を通らず両方が残ります。
 - U1 森の配置の針葉樹と枯れ木に樹冠の遮蔽物を足す: 着地(直し 0 回)
+
+## 2027-01-02 W0-WR02-CANOPY-DENSITY-P1 草原の森の木に樹冠の遮蔽物を指定する（run 20270102-013317・反復 1、完了）
+- Done: `Assets/Scatter/grassland.forest.placement.json` の `conifer` と `dead_tree` に、楕円体・`canopy` の `sky_occluder` を足した。寸法は倍率を掛ける前の値で、どれも仮。`conifer` は半径 1.0 m・高さ 2.0 m・底の比 0.3・κ 0.55、`dead_tree` は半径 0.5 m・高さ 2.0 m・底の比 0.4・κ 0.2。`forest_rock`・`instances`・種のほかの欄・`grassland.scatter.json`・C++ は変えていない。
+- 割合の計算（JSON の値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の 797 点で数えた。重なりは 1 回だけ数える）:
+  - 森の中: (40, 40) は 460/797 = 0.577、(256, 60) は 0.674、(450, 450) は 0.580。
+  - 中央の開けた所: (256, 256) は 0/797 = 0。(160, 160)・(200, 200)・(256, 290) も 0。
+  - 実装は、頂が聞き手より高い所だけを数える。地面を平らと見なして聞き手の高さも入れると、(40, 40) は高さ 1.6 m で 0.558、2.5 m で 0.370、3 m で 0.201、4 m で 0。木の高さが 1.6〜4.2 m なので、聞き手が高いほど小さくなる。
+- 確かめ: `cmake --build build --config Debug --target AssetCook -- /m:1` は exit=0、エラー 0 件（先頭 078a641）。行末は全行 CRLF のままで、`git diff --numstat` は行末の違いを無視してもしなくても 4 行追加・2 行削除。足した 2 項目を除くと、変更前の JSON と中身が一致した。C++ を変えていないので Game のビルドは回していない。配置の焼き直しも回していない。
+- 証拠: `.harness/runs/20270102-013317/W0-WR02-CANOPY-DENSITY-P1-verify.txt`、同じ場所の `W0-WR02-CANOPY-DENSITY-P1-density.txt`、`.harness/relay/W0-WR02-CANOPY-DENSITY-P1-U1-verify.txt`。
+- Next: このタスクに残りは無い。
+- Notes:
+  - `Assets/Terrain/Grassland/GrasslandForest.nvsct` を焼き直すまで、この変更はゲームに効かない（資産の一覧は `Assets/AssetSets/GrasslandTerrain.json`）。
+  - 草原の場面は空の遮蔽が有効なので、焼き直すと森の地面が空の光の分だけ暗くなる。針葉樹と枯れ木は影を落とす MegaGeometry の種なので、雨を遮る物にもなる。
+  - 人が見る場所: ランチャーの草原で、森の縁（中央の開けた所から森へ入る境）と中央の開けた所（x=256, z=256 の辺り）。見どころは、森の中の地面の暗さが不自然に濃くないか、縁で明るさが滑らかに変わるか、中央の明るさが前と変わらないか、雨のときに木の下だけ雨が弱まるか。暗すぎるときは `kappa`、範囲が合わないときは `radius_m` を直す。
+  - 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
