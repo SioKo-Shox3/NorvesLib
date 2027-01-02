@@ -52,10 +52,21 @@ namespace NorvesLib::Core::Rendering
                         const GrassTileSelectionInput& input, Container::VariableArray<GrassTileInfo>& outTiles);
 
     private:
+        struct ChunkDensity
+        {
+            int32_t ChunkX;
+            int32_t ChunkZ;
+            uint64_t ContentRevision;
+            uint8_t MaxDensity;
+            bool bReusable;
+        };
+
         void UpdateDensityCache(const GrassFieldRenderData& field);
 
         GrassTileSelectionParallelSettings m_ParallelSettings;
         Container::VariableArray<Container::VariableArray<GrassTileInfo>> m_ChunkTiles;
+        Container::VariableArray<ChunkDensity> m_CachedChunkDensities;
+        Container::VariableArray<ChunkDensity> m_NextChunkDensities;
         Container::VariableArray<uint8_t> m_ChunkMaxDensities;
         const GrassFieldRenderData* m_CachedField = nullptr;
         uint64_t m_CachedFieldId = 0;

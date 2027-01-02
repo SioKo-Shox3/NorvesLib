@@ -26073,3 +26073,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: フレームの隣に `<フレーム>.import.json` があれば誤りにする。黙って無視すると、単体で焼いたときと縮尺が変わるため。
 
 - W9-WR51-GLTF-SEQUENCE 要起票: 手順書の `frames.empty` に10番を指定した例で `--manifest f0010.glb` として同じ命令を2回実行すると、初回に空フレームの予定位置へマニフェストが作られ、2回目は空指定とファイルの存在が矛盾して停止します。`MeshSequenceSpec.cpp:372–375` と `MeshSequenceCooker.cpp:118–121` で空指定のパスが出力先との照合対象から外れています。
+- U1 変わったチャンクだけ密度の最大値を求め直す: 着地(直し 0 回)
