@@ -317,7 +317,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR19 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W4-WR20-CAVE-SDF: 洞窟の記述を読み、符号付き距離の関数として評価する
-- status: doing
+- status: done
 - gr: WR20
 - done-when: (1) 地層の段が急な部屋で、値を決める床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`floor` の `flatness` 1・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.125・`depth_m` 512・`edge_ratio` 0.001953125、部屋は `rounded_box` 1 つ（`center` [0, 0.8748779296875, 0]、`half_extents_m` [600, 600, 600]、`corner_radius_m` 1）。`CaveSdf::Sample({488.7713, 0.8748779296875, 0})` の勾配が (0, -1/L, 0) になる（L は `GetSlopeLimit` の値で、約 6291457）。(2) 別の寸法でも同じく床の勾配を返す。記述は `version` 1、`seed` 0、`cell_size_m` 0.05、`blend_m` 1、`floor` の `flatness` 0.5・`roughness_scale` 0、`walls.strata` の `thickness_m` 0.1・`depth_m` 2000・`edge_ratio` 0.001、部屋は `rounded_box` 1 つ（`center` [0, 2500.70195, 0]、`half_extents_m` [5000, 5000, 5000]、`corner_radius_m` 0）。`CaveSdf::Sample({4565.5168, 0.69995, 0})` の勾配が (0, -1/L, 0) になる（L は約 6.0e7）。(3) 部屋の床と壁の比較、通路・部屋・入口の合成、柱の合成のどれでも、勾配を選ぶために点をずらすことで各形の値が変わる量が、L で割る前の値で 1e-6 m 程度以下になる（ずらす幅を 1e-9 m と 1e-6 m ÷ L の小さい方にする）。(4) L が 1000 未満の記述では、ずらす幅が今と同じ 1e-9 m で、`Sample` の値と勾配が変わらない。(5) `Docs/Architecture/CaveSpec.md` の、点をずらす幅と値の変化の説明が実装と合っている。(6) verify の AssetCook の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`

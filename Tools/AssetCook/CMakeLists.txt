@@ -188,6 +188,12 @@ add_library(AssetCookLib STATIC
     TerrainCooker.h
     TerrainMasks.cpp
     TerrainMasks.h
+    CaveSpec.cpp
+    CaveSpec.h
+    CaveSdf.cpp
+    CaveSdf.h
+    CaveShapes.cpp
+    CaveShapes.h
     TerrainSpec.cpp
     TerrainSpec.h
     TerrainLayers/TerrainSpecInput.cpp
