@@ -13366,7 +13366,7 @@ TASK にした理由（判断の根拠）:
   - 本番の実行環境は Windows PowerShell 5.1。この PC で PowerShell が使えれば構文の検査だけしてよい。使えなければ、差分を読んで確かめたと `PROGRESS.md` に書く。
 
 ## W1-WR05-VEGETATION-STATE-P1: 草の一部が変わったとき、空の遮蔽の下草の層を、変わった区画だけ描画側と GPU へ渡して作り直す
-- status: blocked
+- status: todo
 - after: W1-WR06-CHUNK-REVISION
 - done-when: (1) 下草の層（`SkyOcclusionUndergrowthTexel` の格子）を、決まった大きさの区画（例: 64×64 点。仮の値で、定数 1 か所で変えられる）に分けて持つ。区画ごとに、書き換えない共有の配列と版を持つ。草の 1 チャンクが変わったときに確保・複製・比較する点は、そのチャンクと補間の縁が掛かる区画の分だけにする。全域の配列を `SetExtensionArray` へ渡す処理は無くす。
   (2) `SkyOcclusionMapPass` は、最後に GPU へ送った区画の版と今の写しの版を比べて、送る区画を決める。公開した側の「変わった一覧」だけには頼らない。描かれずに飛ばされた公開があっても、変更を取りこぼさない。
