@@ -25950,3 +25950,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
 - U3 計算を回してコマを集め、2 枚の絵の画素にする: 着地(直し 1 回)
 - U5 コマンドをつなぎ、煙の塊の例を足し、ビルドと実際の焼き付けを確かめる: 着地(直し 0 回)
+
+## 2027-01-02 W9-WR47-FLIPBOOK-BAKE(run 20270102-005447 の反復 1〜3、完了)
+- Done: 2 次元の煙を CPU で計算し、粒で再生する連番の絵に焼けるようにした。
+  - コマンド: `AssetCook --generate fluid-flipbook:<記述> [--out <フォルダ>] [--threads <1〜64>]`。密度と温度の絵、次のコマまでの動きの絵、`.vfx.json` の `flipbooks` に入れる JSON の 3 つを書き出す。
+  - 記述(版 1 の JSON): 源・浮力・渦・乱れ・消え方・長さ・コマ数・解像度・乱数の種・繰り返しを書く。誤りは欄の名前を付けて知らせる。
+  - 繰り返し: 末尾の続きと先頭を、`blend_frames` のコマ数だけ混ぜて継ぎ目を消す。
+  - 例: 丸い煙の塊 `Assets/Particles/SmokePuff.*`(記述・絵 2 枚・連番の JSON・粒の定義)。書き方は `Docs/Architecture/FluidFlipbookBake.md`。
+  - 確かめ: `verify` の AssetCook(Debug)は終了コード 0(`.harness/relay/W9-WR47-FLIPBOOK-BAKE.verify/verify-1.txt`)。Game(Debug)と AssetCook(RelWithDebInfo)のビルドも終了コード 0(`.harness/runs/20270102-005447/build-debug-iter3.txt`・`build-rwdi-iter3.txt`)。
+  - 確かめ: 煙の塊を 1・3・8・24 スレッドで焼いた出力はバイト単位で一致した。着地の後に 1 と 8 で焼き直した絵も、リポジトリの絵と一致した(`.harness/runs/20270102-005447/smokepuff-rebake-iter3.txt`)。繰り返しの例は 1 と 8 で一致し、継ぎ目の画素の差は、ほかの隣り合うコマの差の範囲に収まる(`.harness/relay/W9-WR47-FLIPBOOK-BAKE-U5-verify.txt`)。
+- Next: `W9-SCENE`(確認用の地形に連番の絵の煙を置く)。煙の塊はまだどの場面も使っていない。置くときは `Assets/Particles/SmokePuff.vfx.json` を指定する。
+- Notes: 撮影・計測の確かめは回さない決まり。Game は起動していないので、画面での見え方は未確認。
+  - 人が見る場所: 今は `Assets/Particles/SmokePuff_density_temperature.png` を画像として開く(左上から右へ 32 コマ。丸い塊が上がって巻き込み、薄れて消える)。場面に載せた後は、コマの切り替わりがなめらかか、煙の上下が正しいか、板の四角い縁が見えないか、濃さ(`density_scale`)がちょうどよいか。
+  - 採った判断: 煙を流す計算は単調な 3 次補間にした。より鋭い方法(MacCormack)は、出続ける煙の縁にぎざぎざを作ったため。
+  - 採った判断: 焼いた結果は PNG で出し、ゲーム用の形式へは今あるテクスチャの焼き方(`nvtex.v0.rg8.linear`)で変換する。人が絵を開いて確かめられる。
+  - 仮の値(記述で変えられる): 刻みの上限 1/60 秒、1 画素あたり 2 升、圧力の許容値 0.0001、煙の塊の例の全部の数値。
+  - 既知の限界: 2 次元の計算なので、煙は画面を向いた板に見える。計算範囲の中に流れを遮る物は置けない。別の機械や別のビルドでのバイト一致は保証しない。出続ける煙の縁に、1 升のぎざぎざが孤立して残ることがある(6 時刻のうち 2 時刻に 1 か所ずつ)。
