@@ -99,6 +99,14 @@ namespace NorvesLib::Core::Rendering
                 value, -static_cast<double>(kCoordinateLimit), static_cast<double>(kCoordinateLimit))));
         }
 
+        // Vulkan では丸めの向きが決まらないため、単精度の丸め 1 回につき 1 目盛り（絶対値の 2^-23 倍）を見込む。
+        // 写し込みの座標と UV 変換（定数を含む）も、積分の標本位置の計算（除算は最大 2.5 目盛り）も
+        // 約 7 回分の誤差があるため、余裕を取って 8 回分とする。
+        double FloatRoundingErrorMeters(double maxAbsMeters)
+        {
+            return maxAbsMeters * 8.0 / (1u << 23);
+        }
+
         Rect Intersect(const Rect& lhs, const Rect& rhs)
         {
             return {std::max(lhs.MinX, rhs.MinX), std::max(lhs.MinZ, rhs.MinZ),
@@ -192,9 +200,16 @@ namespace NorvesLib::Core::Rendering
                                  const Container::VariableArray<RHI::TextureRegionCopy>& regions)
         {
             const double scale = layout.TexelMeters;
+            const double originX = layout.OriginX;
+            const double originZ = layout.OriginZ;
+            // 線形補間のための入力 1 点分に、各軸で最も遠い端の丸め誤差を加える。
+            const double errorX = FloatRoundingErrorMeters(
+                std::max(std::abs(originX), std::abs(originX + layout.Width * scale)));
+            const double errorZ = FloatRoundingErrorMeters(
+                std::max(std::abs(originZ), std::abs(originZ + layout.Height * scale)));
             for (size_t i = 0; i < regions.size();)
             {
-                // 転送順は行優先。同じ行で隣り合う区画をまとめ、線形補間のため四方へ 1 点広げる。
+                // 転送順は行優先。同じ行で隣り合う区画をまとめる。
                 const auto& first = regions[i++];
                 uint32_t endX = first.OffsetX + first.Width;
                 while (i < regions.size() && regions[i].OffsetY == first.OffsetY && regions[i].OffsetX == endX)
@@ -202,10 +217,10 @@ namespace NorvesLib::Core::Rendering
                     endX += regions[i++].Width;
                 }
                 const WorldBounds bounds{
-                    layout.OriginX + (first.OffsetX - 1.0) * scale,
-                    layout.OriginZ + (first.OffsetY - 1.0) * scale,
-                    layout.OriginX + (endX + 1.0) * scale,
-                    layout.OriginZ + (first.OffsetY + first.Height + 1.0) * scale};
+                    originX + (first.OffsetX - 1.0) * scale - errorX,
+                    originZ + (first.OffsetY - 1.0) * scale - errorZ,
+                    originX + (endX + 1.0) * scale + errorX,
+                    originZ + (first.OffsetY + first.Height + 1.0) * scale + errorZ};
                 for (uint32_t level = 0; level < levelCount; ++level)
                 {
                     AddOccluderBoundsRect(grids[level], bounds, texelMeters[level], false);
@@ -367,7 +382,18 @@ namespace NorvesLib::Core::Rendering
                                                 CeilCoordinate(clipped.MaxZ * ratio)};
                         const int64_t margin = CeilCoordinate(
                             static_cast<double>(maxHorizonMeters) / texelMeters[target]) + 1;
-                        MarkTiles(grids[target], Expand(projected, margin), grids[target].Integrate);
+                        const double scale = texelMeters[target];
+                        const double farX =
+                            std::max(std::abs(projected.MinX), std::abs(projected.MaxX)) * scale + maxHorizonMeters;
+                        const double farZ =
+                            std::max(std::abs(projected.MinZ), std::abs(projected.MaxZ)) * scale + maxHorizonMeters;
+                        // 点の中心から数えると既存の +1 に半点の余裕がある。誤差の端数は切り捨て、
+                        // 1 点未満なら散布の遮蔽物も含めて従来の積分範囲を保つ。
+                        const int64_t marginX = margin + FloorCoordinate(FloatRoundingErrorMeters(farX) / scale);
+                        const int64_t marginZ = margin + FloorCoordinate(FloatRoundingErrorMeters(farZ) / scale);
+                        const Rect expanded = {projected.MinX - marginX, projected.MinZ - marginZ,
+                                               projected.MaxX + marginX, projected.MaxZ + marginZ};
+                        MarkTiles(grids[target], expanded, grids[target].Integrate);
                     }
                 }
             }
