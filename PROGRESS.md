@@ -26237,3 +26237,41 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 煙の領域 1 つのメモリは、既定の大きさで 32 KiB 増えた（993 KiB から 1025 KiB）。
   - 同じ原因であふれる格子は、ほかに無い。速度・密度・温度・圧力は `GasCheckFinite` が調べ、遮る物の速度は上限で絞っている。
   - 人が見る場所と見どころは、前の反復の記録と同じ。GPU の上ではまだ動かしていない。撮影・計測の確かめは回さない決まり。
+
+## 2027-01-02 W9-WR47-FLIPBOOK-BAKE(run 20270102-005447 の反復 5、完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込み、`Library/Core/CMakeLists.txt` の衝突を解いた。煙の計算(`SmokeSolver2D`)と液体の計算(`LiquidSolver` ほか)が、ソースの一覧の同じ場所に足されていたので、両方を残した。
+  - 確かめ: `verify` の AssetCook(Debug)は終了コード 0(`.harness/relay/W9-WR47-FLIPBOOK-BAKE.verify/verify-1.txt`)。Game(Debug)と AssetCook(RelWithDebInfo)のビルドも終了コード 0(`.harness/runs/20270102-005447/build-game-debug-iter5.txt`・`build-rwdi-iter5.txt`)。
+  - 確かめ: 取り込んだ後の AssetCook で煙の塊と繰り返しの例を 1 と 8 スレッドで焼き、どちらも取り込む前とバイト単位で一致した。煙の塊の絵 2 枚はリポジトリの絵とも一致した(`.harness/runs/20270102-005447/flipbook-cli-iter5.txt`)。
+- Next: `W9-SCENE`(確認用の地形に連番の絵の煙を置く)。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見る場所と見どころは、このタスクの反復 1〜3 と反復 4 の記録のとおり。
+- U1 2次元の煙を CPU で計算する部品を足す: 着地(直し 1 回)
+- U2 連番の絵の記述(版 1 の JSON)を読んで検査する: 着地(直し 1 回)
+- U4 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
+- U3 計算を回してコマを集め、2 枚の絵の画素にする: 着地(直し 1 回)
+- U5 コマンドをつなぎ、煙の塊の例を足し、ビルドと実際の焼き付けを確かめる: 着地(直し 0 回)
+## 2027-01-02 W9-WR47-FLIPBOOK-BAKE(run 20270102-005447 の反復 1〜3、完了)
+- Done: 2 次元の煙を CPU で計算し、粒で再生する連番の絵に焼けるようにした。
+  - コマンド: `AssetCook --generate fluid-flipbook:<記述> [--out <フォルダ>] [--threads <1〜64>]`。密度と温度の絵、次のコマまでの動きの絵、`.vfx.json` の `flipbooks` に入れる JSON の 3 つを書き出す。
+  - 記述(版 1 の JSON): 源・浮力・渦・乱れ・消え方・長さ・コマ数・解像度・乱数の種・繰り返しを書く。誤りは欄の名前を付けて知らせる。
+  - 繰り返し: 末尾の続きと先頭を、`blend_frames` のコマ数だけ混ぜて継ぎ目を消す。
+  - 例: 丸い煙の塊 `Assets/Particles/SmokePuff.*`(記述・絵 2 枚・連番の JSON・粒の定義)。書き方は `Docs/Architecture/FluidFlipbookBake.md`。
+  - 確かめ: `verify` の AssetCook(Debug)は終了コード 0(`.harness/relay/W9-WR47-FLIPBOOK-BAKE.verify/verify-1.txt`)。Game(Debug)と AssetCook(RelWithDebInfo)のビルドも終了コード 0(`.harness/runs/20270102-005447/build-debug-iter3.txt`・`build-rwdi-iter3.txt`)。
+  - 確かめ: 煙の塊を 1・3・8・24 スレッドで焼いた出力はバイト単位で一致した。着地の後に 1 と 8 で焼き直した絵も、リポジトリの絵と一致した(`.harness/runs/20270102-005447/smokepuff-rebake-iter3.txt`)。繰り返しの例は 1 と 8 で一致し、継ぎ目の画素の差は、ほかの隣り合うコマの差の範囲に収まる(`.harness/relay/W9-WR47-FLIPBOOK-BAKE-U5-verify.txt`)。
+- Next: `W9-SCENE`(確認用の地形に連番の絵の煙を置く)。煙の塊はまだどの場面も使っていない。置くときは `Assets/Particles/SmokePuff.vfx.json` を指定する。
+- Notes: 撮影・計測の確かめは回さない決まり。Game は起動していないので、画面での見え方は未確認。
+  - 人が見る場所: 今は `Assets/Particles/SmokePuff_density_temperature.png` を画像として開く(左上から右へ 32 コマ。丸い塊が上がって巻き込み、薄れて消える)。場面に載せた後は、コマの切り替わりがなめらかか、煙の上下が正しいか、板の四角い縁が見えないか、濃さ(`density_scale`)がちょうどよいか。
+  - 採った判断: 煙を流す計算は単調な 3 次補間にした。より鋭い方法(MacCormack)は、出続ける煙の縁にぎざぎざを作ったため。
+  - 採った判断: 焼いた結果は PNG で出し、ゲーム用の形式へは今あるテクスチャの焼き方(`nvtex.v0.rg8.linear`)で変換する。人が絵を開いて確かめられる。
+  - 仮の値(記述で変えられる): 刻みの上限 1/60 秒、1 画素あたり 2 升、圧力の許容値 0.0001、煙の塊の例の全部の数値。
+  - 既知の限界: 2 次元の計算なので、煙は画面を向いた板に見える。計算範囲の中に流れを遮る物は置けない。別の機械や別のビルドでのバイト一致は保証しない。出続ける煙の縁に、1 升のぎざぎざが孤立して残ることがある(6 時刻のうち 2 時刻に 1 か所ずつ)。
+- U6 繰り返しで混ぜるコマ数の下限を 2 にする: 着地(直し 0 回)
+## 2027-01-02 W9-WR47-FLIPBOOK-BAKE(run 20270102-005447 の反復 4、完了)
+- Done: 評価の差し戻し 1 件を直した。繰り返しで混ぜるコマ数 `loop.blend_frames` の下限を 2 にした。1 では混ぜた絵ができず、煙の飛びが先頭と次のコマの間に移るだけだったため。
+  - 記述の読み取りと焼く側の入口が同じ下限を使い、1 を指定すると「2 以上 24 以下の整数を指定してください」のように欄の名前を付けて断る。全部で 1 コマの絵だけは今までどおり 1 を指定する。
+  - 文書: `Docs/Architecture/FluidFlipbookBake.md` の繰り返しの節に、範囲・理由・混ぜる長さの目安を書いた。
+  - 確かめ: `verify` の AssetCook(Debug)は終了コード 0(`.harness/relay/W9-WR47-FLIPBOOK-BAKE.verify/verify-1.txt`)。Game(Debug)と AssetCook(RelWithDebInfo)のビルドも終了コード 0(`.harness/runs/20270102-005447/build-game-debug-iter4.txt`・`build-rwdi-iter4.txt`)。
+  - 確かめ: 混ぜるコマ数 0・2・3・4・5・6・8・12 の出力は、直す前とバイト単位で一致した。煙の塊を 1 と 8 スレッドで焼き直した絵 2 枚は、リポジトリの絵と一致した(`.harness/relay/W9-WR47-FLIPBOOK-BAKE-U6-verify.txt`・`.harness/runs/20270102-005447/flipbook-cli-iter4.txt`)。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見る場所は反復 1〜3 の記録と同じ。繰り返す煙を焼いたときは、先頭から `blend_frames` コマの間に煙の形が急に変わらないことを見る。
+  - 仮の値: 混ぜる長さの目安は全コマ数の 4 分の 1 以上。24 コマの例では、隣り合うコマの密度の差の最大が、2 コマで 6.01、3 コマで 4.73、4 コマで 4.19 だった(混ぜないと 10.98)。5 コマ以上では、煙の動きだけによる差の最大 4.04 を超えなかった。2 や 3 も指定できるが、切り替わりが目に付くことがある。
+
+- W9-WR47-FLIPBOOK-BAKE 要起票: `SmokePuff.fluid.json` の `sources[0].end_seconds` を `1073741824`、同じ源の `noise.rate` を `2` にして焼くと、文書上は範囲内でも時刻0秒で「発生源の設定が無効です」となります。`SmokeSolver2D.cpp:60–61` が計算期間を超えた終了時刻にも積の上限を適用するためです（`W9-WR47-FLIPBOOK-BAKE-U3-verify.txt:272–274,296`）。
