@@ -465,6 +465,22 @@ namespace NorvesLib::Core::Rendering
 
     bool GridSimulation::Domain::CreateResources(RHI::IDevice& device, ShaderManager& shaders, RHI::SamplerPtr& sampler)
     {
+        bool bChecked[std::size(GridFormats)] = {};
+        for (const auto& stage : Desc.Stages)
+        {
+            for (const auto& read : stage.Reads)
+            {
+                const auto& grid = Desc.Grids[FindGridSimulationGrid(Desc, read.Grid)];
+                const size_t formatIndex = static_cast<size_t>(grid.Format);
+                const auto& format = GridFormats[formatIndex];
+                if (!bChecked[formatIndex] && !device.IsFormatSupported(format.Format, RHI::FormatUsage::SampledLinear))
+                {
+                    return false;
+                }
+                bChecked[formatIndex] = true;
+            }
+        }
+
         // 作業画像を含め、領域の全画像を作れると分かってから確保する。
         struct PendingTexture
         {
@@ -580,7 +596,7 @@ namespace NorvesLib::Core::Rendering
         }
         Resources = {};
         bStopped = true;
-        NORVES_LOG_WARNING("GridSimulation", "領域「%s」の画像形式、シェーダーまたはパイプラインを利用できないため、この領域を停止します。",
+        NORVES_LOG_WARNING("GridSimulation", "領域「%s」の画像形式、線形補間、シェーダーまたはパイプラインを利用できないため、この領域を停止します。",
             Desc.Name.ToString().c_str());
         return false;
     }

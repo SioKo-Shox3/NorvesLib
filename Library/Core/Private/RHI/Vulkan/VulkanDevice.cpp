@@ -3097,6 +3097,10 @@ namespace NorvesLib::RHI::Vulkan
         case FormatUsage::Sampled:
             requiredFeatures = vk::FormatFeatureFlagBits::eSampledImage;
             break;
+        case FormatUsage::SampledLinear:
+            requiredFeatures = vk::FormatFeatureFlagBits::eSampledImage |
+                               vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+            break;
         case FormatUsage::RenderTarget:
             requiredFeatures = GetFormatInfo(format).bDepth
                 ? vk::FormatFeatureFlagBits::eDepthStencilAttachment
