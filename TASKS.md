@@ -813,9 +813,9 @@
 - status: todo
 - after: W8-WR40-GRID-CORE
 - gr: WR44
-- done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。(4) 値が有限でなくなったら、その領域を初期化する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。
+- done-when: (1) 速度・密度・温度の格子で、移流（MacCormack と値の制限）・浮力・渦の強調・消え方・圧力の解き（Jacobi、回数は設定）を並べる。(2) 源（位置・半径・速度・密度・温度の一覧）と、遮る物（円・箱）を入力に取る。(3) 複数の領域を同時に持ち、数と距離の上限を超えたら遠いものから止める。渡された有効な領域は件数で先に打ち切らず、全部の距離を比べてから数を絞る。ほぼ同じ距離の領域が入れ替わって初期化を繰り返さないよう、登録済みの領域の距離を設定した割合（既定 1 割、0 なら実距離の順）だけ短く見て比べ、登録されていない領域は距離の上限から同じ割合を引いた距離の内側で動かし始める。(4) 値が有限でなくなったら、その領域を初期化する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。気体のパスを無効にしたか外したフレームでは、格子のパスを止めて再開した直後も含めて、気体の計算を走らせない。(6) 統合ブランチの `GridSimulation`（3 次元の格子と画像のメモリの上限）を取り込み、画像の割り当てでも、気体の領域の有効・無効を `SetDomainInput` で渡した入力から決める。気体以外の領域の動きは変えない。(7) このタスクで `GridSimulation` に足した公開の関数と欄を `Docs/Architecture/GridSimulation.md` に書く。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, TASKS.md, PROGRESS.md
+- paths: Assets/Shaders, Library/Core/Public/Rendering, Library/Core/Private/Rendering, Library/Core/CMakeLists.txt, Docs/Architecture/GpuLayoutRegistry.md, Docs/Architecture/GridSimulation.md, TASKS.md, PROGRESS.md
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR44 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR47-FLIPBOOK-BAKE: 2次元の煙を CPU で計算し、連番の絵に焼く
@@ -13338,7 +13338,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 編集画面で `videoClip` の区間へ再生ヘッドを移すと最初のコマが出ること、JSON の `video` を別の動画に変えて保存すると新しい動画の最初のコマに替わること、通常の再生で動画が先頭から流れること。
 
 ## W0-WR02-CANOPY-DENSITY-P1: 草原の森の針葉樹と枯れ木に樹冠の遮蔽物を指定し、森の中で樹冠の割合が 0 にならないようにする
-- status: todo
+- status: done
 - done-when: (1) `Assets/Scatter/grassland.forest.placement.json` の種 `conifer` と `dead_tree` に `sky_occluder` を足し、どちらも `class` を `canopy`、`shape` を `ellipsoid` にする。鍵と範囲は `Docs/Architecture/NVSCTv0.md` の `sky_occluder` の表に従い、`kappa` を省かない。(2) 寸法は倍率を掛ける前の値で書く。`height_m` は今の木の模型の高さに合わせて 2.0 にする。出発点の値は、`conifer` が `radius_m` 1.0・`base_ratio` 0.3・`kappa` 0.55、葉の無い `dead_tree` が `radius_m` 0.5・`base_ratio` 0.4・`kappa` 0.2（どれも仮の値）。(3) この値を `instances` の位置と倍率に当て、半径 12 m の円を 0.75 m 間隔の標本で数えた割合が、森の中（例: x=40, z=40）で 0.3 以上、中央の開けた所（x=256, z=256）で 0 になる。計算の結果を `PROGRESS.md` に書く。(4) `forest_rock`・`instances`・種のほかの欄・`Assets/Scatter/grassland.scatter.json`・C++ のコードは変えない。行末は CRLF のまま。(5) `PROGRESS.md` に次の 3 点を書く。`GrasslandForest.nvsct` を焼き直すまで効かないこと。草原の場面は空の遮蔽が有効なので、森の地面が空の光の分だけ暗くなり、針葉樹と枯れ木が雨を遮る物にもなること。人が見る場所（ランチャーの草原の、森の縁と中央の開けた所）と見どころ。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Assets/Scatter/grassland.forest.placement.json, TASKS.md, PROGRESS.md
@@ -13560,3 +13560,12 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W9-WR47-FLIPBOOK-DRAW
 - notes: コードを読み、式を手元で計算して確かめた。アプリでは動かしていない。原因: 幅 6 画素・5 列のコマ 1 は 1.2〜2.4 画素の範囲で、丸ごと入る画素が無い。`first` と `end` がどちらも 2 になり、`upper = max(end - 0.5, lower)` で読む位置が 2.5 に固定されるので、隣のコマ 2 の画素を読む（コマ 2 と 3 でも `first >= end` になる）。今の `IsUsableFlipbookTexture`（`VfxFlipbookLibrary.cpp:45`）は、幅が列数より小さいか、高さが行数より小さい絵だけを断っている。この不具合は、割り切れず、1 コマが 2 画素より小さい絵の一部でだけ起きる。割り切れる絵では起きない。(1) の判定を通る絵では、`ParticleFlipbookLimitLod` が許す縮小段でも違反は 0 件だった。今は絵を持つ連番の定義が 1 つも無いので、画面で見える変化は無い。提案にある `GpuLayoutRegistry.md:1027` の条件は、今は 1123 行目、失敗とする絵の一覧は 1121 行目にある。どちらのファイルも UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+
+## W8-WR40-GRID-3D-P1: テクスチャの作成が途中で失敗したとき、先に作った画像とメモリを解放してから失敗を返す
+- status: todo
+- done-when: (1) `VulkanTexture` の、画像を自分で作るコンストラクタ（`VulkanTexture.cpp:363`）で、`CreateTexture` か `CreateImageView` が例外を投げたとき、それまでに作ったビュー・画像・メモリをこの順に破棄し、同じ例外をそのまま投げ直す。形は `VulkanBuffer` のコンストラクタと `ReleaseHandles`（`VulkanBuffer.cpp:46–61,92–111`）にそろえ、後始末は 1 か所にまとめる。(2) 次の失敗のどれでも、画像とメモリが残らない: メモリの種類が見つからない、メモリの割り当ての失敗、画像とメモリの結び付けの失敗、`CreateSparseTexture` の中の失敗、ビューの作成の失敗。(3) 外から渡された画像を使うコンストラクタ（スワップチェーンの画像）では、失敗しても渡された画像を破棄しない。(4) 作成に成功したときの動き、デストラクタの遅延の破棄、例外の型と文言、`VulkanDevice::CreateTexture` の呼び出し側は変えない。(5) (2) の失敗ごとに、どの行で例外が出てどの行で解放されるかをコードでたどり、結果を `PROGRESS.md` に書く。(6) Debug の `Game` のビルドが通る。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/RHI/Vulkan/VulkanTexture.h, Library/Core/Private/RHI/Vulkan/VulkanTexture.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W8-WR40-GRID-3D
+- notes: コードを読んで確かめた。アプリでは動かしていない。原因: コンストラクタが例外で抜けるとデストラクタは呼ばれないので、`m_image` と `m_memory` に入れた生のハンドルを誰も破棄しない。提案にあるビューの作成の失敗のほか、メモリの割り当ての失敗（`VulkanTexture.cpp:541`）でも画像が残る。例外を受け止めて描画を続ける呼び出し側があり（例: `WorldFieldPass.cpp:147` はパスを無効にして続ける）、その場合は残った分が終了まで解放されない。この不具合は 3 次元の格子を足す前からあり、2 次元の画像でも起きる。作成に失敗した画像はまだ GPU に提出されていないので、遅延の破棄の列へ積まず、その場で破棄してよい。両方のファイルは UTF-8（BOM 付き）で、CRLF と LF の行が混ざっているので、触らない行の行末を変えない。
