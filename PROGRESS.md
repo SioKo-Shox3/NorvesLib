@@ -26160,3 +26160,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
 - U6 コマンドをつなぎ、段を落ちる水の例を足し、ビルドと実際の焼き付けを確かめる: 着地(直し 0 回)
 - U7 等値面の抽出が失敗したコマでも面を作り、焼き付けを止めない: 着地(直し 0 回)
+
+## 2027-01-02 W9-WR49-LIQUID-BAKE(run 20270102-023251 の反復 1〜3、完了)
+- Done: `AssetCook --generate fluid-liquid:<記述>` で、JSON の記述から液体を計算し、フレームごとの表面のメッシュを `nvvat` に焼けるようにした。書き方は `Docs/Architecture/FluidLiquidBake.md`。
+  - 記述(`FluidLiquidSpec`): 版 1 の JSON。源・遮る物・領域の大きさと升目の数・助走と長さ・毎秒のフレーム数・表面の作り方・三角形の上限を持つ。誤りは欄の名前を入れた文で知らせる。
+  - 表面(`LiquidSurfaceField`・`LiquidSurfaceMesh`): 粒から距離の格子を作って滑らかにし、`Math::BuildIsoSurface` でメッシュにする。三角形が `mesh.max_triangles` を超えたフレームだけ簡略化する。粒の速さは頂点に移す。
+  - 書き出し(`FluidLiquidBaker`・`FluidLiquidCli`): 今ある nvvat の書き出しの道(一覧への追記・読み戻しの検査・入力と出力が重なるときの断り)に乗せた。省いた引数は記述のファイル名から決まる。フレームごとに `FLUID_LIQUID_FRAME`(粒・頂点・三角形の数とバイト数)、最後に `MESH_SEQUENCE_COOKED`(全体の大きさ)を出す。
+  - 例: `Assets/TerrainSpecs/GrasslandWorld/StepFall.liquid.json`(段を落ちる水)。
+- 確かめ:
+  - `verify` の AssetCook(Debug)のビルドは終了コード 0(`.harness/relay/W9-WR49-LIQUID-BAKE.verify/verify-1.txt`。新しい cpp 5 つが組まれた)。Game(Debug)も終了コード 0(`.harness/runs/20270102-023251/W9-WR49-game-debug.txt`)。
+  - 全部を着地させた後の AssetCook(RelWithDebInfo)を wine で動かし、例の 90 フレームを最後まで焼けた。空のフレームは 0、三角形は 1 フレームあたり最大 22,258 枚、nvvat は 38,425,440 バイト(`W9-WR49-stepfall.out.txt`)。
+  - 三角形の上限を 6,000 に下げた短い記述では、簡略化の前の約 21,000 枚が最大 5,956 枚に収まった。誤差は最大 0.0104 m。スレッド数 1 と 6 で、できたパッケージが全バイト一致(`W9-WR49-limit6000.out.txt`)。
+  - 簡略化の要らない短い記述でも、スレッド数 1・3・8・省略で、パッケージと一覧が全バイト一致。引数と入力の誤り 33 件は全部終了コード 1。今ある連番の glTF から焼く道は、出力も表示も変更前と同じ(`.harness/relay/W9-WR49-LIQUID-BAKE-U6-verify.txt`)。
+- Next: 焼いた液体を草原の場面に置くのは W9 の場面のタスク。例を焼くコマンドは、リポジトリの最上位で `AssetCook --generate fluid-liquid:Assets/TerrainSpecs/GrasslandWorld/StepFall.liquid.json --out <出力先>/StepFall.nvpkg --manifest <出力先>/StepFall.manifest.json`。
+- Notes:
+  - 人が見る場所: この機能だけでは画面に出ない。焼いた `world/StepFall.nvvat` を場面に置いてから見る。遮る物の箱 3 つ(記述の `obstacles`)と同じ形の段を、同じ位置に置く。
+  - 人が見る見どころ: 段の縁で水が途切れないこと、しぶきがフレームごとに点滅しないこと、フレームの切り替わりで面が跳ねて見えないこと、段との境にすき間が見えないこと。
+  - 判断: 表面は壁と遮る物に粒の半径ほど食い込ませた(すき間が見えるより目立たない)。
+  - 判断: 等値面の抽出で逆向きの三角形が残るフレームは、設定を替えて 4 回試し、最後は勾配を使わずに面を作る。滑らかにしない粗い設定で 90 フレーム中 3 フレームがこれに当たり、前は焼き付け全体が止まっていた。
+  - 既知の限界: 水を出し続ける源の後ろ側と、開いた境の切り口は、再生すると細かく前後に動いて見える(3 m/s・毎秒 30 フレームなら最大 0.1 m)。場面では物の陰か水面の下に隠す。
+  - 既知の限界: 時刻 0 には粒が無い。初めのフレームから水が要るときは `warmup_seconds` を 0 より大きくする。繰り返し再生のつなぎ目は自動ではそろわない。
+  - 既知の限界: 簡略化したメッシュで面が鋭く折り返す頂点は、法線を周りの全部の面と同じ側に向けられない。
+  - 既知の限界: 記述のファイル名に日本語を使うときは、`--logical`・`--entry`・`--out` を ASCII で書く。
+  - 仮の値: 粒の半径・滑らかにする回数・三角形の上限などの既定は根拠の無い仮の値で、全部記述の欄で変えられる。

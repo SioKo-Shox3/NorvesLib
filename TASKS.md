@@ -837,7 +837,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR51 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR49-LIQUID-BAKE: 液体を計算し、表面をメッシュの列にして `nvvat` に焼く
-- status: todo
+- status: done
 - after: W9-WR48-APIC, W9-WR50-NVVAT-FORMAT, W4-WR20-CAVE-MESH
 - gr: WR49
 - done-when: (1) `AssetCook --generate fluid-liquid:<記述>` が、記述（版つき。源・遮る物・大きさ・解像度・長さ・コマの速さ）から液体を計算する。(2) 粒から距離の格子を作って滑らかにし、等値面の部品でフレームごとのメッシュにする。(3) 三角形の上限に合わせて簡略化し、面の速さを頂点に移す。(4) `nvvat` に書き、フレームごとの三角形の数と全体の大きさを記録に出す。(5) 決定的。例の記述を1つ（段を落ちる水）足し、文書に書く。
