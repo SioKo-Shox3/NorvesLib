@@ -13466,7 +13466,7 @@ TASK にした理由（判断の根拠）:
   W2-WR10-SCATTER-EDITS の未統合のブランチが同じ関数を分け直し、元の個体を `double` の幅で探しているため、その統合の後に直す。そのブランチにある `FindChunkIndex`・`ChunkBoundary`・`FitScatterEditAxis` を使える。
 
 ## W4-WR17-HOLE-FIELD-P1: 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない
-- status: todo
+- status: done
 - after: W4-WR17-HOLE-COOK
 - done-when: (1) `Tools/AssetCook/MeshCooker.cpp` の NVTRN の区画を焼く処理が、穴の有無に関わらず `CookLodGraphMesh` の `bRejectTopViewFolds` に真を渡す。対象は近景の区画（`terrain-tile:nvtrn:<x>,<z>`）、外周の区画、穴の蓋。穴の有無を見るためだけの変数（`bHasHoles`）は、ほかで使っていなければ消す。
   (2) 最細段の三角形が、真上から見てすべて同じ向きであることを、近景と外周の区画を組み立てるコードで確かめる。そのうえで、簡略化した段に採られる候補がどの経路（通常・再試行・非多様体の辺を許す場合）でも `HasTopViewFold` を通ることを確かめる。
