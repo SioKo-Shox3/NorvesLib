@@ -30,7 +30,7 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 
 `<source>.import.json` に取り込み設定として置くのは、値を変えると再 cook が必要になるものだけとする。音声では波形の加工に加え、分類・音量・変換元の情報も `audio` 節の値として `source_hash` に含める。
 
-モデルと音声に共通の `version` は必須の形式情報、ルートの `meta` は任意の付随情報である。取り込みの対象に応じて次の節を使う。
+モデル・メッシュ列・音声に共通の `version` は必須の形式情報、ルートの `meta` は任意の付随情報である。取り込みの対象に応じて次の節を使う。
 
 - `units`・`axes`・`origin`・`mesh`: 上記の geometry の変換。
 - `material`・`materials`: 元の材質の取り込み設定。実装済みで、詳細は [MaterialImportDocument.md](MaterialImportDocument.md) を参照する。
@@ -494,8 +494,34 @@ metaや書式だけの変更ではhashを変えない。不正scale・fit退化�
 
 ## 設定正本の上書き防止
 
-音声とモデルの cook では、読み込んだ sidecar と同じファイルをパッケージやマニフェストの出力先に指定できない。自動で見つけたファイルも `--import-settings` で指定したファイルも保護する。静的モデルでは派生テクスチャのパッケージも検査する。
+音声・モデル・メッシュ列の cook では、読み込んだ sidecar と同じファイルをパッケージやマニフェストの出力先に指定できない。自動で見つけたファイルも `--import-settings` で指定したファイルも保護する。静的モデルでは派生テクスチャのパッケージも検査する。
+メッシュ列では `--out` と `--manifest` の両方を、列の記述ファイル、各フレームのファイル、そこから参照する外部バッファや画像とも照合する。外部ファイルは glTF の読み込みで使える相対 URI が指す既存の通常ファイルが対象になる。
+
 書き込む前に `weakly_canonical` で正規化したパスを比較する。Windows では大文字と小文字を区別しない。ハードリンクで同じファイルを指す場合も `filesystem::equivalent` で検出する。検査と書き込みの間に別の処理がパスを差し替えた場合は、上書きを防げないことがある。
+
+## メッシュ列の取り込み設定
+
+[連番の glTF から形が変わるメッシュの列を焼く](AssetCookWorkflow.md#連番の-gltf-から形が変わるメッシュの列を焼く)ときは、必要に応じて列の記述ファイルの隣に `<記述ファイル名>.import.json` を 1 つ置く。例えば `--input sequence.json` なら `sequence.json.import.json` を読む。次は cm で書き出した列をメートルに直す例である。
+
+```json
+{
+  "version": 1,
+  "units": { "scale": 0.01 }
+}
+```
+
+各フレームのノードの変換を反映してから、すべてのフレームに同じ `axes`、`units`、`origin`、`mesh.winding` の設定を適用する。
+軸を変換した後、全フレームの頂点を囲む箱を求める。空のフレームは境界に影響しない。
+`units.fit` はこの箱の寸法から列全体の倍率を一度だけ決める。指定した軸の長さが 0 なら失敗する。
+`origin.mode` が `bounds_center` ならこの箱の中心、`bounds_bottom_center` なら底面の中心が列全体の原点になる。
+速さにも軸の変換と長さの倍率を適用する。原点の移動は加えない。
+
+- `origin.mode` には `surface_centroid` を指定できない。`mesh.flipU` と `mesh.flipV` は有効にできない。
+- `repair`、`lod`、`material`、`clip`、`audio`、`skinnedLod`、`surfaceSamples` は省くか空のオブジェクトにする。`materials` は指定できない。列の描き方は列の記述ファイルの `material` で選ぶ。
+- `collision` は省くか空のオブジェクトにする。`mode` を書く場合は `"none"` だけを指定できる。
+
+自動探索では `f0008.glb.import.json` のようなフレームごとの設定があると停止する。設定の有無を確認できない場合も停止する。
+`--require-sidecar` だけを付けた場合も自動探索する。`--import-settings` で列の設定を明示した場合と `--no-sidecar` で設定を無効にした場合は、フレームの隣を調べない。
 
 ## 静的モデルの最小設定例
 
@@ -541,13 +567,13 @@ fitではmesh-node scaleを考慮し、対象外のfieldと拒否時の既存出
 
 ## CLIの設定選択
 
-単体の cook では `--kind model` と `--kind audio` で次の 3 引数を使える。ほかの種別での指定、同じ引数の重複、空のパス、フラグへの値の指定は拒否する。
+単体の cook では `--kind model`、`--kind audio`、`--kind world --format nvvat.v0` で次の 3 引数を使える。ほかの種別での指定、同じ引数の重複、空のパス、フラグへの値の指定は拒否する。
 
 - `--import-settings <file>` または `--import-settings=<file>` で自動探索に代えて読むファイルを指定する。相対パスは作業ディレクトリを基準とし、指定したファイルがなければ失敗する。
 - `--require-sidecar` を付けると自動探索でも設定ファイルが必須になる。`--import-settings` と併用できる。
 - `--no-sidecar` は設定ファイルを読まない。ほかの 2 引数とは併用できない。
 
-静的モデル・骨格・音声の cook は、この 3 引数で指定した条件を共通の設定ファイル読み込み処理に渡す。
+静的モデル・骨格・音声・メッシュ列の cook はこの 3 引数で指定した条件を共通の設定ファイル読み込み処理に渡す。
 
 `--skip-if-unchanged` は `--kind model` 専用で、下記の cook 前の入力照合を使う。`--inspect <file>` は書き込みを伴わない診断専用の指定で、cook 用の引数とは併用できない。
 
