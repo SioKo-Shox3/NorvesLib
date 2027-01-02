@@ -90,7 +90,7 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
 
-        bool CheckFrameSettings(const Path& path, AnsiString& error)
+        bool CheckFrameSettings(const Path& path, VariableArray<Path>& inputFiles, AnsiString& error)
         {
             Path settings = path;
             settings += ".import.json";
@@ -100,6 +100,7 @@ namespace NorvesLib::Tools::AssetCook
                 (!ec || (ec.category() == std::system_category() &&
                          Import::IsMissingWindowsSettingsFileError(static_cast<uint32_t>(ec.value())))))
             {
+                inputFiles.push_back(std::move(settings));
                 return true;
             }
             if (ec || !std::filesystem::status_known(status))
@@ -160,7 +161,6 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
-                inputFiles->push_back(file.Path);
                 for (auto& buffer : external)
                 {
                     inputFiles->push_back(std::move(buffer));
@@ -312,8 +312,9 @@ namespace NorvesLib::Tools::AssetCook
             plan.Frames.reserve(spec.Frames.size());
             for (const auto& file : spec.Frames)
             {
+                result.InputFiles.push_back(file.Path);
                 GltfSequenceFrame frame;
-                if ((bAutoSettings && !file.bEmpty && !CheckFrameSettings(file.Path, error)) ||
+                if ((bAutoSettings && !file.bEmpty && !CheckFrameSettings(file.Path, result.InputFiles, error)) ||
                     !ReadFrame(file, spec, frame, &result.InputFiles, error))
                 {
                     return FrameError(file, error);
@@ -527,10 +528,13 @@ namespace NorvesLib::Tools::AssetCook
             plan.Settings = loaded.Settings;
             result.bHasImportSettings = true;
             result.ImportSettingsPath = loaded.Path;
-            result.InputFiles.push_back(loaded.Path);
         }
 
         const bool bAutoSettings = !importOptions.bDisabled && importOptions.OverridePath.empty();
+        if (loaded.bPresent || bAutoSettings)
+        {
+            result.InputFiles.push_back(loaded.Path);
+        }
         if (!InspectSequence(spec, bAutoSettings, plan, result, error) ||
             !ComputeSourceHash(spec, plan, loaded, result.SourceHash, error) ||
             !WriteSequence(spec, plan, result, error))

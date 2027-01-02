@@ -362,9 +362,9 @@ namespace NorvesLib::Tools::AssetCook
             {
                 bAllEmpty &= frame.bEmpty;
                 const auto name = pattern.Prefix + Decimal(frame.Number, pattern.Width) + pattern.Suffix;
-                Path path = pattern.Directory / Core::Gltf::MakeNativeSourcePath(name);
+                frame.Path = pattern.Directory / Core::Gltf::MakeNativeSourcePath(name);
                 std::error_code ec;
-                const auto status = std::filesystem::status(path, ec);
+                const auto status = std::filesystem::status(frame.Path, ec);
                 // Windows で無効な名前やネットワークのエラーを欠番に数えない。
                 const bool bMissing = status.type() == std::filesystem::file_type::not_found &&
                     (!ec || (ec.category() == std::system_category() &&
@@ -393,10 +393,6 @@ namespace NorvesLib::Tools::AssetCook
                 else if (frame.bEmpty)
                 {
                     unexpected.push_back(frame.Number);
-                }
-                else
-                {
-                    frame.Path = std::move(path);
                 }
             }
 

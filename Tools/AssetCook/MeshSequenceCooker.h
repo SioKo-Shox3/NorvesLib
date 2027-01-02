@@ -25,7 +25,8 @@ namespace NorvesLib::Tools::AssetCook
         double AppliedScale = 1.0;
         bool bHasImportSettings = false;
         std::filesystem::path ImportSettingsPath;
-        // 出力先と照合する記述、各フレーム、外部バッファ、読み込んだ設定のパス。
+        // 出力先と照合する記述、各フレーム、外部ファイル、読み込んだ設定のパス。
+        // 空と指定した番号のパスと、設定を自動で探したパスも含む。
         Core::Container::VariableArray<std::filesystem::path> InputFiles;
         Core::Container::VariableArray<Core::Container::AnsiString> Warnings;
     };

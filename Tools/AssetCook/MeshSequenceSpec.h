@@ -13,7 +13,7 @@ namespace NorvesLib::Tools::AssetCook
     struct MeshSequenceFrameFile
     {
         uint32_t Number = 0;        // 元のファイルの番号
-        std::filesystem::path Path; // 空のフレームでは空
+        std::filesystem::path Path; // 空のフレームも含め、frames.pattern と番号から決めたパス
         bool bEmpty = false;        // 記述で空と指定したフレーム
     };
 
