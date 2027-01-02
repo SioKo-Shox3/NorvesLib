@@ -1,0 +1,23 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D uVelocity;
+layout(set = 0, binding = 4) uniform sampler2D uDensityTemperature;
+layout(set = 0, binding = 5) uniform sampler2D uStatus;
+layout(set = 0, binding = 6, rg16f) uniform writeonly image2D outPreviousVelocity;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image2D outPreviousDensityTemperature;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    // GasPublish が上書きする前に刻みの開始時の値を保存し、異常時は補間元も全域で 0 にする。
+    bool reset = texelFetch(uStatus, ivec2(0), 0).x != 0.0;
+    imageStore(outPreviousVelocity, cell, reset ? vec4(0.0) : texelFetch(uVelocity, cell, 0));
+    imageStore(outPreviousDensityTemperature, cell, reset ? vec4(0.0) : texelFetch(uDensityTemperature, cell, 0));
+}

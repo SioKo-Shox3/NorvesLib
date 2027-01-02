@@ -14,6 +14,7 @@
 #include "Rendering/SkyOcclusion.h"
 #include "Rendering/WorldFieldTypes.h"
 #include "Rendering/GridSimulationTypes.h"
+#include "Rendering/GasSimulationTypes.h"
 #include "Rendering/VirtualShadowMapClipmap.h"
 #include "Rendering/VirtualShadowMapPointLights.h"
 #include "FrameCommand.h"
@@ -884,6 +885,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 枯れ度の源のスナップショット（FramePacket::WorldFieldDrynessSources を指す）。 */
         const Container::VariableArray<WorldFieldDrynessSource>* SnapshotWorldFieldDrynessSources = nullptr;
+
+        /** @brief このフレームの FramePacket::GasScene を指す。 */
+        const GasSimulationScene* SnapshotGasScene = nullptr;
 
         /** @brief 手置きの水たまりの源のスナップショット（FramePacket::WorldFieldPuddleSources を指す）。 */
         const Container::VariableArray<WorldFieldPuddleSource>* SnapshotWorldFieldPuddleSources = nullptr;

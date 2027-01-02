@@ -7,6 +7,7 @@
 #include "Logging/LogMacros.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/DepthOfFieldPass.h"
+#include "Rendering/GridSimulationTypes.h"
 #include "Rendering/PointShadowSnapshot.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
@@ -37,6 +38,7 @@ namespace NorvesLib::Core::Rendering
         medium.DOF.WideSampleCount = 24u;
         medium.Volumetrics.Steps = 24u;
         medium.Volumetrics.FogOnlySteps = 18u;
+        medium.Gas = {2u, 0.75f}; // 仮の値
         medium.LodBias = 1.5f;
 
         auto& low = table.Tiers[static_cast<uint32_t>(QualityTier::Low)].Settings;
@@ -51,6 +53,7 @@ namespace NorvesLib::Core::Rendering
         low.TAA.bEnabled = false;
         low.Volumetrics.Steps = 16u;
         low.Volumetrics.FogOnlySteps = 12u;
+        low.Gas = {1u, 0.5f}; // 仮の値
         low.LodBias = 2.0f;
         return table;
     }
@@ -364,6 +367,11 @@ namespace NorvesLib::Core::Rendering
                 fields.Number("steps", settings.Volumetrics.Steps, 8, 64);
                 fields.Number("fog_only_steps", settings.Volumetrics.FogOnlySteps, 8, 64);
             });
+            tier.Section("gas", [&](SectionReader& fields)
+            {
+                fields.Number("max_active_domains", settings.Gas.MaxActiveDomains, 0, GridSimulationMaxDomains);
+                fields.Number("pressure_iteration_scale", settings.Gas.PressureIterationScale, 0.1, 1);
+            });
             tier.Number("lod_bias", settings.LodBias, 0.25, 8);
             tier.ExtraKnobs(settings);
         }
@@ -466,6 +474,8 @@ namespace NorvesLib::Core::Rendering
             check("taa.enabled", upper.TAA.bEnabled, lower.TAA.bEnabled);
             check("volumetrics.steps", upper.Volumetrics.Steps, lower.Volumetrics.Steps);
             check("volumetrics.fog_only_steps", upper.Volumetrics.FogOnlySteps, lower.Volumetrics.FogOnlySteps);
+            check("gas.max_active_domains", upper.Gas.MaxActiveDomains, lower.Gas.MaxActiveDomains);
+            check("gas.pressure_iteration_scale", upper.Gas.PressureIterationScale, lower.Gas.PressureIterationScale);
             check("lod_bias", upper.LodBias, lower.LodBias, true);
 
             if (upper.ExtraKnobs.empty() || lower.ExtraKnobs.empty())

@@ -16,7 +16,7 @@
 ## 登録から描画まで
 
 1. 描画スレッド（`RenderThread`）で、格子を更新するパスの `GridSimulationPass::GetSimulation()` を呼ぶ。返された `GridSimulation` に `RegisterDomain` で領域を登録する。
-2. ゲームスレッド（`GameThread`）で、描画コマンドの生成前に `RenderWorld::SetGridSimulationInputs` を呼ぶ。設定と入力はそのフレームだけに適用する。指定のない領域は登録時の設定で動く。
+2. ゲームスレッド（`GameThread`）で、描画コマンドの生成前に `RenderWorld::SetGridSimulationInputs` を呼ぶ。ここで渡した設定と入力はそのフレームだけに適用する。描画スレッドからも同じ領域に入力を渡した場合は、[描画側の指定](#登録後の操作)を優先する。
 3. `RenderThread` で、描画の順序と画像の読み書きを管理する `RenderGraph` が各パスの `Declare` を呼ぶ。`GridSimulationPass` はそのフレームに公開する画像を決め、`Execute` で窓の処理と各段を記録する。
 4. 後続の描画パスは `GetGridState` で画像の有効性と座標を調べ、`RenderGraph` に読み取りを宣言してから画像を使う。
 
@@ -35,9 +35,10 @@
 | `Depth` | 1 | 基準の格子の奥行き（Y）。3 次元の格子がない領域では 1 のままにする |
 | `CellSizeMeters` | 0.25 | 基準の升目の一辺（m）。有限の正の値 |
 | `bWorldWindow` | `true` | 中心に合わせて窓を移す。`false` なら原点を (0, 0, 0) に固定 |
+| `bRequireInputEachUpdate` | `false` | `true` なら更新のたびに `SetDomainInput` で入力を渡す。渡さなければ登録が外れる |
 | `MaxInputs` | 64 | 1 フレームに段へ渡す入力の上限。0〜256 件 |
 | `MaxDispatchesPerFrame` | 1024（仮） | この領域が 1 フレームに記録する `dispatch`（計算シェーダーの起動）の上限。窓の処理を含む回数を `uint32_t` で指定する |
-| `DefaultSettings` | `GridSimulationSettings` の既定値 | フレームごとの上書きがないときに使う設定 |
+| `DefaultSettings` | `GridSimulationSettings` の既定値 | 入力で設定を上書きしないときに使う設定 |
 | `Grids` | 空 | 格子を 1〜16 個登録する |
 | `Stages` | 空 | 1 刻みで実行する順に段を 0〜32 個並べる |
 
@@ -139,9 +140,25 @@ bool RegisterGrid3D(NorvesLib::Core::Rendering::GridSimulation& simulation, cons
 
 ### 登録後の操作
 
-描画スレッドで `SetStageConstants` に領域名、段の名前、登録時と同じ長さのバイト列を渡すと、次に準備するフレームから段の定数が変わる。
+以下の操作は描画スレッドで行う。入力や設定は `GridSimulationPass` が `Setup` または `Declare` でそのフレームの準備を始める前に渡す。
+別のパスから格子を使うときは、`GridSimulationPass::GetSharedSimulation()` の戻り値を弱い参照（`Container::TWeakPtr<GridSimulation>`）で持つ。
+使うたびに `lock()` を呼び、参照が空なら格子はすでに破棄されているので処理をやめる。
+
+`GridSimulation::CanUpdate(context)` は、主カメラのビューで時刻が有限の値をとり、`CommandList` があり、`FrameResources` が記録中のときに `true` を返す。
+主カメラの指定がなければ、現在のカメラを使う。
+
+`SetDomainInput(context, input)` は登録済みの領域に設定と入力を渡す。`CanUpdate` が `false` のときや未登録のときは変更せず `false` を返す。
+この入力はゲームスレッドからの入力より優先し、次に渡すか、登録を外すか、同じ名前で登録し直すまで有効である。
+`bReset` を `true` にすると、初期化を 1 回だけ行う。`Execute` で初期化を記録するまでは、計算を止めても `false` を渡し直しても要求が残る。
+`bRequireInputEachUpdate` が `true` なら、更新するフレームごとに入力を渡す。初回や停止中も省略できない。そのフレームに渡さなければ、格子は画像を割り当てる前に登録を外す。
+
+`SetStageConstants` に領域名、段の名前、登録時と同じ長さのバイト列を渡すと、次に準備するフレームから段の定数が変わる。
 名前が未登録の場合、長さが異なる場合、または長さが正でデータのポインタが `nullptr` の場合は `false` を返す。
-`HasDomains()` は登録が 1 件でもあれば `true` を返す。領域を外すには `UnregisterDomain` に領域名を渡す。未登録なら `false` が返る。
+`SetStageIterations` に領域名、段の名前、繰り返し回数を渡すと、画像や時計を初期化せずに回数を変えられる。名前が未登録の場合や回数が登録条件を満たさない場合は `false` を返す。
+
+`GetDomainCount()` は登録数を返す。`HasDomains()` は登録が 1 件でもあれば、`HasDomain(name)` は指定の名前が登録済みなら `true` を返す。
+`GetDomainRegistrationId(name)` は同じ名前でも登録し直すたびに異なる番号を返す。未登録なら 0 を返す。
+領域を外すには `UnregisterDomain` に領域名を渡す。未登録なら `false` が返る。
 
 ## メモリの上限
 
@@ -159,7 +176,9 @@ bool RegisterGrid3D(NorvesLib::Core::Rendering::GridSimulation& simulation, cons
 ### 画像を残す順番
 
 主カメラのビューでフレームの資源を借りられるときに、各領域の準備や画像の公開に先立って `PlanGridSimulationMemory` が全領域の割り当てを決める。
-停止しておらず、そのフレームの `bEnabled` が `true` の領域を更新対象とする。次の順に割り当てを決め、残す画像と作る画像だけを合計に加える。
+停止しておらず、そのフレームの `bEnabled` が `true` の領域を更新対象とする。
+`SetDomainInput` の入力があれば、その入力で `bEnabled` を決める。なければゲームスレッドの入力を使う。入力がない場合や `bOverrideSettings` が `false` の場合は登録時の設定を使う。
+次の順に割り当てを決め、残す画像と作る画像だけを合計に加える。
 
 | 順番 | 領域 | 収まる場合 | 収まらない場合 |
 |---|---|---|---|
@@ -363,7 +382,7 @@ void main()
 
 ゲーム側で入力を受け取る `RenderingCoordinator` は一覧をそのフレームの描画データ `FramePacket::GridSimulationInputs` に値でコピーし、内部で保持していた一覧を空にする。
 描画側は `ViewRenderContext::SnapshotGridSimulationInputs` を通じてこのコピーを読む。
-指定を省いた領域は `DefaultSettings` で動く。入力は 0 件で、中心の指定も初期化の要求もない。
+`SetDomainInput` を使わず、ゲーム側でも指定を省いた領域は `DefaultSettings` で動く。入力は 0 件で、中心の指定も初期化の要求もない。
 
 | `GridSimulationFrameInput` の欄 | 指定する内容 |
 |---|---|
