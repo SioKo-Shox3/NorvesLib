@@ -49,6 +49,7 @@ namespace NorvesLib::Core::Particle
                 {0.0f, 0.0f, 0.0f, 0.0f}, 0u, value, nullptr, 0u, description};
         }
 
+        constexpr const char* kFlipbookContentNames[] = {"ColorOpacity", "DensityTemperature"};
         constexpr const char* kSpaceNames[] = {"Screen", "World"};
         constexpr const char* kLayerNames[] = {"Default", "Transparent", "UI"};
         constexpr const char* kBlendNames[] = {"Opaque", "Masked", "Translucent", "Additive", "Modulate"};
@@ -92,7 +93,14 @@ namespace NorvesLib::Core::Particle
             UIntParameter("FrameCount", 1u, 4096u, "count", 1u, "フレーム数"),
             VectorParameter("FramesPerSecond", VfxValueType::Float, 0.0, 240.0, "1/s", 0.0f, 0.0f, 0.0f, 0.0f, "毎秒のフレーム数"),
             UIntParameter("StartFrame", 0u, 4095u, "count", 0u, "開始フレーム"),
-            BoolParameter("Loop", true, "繰り返し再生")
+            BoolParameter("Loop", true, "繰り返し再生"),
+            EnumParameter("Content", kFlipbookContentNames, CountOf(kFlipbookContentNames), 0u, "絵の種類"),
+            VectorParameter("MotionScale", VfxValueType::Vector2, -4.0, 4.0, "", 1.0f, 1.0f, 0.0f, 0.0f, "コマの幅と高さに対する移動量"),
+            VectorParameter("DensityScale", VfxValueType::Float, 0.0, 100.0, "", 4.0f, 0.0f, 0.0f, 0.0f, "密度 1 のときの光学的な厚さ"),
+            VectorParameter("EmissionIntensity", VfxValueType::Float, 0.0, 1e6, "cd/m²", 1000.0f, 0.0f, 0.0f, 0.0f, "色の値 1 に対応する発光の輝度"),
+            VectorParameter("LightScale", VfxValueType::Float, 0.0, 16.0, "", 1.0f, 0.0f, 0.0f, 0.0f, "太陽光と環境光の倍率"),
+            VectorParameter("Anisotropy", VfxValueType::Float, -0.95, 0.95, "", 0.3f, 0.0f, 0.0f, 0.0f, "太陽光の散乱の偏り"),
+            VectorParameter("ScatterColor", VfxValueType::Vector3, 0.0, 1.0, "", 0.8f, 0.8f, 0.8f, 0.0f, "煙の散乱色")
         };
         constexpr VfxParameterSchema kSpawnRateParameters[] = {
             VectorParameter("Rate", VfxValueType::Float, 0.0, 100000.0, "1/s", 10.0f, 0.0f, 0.0f, 0.0f, "毎秒の生成数")
@@ -235,7 +243,8 @@ namespace NorvesLib::Core::Particle
             UIntParameter("PlateSides", 0u, 8u, "count", 0u, "板の辺の数。0 は四角の板、3 から 8 は多角形"),
             VectorParameter("PlateJitter", VfxValueType::Float, 0.0, 0.5, "", 0.0f, 0.0f, 0.0f, 0.0f, "多角形の頂点の半径の揺らぎの割合"),
             VectorParameter("MaxSize", VfxValueType::Float, 0.0, 1e5, "m", 0.0f, 0.0f, 0.0f, 0.0f, "粒の大きさの上限。0 は上限なし"),
-            VectorParameter("MaxScreenFraction", VfxValueType::Float, 0.0, 1.0, "", 0.0f, 0.0f, 0.0f, 0.0f, "画面の高さに対する粒の見かけの直径の上限。0 は上限なし")
+            VectorParameter("MaxScreenFraction", VfxValueType::Float, 0.0, 1.0, "", 0.0f, 0.0f, 0.0f, 0.0f, "画面の高さに対する粒の見かけの直径の上限。0 は上限なし"),
+            NameParameter("Flipbook", 0u, 63u, "", "フリップブック名")
         };
 
         constexpr VfxObjectSchema kEmitterSchema = {
@@ -348,6 +357,32 @@ namespace NorvesLib::Core::Particle
                       (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'))
                 {
                     return Fail(outError, "invalid_name", object, parameter);
+                }
+            }
+            return true;
+        }
+
+        bool IsFlipbookTexturePath(const Container::String& path)
+        {
+            if (path.size() > 255u || (!path.empty() && (path[0] == '/' || path[0] == '\\')))
+            {
+                return false;
+            }
+            // 両方の区切り文字を扱い、各要素で親ディレクトリとドライブ指定を拒む。
+            size_t start = 0u;
+            for (size_t index = 0u; index <= path.size(); ++index)
+            {
+                if (index == path.size() || path[index] == '/' || path[index] == '\\')
+                {
+                    if (index - start == 2u && path[start] == '.' && path[start + 1u] == '.')
+                    {
+                        return false;
+                    }
+                    start = index + 1u;
+                }
+                else if (path[index] == '\0' || path[index] == ':')
+                {
+                    return false;
                 }
             }
             return true;
@@ -561,6 +596,20 @@ namespace NorvesLib::Core::Particle
     const VfxObjectSchema& GetVfxFlipbookSchema()
     {
         return kFlipbookSchema;
+    }
+
+    const VfxFlipbookColorKey* GetVfxDefaultFlipbookColorKeys(uint32_t& outCount)
+    {
+        // 黒体の温度上昇に伴う色の変化を近似した仮の値。
+        static const VfxFlipbookColorKey keys[] = {
+            {0.0f, {0.0f, 0.0f, 0.0f}},
+            {0.35f, {0.5f, 0.05f, 0.0f}},
+            {0.65f, {1.0f, 0.35f, 0.05f}},
+            {1.0f, {1.0f, 0.85f, 0.55f}}
+        };
+        static_assert(CountOf(keys) <= kVfxMaxFlipbookColorKeys);
+        outCount = CountOf(keys);
+        return keys;
     }
 
     int32_t FindVfxParameterIndex(const VfxObjectSchema& schema, const char* name)
@@ -832,14 +881,53 @@ namespace NorvesLib::Core::Particle
             VfxValue::MakeUInt(flipbook.FrameCount),
             VfxValue::MakeFloat(flipbook.FramesPerSecond),
             VfxValue::MakeUInt(flipbook.StartFrame),
-            VfxValue::MakeBool(flipbook.bLoop)
+            VfxValue::MakeBool(flipbook.bLoop),
+            VfxValue::MakeEnum(static_cast<uint32_t>(flipbook.Content)),
+            VfxValue::MakeVector2(flipbook.MotionScale),
+            VfxValue::MakeFloat(flipbook.DensityScale),
+            VfxValue::MakeFloat(flipbook.EmissionIntensity),
+            VfxValue::MakeFloat(flipbook.LightScale),
+            VfxValue::MakeFloat(flipbook.Anisotropy),
+            VfxValue::MakeVector3(flipbook.ScatterColor)
         };
+        static_assert(CountOf(values) == kFlipbookSchema.ParameterCount);
         for (uint32_t index = 0u; index < kFlipbookSchema.ParameterCount; ++index)
         {
             if (!ValidateValue(kFlipbookSchema.Parameters[index], values[index], "Flipbook", outError))
             {
                 return false;
             }
+        }
+        if (!IsFlipbookTexturePath(flipbook.Texture))
+        {
+            return Fail(outError, "invalid_path", "Flipbook", "Texture");
+        }
+        if (!IsFlipbookTexturePath(flipbook.MotionTexture))
+        {
+            return Fail(outError, "invalid_path", "Flipbook", "MotionTexture");
+        }
+        if (flipbook.Texture.empty() && (!flipbook.MotionTexture.empty() || flipbook.Content == VfxFlipbookContent::DensityTemperature))
+        {
+            return Fail(outError, "missing_texture", "Flipbook", "Texture");
+        }
+        if (flipbook.ColorKeys.size() > kVfxMaxFlipbookColorKeys)
+        {
+            return Fail(outError, "out_of_range", "Flipbook", "ColorKeys");
+        }
+        constexpr auto colorSchema = VectorParameter("ColorKeys.Color", VfxValueType::Vector3, 0.0, 64.0,
+            "", 0.0f, 0.0f, 0.0f, 0.0f, "温度に対応する線形 RGB");
+        float previous = -1.0f;
+        for (const VfxFlipbookColorKey& key : flipbook.ColorKeys)
+        {
+            if (!std::isfinite(key.Position) || key.Position < 0.0f || key.Position > 1.0f || key.Position <= previous)
+            {
+                return Fail(outError, "out_of_range", "Flipbook", "ColorKeys.Position");
+            }
+            if (!ValidateValue(colorSchema, VfxValue::MakeVector3(key.Color), "Flipbook", outError))
+            {
+                return false;
+            }
+            previous = key.Position;
         }
         if (flipbook.FrameCount > flipbook.Columns * flipbook.Rows)
         {
@@ -924,11 +1012,17 @@ namespace NorvesLib::Core::Particle
                         }
                     }
                 }
-                if (module.Type != VfxModuleType::SpriteRenderer)
+                if (module.Type != VfxModuleType::SpriteRenderer && module.Type != VfxModuleType::GpuSpriteRenderer)
                 {
                     continue;
                 }
-                const Container::String& flipbookName = module.Values[3].Name;
+                const VfxObjectSchema& schema = *FindVfxModuleSchema(module.Type);
+                const int32_t flipbookIndex = FindVfxParameterIndex(schema, "Flipbook");
+                if (flipbookIndex < 0)
+                {
+                    return Fail(outError, "unknown_parameter", schema.Name, "Flipbook");
+                }
+                const Container::String& flipbookName = module.Values[static_cast<uint32_t>(flipbookIndex)].Name;
                 if (flipbookName.empty())
                 {
                     continue;
@@ -944,7 +1038,7 @@ namespace NorvesLib::Core::Particle
                 }
                 if (!bFound)
                 {
-                    return Fail(outError, "unknown_flipbook", "SpriteRenderer", "Flipbook");
+                    return Fail(outError, "unknown_flipbook", schema.Name, "Flipbook");
                 }
             }
         }

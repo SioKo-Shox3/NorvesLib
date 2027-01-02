@@ -5,6 +5,7 @@
 #include "Particles/ParticleCommon.glsl"
 #include "Common/HeightFog.glsl"
 #include "Common/DepthConvention.glsl"
+#include "Common/ParticleFlipbook.glsl"
 
 // GpuParticleDraw.h の kGpuParticleDrawBindingConstants（0）と同じ並び。
 layout(std140, set = 0, binding = 0) uniform GpuParticleDrawConstants
@@ -60,6 +61,14 @@ layout(std430, set = 0, binding = 8) readonly buffer GpuParticleDrawList
 {
     uint slots[];
 } drawList;
+
+// 断片で読む連番画像と動きの画像。定数が全て 0 なら手続きの形を使う。
+layout(set = 0, binding = 9) uniform sampler2D flipbookTexture;
+layout(set = 0, binding = 10) uniform sampler2D flipbookMotionTexture;
+layout(std140, set = 0, binding = 11) uniform GpuParticleFlipbookConstants
+{
+    ParticleFlipbookParams params;
+} drawFlipbook;
 
 // GpuParticleDraw.h と同じ描画段・出力方式。
 const uint kGpuParticleDrawPassPreTAA = 0u;

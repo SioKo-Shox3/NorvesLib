@@ -5,7 +5,9 @@
 namespace NorvesLib::Core::Particle
 {
     constexpr uint32_t kVfxCookedMagic = 0x5846564Eu;
-    constexpr uint32_t kVfxCookedVersion = 4u;
+    constexpr uint32_t kVfxCookedVersion = 5u;
+    /// 絵の種類・動き・色の表と GpuSpriteRenderer の Flipbook を持たない版 4。
+    constexpr uint32_t kVfxCookedVersionLegacyV4 = 4u;
     /// InitShape・InitLifetime・GpuSpriteRenderer の消滅用の引数を持たない版 3。
     constexpr uint32_t kVfxCookedVersionLegacyV3 = 3u;
     /// GpuSpriteRenderer の DrawInSlotOrder を持たない版 2。
