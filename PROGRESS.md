@@ -25858,3 +25858,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 圧力を前処理つきの共役勾配法で解く: 着地(直し 0 回)
 - U4 源から粒を出す処理と、粒の数の偏りを直す処理: 着地(直し 0 回)
 - U3 粒と格子の間の受け渡し(APIC)と速さの外への延長: 着地(直し 1 回)
+- U5 初期化・入力の検査・遮る物の写し・読み口を作る: 着地(直し 0 回)
