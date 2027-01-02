@@ -405,6 +405,7 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief ゲームスレッドで気体の領域を設定する。次の指定まで保持し、やめるときは空の場面を渡す。
          * 領域の ResetSerial を変えると、その領域の計算を初期化する。
+         * 領域の件数に上限はなく、毎フレームのコピーにかかる時間は領域・源・遮る物の総数に比例する。
          */
         void SetGasSimulationScene(const GasSimulationScene& scene);
 

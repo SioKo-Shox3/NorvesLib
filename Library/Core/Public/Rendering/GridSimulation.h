@@ -52,17 +52,20 @@ namespace NorvesLib::Core::Rendering
         /** 保持中の画像だけを数える。装置ごとの余白や、手放してから破棄を待つ画像は含めない。 */
         GridSimulationMemoryState GetMemoryState() const;
 
+        /** 主カメラのビューで、時刻が有限、CommandList があり、フレームの資源が記録中なら true。 */
+        static bool CanUpdate(const ViewRenderContext& context);
+
         /** 同名の領域は置き換える。単独で上限を超える場合は登録せず、以前の登録を残す。 */
         bool RegisterDomain(const GridSimulationDomainDesc& desc);
         bool UnregisterDomain(Identity domain);
         /**
-         * 描画スレッドで GridSimulationPass::Declare の前に、登録済みの領域に設定と入力を渡す。
+         * 描画スレッドで GridSimulationPass の Setup と Declare のうち先に呼ぶ方の前に、設定と入力を渡す。
          * ゲームスレッドからの入力よりもこの指定を優先する。通常は次の指定または登録解除・再登録まで有効。
-         * bRequireInputEachUpdate が true なら、初回を含む主カメラの各更新前に呼ぶ。停止中も省くと登録が外れる。
+         * bRequireInputEachUpdate が true なら、停止中も含め、更新するフレームごとに呼ぶ。省くと登録が外れる。
          * bReset による初期化は 1 回限り。Execute で記録するまでは、更新を止めても false を渡し直しても要求が残る。
-         * 領域名が無効または未登録なら false を返す。
+         * CanUpdate が false の場合や、領域名が無効または未登録の場合は、入力を変えずに false を返す。
          */
-        bool SetDomainInput(const GridSimulationFrameInput& input);
+        bool SetDomainInput(const ViewRenderContext& context, const GridSimulationFrameInput& input);
         /** 登録した定数と同じバイト数で差し替える。次に準備するフレームから使う。 */
         bool SetStageConstants(Identity domain, Identity stage, Container::Span<const uint8_t> bytes);
         /**

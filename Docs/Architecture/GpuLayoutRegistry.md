@@ -1221,7 +1221,8 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 `CurrentName` の末尾は `Velocity` と `DensityTemperature`、`PreviousName` の末尾は `PreviousVelocity` と `PreviousDensityTemperature`。
 1 フレームで複数の刻みを進めても、`Previous` は最後の刻みを始めた時点の画像を指す。
 
-稼働数の上限が 0 でなければ、計算する領域に枠を割り当て、残りの枠で停止中の画像を残す（登録済みで距離の上限内にある領域を近い順に選ぶ）。
+単独で画像メモリの上限を超える領域は、登録済みでも候補から外す。稼働数の上限が 0 でなければ、計算する領域に登録枠を割り当てる。
+残りの枠には停止中で距離の上限内にある登録済みの領域を近い順に残す。画像を残せるかどうかは[格子のメモリの割り当て](GridSimulation.md#画像を残す順番)で決まる。
 気体の領域では `bRequireInputEachUpdate` が `true` なので、停止中も含め、主カメラの更新ごとに `SetDomainInput` で入力を渡さないと登録が外れる。
 
 板上の位置を `uv = (x / (W × h), y / (H × h))` に直す。`DensityTemperature` は升目の中心の値なので、そのまま `uv` で読む。

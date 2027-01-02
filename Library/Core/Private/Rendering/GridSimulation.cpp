@@ -148,6 +148,13 @@ namespace NorvesLib::Core::Rendering
             float StepSeconds = 0.0f;
         };
 
+        bool IsMainView(const ViewRenderContext& context)
+        {
+            const auto* camera = context.GetActiveCamera();
+            return camera && context.CommandList && std::isfinite(context.TotalTime) &&
+                (!context.MainCamera || camera->CameraId == context.MainCamera->CameraId);
+        }
+
         const GridSimulationFrameInput* FindInput(const ViewRenderContext& context, Identity domain)
         {
             if (context.SnapshotGridSimulationInputs)
@@ -174,7 +181,7 @@ namespace NorvesLib::Core::Rendering
         GridSimulationDomainDesc Desc;
         GridSimulationFrameInput RenderInput; // 領域名が無効な間はゲームスレッドの入力を使う。
         uint64_t RegistrationId = 0;
-        bool bInputReceived = false;
+        FrameResourceGeneration InputGeneration;
         Container::VariableArray<GridInfo> Grids;
         DomainResources Resources;
         uint64_t MemoryBytes = 0u;
@@ -192,6 +199,11 @@ namespace NorvesLib::Core::Rendering
         bool bPrepared = false;
 
         bool IsResident() const { return static_cast<bool>(Resources.Textures[0][0]); }
+
+        const GridSimulationFrameInput* GetInput(const ViewRenderContext& context) const
+        {
+            return RenderInput.Domain.IsValid() ? &RenderInput : FindInput(context, Desc.Name);
+        }
 
         const GridSimulationSettings& SettingsFor(const GridSimulationFrameInput* input) const
         {
@@ -385,8 +397,17 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    bool GridSimulation::SetDomainInput(const GridSimulationFrameInput& input)
+    bool GridSimulation::CanUpdate(const ViewRenderContext& context)
     {
+        return IsMainView(context) && context.FrameResources && context.FrameResources->IsRecording();
+    }
+
+    bool GridSimulation::SetDomainInput(const ViewRenderContext& context, const GridSimulationFrameInput& input)
+    {
+        if (!CanUpdate(context))
+        {
+            return false;
+        }
         const size_t index = FindDomain(input.Domain);
         if (index == m_Domains.size())
         {
@@ -401,7 +422,7 @@ namespace NorvesLib::Core::Rendering
         auto& stored = m_Domains[index]->RenderInput;
         sanitized.front().bReset = stored.bReset || sanitized.front().bReset;
         stored = std::move(sanitized.front());
-        m_Domains[index]->bInputReceived = true;
+        m_Domains[index]->InputGeneration = context.FrameResources->GetGeneration();
         return true;
     }
 
@@ -798,7 +819,7 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        const auto* input = RenderInput.Domain.IsValid() ? &RenderInput : FindInput(context, Desc.Name);
+        const auto* input = GetInput(context);
         const auto& settings = SettingsFor(input);
         if (!settings.bEnabled)
         {
@@ -936,7 +957,7 @@ namespace NorvesLib::Core::Rendering
         for (size_t i = 0; i < count; ++i)
         {
             const auto& domain = *m_Domains[i];
-            const auto* input = FindInput(context, domain.Desc.Name);
+            const auto* input = domain.GetInput(context);
             const bool bWanted = !domain.bStopped && domain.SettingsFor(input).bEnabled;
             entries[i] = {domain.MemoryBytes, domain.LastUse, domain.IsResident(), bWanted};
         }
@@ -971,25 +992,19 @@ namespace NorvesLib::Core::Rendering
 
     void GridSimulation::Prepare(const ViewRenderContext* context, RenderGraphBuilder* builder)
     {
-        const auto* camera = context ? context->GetActiveCamera() : nullptr;
-        const bool bMainView = camera && context->CommandList && std::isfinite(context->TotalTime) &&
-            (!context->MainCamera || camera->CameraId == context->MainCamera->CameraId);
-        const bool bUpdate = bMainView && context->FrameResources && context->FrameResources->IsRecording();
+        const bool bUpdate = context && CanUpdate(*context);
+        const bool bMissingResources = context && !bUpdate && IsMainView(*context);
         // Setup と Declare が同じフレームで呼ばれたら、先に準備した画像と記述子を使う。
         const bool bReuse = bUpdate && context->FrameResources->IsCurrent(m_PreparedGeneration);
         if (bUpdate && !bReuse)
         {
-            // ほかのカメラでは入力を消費しない。最後の登録を外すときはサンプラーも手放す。
+            // 格子の更新を休んだフレームに届いた入力は、今回の入力に数えない。
             for (size_t i = m_Domains.size(); i > 0; --i)
             {
                 auto& domain = *m_Domains[i - 1];
-                if (domain.Desc.bRequireInputEachUpdate && !domain.bInputReceived)
+                if (domain.Desc.bRequireInputEachUpdate && !context->FrameResources->IsCurrent(domain.InputGeneration))
                 {
                     UnregisterDomain(domain.Desc.Name);
-                }
-                else
-                {
-                    domain.bInputReceived = false;
                 }
             }
             PlanMemory(*context);
@@ -1009,15 +1024,15 @@ namespace NorvesLib::Core::Rendering
                 {
                     try
                     {
-                        domain->Prepare(*context, *camera, m_Device, m_Sampler);
+                        domain->Prepare(*context, *context->GetActiveCamera(), m_Device, m_Sampler);
                     }
                     catch (const std::exception&)
                     {
                         domain->WarnFrame();
                     }
                 }
-                else if (bMainView && !bUpdate && !domain->bStopped &&
-                    domain->SettingsFor(FindInput(*context, domain->Desc.Name)).bEnabled)
+                else if (bMissingResources && !domain->bStopped &&
+                    domain->SettingsFor(domain->GetInput(*context)).bEnabled)
                 {
                     domain->WarnFrame();
                 }

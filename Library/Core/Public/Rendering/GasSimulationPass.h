@@ -60,11 +60,13 @@ namespace NorvesLib::Core::Rendering
         };
 
         void Update(const ViewRenderContext& context);
-        void UpdateDomain(GridSimulation& simulation, const GasDomainDesc& desc);
+        uint64_t GetMemoryBytes(const GasDomainDesc& desc);
+        void UpdateDomain(GridSimulation& simulation, const ViewRenderContext& context, const GasDomainDesc& desc);
 
         Container::TWeakPtr<GridSimulation> m_Simulation;
         QualityGasSettings m_Quality;
         Container::UnorderedMap<Identity, Registration, Identity::Hasher> m_Active;
+        Container::UnorderedMap<uint64_t, uint64_t> m_MemoryBytesByResolution;
         Container::VariableArray<GasDomainCandidate> m_Candidates;
         Container::VariableArray<uint32_t> m_Selected;
         Container::VariableArray<uint32_t> m_Retained;

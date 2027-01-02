@@ -1,4 +1,5 @@
 ﻿#include "Rendering/GasSimulationTypes.h"
+#include "Container/UnorderedMap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -199,8 +200,11 @@ namespace NorvesLib::Core::Rendering
 
         // 同名の指定が出そろうまで、源と遮る物はコピーしない。
         GasSimulationSanitizeResult result;
-        const GasDomainDesc* selected[GasSimulationMaxSceneDomains] = {};
-        scene.Domains.reserve(std::min<size_t>(in.Domains.size(), GasSimulationMaxSceneDomains));
+        Container::UnorderedMap<Identity, size_t, Identity::Hasher> indices;
+        Container::VariableArray<const GasDomainDesc*> selected;
+        indices.reserve(in.Domains.size());
+        selected.reserve(in.Domains.size());
+        scene.Domains.reserve(in.Domains.size());
         for (const auto& source : in.Domains)
         {
             result.DroppedSources += source.Sources.size();
@@ -210,22 +214,18 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            size_t index = 0;
-            while (index < scene.Domains.size() && scene.Domains[index].Name != source.Name)
-            {
-                ++index;
-            }
-            if (index == GasSimulationMaxSceneDomains)
-            {
-                continue;
-            }
-            if (index == scene.Domains.size())
-            {
-                scene.Domains.emplace_back();
-            }
+            const auto [it, inserted] = indices.try_emplace(source.Name, scene.Domains.size());
             domain.Name = source.Name;
-            selected[index] = &source;
-            scene.Domains[index] = std::move(domain);
+            if (inserted)
+            {
+                selected.push_back(&source);
+                scene.Domains.push_back(std::move(domain));
+            }
+            else
+            {
+                selected[it->second] = &source;
+                scene.Domains[it->second] = std::move(domain);
+            }
         }
 
         result.DroppedDomains = in.Domains.size() - scene.Domains.size();

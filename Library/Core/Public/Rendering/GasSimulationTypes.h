@@ -17,7 +17,6 @@ namespace NorvesLib::Core::Rendering
     inline constexpr uint32_t GasSimulationMaxResolution = 1024u;
     inline constexpr uint32_t GasSimulationMaxSources = 64u;
     inline constexpr uint32_t GasSimulationMaxObstacles = 64u;
-    inline constexpr uint32_t GasSimulationMaxSceneDomains = 256u;
 
     /** @brief 板の中心を原点とし、位置と速度は U、V の順に指定する。既定値は仮の値。 */
     struct GasSource
@@ -55,7 +54,7 @@ namespace NorvesLib::Core::Rendering
     /** @brief 温度差による浮力の係数を除き、既定値は仮の値。 */
     struct GasSimulationSettings
     {
-        /** @brief false なら計算を止める。登録済みで距離の上限内なら、稼働領域に枠を割り当てた後の空きに画像を残す。 */
+        /** @brief false なら計算を止める。登録済みで距離の上限内なら、稼働領域に割り当てた後の登録枠とメモリに余裕がある限り画像を残す。 */
         bool bEnabled = true;
         float FixedStepSeconds = 1.0f / 60.0f;
         uint32_t MaxStepsPerFrame = 2u;
@@ -101,7 +100,9 @@ namespace NorvesLib::Core::Rendering
     {
         uint32_t MaxActiveDomains = 4u;
         double MaxDistanceMeters = 80.0;
-        double HysteresisRatio = 0.1; // 再開時に停止距離から差し引く割合
+        // 登録済みの領域は距離をこの割合だけ短く見て選ぶ。0 なら実際の距離が近い順に選ぶ。
+        // 未登録の領域は、距離の上限から同じ割合を引いた距離以内で動かし始める。
+        double HysteresisRatio = 0.1;
     };
 
     struct GasSimulationScene
