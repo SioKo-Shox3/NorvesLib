@@ -828,7 +828,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR51-GLTF-SEQUENCE: 連番の glTF から `nvvat` を焼く
-- status: todo
+- status: done
 - after: W9-WR50-NVVAT-FORMAT
 - gr: WR51
 - done-when: (1) `AssetCook` が、番号付きの glTF/GLB の列を読み、`nvvat` に焼く。位置・法線・（あれば）速さの属性を使い、速さが無ければ 0 にして警告する。(2) 座標系と縮尺は、既存の取り込みの設定に従う。(3) 欠けた番号・大きさの上限を超えたフレームは、番号を添えて誤りにする。(4) 手順を文書に書く（ほかの道具で流体を計算して書き出すときの条件を含む）。

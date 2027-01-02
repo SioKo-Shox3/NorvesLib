@@ -26012,3 +26012,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 列を 2 回読み、共通の変換を当てて nvvat のバイト列を作る: 着地(直し 0 回)
 - U4 AssetCook の命令につなぐ: 着地(直し 0 回)
 - U5 手順を文書に書き、仕上げを確かめる: 着地(直し 0 回)
+
+## 2027-01-02 W9-WR51-GLTF-SEQUENCE（run 20270102-010823 の反復 2、完了）
+- Done: `AssetCook` が番号付きの glTF/GLB の列を読み、`nvvat.v0` のパッケージと資産の一覧に焼けるようにした（上の U3〜U5）。入力は列の記述（JSON）1 つで、`--kind world --entry-type Vat0 --format nvvat.v0` を付ける。
+  - 位置・法線と、あれば速さの属性（既定の名前は `_VELOCITY`）を使う。速さがどのフレームにも無ければ速さなしの列、一部だけ無ければそのフレームを 0 にして、どちらも警告を出す。
+  - 軸・倍率・原点は、記述の隣の `<記述>.import.json` の 1 つを全フレームに当てる。欠けた番号と、頂点・三角形・入力・出力全体の上限を超えたフレームは、番号を添えて誤りにする。
+  - 手順は `Docs/Architecture/AssetCookWorkflow.md` の「連番の glTF から形が変わるメッシュの列を焼く」。ほかの道具で流体を計算して書き出すときの条件も書いた。
+  - 確かめ: `verify`（`AssetCook` の Debug）は終了コード 0（`.harness/relay/W9-WR51-GLTF-SEQUENCE.verify/verify-1.txt`）。`AssetCookLib` を使うもう 1 つの道具 `ImpostorBaker` の Debug も終了コード 0（`.harness/runs/20270102-010823/prebuild-iter2.txt`）。Game は `AssetCookLib` を使わず、`Library/Core` も変えていないので、ビルドしていない。
+  - 実物の確かめ: 5 フレームの小さな列を使い捨ての台本で作り、RelWithDebInfo の `AssetCook.exe` で焼いた。32 件（成功 10、誤りになるべき入力 22）がすべて期待どおり。復元した値の差は最大で位置 0.08 mm、速さ 0.0003 m/s、法線 0.003 度（`.harness/relay/W9-WR51-GLTF-SEQUENCE-U4-verify.txt`）。
+- Next: 焼いた列を再生して描く W9-WR50-VAT-PLAYBACK。
+- Notes: 撮影・計測の確かめは回さない決まり。このタスクは焼く道具だけで、画面に出る物は変わらない。人が確かめるときは、手順の文書の例のとおりに短い列を焼き、`MESH_SEQUENCE_COOKED` の行のフレーム数・最大の頂点数・速さの有無を見る。
+  - 既知の限界: 大きな列を焼くときのメモリの量は測っていない。最後に全フレームの本体と完成したバイト列を同時に持つので、`nvvat` の約 2 倍を見込む。
+  - 既知の限界: glTF の構造の誤りと JSON の構文の誤りの詳しい理由は、共用の読み取り処理が返す英語の文のまま出る。フレームに関わる誤りには番号とファイル名が付く。
+  - 判断: フレームの隣に `<フレーム>.import.json` があれば誤りにする。黙って無視すると、単体で焼いたときと縮尺が変わるため。
