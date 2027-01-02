@@ -120,6 +120,8 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Simulation/ShallowWaterSolver.cpp
+    Private/Simulation/LiquidCollision.h
+    Private/Simulation/LiquidCollision.cpp
     Private/Simulation/LiquidGrid.h
     Private/Simulation/LiquidGrid.cpp
     Private/Simulation/LiquidPressure.h

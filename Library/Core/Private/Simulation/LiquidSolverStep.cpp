@@ -4,6 +4,7 @@
  */
 
 #include "Simulation/LiquidSolver.h"
+#include "Simulation/LiquidCollision.h"
 #include "Simulation/LiquidSolverState.h"
 
 #include <algorithm>
@@ -14,7 +15,6 @@ namespace NorvesLib::Core::Simulation
 {
     namespace
     {
-        using LiquidDetail::LiquidGrid;
         using LiquidDetail::LiquidParallel;
         using LiquidDetail::LiquidParticles;
         using LiquidDetail::LiquidSolverState;
@@ -226,77 +226,6 @@ namespace NorvesLib::Core::Simulation
             return {point.X + scale * direction.X, point.Y + scale * direction.Y, point.Z + scale * direction.Z};
         }
 
-        void ApplyWalls(const LiquidGrid& grid, LiquidFace lowFace, double low, double high,
-                        double& position, double& velocity) noexcept
-        {
-            constexpr double WallInset = 1.0e-3; // 壁に戻した粒を境から離す仮の割合（升目の幅に対して）。
-            const size_t face = static_cast<size_t>(lowFace);
-            if (position < low && grid.Boundaries[face] == LiquidBoundaryType::Wall)
-            {
-                position = low + grid.CellSize * WallInset;
-                velocity = (std::max)(velocity, 0.0);
-            }
-            if (position > high && grid.Boundaries[face + 1] == LiquidBoundaryType::Wall)
-            {
-                position = high - grid.CellSize * WallInset;
-                velocity = (std::min)(velocity, 0.0);
-            }
-        }
-
-        bool ResolveContact(const LiquidGrid& grid, const LiquidVector3& high, const LiquidVector3& previous,
-                            LiquidVector3& p, LiquidVector3& v) noexcept
-        {
-            constexpr size_t MaxCorrections = 8; // 壁と遮る物の間で押し戻し合う場合の仮の上限。
-            constexpr double Clearance = 1.0e-8; // 丸めで内側に戻るのを防ぐ仮の隙間（升目の幅に対する割合）。
-            const auto& low = grid.Origin;
-            for (size_t n = 0; n < MaxCorrections; ++n)
-            {
-                const double distance = SampleLiquidSolidDistance(grid, p);
-                if (!std::isfinite(distance))
-                {
-                    return false;
-                }
-                if (distance < 0.0)
-                {
-                    const auto gradient = SampleLiquidSolidGradient(grid, p);
-                    const double length = std::hypot(gradient.X, gradient.Y, gradient.Z);
-                    if (!std::isfinite(length) || length <= 0.0)
-                    {
-                        return false;
-                    }
-                    const LiquidVector3 normal{gradient.X / length, gradient.Y / length, gradient.Z / length};
-                    // まず距離だけ押し出す。補間した距離がまだ負なら、勾配の長さから残りの変位を求める。
-                    const double depth = n == 0 ? -distance : -distance / length;
-                    p = Offset(p, normal, depth + grid.CellSize * Clearance);
-                    const double speed = v.X * normal.X + v.Y * normal.Y + v.Z * normal.Z;
-                    if (!std::isfinite(speed) || !IsFinite(p))
-                    {
-                        return false;
-                    }
-                    if (speed < 0.0)
-                    {
-                        v = Offset(v, normal, -speed);
-                        if (!IsFinite(v))
-                        {
-                            return false;
-                        }
-                    }
-                }
-                const auto beforeWalls = p;
-                ApplyWalls(grid, LiquidFace::MinX, low.X, high.X, p.X, v.X);
-                ApplyWalls(grid, LiquidFace::MinY, low.Y, high.Y, p.Y, v.Y);
-                ApplyWalls(grid, LiquidFace::MinZ, low.Z, high.Z, p.Z, v.Z);
-                if (distance >= 0.0 && p.X == beforeWalls.X && p.Y == beforeWalls.Y && p.Z == beforeWalls.Z)
-                {
-                    return true;
-                }
-            }
-            // 狭い隙間で押し出しが終わらなければ、移動前の位置がまだ空いているときだけそこに戻す。
-            p = previous;
-            const double distance = SampleLiquidSolidDistance(grid, p);
-            return std::isfinite(distance) && distance >= 0.0;
-        }
-
         bool MoveParticles(LiquidSolverState& state, const LiquidParallel& parallel, double dt, size_t& outflow)
         {
             const auto& grid = state.Grid;
@@ -313,10 +242,9 @@ namespace NorvesLib::Core::Simulation
                     auto& p = particles.Position[i];
                     auto& v = particles.Velocity[i];
                     // 最初の速度は面から粒へ戻したばかりなので、中点でだけ格子を読み直す。
-                    const auto previous = p;
                     const auto middle = Offset(p, v, 0.5 * dt);
-                    p = Offset(p, SampleLiquidVelocity(grid, middle), dt);
-                    if (!ResolveContact(grid, high, previous, p, v))
+                    const auto target = Offset(p, SampleLiquidVelocity(grid, middle), dt);
+                    if (!MoveLiquidParticle(grid, target, p, v))
                     {
                         bFailed.Store(true);
                         return;

@@ -167,6 +167,9 @@ namespace NorvesLib::Core::Simulation
         [[nodiscard]] LiquidResult Initialize(const LiquidSolverConfig& config);
 
         /// 遮る物を全て置き換える。複数の物が重なるときは符号付き距離の最小値を使う。
+        /// 粒は、升目の角で測った距離を補間して求めた面を越えない。
+        /// 厚みが升目の幅の約 2 倍に満たない板や殻は、向きや位置によって穴が開いたり消えたりする。
+        /// 薄い物を扱うときは、升目を細かくするか、物に厚みを持たせること。
         [[nodiscard]] LiquidResult SetObstacles(Container::Span<const LiquidObstacle> obstacles);
 
         /// 源を全て置き換える。

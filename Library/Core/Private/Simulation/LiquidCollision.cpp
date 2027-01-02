@@ -461,11 +461,12 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
             }
             if (entry.bStartInside)
             {
-                // 始点が中なら、壁で補正する前の行き先と速度を使う。
                 if (n != 0)
                 {
-                    return false;
+                    // 丸めで接触点が内側と判定されたら、直前に確認した位置で止める。
+                    break;
                 }
+                // 最初から中にいた粒は、壁で補正する前の行き先と速度を使う。
                 position = target;
                 return ResolveContact(grid, high, a, position, velocity);
             }
