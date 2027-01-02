@@ -364,8 +364,18 @@ namespace NorvesLib::RHI::Vulkan
         : m_device(device), m_desc(desc), m_bOwnsImage(true)
     {
         InitializeSubresourceLayouts(vk::ImageLayout::eUndefined);
-        CreateTexture();
-        CreateImageView();
+
+        try
+        {
+            CreateTexture();
+            CreateImageView();
+        }
+        catch (...)
+        {
+            // 構築に失敗するとデストラクタが呼ばれないので、ここで破棄する。
+            ReleaseHandles();
+            throw;
+        }
     }
 
     VulkanTexture::VulkanTexture(TSharedPtr<VulkanDevice> device, const TextureDesc &desc, vk::Image image)
@@ -437,6 +447,30 @@ namespace NorvesLib::RHI::Vulkan
         {
             m_device->DeferFree(m_memory, m_memorySize);
             m_memory = nullptr;
+        }
+    }
+
+    void VulkanTexture::ReleaseHandles() noexcept
+    {
+        // まだ GPU に提出していないので、その場で破棄できる。
+        vk::Device vkDevice = m_device->GetVkDevice();
+        if (m_imageView)
+        {
+            vkDevice.destroyImageView(m_imageView);
+            m_imageView = nullptr;
+        }
+
+        if (m_bOwnsImage && m_image)
+        {
+            vkDevice.destroyImage(m_image);
+            m_image = nullptr;
+        }
+
+        if (m_memory)
+        {
+            vkDevice.freeMemory(m_memory);
+            m_memory = nullptr;
+            m_memorySize = 0;
         }
     }
 

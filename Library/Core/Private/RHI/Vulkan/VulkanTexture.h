@@ -137,6 +137,7 @@ namespace NorvesLib::RHI::Vulkan
         void CreateTexture();
         void CreateSparseTexture(vk::ImageCreateInfo &imageInfo);
         void CreateImageView();
+        void ReleaseHandles() noexcept;
         void InitializeSubresourceLayouts(vk::ImageLayout layout);
         uint32_t GetTotalArrayLayerCount() const;
         uint32_t GetSubresourceLayoutIndex(uint32_t mipLevel, uint32_t arrayLayer) const;
