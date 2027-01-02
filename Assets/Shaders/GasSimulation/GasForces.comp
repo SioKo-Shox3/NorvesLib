@@ -27,7 +27,8 @@ vec3 GasForce(ivec2 cell)
     // 正規化で消える共通の分母 2h は省く。
     vec2 gradient = vec2(abs(GasCurlAt(cell + GasX)) - abs(GasCurlAt(cell - GasX)),
                          abs(GasCurlAt(cell + GasY)) - abs(GasCurlAt(cell - GasY)));
-    // R16F の最小の非ゼロ差は 2 の -24 乗で、二乗しても単精度で表せる。
+    // 速度は R16F、升目の一辺は 100 m 以下なので、0 でない渦度の絶対値は約 1.5 × 10⁻¹⁰ 以上。
+    // R32F で渦度の絶対値に差があれば、その差は約 1.4 × 10⁻¹⁷ 以上で、二乗しても単精度で表せる。
     float magnitude = length(gradient);
     if (magnitude > 0.0)
     {

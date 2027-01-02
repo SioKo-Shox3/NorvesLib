@@ -4,7 +4,7 @@
 
 layout(set = 0, binding = 3) uniform sampler2D uVelocityWork;
 layout(set = 0, binding = 4) uniform sampler2D uSolid;
-layout(set = 0, binding = 5, r16f) uniform writeonly image2D outCurl;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D outCurl;
 
 vec2 GasCenterVelocity(ivec2 cell)
 {

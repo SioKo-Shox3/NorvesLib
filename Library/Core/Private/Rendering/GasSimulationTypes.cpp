@@ -299,7 +299,7 @@ namespace NorvesLib::Core::Rendering
             {scalarWork, Format::RG16F},
             {velocityForward, Format::RG16F},
             {scalarForward, Format::RG16F},
-            {curl, Format::R16F},
+            {curl, Format::R32F},
             {divergence, Format::R32F},
             {status, Format::R16F, shift}
         };
