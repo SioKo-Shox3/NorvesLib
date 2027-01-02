@@ -742,6 +742,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return reader.Fail(Error::Json, u8"source_hash 用の入力を読み込めません");
             }
+            result.InputFiles.push_back(path);
+            for (auto& input : inputs)
+            {
+                result.InputFiles.push_back(std::move(input));
+            }
             result.PayloadHash = Asset::ComputeCookedScatterFileHash({result.Bytes.data(), result.Bytes.size()});
             result.ChunkCount = static_cast<uint32_t>(output.Chunks.size());
             result.InstanceCount = output.Instances.size();

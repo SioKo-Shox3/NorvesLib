@@ -17,6 +17,8 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t PayloadHash = 0;
         uint64_t InstanceCount = 0;
         uint32_t ChunkCount = 0;
+        // 読み込んだファイルを、--input の JSON、修正の記録（あれば）、参照した地形のファイルの順に並べる。
+        Core::Container::VariableArray<std::filesystem::path> InputFiles;
     };
 
     // 両入力形式で同じ文字列・地形・ハッシュの扱いを使う。
