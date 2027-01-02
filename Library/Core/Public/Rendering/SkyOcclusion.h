@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/Map.h"
+#include "Container/PointerTypes.h"
 #include "Container/Span.h"
 #include "Container/UnorderedMap.h"
 #include "Container/VariableArray.h"
@@ -221,6 +222,45 @@ namespace NorvesLib::Core::Rendering
 
     static_assert(sizeof(SkyOcclusionUndergrowthTexel) == 8u);
     static_assert(std::is_trivially_copyable_v<SkyOcclusionUndergrowthTexel>);
+
+    /// 下草の層を分ける区画の一辺の点数。仮の値で、変えるのはここ 1 か所だけ。
+    inline constexpr std::uint32_t SkyOcclusionUndergrowthTileTexels = 64u;
+
+    struct SkyOcclusionUndergrowthTile
+    {
+        // 端の区画も行優先で隙間なく並べる。公開後は書き換えず、写しの間で共有する。
+        Container::TSharedPtr<const Container::VariableArray<SkyOcclusionUndergrowthTexel>> Texels;
+        std::uint64_t Revision = 0u; // 値が最後に変わったときの場の版。
+    };
+
+    struct SkyOcclusionUndergrowthLayer
+    {
+        std::uint64_t FieldId = 0u; // 層を作った草の場の番号。
+        SkyOcclusionFieldLayout Layout;
+        Container::VariableArray<SkyOcclusionUndergrowthTile> Tiles; // 区画の行優先。
+    };
+
+    struct SkyOcclusionUndergrowthTileGrid
+    {
+        std::uint32_t Columns;
+        std::uint32_t Rows;
+    };
+
+    struct SkyOcclusionUndergrowthTileRect
+    {
+        std::uint32_t BeginX;
+        std::uint32_t BeginZ;
+        std::uint32_t Width;
+        std::uint32_t Height;
+    };
+
+    /** @brief 右端と下端の半端な区画も含めた列数と行数を返す。 */
+    SkyOcclusionUndergrowthTileGrid GetSkyOcclusionUndergrowthTileGrid(const SkyOcclusionFieldLayout& layout);
+    /** @brief 行優先の区画番号から格子内の矩形を返す。範囲外なら空の矩形を返す。 */
+    SkyOcclusionUndergrowthTileRect GetSkyOcclusionUndergrowthTileRect(
+        const SkyOcclusionFieldLayout& layout, std::size_t tileIndex);
+    /** @brief 格子の配置、区画数、各区画の配列と点数を検査する。 */
+    bool IsValidSkyOcclusionUndergrowthLayer(const SkyOcclusionUndergrowthLayer& layer);
 
     /// 下草の層全体の遮蔽率の上限。
     inline constexpr float SkyOcclusionUndergrowthMaxKappa = 0.3f;

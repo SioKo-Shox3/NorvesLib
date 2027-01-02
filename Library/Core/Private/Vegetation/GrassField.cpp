@@ -262,6 +262,23 @@ namespace NorvesLib::Core::Vegetation
             return resolution * resolution * 4;
         }
 
+        using UndergrowthTexels = Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>;
+
+        bool CanReuseUndergrowth(const Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer>& previous,
+            uint64_t fieldId, const Rendering::SkyOcclusionFieldLayout& layout)
+        {
+            // 配置は予約欄を含めて 32 バイトで、詰め物はない。
+            return previous && previous->FieldId == fieldId &&
+                std::memcmp(&previous->Layout, &layout, sizeof(layout)) == 0 &&
+                Rendering::IsValidSkyOcclusionUndergrowthLayer(*previous);
+        }
+
+        bool AreEqualUndergrowthTexels(const UndergrowthTexels& lhs, const UndergrowthTexels& rhs)
+        {
+            return lhs.size() == rhs.size() &&
+                std::memcmp(lhs.data(), rhs.data(), lhs.size() * sizeof(Rendering::SkyOcclusionUndergrowthTexel)) == 0;
+        }
+
         void CopyColor(const Math::Vector3& color, float (&outColor)[4])
         {
             outColor[0] = color.x;
@@ -697,6 +714,11 @@ namespace NorvesLib::Core::Vegetation
         return m_Revision;
     }
 
+    uint64_t GrassField::GetSpeciesRevision() const
+    {
+        return m_SpeciesRevision;
+    }
+
     uint64_t GrassField::GetFieldId() const
     {
         return m_FieldId;
@@ -1069,7 +1091,8 @@ namespace NorvesLib::Core::Vegetation
     }
 
     void GrassField::FillUndergrowth(const Rendering::SkyOcclusionFieldLayout& layout,
-        Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels, UndergrowthRect rect) const
+        Container::Span<Rendering::SkyOcclusionUndergrowthTexel> texels,
+        Rendering::SkyOcclusionUndergrowthTileRect tile, UndergrowthRect rect) const
     {
         const double maxFloat = std::numeric_limits<float>::max();
         for (uint32_t j = rect.BeginZ; j < rect.EndZ; ++j)
@@ -1083,48 +1106,61 @@ namespace NorvesLib::Core::Vegetation
                     continue;
                 }
                 const GrassSample sample = Sample(static_cast<float>(x), static_cast<float>(z));
-                texels[static_cast<size_t>(j) * layout.Width + i] =
+                texels[static_cast<size_t>(j - tile.BeginZ) * tile.Width + (i - tile.BeginX)] =
                     Rendering::ComputeSkyOcclusionUndergrowthLayer(sample.Density, sample.HeightMeters);
             }
         }
     }
 
-    bool GrassField::BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
+    Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> GrassField::BuildSkyOcclusionUndergrowth(
+        const Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer>& previous,
         float texelMeters, uint32_t maxResolution) const
     {
         Rendering::SkyOcclusionFieldLayout layout{};
         if (!ComputeUndergrowthLayout(layout, texelMeters, maxResolution))
         {
-            return false;
+            return nullptr;
         }
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels(
-            static_cast<size_t>(layout.Width) * layout.Height);
-        FillUndergrowth(layout, texels, {0, 0, layout.Width, layout.Height});
-        outTexels.swap(texels);
-        outLayout = layout;
-        return true;
+
+        const bool bCanReuse = CanReuseUndergrowth(previous, m_FieldId, layout);
+        const auto grid = Rendering::GetSkyOcclusionUndergrowthTileGrid(layout);
+        const size_t count = static_cast<size_t>(grid.Columns) * grid.Rows;
+        auto layer = Container::MakeShared<Rendering::SkyOcclusionUndergrowthLayer>();
+        layer->FieldId = m_FieldId;
+        layer->Layout = layout;
+        layer->Tiles.reserve(count);
+        bool bChanged = false;
+        for (size_t index = 0; index < count; ++index)
+        {
+            const auto tile = Rendering::GetSkyOcclusionUndergrowthTileRect(layout, index);
+            auto texels = Container::MakeShared<UndergrowthTexels>(static_cast<size_t>(tile.Width) * tile.Height);
+            FillUndergrowth(layout, *texels, tile,
+                {tile.BeginX, tile.BeginZ, tile.BeginX + tile.Width, tile.BeginZ + tile.Height});
+            if (bCanReuse && AreEqualUndergrowthTexels(*texels, *previous->Tiles[index].Texels))
+            {
+                layer->Tiles.push_back(previous->Tiles[index]);
+            }
+            else
+            {
+                layer->Tiles.push_back({std::move(texels), m_Revision});
+                bChanged = true;
+            }
+        }
+        return bChanged ? layer : previous;
     }
 
-    bool GrassField::UpdateSkyOcclusionUndergrowth(Container::Span<const GrassChunkCoord> changedChunks,
-        Rendering::SkyOcclusionFieldLayout& inOutLayout,
-        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& inOutTexels,
-        float texelMeters, uint32_t maxResolution) const
+    Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> GrassField::UpdateSkyOcclusionUndergrowth(
+        const Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer>& previous,
+        Container::Span<const GrassChunkCoord> changedChunks, float texelMeters, uint32_t maxResolution) const
     {
         Rendering::SkyOcclusionFieldLayout layout{};
         if (!ComputeUndergrowthLayout(layout, texelMeters, maxResolution))
         {
-            return false;
+            return nullptr;
         }
-
-        const size_t count = static_cast<size_t>(layout.Width) * layout.Height;
-        // 配置は予約欄を含めて 32 バイトで、詰め物はない。
-        if (std::memcmp(&layout, &inOutLayout, sizeof(layout)) != 0 || inOutTexels.size() != count)
+        if (!CanReuseUndergrowth(previous, m_FieldId, layout))
         {
-            inOutTexels.assign(count, {});
-            FillUndergrowth(layout, inOutTexels, {0, 0, layout.Width, layout.Height});
-            inOutLayout = layout;
-            return true;
+            return BuildSkyOcclusionUndergrowth(previous, texelMeters, maxResolution);
         }
 
         // 補間で隣の画素を読み、欠けていれば ReadPixel がさらに 1 画素先を探す。
@@ -1161,6 +1197,35 @@ namespace NorvesLib::Core::Vegetation
                 rects.push_back(rect);
             }
         }
+
+        if (rects.empty())
+        {
+            return previous;
+        }
+
+        // 掃引でまとめた矩形を区画の境界で切る。同じ区画に別の帯が掛かっても複製は最初の一度だけ。
+        const auto grid = Rendering::GetSkyOcclusionUndergrowthTileGrid(layout);
+        Container::VariableArray<Container::TSharedPtr<UndergrowthTexels>> writable(previous->Tiles.size());
+        const auto fillRect = [&](UndergrowthRect rect)
+        {
+            constexpr uint32_t side = Rendering::SkyOcclusionUndergrowthTileTexels;
+            for (uint32_t row = rect.BeginZ / side; row <= (rect.EndZ - 1u) / side; ++row)
+            {
+                for (uint32_t column = rect.BeginX / side; column <= (rect.EndX - 1u) / side; ++column)
+                {
+                    const size_t index = static_cast<size_t>(row) * grid.Columns + column;
+                    const auto tile = Rendering::GetSkyOcclusionUndergrowthTileRect(layout, index);
+                    auto& texels = writable[index];
+                    if (!texels)
+                    {
+                        texels = Container::MakeShared<UndergrowthTexels>(*previous->Tiles[index].Texels);
+                    }
+                    FillUndergrowth(layout, *texels, tile, {
+                        std::max(rect.BeginX, tile.BeginX), std::max(rect.BeginZ, tile.BeginZ),
+                        std::min(rect.EndX, tile.BeginX + tile.Width), std::min(rect.EndZ, tile.BeginZ + tile.Height)});
+                }
+            }
+        };
 
         // 矩形の番号順が X の開始順になるように、最初に一度だけ並べる。
         std::sort(rects.begin(), rects.end(), [](const UndergrowthRect& left, const UndergrowthRect& right)
@@ -1220,13 +1285,29 @@ namespace NorvesLib::Core::Vegetation
                 }
                 else
                 {
-                    FillUndergrowth(layout, inOutTexels, merged);
+                    fillRect(merged);
                     merged = {rect.BeginX, beginZ, rect.EndX, endZ};
                 }
             }
-            FillUndergrowth(layout, inOutTexels, merged);
+            fillRect(merged);
         }
-        return true;
+
+        // すべての帯を書き終えてから比べ、値が変わった区画があれば一覧を一度だけ複製する。
+        Container::TSharedPtr<Rendering::SkyOcclusionUndergrowthLayer> layer;
+        for (size_t index = 0; index < writable.size(); ++index)
+        {
+            auto& texels = writable[index];
+            if (!texels || AreEqualUndergrowthTexels(*texels, *previous->Tiles[index].Texels))
+            {
+                continue;
+            }
+            if (!layer)
+            {
+                layer = Container::MakeShared<Rendering::SkyOcclusionUndergrowthLayer>(*previous);
+            }
+            layer->Tiles[index] = {std::move(texels), m_Revision};
+        }
+        return layer ? layer : previous;
     }
 
     Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderData() const
@@ -1235,7 +1316,8 @@ namespace NorvesLib::Core::Vegetation
     }
 
     Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderDataWithGround(
-        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField) const
+        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> groundHeightField,
+        Container::TSharedPtr<const Rendering::SkyOcclusionUndergrowthLayer> undergrowth) const
     {
         auto data = Container::MakeShared<Rendering::GrassFieldRenderData>();
         data->ChunkSizeMeters = m_Desc.ChunkSizeMeters;
@@ -1245,6 +1327,7 @@ namespace NorvesLib::Core::Vegetation
         data->FieldId = m_FieldId;
         data->SpeciesRevision = m_SpeciesRevision;
         data->GroundHeightField = std::move(groundHeightField);
+        data->Undergrowth = std::move(undergrowth);
         data->Chunks = m_RenderChunks;
         data->PixelOwner = m_PixelOwner;
         if (m_Pixels)

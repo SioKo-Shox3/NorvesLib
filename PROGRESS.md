@@ -26043,3 +26043,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20270102-014624/` の `W0-WR00-TERRAIN-LAYERS-P1-iter2-verify.txt` と `W0-WR00-TERRAIN-LAYERS-P1-U2-verify.txt`。後者の先頭の構成の失敗は、作業単位用の作業ツリーで FreeType が未取得だったため。そこでは文字描画を外して構成し、タスクの作業ツリーでは標準の構成で通った。
 - Next: このタスクに残りは無い。
 - Notes: 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
+- U1 下草の層を区画に分けて持ち、草の描画の写しに載せる: 着地(直し 0 回)
