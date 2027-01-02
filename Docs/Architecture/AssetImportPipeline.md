@@ -85,6 +85,12 @@ CookGltfToNvmeshは共有containerでJSONとBINを分離し、JSON部分だけ�
 
 Linuxでの実cookerと新試験のcompileは既存String.hのWindows.h依存で停止した。WindowsのVisual Studio構成ではDebugで静的glTF buffer・メッシュcook・GLB cookの検証を実行し合格した（2026-11-02、GR77: native受入れ）。GLB containerとbuffer意味helperの通常/O2-NDEBUG/ASan・UBSan（LeakSanitizer除外）/MEMBER回帰は実行成功。fixture JSON/既知binaryの文法・整合性照合と、skeletal/material/cluster部のsource不変確認は統合実行と区別する。
 
+## メッシュ列と静的モデルの入力の違い
+
+[メッシュ列の cook](AssetCookWorkflow.md#連番の-gltf-から形が変わるメッシュの列を焼く) では頂点属性に `POSITION` と `NORMAL` が必要で、UV や材質は要らない。
+静的モデルで使う 16・32 ビットの頂点番号に加え、`UNSIGNED_BYTE` も受け付ける。`indices` を省いた場合は先頭から 3 頂点ずつを 1 枚の三角形として読む。
+スキン・モーフ・アニメーションが残っていると拒否するため、各時刻の形を確定させて書き出す。
+
 ## GR77: 共有画像source
 
 GltfImageSourceは画像記述の解決とbytesの所在を扱い、stbでの画像decodeやファイルI/Oは行わない。file URIはpercent後の相対ASCII pathを所有して返す。data URIはPNG/JPEGの正規Base64を復号して所有し、bufferViewはbuffer index/offset/lengthだけを保存する。GetBytesには解決時と同じ内容のBufferSetを渡し、その宣言範囲内のviewを得る。GLB BIN全体も画像領域もこの段階で複製しない。

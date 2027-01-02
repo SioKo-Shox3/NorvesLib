@@ -339,7 +339,7 @@ NVVAT 全体をパッケージの 1 エントリに収める。資産の一覧�
 専用の番号を割り振ると、`TAssetRef` が扱う種別、シーン保存時の種別一覧、[Bridge](../../Game/Bridge/NorvesLibBridgeAdapter.cpp) が `GetAssetKindName` で取得する種別名にも追加が必要になる。
 メッシュの列は参照や保存に固有の処理を要しないので、`World` を使う。
 
-現在の [AssetCook](../../Tools/AssetCook/Main.cpp) には `nvvat.v0` を焼く命令はない。
+AssetCook の使い方は[連番の glTF から形が変わるメッシュの列を焼く](AssetCookWorkflow.md#連番の-gltf-から形が変わるメッシュの列を焼く)を参照。
 
 ### パッケージからの読み込み
 

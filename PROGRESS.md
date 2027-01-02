@@ -26011,3 +26011,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 上限の既定（1 フレームの頂点 1,000,000・三角形 2,000,000・入力 1 GiB・出力全体 2 GiB）は仮。記述の `limits` で変えられる。
 - U3 列を 2 回読み、共通の変換を当てて nvvat のバイト列を作る: 着地(直し 0 回)
 - U4 AssetCook の命令につなぐ: 着地(直し 0 回)
+- U5 手順を文書に書き、仕上げを確かめる: 着地(直し 0 回)
