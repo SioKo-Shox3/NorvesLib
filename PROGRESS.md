@@ -25998,6 +25998,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W8-WR40-GRID-3D 要起票: 奥行き8の3次元画像を `RenderGraphBuilder::ImportTexture` で取り込むと、`RenderGraph.cpp:984–992` で内部の `TextureDesc.Depth` は8になりますが、`Dimension` は `Texture2D` のままです。現行の読み取りと障壁には元の画像を使うため、今回の機能には影響しません。
 - W8-WR40-GRID-3D 要起票: 奥行き9の3次元画像を `RenderGraph.cpp:984–992` で取り込むと、内部の記述が `Depth=9` でも `Dimension=Texture2D` のままになります。今回の読み取りには影響しません。
 - W8-WR40-GRID-3D 要起票: `VulkanTexture.cpp:363–369,515–554,767–770` で画像とメモリを確保した後に `createImageView` が失敗すると、コンストラクタが例外を投げ、デストラクタの解放処理を通らず両方が残ります。
+
 - U1 森の配置の針葉樹と枯れ木に樹冠の遮蔽物を足す: 着地(直し 0 回)
 
 ## 2027-01-02 W0-WR02-CANOPY-DENSITY-P1 草原の森の木に樹冠の遮蔽物を指定する（run 20270102-013317・反復 1、完了）
