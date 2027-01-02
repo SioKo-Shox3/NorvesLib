@@ -99,7 +99,7 @@ namespace NorvesLib::Tools::AssetCook
         constexpr AnsiStringView SupportedMeshFormatLodGraph = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
         constexpr AnsiStringView SupportedSkeletalFormat = "nvskel.v0.skinned.pnujiw.u32";
         constexpr float kTerrainNvtrnTextureTileMeters = 4.0f;
-        constexpr uint32_t kTerrainNvtrnTileVersion = 1;
+        constexpr uint32_t kTerrainNvtrnTileVersion = 2;
 
         using MeshByteArray = NorvesLib::Core::Container::VariableArray<uint8_t>;
 
@@ -5526,10 +5526,10 @@ namespace NorvesLib::Tools::AssetCook
             const auto& indices = geometry.Indices;
             const uint32_t cells = bOuter ? terrain.OuterRing.TileCells : terrain.TileCells;
             MeshCookResult result;
-            const bool bHasHoles = source == TerrainTileSource::Nvtrn &&
-                                   indices.size() / 6 < static_cast<size_t>(cells) * cells;
+            // 近景と外周の全区画と蓋は、いずれも高さ場の格子で、真上から見た三角形の向きがそろう。
+            // そのため、三角形が 1 枚でも裏返る簡略化の候補は採らない。
             if (!CookLodGraphMesh(vertices, indices, {}, result, error, fallbackMinTriangles, dagRootMaxClusters,
-                                  0, true, {}, bLid || bHasHoles))
+                                  0, true, {}, true))
             {
                 return false;
             }
