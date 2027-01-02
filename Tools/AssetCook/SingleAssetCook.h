@@ -62,6 +62,7 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
         CookProvenance Provenance;
+        uint32_t FluidLiquidThreads = 0; // 省略時は機械の並列数を使う。
     };
     // 焼いた資産 1 件。Reference の CookedPackage・CookedHash・CookedHashHex はパッケージへ書くときに決まる。
     struct CookedAssetPayload

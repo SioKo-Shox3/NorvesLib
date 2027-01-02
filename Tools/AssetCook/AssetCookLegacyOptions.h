@@ -45,6 +45,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         std::string Format;
         std::string Variant;
         CookProvenance Provenance;
+        uint32_t FluidLiquidThreads = 0; // 省略時は機械の並列数を使う。
 
         // ORM の枠を読み込む順に並べる。同じ画像を複数の枠に指定しても、枠ごとに区別する。
         [[nodiscard]] Core::Container::FixedArray<const std::filesystem::path*, 4> OrmPaths() const
