@@ -26376,3 +26376,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR49-LIQUID-BAKE 要起票: `Tools/AssetCook/FluidLiquidBaker.cpp:410–426` で、呼び出し元が `JobSystem::Get().Initialize(2)` を済ませてから `BakeFluidLiquidSpecFile` を2スレッドで呼ぶと、終了時に共有の `JobSystem` も停止し、`GetWorkerThreadCount()` が0になります。
 - W9-WR49-LIQUID-BAKE 要起票: `StepFall.liquid.json` の `surface.particle_radius_cells` を0.50、`surface.smoothing_iterations` を0にして焼くと、コマ番号2、13、18、58で面法線と重心で補間した頂点法線の内積が0以下の三角形が各1枚残ります（`W9-WR49-LIQUID-BAKE-U7-verify.txt:48–51`）。
+
+- U1 近景・外周の全区画と蓋で、真上から見て裏返る簡略化を断る: 着地(直し 0 回)
+
+## 2027-01-02 W4-WR17-HOLE-FIELD-P1 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない（run 20270102-033948・反復 1、完了）
+
+- Done: U1（e1ecd30ba）。地形ファイル（NVTRN）から焼く近景の全区画・外周の全区画・穴の蓋で、真上から見て三角形が裏返る簡略化を採らないようにした。これまでは、穴の掛かる近景の区画と蓋だけが対象だった。
+  - `Tools/AssetCook/MeshCooker.cpp` の `CookTerrainNvtrnTileInternal` が、`CookLodGraphMesh` の `bRejectTopViewFolds` に常に真を渡す。ほかで使っていない `bHasHoles` は消した。
+  - 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 から 2 に上げた。`CookerRevisions::Model` は 9 のまま。
+  - `Docs/Architecture/NVTRNv0.md` の説明を、近景と外周の全区画と蓋が対象だと分かる文に直した。
+- 完了条件 (2) の前提（最も細かい段の三角形の向きがそろう）は、コードを読んで確かめた。向きは `HasTopViewFold` と同じ式（XZ 平面の外積）で見た。
+  - 近景の区画と蓋: どちらも `AppendTerrainNvtrnCell` で升目を 2 枚に分ける。対角線の 2 通りの計 4 枚とも外積は正で、裏返りに当たらない。
+  - 外周の区画: 升目も、近景と接する縁の細かい三角形も、すべて `appendTriangle` を通る。ここで外積の符号を見て頂点の順を直し、面積 0 はエラーにするので、全部が近景と同じ向きになる。
+- 完了条件 (2) の後半（採る候補が必ず検査を通る）も、`CookMeshDag.cpp` の `SimplifyGroup` で確かめた。
+  - 候補を作るのは `attempt` だけ。通常・継ぎ目をまたぐ再試行・三角形を 3/4 残すやり直しの 3 つとも、候補として残す前に `HasTopViewFold` で調べる。
+  - 非多様体の辺を許す場合の候補も、同じ検査の後でしか残らない。段ごとの 3 か所の `ProcessLevel` の呼び出しは、どれも指定をそのまま渡す。
+  - どの候補も採れないグループは前の段の三角形をそのまま使う。最も細かい段に裏返りが無いので、どの段にも裏返りは残らない。
+- 完了条件 (3): `CookLodGraphMesh` の呼び出し 6 か所のうち、真を渡すのは上の 1 か所だけ。荒野の区画（`terrain-tile:<x>,<z>`・`terrain-tile:dem:`）・球・glTF などは既定の偽のままで、共通の処理も変えていないので、出力は変わらない。
+- 確かめ: `verify` の AssetCook（Debug）のビルドが終了コード 0（`MeshCooker.cpp` のコンパイルと `AssetCook.exe` のリンクを出力で確認）。`git diff --numstat` は行末を無視してもしなくても一致（ソース 4/4、文書 1/1）。変えたのは AssetCook の中と文書だけなので、Game はビルドしていない。
+- 証拠: `.harness/relay/W4-WR17-HOLE-FIELD-P1.verify/verify-1.txt`、`.harness/relay/W4-WR17-HOLE-FIELD-P1-U1-verify.txt`。
+- Next: **草原の地形の区画を焼き直す必要がある。** `Assets/AssetSets/GrasslandTerrain.json` の近景 16 区画と外周 48 区画が対象。AssetCook をビルドし直してから `Scripts/CookAssets.ps1` で焼く（AssetCook の実行ファイルが変わると変更ありと判定されるので、`-Force` は要らない）。焼き直すまでは、前の区画がそのまま表示される。
+- Notes: 区画は焼いていないので、重なっていた草原の (3,1) と (3,3) が直ったことは、実物ではなくコードから判断している。裏返る候補を断る分、粗い段の三角形が前より増える区画があり得る。試験と確かめの台本は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るところ: 焼き直した後の草原（`--scene=grassland`）で、区画 (3,1) と (3,3) のあたりを遠くから見て、地表が重なったりちらついたりしないこと。近景と外周の境に隙間が出ないこと。
