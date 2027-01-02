@@ -35,8 +35,8 @@
 # generate のないモデルでは、ソースの隣に取り込み設定 <ソース>.import.json があれば、その内容も印に含める。
 # 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
 # NVTRN の区画と蓋の印には、高さ入力や NVTRN の生成と読み取りに使うソースに加え、
-# 地形の層のソースと、層が呼び出す TerrainMasks のソースも含める。
-# 実行時に TerrainLayers フォルダを読み、直下の .cpp と .h をすべて層のソースとして加える。
+# TerrainLayers 直下の .cpp と .h をすべて含める。TerrainMasks.cpp と TerrainMasks.h もそれぞれ存在すれば加える。
+# これらのファイルを追加・変更・削除すると印が変わる。
 # それ以外の印は AssetCook の exe の内容を含む。一覧外のソースやビルド設定・コンパイラの変更による出力差は
 # ReferenceCheck.py --cook-coverage の代表区画の焼き比べで検出する。
 # <RuntimeRoot>/.cookstate/ の stamp は今の exe による旧形式の印で、旧スクリプトとの互換用に残す。
@@ -179,14 +179,12 @@ $TerrainStampSourcePaths = @(
     "Library/ThirdParty/meshoptimizer/upstream/vfetchoptimizer.cpp"
 )
 # NVTRN の区画と蓋だけに加える。地形スペックの高さ入力から NVTRN を作り、高さ場へ戻す経路を変更検出に含める。
-# 地形の層が呼び出す TerrainMasks も含める。実行時に TerrainLayers フォルダを読み、直下の .cpp と .h をすべて層のソースとして加える。
+# 以下のファイルは必須。EXR の読み取りと地形の層に使うソース、存在する TerrainMasks.cpp と TerrainMasks.h は実行時に追加する。
 $NvtrnTerrainStampSourcePaths = @(
     "Tools/AssetCook/HeightfieldImport.cpp",
     "Tools/AssetCook/HeightfieldImport.h",
     "Tools/AssetCook/TerrainCooker.cpp",
     "Tools/AssetCook/TerrainCooker.h",
-    "Tools/AssetCook/TerrainMasks.cpp",
-    "Tools/AssetCook/TerrainMasks.h",
     "Tools/AssetCook/TerrainSpec.cpp",
     "Tools/AssetCook/TerrainSpec.h",
     "Tools/AssetCook/TextureCooker.cpp",
@@ -217,7 +215,8 @@ function Resolve-RepoPath {
     return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $Path))
 }
 
-# NVTRN の区画か蓋があるときだけ、EXR を読むソースと地形の層のソースをフォルダごとに名前順で追加する。
+# NVTRN の区画か蓋の印を初めて求めるときに、EXR と TerrainLayers のソースをフォルダごとに名前順で追加する。
+# 続いて TerrainMasks のファイルを .cpp、.h の順に確認する。
 function Initialize-NvtrnTerrainStampSources {
     if ($script:NvtrnTerrainSourcesInitialized) {
         return
@@ -245,6 +244,13 @@ function Initialize-NvtrnTerrainStampSources {
     }
     foreach ($sourceFile in $sourceFiles) {
         $script:NvtrnTerrainStampSourcePaths += "$relativeDir/$($sourceFile.Name)"
+    }
+
+    # 削除も印の変化として検出するため、存在しないファイルは一覧に加えない。
+    foreach ($maskPath in @("Tools/AssetCook/TerrainMasks.cpp", "Tools/AssetCook/TerrainMasks.h")) {
+        if (Test-Path -LiteralPath (Resolve-RepoPath $maskPath) -PathType Leaf) {
+            $script:NvtrnTerrainStampSourcePaths += $maskPath
+        }
     }
     $script:NvtrnTerrainSourcesInitialized = $true
 }

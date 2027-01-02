@@ -26030,3 +26030,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 次に資産を焼くと、`Assets/AssetSets/GrasslandTerrain.json` の地形の区画が 1 回焼き直しになる。
   - 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
+- U2 TerrainMasks の削除も変更として検出する: 着地(直し 0 回)
