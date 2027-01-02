@@ -170,6 +170,8 @@ namespace NorvesLib::Core::Simulation
         /// 粒は、升目の角で測った距離を補間して求めた面を越えない。
         /// 厚みが升目の幅の約 2 倍に満たない板や殻は、向きや位置によって穴が開いたり消えたりする。
         /// 薄い物を扱うときは、升目を細かくするか、物に厚みを持たせること。
+        /// 中心が遮る物の中にある升目では圧力を解かないため、その升目の粒には圧力が働かない。
+        /// こうした升目にも粒数の上限（MaxParticlesPerCell）を適用する。
         [[nodiscard]] LiquidResult SetObstacles(Container::Span<const LiquidObstacle> obstacles);
 
         /// 源を全て置き換える。

@@ -511,10 +511,7 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
         {
             for (size_t cell = 0; cell < grid.CellCount(); ++cell)
             {
-                if (grid.CellType[cell] != LiquidCellType::Fluid)
-                {
-                    continue;
-                }
+                // 中心が固体の中にある升目でも、面の外側に粒が集まるので上限を適用する。
                 const size_t begin = bins.CellStart[cell];
                 const size_t end = bins.CellStart[cell + 1];
                 if (end - begin > settings.MaxPerCell)
@@ -529,7 +526,7 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
                         keep[bins.Order[n]] = 0;
                     }
                 }
-                else if (end - begin < settings.MinPerCell &&
+                else if (grid.CellType[cell] == LiquidCellType::Fluid && end - begin < settings.MinPerCell &&
                          CanRefillCell(grid, bins, cell, target, settings.MaxPerCell))
                 {
                     uint64_t occupied;

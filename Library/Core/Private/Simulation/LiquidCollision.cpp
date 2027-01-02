@@ -436,6 +436,42 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
         }
     }
 
+    namespace
+    {
+        bool IsInsideBox(const LiquidVector3& p, const LiquidVector3& low, const LiquidVector3& high) noexcept
+        {
+            return p.X >= low.X && p.X <= high.X && p.Y >= low.Y && p.Y <= high.Y && p.Z >= low.Z && p.Z <= high.Z;
+        }
+
+        // 遮る物の面と格子面が重なると、接触点が圧力を解かない側の升目に入ることがある。
+        void TryLeaveSolidCell(const LiquidGrid& grid, const LiquidVector3& high, LiquidVector3& position) noexcept
+        {
+            const auto isSolid = [&grid](const LiquidVector3& p)
+            {
+                size_t i, j, k;
+                LocateLiquidCell(grid, p, i, j, k);
+                return grid.CellType[grid.CellIndex(i, j, k)] == LiquidCellType::Solid;
+            };
+            LiquidVector3 normal;
+            double length;
+            if (!isSolid(position) || !GetNormal(grid, position, normal, length))
+            {
+                return;
+            }
+            const auto candidate = Offset(position, normal, grid.CellSize * Clearance);
+            if (!IsInsideBox(candidate, grid.Origin, high) || isSolid(candidate))
+            {
+                return;
+            }
+            // 隣の升目の中心が物の外でも、そこへ移る途中で面を横切ることがある。
+            const auto entry = FindLiquidSolidEntry(grid, position, candidate);
+            if (!entry.bFailed && !entry.bStartInside && !entry.bHit)
+            {
+                position = candidate;
+            }
+        }
+    }
+
     bool MoveLiquidParticle(const LiquidGrid& grid, const LiquidVector3& target,
                             LiquidVector3& position, LiquidVector3& velocity) noexcept
     {
@@ -468,13 +504,18 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
                 }
                 // 最初から中にいた粒は、壁で補正する前の行き先と速度を使う。
                 position = target;
-                return ResolveContact(grid, high, a, position, velocity);
+                if (!ResolveContact(grid, high, a, position, velocity))
+                {
+                    return false;
+                }
+                a = position;
+                break;
             }
             velocity = v;
             if (!entry.bHit)
             {
-                position = b;
-                return true;
+                a = b;
+                break;
             }
 
             a = Offset(a, Difference(b, a), entry.Fraction);
@@ -504,8 +545,7 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
             {
                 return false;
             }
-            if (b.X >= low.X && b.X <= high.X && b.Y >= low.Y && b.Y <= high.Y && b.Z >= low.Z && b.Z <= high.Z &&
-                !ResolveContact(grid, high, a, b, velocity))
+            if (IsInsideBox(b, low, high) && !ResolveContact(grid, high, a, b, velocity))
             {
                 return false;
             }
@@ -520,8 +560,9 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
                 break;
             }
         }
-        // 回数を使い切っても、通過を確認できた最後の位置を越えない。
+        // 回数を使い切ったときも、最後に通過を確認できた位置から補正する。
         position = a;
+        TryLeaveSolidCell(grid, high, position);
         return true;
     }
 }
