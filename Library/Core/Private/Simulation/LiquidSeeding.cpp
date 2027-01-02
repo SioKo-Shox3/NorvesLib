@@ -342,24 +342,36 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
             }
         };
 
-        bool IsInterior(const LiquidGrid& grid, size_t cell) noexcept
+        bool CanRefillCell(const LiquidGrid& grid, const LiquidParticleBins& bins, size_t cell,
+                           uint32_t target, uint32_t maximum) noexcept
         {
             const CellCoordinates c(grid, cell);
-            const auto wall = [&](LiquidFace face)
+            // 壁と固体は目標数とみなし、反対側の粒の過不足だけで判断する。
+            const auto boundaryCount = [&](LiquidFace face)
             {
-                return grid.Boundaries[static_cast<size_t>(face)] == LiquidBoundaryType::Wall;
+                return grid.Boundaries[static_cast<size_t>(face)] == LiquidBoundaryType::Wall ? target : 0u;
             };
-            const auto covered = [&](size_t neighbor)
+            const auto neighborCount = [&](size_t neighbor)
             {
-                return grid.CellType[neighbor] != LiquidCellType::Air;
+                if (grid.CellType[neighbor] == LiquidCellType::Solid)
+                {
+                    return target;
+                }
+                // 空気は 0 個。過密な升目はこの歩で残す分だけを数える。
+                return (std::min)(bins.CellStart[neighbor + 1] - bins.CellStart[neighbor], maximum);
+            };
+            // 液面や、周囲も一緒に薄くなった層には足さない。各軸の両隣で平均が目標に届く所だけを補う。
+            const auto covered = [target](uint64_t low, uint64_t high)
+            {
+                return low != 0 && high != 0 && low + high >= 2 * target;
             };
             const size_t plane = grid.NX * grid.NY;
-            return (c.X == 0 ? wall(LiquidFace::MinX) : covered(cell - 1)) &&
-                   (c.X + 1 == grid.NX ? wall(LiquidFace::MaxX) : covered(cell + 1)) &&
-                   (c.Y == 0 ? wall(LiquidFace::MinY) : covered(cell - grid.NX)) &&
-                   (c.Y + 1 == grid.NY ? wall(LiquidFace::MaxY) : covered(cell + grid.NX)) &&
-                   (c.Z == 0 ? wall(LiquidFace::MinZ) : covered(cell - plane)) &&
-                   (c.Z + 1 == grid.NZ ? wall(LiquidFace::MaxZ) : covered(cell + plane));
+            return covered(c.X == 0 ? boundaryCount(LiquidFace::MinX) : neighborCount(cell - 1),
+                           c.X + 1 == grid.NX ? boundaryCount(LiquidFace::MaxX) : neighborCount(cell + 1)) &&
+                   covered(c.Y == 0 ? boundaryCount(LiquidFace::MinY) : neighborCount(cell - grid.NX),
+                           c.Y + 1 == grid.NY ? boundaryCount(LiquidFace::MaxY) : neighborCount(cell + grid.NX)) &&
+                   covered(c.Z == 0 ? boundaryCount(LiquidFace::MinZ) : neighborCount(cell - plane),
+                           c.Z + 1 == grid.NZ ? boundaryCount(LiquidFace::MaxZ) : neighborCount(cell + plane));
         }
     }
 
@@ -490,6 +502,7 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
             result.bFailed = true;
             return result;
         }
+        const uint32_t target = axis * axis * axis;
         auto& keep = workspace.Keep;
         auto& refills = workspace.Refills;
         keep.clear();
@@ -516,9 +529,9 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
                         keep[bins.Order[n]] = 0;
                     }
                 }
-                else if (end - begin < settings.MinPerCell && IsInterior(grid, cell))
+                else if (end - begin < settings.MinPerCell &&
+                         CanRefillCell(grid, bins, cell, target, settings.MaxPerCell))
                 {
-                    // 液面には足さず、内側も下限に達したら止めて体積の増加を抑える。
                     uint64_t occupied;
                     if (!OccupiedSlots(grid, bins, particles, cell, axis, occupied))
                     {

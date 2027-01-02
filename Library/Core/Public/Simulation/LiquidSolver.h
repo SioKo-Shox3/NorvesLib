@@ -106,10 +106,14 @@ namespace NorvesLib::Core::Simulation
         double PreconditionerTau = 0.97;     // 修正不完全コレスキー分解の混合率。Bridson の教科書の値。
         double PreconditionerSigma = 0.25;   // 小さくなった対角を元に戻すしきい値。同書の値。
         uint32_t ExtrapolationLayers = 0;    // 速度を外へ延ばす層の数。0 なら ceil(CflNumber) + 2。
-        uint32_t MinParticlesPerCell = 0;    // 液体の内側で粒を足す下限。0 なら目標数（1 辺の数の 3 乗）の 3/8 を切り上げる。
+        // 液体の内側で、各軸の両隣の粒数が平均で目標数（1 辺の数の 3 乗）以上のときだけ下限まで補う。
+        // 壁と固体は目標数として数え、空気や開いた境に面する升目には足さない。
+        uint32_t MinParticlesPerCell = 0;    // 0 なら目標数の 3/8 を切り上げる。
         uint32_t MaxParticlesPerCell = 0;    // 超えた分の粒を減らす。0 なら目標数の 2 倍。
         size_t MaxParticleCount = 8u * 1024u * 1024u; // 粒の総数の上限。超える分は足さない。仮の値。
         uint64_t Seed = 0;                   // 粒の位置をずらす乱数の種。再現できるよう既定値を固定する。
+        // スレッドの数では結果は変わらない。帯の大きさを変えると、合計を求めるときの加算順が変わり、
+        // 結果のビットが変わる。結果を比べるときは同じ値にする。
         size_t BandSize = 0;                 // 並列に処理する帯あたりの要素数。0 なら既定の大きさを使う。
         Thread::JobSystem* Jobs = nullptr;   // 呼び出し側が所有する。指定がなければ直列で計算する。
     };
