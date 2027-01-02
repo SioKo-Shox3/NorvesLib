@@ -365,12 +365,14 @@ namespace NorvesLib::Core::Rendering
         }
 
         void AddIntegrationFromSplat(TileGrid* grids, const float* texelMeters,
-                                     uint32_t levelCount, float maxHorizonMeters)
+                                     uint32_t levelCount, float maxHorizonMeters,
+                                     const size_t* undergrowthRectBegin)
         {
             for (uint32_t source = 0u; source < levelCount; ++source)
             {
-                for (const Rect& rect : grids[source].SplatRects)
+                for (size_t index = 0u; index < grids[source].SplatRects.size(); ++index)
                 {
+                    const Rect& rect = grids[source].SplatRects[index];
                     // タイル境界まで広げた実際の書き込みを、標本し得る他の段にも反映する。
                     const Rect clipped = GetWrittenSplatRect(grids[source], rect);
                     for (uint32_t target = 0u; target < levelCount; ++target)
@@ -382,13 +384,19 @@ namespace NorvesLib::Core::Rendering
                                                 CeilCoordinate(clipped.MaxZ * ratio)};
                         const int64_t margin = CeilCoordinate(
                             static_cast<double>(maxHorizonMeters) / texelMeters[target]) + 1;
+                        // 散布の遮蔽物と窓の移動の矩形は、水平線までの距離の分だけ広げる。
+                        if (index < undergrowthRectBegin[source])
+                        {
+                            MarkTiles(grids[target], Expand(projected, margin), grids[target].Integrate);
+                            continue;
+                        }
+                        // 丸め誤差の余白は、下草が追加した矩形にだけ使う。
                         const double scale = texelMeters[target];
                         const double farX =
                             std::max(std::abs(projected.MinX), std::abs(projected.MaxX)) * scale + maxHorizonMeters;
                         const double farZ =
                             std::max(std::abs(projected.MinZ), std::abs(projected.MaxZ)) * scale + maxHorizonMeters;
-                        // 点の中心から数えると既存の +1 に半点の余裕がある。誤差の端数は切り捨て、
-                        // 1 点未満なら散布の遮蔽物も含めて従来の積分範囲を保つ。
+                        // 点の中心から数えると +1 に半点の余裕があるため、誤差の端数は切り捨てる。
                         const int64_t marginX = margin + FloorCoordinate(FloatRoundingErrorMeters(farX) / scale);
                         const int64_t marginZ = margin + FloorCoordinate(FloatRoundingErrorMeters(farZ) / scale);
                         const Rect expanded = {projected.MinX - marginX, projected.MinZ - marginZ,
@@ -1177,6 +1185,11 @@ namespace NorvesLib::Core::Rendering
         }
         if (!bFull)
         {
+            size_t undergrowthRectBegin[SkyOcclusionMaxLevelCount] = {};
+            for (uint32_t level = 0u; level < parameters.LevelCount; ++level)
+            {
+                undergrowthRectBegin[level] = grids[level].SplatRects.size();
+            }
             if (!m_PreparedUndergrowthRegions.empty())
             {
                 AddUndergrowthRects(grids, m_PreparedTexelMeters, parameters.LevelCount,
@@ -1194,7 +1207,8 @@ namespace NorvesLib::Core::Rendering
             {
                 AddFlattenInteractorRects(grids[0], m_PreparedTexelMeters[0], context.SnapshotWorldFieldInteractors);
             }
-            AddIntegrationFromSplat(grids, m_PreparedTexelMeters, parameters.LevelCount, parameters.MaxHorizonMeters);
+            AddIntegrationFromSplat(grids, m_PreparedTexelMeters, parameters.LevelCount, parameters.MaxHorizonMeters,
+                                    undergrowthRectBegin);
             if (!grids[0].FineSplatRects.empty())
             {
                 // 段が一つなら最も粗い段として到達距離の先も水平線の上限まで標本される。
