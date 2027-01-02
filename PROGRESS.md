@@ -25999,3 +25999,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - W8-WR40-GRID-3D 要起票: 奥行き9の3次元画像を `RenderGraph.cpp:984–992` で取り込むと、内部の記述が `Depth=9` でも `Dimension=Texture2D` のままになります。今回の読み取りには影響しません。
 - W8-WR40-GRID-3D 要起票: `VulkanTexture.cpp:363–369,515–554,767–770` で画像とメモリを確保した後に `createImageView` が失敗すると、コンストラクタが例外を投げ、デストラクタの解放処理を通らず両方が残ります。
 - U1 列の記述を読み、番号の範囲のファイルをそろえる: 着地(直し 0 回)
+- U2 glTF/GLB の 1 フレームから位置・法線・速さを取り出す: 着地(直し 0 回)
