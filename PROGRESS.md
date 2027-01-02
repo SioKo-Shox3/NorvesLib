@@ -26015,3 +26015,31 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 草原の場面は空の遮蔽が有効なので、焼き直すと森の地面が空の光の分だけ暗くなる。針葉樹と枯れ木は影を落とす MegaGeometry の種なので、雨を遮る物にもなる。
   - 人が見る場所: ランチャーの草原で、森の縁（中央の開けた所から森へ入る境）と中央の開けた所（x=256, z=256 の辺り）。見どころは、森の中の地面の暗さが不自然に濃くないか、縁で明るさが滑らかに変わるか、中央の明るさが前と変わらないか、雨のときに木の下だけ雨が弱まるか。暗すぎるときは `kappa`、範囲が合わないときは `radius_m` を直す。
   - 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
+
+- U1 NVTRN の区画の変更検出に地形の層のソースを含める: 着地(直し 0 回)
+
+## 2027-01-02 W0-WR00-TERRAIN-LAYERS-P1 地形の層のソースの変更で NVTRN の区画を焼き直す（run 20270102-014624・反復 1、完了）
+
+- Done: `Scripts/CookAssets.ps1` が、NVTRN の区画と蓋の変更検出に `Tools/AssetCook/TerrainLayers/` 直下の `.cpp`・`.h` の全部と、`TerrainMasks.cpp`・`TerrainMasks.h` を使うようにした。層のファイルは実行時にフォルダを読んで名前順に足すので、ファイルを足してもこのスクリプトの直しは要らない。フォルダが無いか、ソースが 1 つも無ければ、理由を出して止まる。古くなった説明も直した。
+- 差分とコードを読んで確かめたこと（クックは実行していない）:
+  - 印にはパスと中身のハッシュを並びの順に入れるので、層のファイルの変更・追加・削除のどれでも `terrain_stamp` が変わる。`-Force` なしの判定と `-CheckStamps` は同じ `terrain_stamp` を比べるので、焼き直しと `stale` になる。
+  - 焼く前に exe の古さを見る `Assert-TerrainCookExecutableCurrent` も同じ並びを使う。時刻を比べる検査なので、ファイルを消しただけではここでは止まらない（印は変わる）。
+  - 足した並びを使うのは `$IsNvtrnTerrain` が真の項目だけ。荒野の区画（`terrain-tile:<x>,<z>`・`terrain-tile:dem:`）が使う `$TerrainStampSourcePaths` と、textures・worlds・ほかのモデルの印の求め方は変えていない。
+- 確かめ: Debug の `AssetCook` のビルドは終了コード 0。PowerShell 7 の構文の検査は誤り 0 件（本番の Windows PowerShell 5.1 では未確認）。`git diff --numstat` は行末を無視してもしなくても 23 行追加・3 行削除。C++ を変えていないので Game のビルドは回していない。
+- 証拠: `.harness/runs/20270102-014624/W0-WR00-TERRAIN-LAYERS-P1-verify.txt`、同じ場所の `W0-WR00-TERRAIN-LAYERS-P1-U1-verify.txt`。後者の先頭にある構成の失敗は、作業単位用の作業ツリーで FreeType が未取得だったため。タスクの作業ツリーでは標準の構成で通った。
+- Next: このタスクに残りは無い。
+- Notes:
+  - 次に資産を焼くと、`Assets/AssetSets/GrasslandTerrain.json` の地形の区画が 1 回焼き直しになる。
+  - 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
+- U2 TerrainMasks の削除も変更として検出する: 着地(直し 0 回)
+
+## 2027-01-02 W0-WR00-TERRAIN-LAYERS-P1 TerrainMasks を消したときも焼き直しにする（run 20270102-014624・反復 2、完了）
+
+- Done: `TerrainMasks.cpp` か `TerrainMasks.h` を消すと、`Scripts/CookAssets.ps1` が「変更の検出に使うファイルが見つかりません」で止まっていたのを直した。2 ファイルを固定の並びから外し、`Initialize-NvtrnTerrainStampSources` が在るものだけを足す。
+- 差分とコードを読んで確かめたこと（クックは実行していない）:
+  - 消したファイルは並びに入らないので `terrain_stamp` が変わり、`-CheckStamps` では `stale`、`-Force` なしでは焼き直しの判定になる。`Assert-TerrainCookExecutableCurrent` も同じ並びを使うので、消えたファイルでは止まらない。
+  - `TerrainLayers` 直下の列挙、荒野の区画・textures・worlds・ほかのモデルの印の求め方は変えていない。ほかの固定の並びのファイルが無いときは、これまでどおり止まる。
+- 確かめ: Debug の `AssetCook` のビルドは終了コード 0。PowerShell 7 の構文の検査は誤り 0 件（Windows PowerShell 5.1 では未確認）。`git diff --numstat` は行末を無視してもしなくても 12 行追加・6 行削除。C++ を変えていないので Game のビルドは回していない。
+- 証拠: `.harness/runs/20270102-014624/` の `W0-WR00-TERRAIN-LAYERS-P1-iter2-verify.txt` と `W0-WR00-TERRAIN-LAYERS-P1-U2-verify.txt`。後者の先頭の構成の失敗は、作業単位用の作業ツリーで FreeType が未取得だったため。そこでは文字描画を外して構成し、タスクの作業ツリーでは標準の構成で通った。
+- Next: このタスクに残りは無い。
+- Notes: 撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
