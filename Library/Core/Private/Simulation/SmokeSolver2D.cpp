@@ -56,9 +56,7 @@ namespace NorvesLib::Core::Simulation
                    Nonnegative(s.TemperatureRate) && std::isfinite(s.VelocityX) && std::isfinite(s.VelocityY) &&
                    Nonnegative(s.VelocityRate) && s.NoiseAmount >= 0.0 && s.NoiseAmount <= 1.0 &&
                    ValidScale(s.NoiseScale, s.NoiseAmount, extent) && Nonnegative(s.NoiseRate) &&
-                   Nonnegative(s.StartTime) && s.EndTime >= s.StartTime &&
-                   (s.NoiseAmount == 0.0 || (s.StartTime * s.NoiseRate < INT32_MAX &&
-                    (std::isinf(s.EndTime) || s.EndTime * s.NoiseRate < INT32_MAX)));
+                   Nonnegative(s.StartTime) && s.EndTime >= s.StartTime;
         }
 
         double Mean(double a, double b) noexcept
