@@ -46,7 +46,6 @@ namespace NorvesLib::Core::Rendering
     struct GridSimulationGridDesc
     {
         Identity Name;
-        GridSimulationDimension Dimension = GridSimulationDimension::Grid2D;
         GridSimulationFormat Format = GridSimulationFormat::RGBA16F;
         // 領域の各軸の升目数を 2^DownsampleShift で割る。
         uint32_t DownsampleShift = 0u;
@@ -54,6 +53,7 @@ namespace NorvesLib::Core::Rendering
         bool bKeepPrevious = false;
         float InitialValue[4] = {};
         float BoundaryValue[4] = {};
+        GridSimulationDimension Dimension = GridSimulationDimension::Grid2D;
     };
 
     enum class GridSimulationBufferSelect : uint8_t
@@ -95,7 +95,6 @@ namespace NorvesLib::Core::Rendering
         Identity Name;
         uint32_t Width = 256u;
         uint32_t Height = 256u;
-        uint32_t Depth = 1u; // Y 方向の升目数。3 次元の格子がない領域では 1。
         float CellSizeMeters = 0.25f;
         bool bWorldWindow = true; // false なら窓の原点を世界の原点に固定する。
         uint32_t MaxInputs = 64u;
@@ -104,6 +103,7 @@ namespace NorvesLib::Core::Rendering
         GridSimulationSettings DefaultSettings;
         Container::VariableArray<GridSimulationGridDesc> Grids;
         Container::VariableArray<GridSimulationStageDesc> Stages;
+        uint32_t Depth = 1u; // Y 方向の升目数。3 次元の格子がない領域では 1。
     };
 
     /** @brief 入力 1 件は std430 の vec4 4 個分。各成分の意味は段ごとに決める。 */
@@ -120,10 +120,10 @@ namespace NorvesLib::Core::Rendering
         GridSimulationSettings Settings;
         bool bHasCenter = false; // false なら主カメラの位置を中心にする。
         double CenterXMeters = 0.0;
-        double CenterYMeters = 0.0; // 3 次元の格子がある領域だけで使う。
         double CenterZMeters = 0.0;
         bool bReset = false;
         Container::VariableArray<GridSimulationInput> Inputs;
+        double CenterYMeters = 0.0; // 3 次元の格子がある領域だけで使う。
     };
 
     /** @brief 各段の set 0 / binding 0 に渡す std140 定数。移動量と解像度は書き先の格子を基準にする。 */
@@ -237,21 +237,21 @@ namespace NorvesLib::Core::Rendering
     struct GridSimulationWindowOrigin
     {
         int64_t X = 0;
-        int64_t Y = 0;
         int64_t Z = 0;
         bool bValid = false;
+        int64_t Y = 0;
     };
 
     struct GridSimulationWindowResult
     {
         GridSimulationWindowOrigin Origin;
         int64_t ShiftX = 0; // 新しい原点から前の原点を引いた升目数。初期化時は全軸で 0。
-        int64_t ShiftY = 0;
         int64_t ShiftZ = 0;
         double OriginXMeters = 0.0;
-        double OriginYMeters = 0.0;
         double OriginZMeters = 0.0;
         bool bReset = true;
+        int64_t ShiftY = 0;
+        double OriginYMeters = 0.0;
     };
 
     /** @brief 窓の原点を切り下げ、X と Z は snapCells、Y は snapCellsY の倍数にそろえる。 */

@@ -15,20 +15,20 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr Previous; // 直前に書いた画像。1 枚の格子では Current と同じ。
         Identity CurrentName;  // GridSimulation.<領域>.<格子>
         Identity PreviousName; // GridSimulation.<領域>.<格子>.Previous
-        // 窓の各座標が最小になる角の位置（m）。窓を移した後も「今」と「前」の原点は同じ。
+        // 窓の原点の X 座標と Z 座標（m）。窓を移した後も「今」と「前」の原点は同じ。
         double CurrentOriginXZ[2] = {};
         double PreviousOriginXZ[2] = {};
-        double CurrentOriginY = 0.0; // 3 次元の格子がない領域では、どちらの Y 座標も 0。
-        double PreviousOriginY = 0.0;
-        GridSimulationDimension Dimension = GridSimulationDimension::Grid2D;
         float CellSizeMeters = 0.0f;
         uint32_t Width = 0u;
         uint32_t Height = 0u;
-        uint32_t Depth = 1u; // 縮小後の Y 方向の升目数。2 次元なら 1。
         float Alpha = 0.0f; // 描画の補間に使う、固定刻みに対する余りの割合
         float StepSeconds = 0.0f;
         bool bValid = false; // Current が初期化されて読める。
         bool bPreviousValid = false;
+        double CurrentOriginY = 0.0; // 3 次元の格子がない領域では、どちらの Y 座標も 0。
+        double PreviousOriginY = 0.0;
+        GridSimulationDimension Dimension = GridSimulationDimension::Grid2D;
+        uint32_t Depth = 1u; // 縮小後の Y 方向の升目数。2 次元なら 1。
     };
 
     /**
