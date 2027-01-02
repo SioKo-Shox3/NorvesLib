@@ -120,6 +120,17 @@ set(PRIVATE_SOURCES
     Private/Vegetation/TrailDepositQueue.cpp
     Private/Vegetation/ProtectionMap.cpp
     Private/Simulation/ShallowWaterSolver.cpp
+    Private/Simulation/LiquidGrid.h
+    Private/Simulation/LiquidGrid.cpp
+    Private/Simulation/LiquidPressure.h
+    Private/Simulation/LiquidPressure.cpp
+    Private/Simulation/LiquidSeeding.h
+    Private/Simulation/LiquidSeeding.cpp
+    Private/Simulation/LiquidSolverState.h
+    Private/Simulation/LiquidSolver.cpp
+    Private/Simulation/LiquidSolverStep.cpp
+    Private/Simulation/LiquidTransfer.h
+    Private/Simulation/LiquidTransfer.cpp
     Private/Particle/SwordTrailRibbon.cpp
     Private/Particle/DecalPool.cpp
     Private/Particle/VfxSchema.cpp
@@ -917,6 +928,7 @@ set(PUBLIC_HEADERS
     Public/Vegetation/ProtectionMap.h
     Public/Vegetation/GroundHeightSource.h
     Public/Simulation/ShallowWaterSolver.h
+    Public/Simulation/LiquidSolver.h
     Public/Rendering/GrassFieldRenderData.h
     Public/Particle/SwordTrailRibbon.h
     Public/Particle/DecalPool.h

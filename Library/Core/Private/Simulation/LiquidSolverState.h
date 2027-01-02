@@ -6,6 +6,9 @@
  */
 
 #include "Simulation/LiquidGrid.h"
+#include "Simulation/LiquidPressure.h"
+#include "Simulation/LiquidSeeding.h"
+#include "Simulation/LiquidTransfer.h"
 
 namespace NorvesLib::Core::Simulation::LiquidDetail
 {
@@ -15,6 +18,10 @@ namespace NorvesLib::Core::Simulation::LiquidDetail
         LiquidGrid Grid;
         LiquidParticles Particles;
         LiquidParticleBins Bins;
+        LiquidPressureWorkspace Pressure;
+        LiquidSeedingWorkspace Seeding;
+        LiquidTransferWorkspace Transfer;
+        double TimeCorrection = 0.0; // 刻みの加算で丸めた分を次の歩で補う作業領域。
         Container::VariableArray<LiquidSource> Sources; // 検査を終え、向きを正規化した写し。
         Container::VariableArray<uint8_t> SourceFired;  // Once の源が既に粒を出したか。
         double ElapsedTime = 0.0;
