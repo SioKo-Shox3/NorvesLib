@@ -13481,7 +13481,7 @@ TASK にした理由（判断の根拠）:
 - notes: `bRejectTopViewFolds` と `HasTopViewFold` は、W4-WR17-HOLE-COOK のブランチにだけある（`CookMeshDag.cpp`）。そのタスクが統合されてから始める。不具合の記録は同じタスクの U5 の確かめにある。穴の掛からない 9 区画のうち草原の (3,1) と (3,3) の 2 区画で、升目の中の標本が延べ 45 点重なっていた。穴の掛かる 15 区画は、裏返る候補を断る処理を通したので重なりが 0 点だった。
 
 ## W4-WR17-HOLE-COOK-P1: 90 度単位で回した保護の領域で、境界の上の点を内側と判定する
-- status: todo
+- status: done
 - done-when: (1) `Library/Core/Private/Vegetation/ProtectionRegion.cpp` で、`Yaw` から cos と sin を求める処理を 1 か所にまとめ、`EvaluateProtectionCoverage` と `GetProtectionBounds` の両方が使う。
   (2) `Yaw` が 90 度の整数倍を `float` に丸めた値とみなせるときは、cos と sin をちょうど 0・1・-1 にする。みなす幅は定数 1 か所に置き、理由をコメントに書く。幅は、記述の `yaw_degrees` を `float` のラジアンにした誤差と、`ProtectionRegionComponent` が持ち主の回転から `atan2` で求めた誤差（1e-7 ラジアン程度）を吸収できる大きさにする。360 度を超える角度では、`float` の刻みが粗くなる分も見込む。
   (3) 中心 `[4,4]`・`half_extents_m` `[2,2]`・`falloff_m` 0 の箱で、`yaw_degrees` が 90・180・270・-90 のどれでも、境界の上の点 (6,6)・(2,2)・(2,6)・(6,2) の強さが 1 になる。多角形も、90 度単位で回したときに、辺と頂点の上の点が回さないときと同じく 1 になる。

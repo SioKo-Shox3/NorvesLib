@@ -28,6 +28,7 @@ namespace NorvesLib::Core::Vegetation
      * DrynessMap の Yaw とは逆向きで、局所の (lx, lz) は次のワールド座標になる。
      * x = CenterX + lx*cos(Yaw) + lz*sin(Yaw)
      * z = CenterZ - lx*sin(Yaw) + lz*cos(Yaw)
+     * Yaw が 90 度の整数倍とみなせるとき、cos と sin には 0、1、-1 のいずれかを正確に使う。
      */
     struct ProtectionRegion
     {
