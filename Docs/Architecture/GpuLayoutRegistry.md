@@ -1068,3 +1068,105 @@ set 0 / binding 2、`std140`、16 バイト整列、合計 **64 バイト**。C+
 
 どの形式も `FormatUsage::Storage` と `FormatUsage::Sampled` の両方に対応している必要がある。
 `R16F` と `RG16F` ではさらに `bShaderStorageImageExtendedFormats` が必要になる。
+
+## 19. GasSimulation の格子・段・定数・入力
+
+2 次元の気体を `GridSimulation` で計算する。共通の定数と束縛は[第 18 節](#18-gridsimulation-の定数と束縛)を参照。
+`GasSimulationTypes.cpp` の `BuildGasGridDomain` が格子と段を定め、`BuildGasFrameInput` が各フレームの入力を詰める。
+
+### 板の座標と描画での読み方
+
+領域は世界座標の `CenterMeters` を中心とする長方形の板。横軸 U と縦軸 V は直交する単位ベクトルで、格子では X と Z、シェーダーでは x と y に対応する。
+横に `W` 升、縦に `H` 升を並べ、升目の一辺を `h`（m）とする。`bWorldWindow = false` で窓の原点は (0, 0) に固定する。
+シェーダーでは U、V がともに最小の角を原点とし、板上の位置を m で表す。x の範囲は 0〜W × h、y は 0〜H × h。
+GameThread が渡す源と遮る物の位置は板の中心が原点なので、C++ で `(W × h / 2, H × h / 2)` を足す。
+
+描画側は `GasSimulationPass::GetDomainState` で領域の状態を取得する。RenderGraph での公開名は
+`GridSimulation.Gas.<領域名>.Velocity` と `GridSimulation.Gas.<領域名>.DensityTemperature`。直前の刻みの画像はそれぞれ末尾に `.Previous` が付く。
+
+板上の位置を `uv = (x / (W × h), y / (H × h))` に直す。`DensityTemperature` は升目の中心の値なので、そのまま `uv` で読む。
+`Velocity` は成分ごとに面の位置が違う。左面の x 成分は `uv + (0.5 / W, 0)`、下面の y 成分は `uv + (0, 0.5 / H)` で読む。
+
+### 領域ごとの格子とメモリ量
+
+全格子の初期値と境界値は 0。縮小は `DownsampleShift` の値で、`s` は `W >> s` と `H >> s` がともに 8 以上になる 0〜3 の最大値。
+`bKeepPrevious` が `true` の格子と、同じ段で読み書きする格子は画像を 2 枚持つ。
+
+| 格子名 | 形式 | 縮小 | `bKeepPrevious` | 枚数 | 中身と単位 |
+|---|---|---|---|---|---|
+| `Velocity` | `RG16F` | 0 | `true` | 2 | x は左面の U 方向の速度、y は下面の V 方向の速度（m/s） |
+| `DensityTemperature` | `RG16F` | 0 | `true` | 2 | 升目の中心の密度（x）と周囲との温度差（y、K） |
+| `Pressure` | `R32F` | 0 | `false` | 2 | q = 圧力 × 刻み時間 ÷ 密度（m²/s）。次の刻みの初期推定に使う |
+| `Solid` | `RGBA16F` | 0 | `false` | 1 | xy は遮る物の速度（m/s）、z は種類（0 は流体、1 は遮る物、2 は開いた縁）、w は 0 |
+| `VelocityWork` | `RG16F` | 0 | `false` | 2 | 計算途中の面の速度（m/s） |
+| `ScalarWork` | `RG16F` | 0 | `false` | 2 | 計算途中の密度と温度差（K） |
+| `VelocityForward` | `RG16F` | 0 | `false` | 1 | 前へ 1 回移流した面の速度（m/s） |
+| `ScalarForward` | `RG16F` | 0 | `false` | 1 | 前へ 1 回移流した密度と温度差（K） |
+| `Curl` | `R16F` | 0 | `false` | 1 | 升目の中心の符号付きの渦度（1/s） |
+| `Divergence` | `R32F` | 0 | `false` | 1 | 升目の速度の発散（1/s） |
+| `Status` | `R16F` | s | `false` | 2 | 0 は正常、1 は有限でない値があることを示す |
+
+画像データは元の格子の 1 升目あたり 62 バイトに加え、`Status` の 1 升目あたり 4 バイトを使う。
+既定の 128 × 128 では `s = 3` なので、1 領域の合計は `62 × 128 × 128 + 4 × 16 × 16 = 1,016,832` バイト（993 KiB）。
+
+### 1 刻みの段と束縛順
+
+表の上から順に `Assets/Shaders/GasSimulation/<段名>.comp` を実行する。各段では読む格子に続けて書く格子を並べ、表の順に binding 3 から割り当てる。
+読み取りはすべて `Current`。段ごとの定数（binding 1）は空。1 刻みの dispatch は圧力の反復回数 ＋ 12 回（既定 52 回）。
+
+| 段名 | 読む格子 | 書く格子 | 回数 |
+|---|---|---|---|
+| `GasObstacles` | なし | Solid | 1 |
+| `GasAdvectForward` | Velocity, DensityTemperature, Solid | VelocityForward, ScalarForward | 1 |
+| `GasAdvectCorrect` | Velocity, DensityTemperature, VelocityForward, ScalarForward, Solid | VelocityWork, ScalarWork | 1 |
+| `GasSources` | VelocityWork, ScalarWork, Solid | VelocityWork, ScalarWork | 1 |
+| `GasCurl` | VelocityWork, Solid | Curl | 1 |
+| `GasForces` | VelocityWork, ScalarWork, Curl, Solid | VelocityWork | 1 |
+| `GasDivergence` | VelocityWork, Solid | Divergence | 1 |
+| `GasPressure` | Pressure, Divergence, Solid | Pressure | `PressureIterations`（既定 40） |
+| `GasProject` | VelocityWork, Pressure, Solid | VelocityWork | 1 |
+| `GasCheckFinite` | VelocityWork, ScalarWork, Pressure | Status | 1 |
+| `GasSpreadStatus` | Status | Status | 2 |
+| `GasPublish` | VelocityWork, ScalarWork, Pressure, Status | Velocity, DensityTemperature, Pressure | 1 |
+
+`GasCheckFinite` は速度・密度・温度差・圧力に NaN や無限大があれば `Status` に 1 を書く。
+`GasSpreadStatus` が行、列の順で判定を領域全体に広げる。1 升でも異常があれば、`GasPublish` はその領域の速度・密度・温度差・圧力をすべて 0 に戻す。
+判定と初期化は GPU 内で完結し、公開する 2 つの画像に NaN や無限大は出ない。
+
+### 領域の定数 `uGrid.Params`
+
+`GridSettings` が詰める 16 個の `float` を、シェーダーは 4 個の `vec4` として読む。
+
+| 位置 | 名前 | 意味 |
+|---|---|---|
+| `Params[0].xy` | `UpU`, `UpV` | 世界の上向き（+Y）と U、V の各単位軸との内積 |
+| `Params[0].z` | `DensityWeight` | 密度 1 あたりの下向きの加速度（m/s²） |
+| `Params[0].w` | `TemperatureLift` | 温度差 1 K あたりの上向きの加速度（m/s²） |
+| `Params[1].x` | `VorticityStrength` | 渦を強める係数 |
+| `Params[1].y` | `DensityDecay` | 密度の減衰率（1/s） |
+| `Params[1].z` | `TemperatureDecay` | 温度差の減衰率（1/s） |
+| `Params[1].w` | `VelocityDecay` | 速度の減衰率（1/s） |
+| `Params[2].x` | `MacCormackStrength` | 移流の補正の強さ（0〜1、0 で補正なし） |
+| `Params[2].y` | `PressureWarmStart` | 前の刻みの q を初期推定に使う割合（0〜0.99） |
+| `Params[2].z` | `MaxSpeed` | 速度の各成分の絶対値の上限（m/s） |
+| `Params[2].w` | `ClosedSides` | 閉じる縁のビットの和を `float` に変換した値。x 最小は 1、x 最大は 2、y 最小は 4、y 最大は 8 |
+| `Params[3].xyzw` | 予約 | すべて 0 |
+
+外周の 1 升分は、対応するビットが立っていれば静止した壁、立っていなければ開いた縁になる。角では閉じた縁を優先する。
+圧力を求めるときは、開いた縁を q = 0 として隣の升目の数に含め、壁は除く。壁に接する面では壁を横切る速度を 0 にする。
+どちらの縁でも密度と温度差は 0 になる。遮る物が重なると、その物の速度と種類で上書きする。
+
+### 入力 `GridInputs[i].Data`
+
+遮る物、源の順に並べる。各欄は x、y、z、w の順で、欄全体の 0 は全成分が 0 であることを示す。
+位置と長さは m、速度は m/s、温度差は K、角速度は rad/s。回転角 θ と角速度は U から V に回る向きを正とする。
+
+| 種類 | `Data[0]` | `Data[1]` | `Data[2]` | `Data[3]` |
+|---|---|---|---|---|
+| 源 | 1, 中心 x, 中心 y, 半径 | 目標速度 x, 目標速度 y, 目標密度, 目標温度差 | 速度の変化率, 密度の変化率, 温度差の変化率, ぼかし幅 ÷ 半径 | 0 |
+| 円 | 2, 中心 x, 中心 y, 半径 | 速度 x, 速度 y, 角速度, 0 | 0 | 0 |
+| 箱 | 3, 中心 x, 中心 y, 0 | 速度 x, 速度 y, 角速度, 0 | 幅の半分, 高さの半分, cos θ, sin θ | 0 |
+
+源の変化率は目標に近づける速さ（1/s）で、0 なら源はその値を変えない。ぼかし幅の割合は 0〜1。
+C++ は源の半径を h 以上、円の半径、箱の幅の半分、高さの半分をそれぞれ 0.71 × h 以上にする。
+`GasObstacles` は升目の中心で並進と回転の速度を足し、各成分を `-MaxSpeed` から `+MaxSpeed` の範囲に収めて `Solid` に書く。
