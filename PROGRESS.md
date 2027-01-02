@@ -25945,3 +25945,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR47-FLIPBOOK-DRAW 要起票: 幅6画素の画像を5列に分け、開始コマを1にすると、`ParticleFlipbook.glsl:121–126` で `first = end = 2` となり、コマ1の範囲（1.2〜2.4画素）を外れて隣のコマの位置2.5を読みます。`GpuLayoutRegistry.md:1027` の画像作成条件から外れますが、読み込み時には受理されます。
 - W9-WR47-FLIPBOOK-DRAW 要起票: `PROGRESS.md:25909` が参照する反復1・2の記録は、統合コミット `03dd3dd72` で消えています。`git diff 03dd3dd72^1 03dd3dd72 -- PROGRESS.md` で、人が確認する場所と見どころの記述が削除されたことを確認できます。
+- U1 2次元の煙を CPU で計算する部品を足す: 着地(直し 1 回)
