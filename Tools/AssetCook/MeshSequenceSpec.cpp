@@ -4,7 +4,6 @@
 #include "NativeCookPath.h"
 #include "Resource/ImportSettingsFile.h"
 #include "Text/JsonDocument.h"
-#include "Text/UnicodeText.h"
 
 #include <algorithm>
 #include <charconv>
@@ -14,15 +13,12 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
-    namespace
+    namespace MeshSequenceDetail
     {
-        namespace Format = Core::Asset::CookedMeshSequenceFormatV0;
         using Core::Container::AnsiString;
         using Core::Container::VariableArray;
-        using Core::JsonValue;
-        using Path = std::filesystem::path;
 
-        AnsiString Decimal(uint64_t value, size_t width = 0)
+        AnsiString Decimal(uint64_t value, size_t width)
         {
             char digits[20];
             const auto end = std::to_chars(digits, digits + sizeof(digits), value);
@@ -35,6 +31,50 @@ namespace NorvesLib::Tools::AssetCook
             result.append(digits, length);
             return result;
         }
+
+        void AppendRanges(AnsiString& text, const char* message, const VariableArray<uint32_t>& numbers)
+        {
+            if (numbers.empty())
+            {
+                return;
+            }
+            text += message;
+            text += "（全 " + Decimal(numbers.size()) + " 件）";
+            size_t i = 0;
+            for (size_t group = 0; i < numbers.size() && group < 16; ++group)
+            {
+                const uint32_t first = numbers[i++];
+                while (i < numbers.size() && uint64_t{numbers[i - 1]} + 1 == numbers[i])
+                {
+                    ++i;
+                }
+                if (group != 0)
+                {
+                    text += ", ";
+                }
+                text += Decimal(first);
+                if (numbers[i - 1] != first)
+                {
+                    text += "-" + Decimal(numbers[i - 1]);
+                }
+            }
+            if (i < numbers.size())
+            {
+                text += "、ほか " + Decimal(numbers.size() - i) + " 件";
+            }
+            text += "。";
+        }
+    } // namespace MeshSequenceDetail
+
+    namespace
+    {
+        using MeshSequenceDetail::AppendRanges;
+        using MeshSequenceDetail::Decimal;
+        namespace Format = Core::Asset::CookedMeshSequenceFormatV0;
+        using Core::Container::AnsiString;
+        using Core::Container::VariableArray;
+        using Core::JsonValue;
+        using Path = std::filesystem::path;
 
         // 未定義の欄名に NUL や改行が含まれても、診断が途中で切れないようにする。
         AnsiString DisplayFieldName(const AnsiString& name)
@@ -59,54 +99,6 @@ namespace NorvesLib::Tools::AssetCook
                 result = "「」";
             }
             return result;
-        }
-
-        // 数値が double の範囲を超えると、欄の検査より前に JSON の解析が止まる。
-        // 数値と数値配列では、解析位置から直前の欄名まで戻って表示する。
-        AnsiString DescribeJsonError(Core::Container::Span<const uint8_t> text, const AnsiString& detail)
-        {
-            constexpr char Marker[] = " at position ";
-            constexpr auto Fallback = "メッシュ列の記述を UTF-8 の JSON として解析できません。";
-            const size_t marker = detail.find(Marker);
-            if (marker == AnsiString::npos || detail.find("JSON数値") != 0)
-            {
-                return Fallback;
-            }
-            size_t position = 0;
-            const auto parsed = std::from_chars(detail.data() + marker + (sizeof(Marker) - 1), detail.end(), position);
-            if (parsed.ec != std::errc{} || parsed.ptr != detail.end() || position > text.size())
-            {
-                return Fallback;
-            }
-            while (position > 0 && text[position - 1] != ':')
-            {
-                --position;
-            }
-            if (position == 0)
-            {
-                return Fallback;
-            }
-            --position;
-            while (position > 0 && Core::TextDetail::IsJsonWhitespace(text[position - 1]))
-            {
-                --position;
-            }
-            if (position < 2 || text[position - 1] != '"')
-            {
-                return Fallback;
-            }
-            size_t start = position - 2;
-            while (start > 0 && text[start] != '"')
-            {
-                --start;
-            }
-            Core::JsonDocument key;
-            if (!Core::JsonDocument::TryParseUtf8({text.data() + start, position - start}, key) ||
-                !key.GetRoot().IsString())
-            {
-                return Fallback;
-            }
-            return DisplayFieldName(key.GetRoot().AsString()) + " の数値は double で表せる範囲を超えています。";
         }
 
         template<size_t Count>
@@ -361,40 +353,6 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        // 昇順の番号を連続する範囲にまとめる。省略分は範囲の数ではなく番号の件数で示す。
-        void AppendRanges(AnsiString& error, const char* message, const VariableArray<uint32_t>& numbers)
-        {
-            if (numbers.empty())
-            {
-                return;
-            }
-            error += message;
-            error += "（全 " + Decimal(numbers.size()) + " 件）";
-            size_t i = 0;
-            for (size_t group = 0; i < numbers.size() && group < 16; ++group)
-            {
-                const uint32_t first = numbers[i++];
-                while (i < numbers.size() && uint64_t{numbers[i - 1]} + 1 == numbers[i])
-                {
-                    ++i;
-                }
-                if (group != 0)
-                {
-                    error += ", ";
-                }
-                error += Decimal(first);
-                if (numbers[i - 1] != first)
-                {
-                    error += "-" + Decimal(numbers[i - 1]);
-                }
-            }
-            if (i < numbers.size())
-            {
-                error += "、ほか " + Decimal(numbers.size() - i) + " 件";
-            }
-            error += "。";
-        }
-
         bool ResolveFiles(const FramePattern& pattern, MeshSequenceSpec& spec, AnsiString& error)
         {
             VariableArray<uint32_t> missing, unavailable, notRegular, unexpected;
@@ -484,7 +442,7 @@ namespace NorvesLib::Tools::AssetCook
         AnsiString parseError;
         if (!Core::JsonDocument::TryParseUtf8(text, document, &parseError))
         {
-            error = DescribeJsonError(text, parseError);
+            error = "メッシュ列の記述を JSON として解析できません。" + parseError;
             return false;
         }
         const auto root = document.GetRoot();

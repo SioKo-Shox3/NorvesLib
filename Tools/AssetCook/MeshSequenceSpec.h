@@ -4,6 +4,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 
@@ -36,6 +37,15 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t MaxOutputBytes = DefaultMaxOutputBytes;
         Core::Container::VariableArray<uint8_t> SourceBytes; // ハッシュに使う、BOM を含む元の JSON の全バイト
     };
+
+    namespace MeshSequenceDetail
+    {
+        Core::Container::AnsiString Decimal(uint64_t value, size_t width = 0);
+
+        // 昇順の番号を連続する範囲にまとめる。省略分は番号の件数で示す。
+        void AppendRanges(Core::Container::AnsiString& text, const char* message,
+                          const Core::Container::VariableArray<uint32_t>& numbers);
+    } // namespace MeshSequenceDetail
 
     /// 記述を読み、各番号のファイルの状態を確認する。成功時だけ out を置き換える。
     [[nodiscard]] bool LoadMeshSequenceSpec(const std::filesystem::path& path, MeshSequenceSpec& out,
