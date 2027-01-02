@@ -1,0 +1,59 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler3D uScalarWork;
+layout(set = 0, binding = 5) uniform sampler3D uCurl;
+layout(set = 0, binding = 6) uniform sampler3D uSolid;
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image3D outVelocityWork;
+
+vec3 GasCurlAt(ivec3 cell)
+{
+    return texelFetch(uCurl, GasCell(cell), 0).xyz;
+}
+
+// w は面で平均を取るときに数える流体の升目の数。
+vec4 GasForce(ivec3 cell)
+{
+    if (GasKind(uSolid, cell) != GasFluid)
+    {
+        return vec4(0.0);
+    }
+    vec2 scalar = texelFetch(uScalarWork, GasCell(cell), 0).xy;
+    vec4 buoyancy = uGrid.Params[0];
+    vec3 up = vec3(buoyancy.xy, uGrid.Params[3].x);
+    vec3 force = up * (buoyancy.w * scalar.y - buoyancy.z * scalar.x);
+
+    // 正規化で消える共通の分母 2h は省く。
+    vec3 gradient = vec3(length(GasCurlAt(cell + GasX)) - length(GasCurlAt(cell - GasX)),
+                         length(GasCurlAt(cell + GasY)) - length(GasCurlAt(cell - GasY)),
+                         length(GasCurlAt(cell + GasZ)) - length(GasCurlAt(cell - GasZ)));
+    float magnitude = length(gradient);
+    if (magnitude > 0.0)
+    {
+        vec3 n = gradient / magnitude;
+        force += 4.0 * uGrid.Params[1].x * cross(n, GasCurlAt(cell));
+    }
+    return vec4(force, 1.0);
+}
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec4 here = GasForce(cell);
+    vec3 velocity = texelFetch(uVelocityWork, cell, 0).xyz;
+    float limit = uGrid.Params[2].z;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        vec4 other = GasForce(GasCell(cell - GasAxis(axis)));
+        float force = (here[axis] + other[axis]) / max(1.0, here.w + other.w);
+        velocity[axis] = GasClamp(velocity[axis] + uGrid.StepSeconds * force, -limit, limit);
+    }
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0));
+}

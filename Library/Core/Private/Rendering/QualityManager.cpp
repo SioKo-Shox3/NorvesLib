@@ -38,7 +38,7 @@ namespace NorvesLib::Core::Rendering
         medium.DOF.WideSampleCount = 24u;
         medium.Volumetrics.Steps = 24u;
         medium.Volumetrics.FogOnlySteps = 18u;
-        medium.Gas = {2u, 0.75f}; // 仮の値
+        medium.Gas = {2u, 0.75f, 1u}; // 仮の値
         medium.LodBias = 1.5f;
 
         auto& low = table.Tiers[static_cast<uint32_t>(QualityTier::Low)].Settings;
@@ -53,7 +53,7 @@ namespace NorvesLib::Core::Rendering
         low.TAA.bEnabled = false;
         low.Volumetrics.Steps = 16u;
         low.Volumetrics.FogOnlySteps = 12u;
-        low.Gas = {1u, 0.5f}; // 仮の値
+        low.Gas = {1u, 0.5f, 1u}; // 仮の値
         low.LodBias = 2.0f;
         return table;
     }
@@ -370,6 +370,7 @@ namespace NorvesLib::Core::Rendering
             tier.Section("gas", [&](SectionReader& fields)
             {
                 fields.Number("max_active_domains", settings.Gas.MaxActiveDomains, 0, GridSimulationMaxDomains);
+                fields.Number("max_active_volumes", settings.Gas.MaxActiveVolumes, 0, GridSimulationMaxDomains);
                 fields.Number("pressure_iteration_scale", settings.Gas.PressureIterationScale, 0.1, 1);
             });
             tier.Number("lod_bias", settings.LodBias, 0.25, 8);
@@ -475,6 +476,7 @@ namespace NorvesLib::Core::Rendering
             check("volumetrics.steps", upper.Volumetrics.Steps, lower.Volumetrics.Steps);
             check("volumetrics.fog_only_steps", upper.Volumetrics.FogOnlySteps, lower.Volumetrics.FogOnlySteps);
             check("gas.max_active_domains", upper.Gas.MaxActiveDomains, lower.Gas.MaxActiveDomains);
+            check("gas.max_active_volumes", upper.Gas.MaxActiveVolumes, lower.Gas.MaxActiveVolumes);
             check("gas.pressure_iteration_scale", upper.Gas.PressureIterationScale, lower.Gas.PressureIterationScale);
             check("lod_bias", upper.LodBias, lower.LodBias, true);
 

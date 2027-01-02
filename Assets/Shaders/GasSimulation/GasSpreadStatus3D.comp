@@ -1,0 +1,27 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uStatus;
+layout(set = 0, binding = 4, r16f) uniform writeonly image3D outStatus;
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    // x、y、z の順に、同じ直線上のすべての升目へ判定を広げる。
+    int axis = int(uGrid.IterationIndex);
+    int count = GasSize()[axis];
+    bool invalid = false;
+    for (int i = 0; i < count; ++i)
+    {
+        ivec3 p = cell;
+        p[axis] = i;
+        invalid = invalid || texelFetch(uStatus, p, 0).x != 0.0;
+    }
+    imageStore(outStatus, cell, vec4(invalid ? 1.0 : 0.0, 0.0, 0.0, 0.0));
+}

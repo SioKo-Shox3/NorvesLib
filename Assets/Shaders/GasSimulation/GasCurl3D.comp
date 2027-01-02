@@ -1,0 +1,36 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler3D uSolid;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D outCurl;
+
+vec3 GasCenterVelocity(ivec3 cell)
+{
+    vec3 velocity = texelFetch(uVelocityWork, GasCell(cell), 0).xyz;
+    float right = texelFetch(uVelocityWork, GasCell(cell + GasX), 0).x;
+    float top = texelFetch(uVelocityWork, GasCell(cell + GasY), 0).y;
+    float farFace = texelFetch(uVelocityWork, GasCell(cell + GasZ), 0).z;
+    return 0.5 * (velocity + vec3(right, top, farFace));
+}
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec3 curl = vec3(0.0);
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        vec3 dx = GasCenterVelocity(cell + GasX) - GasCenterVelocity(cell - GasX);
+        vec3 dy = GasCenterVelocity(cell + GasY) - GasCenterVelocity(cell - GasY);
+        vec3 dz = GasCenterVelocity(cell + GasZ) - GasCenterVelocity(cell - GasZ);
+        // 速度が半精度の上限でも収まるように、渦度に升目の一辺を掛けて 4 で割った値を保存する。
+        curl = vec3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / 8.0;
+    }
+    imageStore(outCurl, cell, vec4(curl, 0.0));
+}

@@ -1,0 +1,101 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uVelocity;
+layout(set = 0, binding = 4) uniform sampler3D uDensityTemperature;
+layout(set = 0, binding = 5) uniform sampler3D uVelocityForward;
+layout(set = 0, binding = 6) uniform sampler3D uScalarForward;
+layout(set = 0, binding = 7) uniform sampler3D uSolid;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image3D outVelocityWork;
+layout(set = 0, binding = 9, rg16f) uniform writeonly image3D outScalarWork;
+
+// 面を補間するときは、その面の反対側の升目も流体でなければ補正しない。
+bool GasCanCorrect(ivec3 origin, vec3 displacement, ivec3 face)
+{
+    vec3 last = vec3(GasSize()) - vec3(1.0);
+    if (!GasFinite(displacement) || any(lessThan(displacement, -vec3(origin))) ||
+        any(greaterThanEqual(displacement, last - vec3(origin))))
+    {
+        return false;
+    }
+    ivec3 base = origin + ivec3(floor(displacement));
+    for (int i = 0; i < 8; ++i)
+    {
+        ivec3 cell = base + ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        if (GasKind(uSolid, cell) != GasFluid || GasKind(uSolid, cell - face) != GasFluid)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+vec3 GasCorrect(sampler3D original, sampler3D forwardField, ivec3 cell, ivec3 face, vec3 a)
+{
+    float strength = uGrid.Params[2].x;
+    if (strength == 0.0 || !GasFinite(a))
+    {
+        return a;
+    }
+
+    // どの成分も格子番号は cell から始まり、追跡を始める位置だけが異なる。
+    vec3 p = vec3(cell) + vec3(0.5) - 0.5 * vec3(face);
+    vec3 back = GasDisplacement(uVelocity, p, -1.0);
+    vec3 forward = GasDisplacement(uVelocity, p, 1.0);
+    if (!GasCanCorrect(cell, back, face) || !GasCanCorrect(cell, forward, face))
+    {
+        return a;
+    }
+
+    vec3 b;
+    if (face.x == 0 && face.y == 0 && face.z == 0)
+    {
+        b = vec3(GasScalarSample(forwardField, uSolid, cell, forward, a.xy), 0.0);
+    }
+    else
+    {
+        // 各面に垂直な成分の補正結果だけを使う。
+        b = GasVelocityAt(forwardField, p + forward);
+    }
+    vec3 value = a + 0.5 * strength * (texelFetch(original, cell, 0).xyz - b);
+    ivec3 base = cell + ivec3(floor(back));
+    vec3 low = texelFetch(original, base, 0).xyz;
+    if (!GasFinite(low))
+    {
+        return a;
+    }
+    vec3 high = low;
+    for (int i = 1; i < 8; ++i)
+    {
+        vec3 sampleValue = texelFetch(original, base + ivec3(i & 1, (i >> 1) & 1, i >> 2), 0).xyz;
+        if (!GasFinite(sampleValue))
+        {
+            return a;
+        }
+        low = min(low, sampleValue);
+        high = max(high, sampleValue);
+    }
+    return vec3(GasClamp(value.x, low.x, high.x), GasClamp(value.y, low.y, high.y), GasClamp(value.z, low.z, high.z));
+}
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec3 a = texelFetch(uVelocityForward, cell, 0).xyz;
+    vec3 velocity = vec3(GasCorrect(uVelocity, uVelocityForward, cell, GasX, a).x,
+                         GasCorrect(uVelocity, uVelocityForward, cell, GasY, a).y,
+                         GasCorrect(uVelocity, uVelocityForward, cell, GasZ, a).z);
+    vec3 scalar = texelFetch(uScalarForward, cell, 0).xyz;
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        scalar = GasCorrect(uDensityTemperature, uScalarForward, cell, ivec3(0), scalar);
+    }
+    imageStore(outVelocityWork, cell, vec4(GasFixFaces(uSolid, cell, velocity), 0.0));
+    imageStore(outScalarWork, cell, vec4(scalar.xy, 0.0, 0.0));
+}

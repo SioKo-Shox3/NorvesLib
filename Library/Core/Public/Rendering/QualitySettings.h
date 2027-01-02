@@ -136,8 +136,9 @@ namespace NorvesLib::Core::Rendering
     // 気体の計算に使う領域数と圧力の反復倍率。各段の既定値は仮の値。
     struct QualityGasSettings
     {
-        uint32_t MaxActiveDomains = 4u; // 0 なら全領域を外す。
-        float PressureIterationScale = 1.0f;
+        uint32_t MaxActiveDomains = 4u; // 0 なら 2 次元の領域をすべて外す。
+        float PressureIterationScale = 1.0f; // 2 次元と 3 次元に共通の倍率。
+        uint32_t MaxActiveVolumes = 2u; // 0 なら 3 次元の領域をすべて外す。
     };
 
     struct QualityExtraKnobValue

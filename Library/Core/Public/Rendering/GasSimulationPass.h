@@ -17,7 +17,7 @@ namespace NorvesLib::Core::Rendering
     };
 
     /**
-     * @brief 主カメラからの距離と品質に応じて、GridSimulationPass が更新する気体の領域を選ぶ。
+     * @brief 主カメラからの距離、品質、画像の容量に応じて、GridSimulationPass が更新する 2 次元と 3 次元の気体の領域を選ぶ。
      * 格子の画像を公開するだけで描画は行わない。影（CSM・VSM）、RT の影と反射、RTGI、
      * ビジビリティバッファ、MegaGeometry の描画は変えず、速度と反応のマスクにも書き込まない。
      * パストレーサーの構成には含めない。
@@ -41,8 +41,26 @@ namespace NorvesLib::Core::Rendering
          * 最後の刻みの結果と開始時の画像を返す。読めるかどうかは bValid と bPreviousValid で調べる。
          */
         bool GetDomainState(Identity name, GasDomainState& outState) const;
+        /** @brief 同名の 2 次元の領域とは別に、3 次元の領域の状態を GetDomainState と同じ条件で返す。 */
+        bool GetVolumeState(Identity name, GasDomainState& outState) const;
 
     private:
+        struct DomainKey
+        {
+            Identity Name;
+            bool bVolume;
+
+            bool operator==(const DomainKey&) const = default;
+
+            struct Hasher
+            {
+                size_t operator()(const DomainKey& key) const
+                {
+                    return Identity::Hasher{}(key.Name) ^ static_cast<size_t>(key.bVolume);
+                }
+            };
+        };
+
         struct Registration
         {
             Identity GridName;
@@ -52,6 +70,7 @@ namespace NorvesLib::Core::Rendering
             float CellSizeMeters;
             uint32_t PressureIterations;
             uint32_t ResetSerial;
+            uint32_t Depth;
 
             bool IsRegistered(const GridSimulation& simulation) const
             {
@@ -60,16 +79,23 @@ namespace NorvesLib::Core::Rendering
         };
 
         void Update(const ViewRenderContext& context);
-        uint64_t GetMemoryBytes(const GasDomainDesc& desc);
-        void UpdateDomain(GridSimulation& simulation, const ViewRenderContext& context, const GasDomainDesc& desc);
+        bool GetState(DomainKey key, GasDomainState& outState) const;
+        template<typename TDomain>
+        uint64_t GetMemoryBytes(const TDomain& desc);
+        // 新しく登録したときだけ true を返す。大きさを変えて登録し直した場合も含む。
+        template<typename TDomain>
+        bool UpdateDomain(GridSimulation& simulation, const ViewRenderContext& context, const TDomain& desc);
 
         Container::TWeakPtr<GridSimulation> m_Simulation;
         QualityGasSettings m_Quality;
-        Container::UnorderedMap<Identity, Registration, Identity::Hasher> m_Active;
+        Container::UnorderedMap<DomainKey, Registration, DomainKey::Hasher> m_Active;
+        // 画像の容量が足りずに登録を外した領域。登録できるか、場面から消えるか、距離の上限を超えるまで覚える。
+        Container::VariableArray<DomainKey> m_StoppedByMemory;
         Container::UnorderedMap<uint64_t, uint64_t> m_MemoryBytesByResolution;
         Container::VariableArray<GasDomainCandidate> m_Candidates;
         Container::VariableArray<uint32_t> m_Selected;
         Container::VariableArray<uint32_t> m_Retained;
+        Container::VariableArray<uint32_t> m_NewlyStoppedByMemory;
 #if NORVES_ENABLE_LOGGING
         bool m_bLimitWarned = false;
 #endif

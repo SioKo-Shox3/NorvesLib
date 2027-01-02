@@ -1,0 +1,27 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uVelocityWork;
+layout(set = 0, binding = 4) uniform sampler3D uSolid;
+layout(set = 0, binding = 5, r32f) uniform writeonly image3D outDivergence;
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    float divergence = 0.0;
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        vec3 velocity = texelFetch(uVelocityWork, cell, 0).xyz;
+        float right = texelFetch(uVelocityWork, GasCell(cell + GasX), 0).x;
+        float top = texelFetch(uVelocityWork, GasCell(cell + GasY), 0).y;
+        float farFace = texelFetch(uVelocityWork, GasCell(cell + GasZ), 0).z;
+        divergence = ((right - velocity.x) + (top - velocity.y) + (farFace - velocity.z)) / uGrid.CellSizeMeters;
+    }
+    imageStore(outDivergence, cell, vec4(divergence, 0.0, 0.0, 0.0));
+}

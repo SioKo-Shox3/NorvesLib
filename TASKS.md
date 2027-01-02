@@ -849,7 +849,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR49 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR44-GAS-3D: 3次元の煙の計算を足す
-- status: doing
+- status: done
 - after: W9-WR44-GAS-2D, W8-WR40-GRID-3D
 - gr: WR44
 - done-when: (1) 2次元と同じ段を3次元で動かす（既定 64³、上限 128³）。(2) 遮る物は球・箱・カプセル。(3) 圧力の繰り返しの回数を品質の段で変える。(4) 領域ごとのメモリを記録に出す。煙の画像の合計は `GasSimulationLimits::MaxMemoryBytes` を、格子全体の画像の合計は `GridSimulationMemorySettings::LimitBytes` を超えない。格子全体の上限は `PlanGridSimulationMemory` の割り振りで守り、ほかの格子との合計が上限に入らないだけなら煙の登録を外さない。どちらの上限でも、合計が入らずに止まった領域は、容量が戻れば `MaxDistanceMeters`（既定 80 m）以内で再開する。(5) 計画書の「描画の項目に共通の完了条件」を満たす。

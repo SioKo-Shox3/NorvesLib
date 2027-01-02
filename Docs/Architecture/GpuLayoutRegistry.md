@@ -1207,10 +1207,13 @@ GPU の粒は描画拡張、世界の板は半透明の `ForwardPass`、画面�
 
 粒と板は速度バッファに書き込まない。GPU の粒は TAA 前に事前乗算で合成するときだけ、粒の不透明度と境界・距離による減衰を含めた被覆率を反応マスクに書く。世界の板は連番の絵を使うときだけ、絵の被覆率に板の不透明度を掛けて書く。画面用の板は反応マスクに書き込まない。
 
-## 20. GasSimulation の格子・段・定数・入力
+## 20. GasSimulation の格子・段・定数・入力（2 次元と 3 次元）
 
-2 次元の気体を `GridSimulation` で計算する。共通の定数と束縛は[第 18 節](#18-gridsimulation-の定数と束縛)を参照。
+`GridSimulation` で[2 次元の板](#板の座標と描画での読み方)と[3 次元の直方体](#直方体の座標と描画での読み方)の中の気体を計算する。共通の定数と束縛は[第 18 節](#18-gridsimulation-の定数と束縛)を参照。
 `GasSimulationTypes.cpp` の `BuildGasGridDomain` が格子と段を定め、`BuildGasFrameInput` が各フレームの入力を詰める。
+
+どちらも描画には速度と密度・温度差の画像を使う。`CurrentName` の末尾は `Velocity` と `DensityTemperature`、`PreviousName` の末尾は `PreviousVelocity` と `PreviousDensityTemperature`。
+1 フレームで複数の刻みを進めても、`Previous` は最後の刻みを始めた時点の画像を指す。`Current` と `Previous` が読めるかどうかは、それぞれ `bValid` と `bPreviousValid` で調べる。
 
 ### 板の座標と描画での読み方
 
@@ -1219,21 +1222,31 @@ GPU の粒は描画拡張、世界の板は半透明の `ForwardPass`、画面�
 シェーダーでは U、V がともに最小の角を原点とし、板上の位置を m で表す。x の範囲は 0〜W × h、y は 0〜H × h。
 GameThread が渡す源と遮る物の位置は板の中心が原点なので、C++ で `(W × h / 2, H × h / 2)` を足す。
 
-描画側は `GasSimulationPass::GetDomainState` で領域の状態を取得する。RenderGraph の公開名はすべて `GridSimulation.Gas.<領域名>.` で始まる。
-`CurrentName` の末尾は `Velocity` と `DensityTemperature`、`PreviousName` の末尾は `PreviousVelocity` と `PreviousDensityTemperature`。
-1 フレームで複数の刻みを進めても、`Previous` は最後の刻みを始めた時点の画像を指す。
-
-単独で画像メモリの上限を超える領域は、登録済みでも候補から外す。稼働数の上限が 0 でなければ、計算する領域に登録枠を割り当てる。
-残りの枠には停止中で距離の上限内にある登録済みの領域を近い順に残す。画像を残せるかどうかは[格子のメモリの割り当て](GridSimulation.md#画像を残す順番)で決まる。
-気体の領域では `bRequireInputEachUpdate` が `true` なので、停止中も含め、主カメラの更新ごとに `SetDomainInput` で入力を渡さないと登録が外れる。
-
+描画側は `GasSimulationPass::GetDomainState` で板の状態を取得する。RenderGraph の公開名は `GridSimulation.Gas.<領域名>.` で始まる。
 板上の位置を `uv = (x / (W × h), y / (H × h))` に直す。`DensityTemperature` は升目の中心の値なので、そのまま `uv` で読む。
 `Velocity` は成分ごとに面の位置が違う。左面の x 成分は `uv + (0.5 / W, 0)`、下面の y 成分は `uv + (0, 0.5 / H)` で読む。
 
+### 直方体の座標と描画での読み方
+
+直方体の中心は世界座標の `CenterMeters`。互いに直交する単位ベクトル U、V、W（W = U × V）がシェーダーの x、y、z（画像の幅、高さ、奥行き）にこの順に対応する。
+各方向の升目数 `Width`、`Height`、`Depth` を式では `W`、`H`、`D` と書く。式の `W` は幅の升目数を表し、軸 W は奥行きの向きを表す。升目の一辺は `h`（m）。
+`bWorldWindow = false` で窓の原点を (0, 0, 0) に固定するので、画像の z は世界の Y に限らず、軸 W に沿って増える。`GridSimulationGridState` の原点の欄は使わない。
+
+シェーダーでは U、V、W の座標がすべて最小になる角を原点とする。世界座標の点から `CenterMeters` を引き、各軸との内積を並べると、直方体の中心から測った位置（m）になる。
+これに `(W × h / 2, H × h / 2, D × h / 2)` を足すと、角から測った位置 `(x, y, z)` が得られる。GameThread が渡す源と遮る物の位置も中心が原点なので、C++ が入力に詰めるときに同じ量を足す。
+
+描画側は `GasSimulationPass::GetVolumeState` で直方体の状態を取得する。RenderGraph の公開名は `GridSimulation.GasVolume.<領域名>.` で始まる。
+`DensityTemperature` は升目の中心の値なので、`uvw = (x / (W × h), y / (H × h), z / (D × h))` でそのまま読む。
+`Velocity` の各成分はその軸の最小側の面に垂直な速度を表す。読む位置をその軸の正の向きにだけ半升ずらす。
+具体的には x 成分を `uvw + (0.5 / W, 0, 0)`、y 成分を `uvw + (0, 0.5 / H, 0)`、z 成分を `uvw + (0, 0, 0.5 / D)` で読む。
+縁でも `GasCommon3D.glsl` の `GasFaceSample` と同じ補間をするには、ずらす前にその軸の座標だけを升目単位で 1〜（その軸の升目数 − 1）に収める。
+
 ### 領域ごとの格子とメモリ量
 
-全格子の初期値と境界値は 0。縮小は `DownsampleShift` の値で、`s` は `W >> s` と `H >> s` がともに 8 以上になる 0〜3 の最大値。
+全格子の初期値と境界値は 0。縮小は `DownsampleShift` の値。`s` は縮小後の各辺がすべて 8 升以上になる 0〜3 の最大値で、2 次元では `W >> s` と `H >> s`、3 次元ではさらに `D >> s` を調べる。
 同じ段で読み書きする格子だけが画像を 2 枚持つ。補間に使う刻みの開始時の値は専用の格子に保存する。
+
+2 次元の格子は次のとおり。
 
 | 格子名 | 形式 | 縮小 | `bKeepPrevious` | 枚数 | 中身と単位 |
 |---|---|---|---|---|---|
@@ -1251,13 +1264,33 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | `Divergence` | `R32F` | 0 | `false` | 1 | 升目の速度の発散（1/s） |
 | `Status` | `R16F` | s | `false` | 2 | 0 は正常、1 は有限でない値があることを示す |
 
-13 個の格子で画像は計 17 枚。幅 `W`、高さ `H` の画像 15 枚で 1 升目あたり 64 バイト、`Status` の 2 枚で縮小後の 1 升目あたり 4 バイトを使う。
+13 個の格子で画像は計 17 枚。2 次元では幅 `W`、高さ `H` の画像 15 枚で 1 升目あたり 64 バイト、`Status` の 2 枚で縮小後の 1 升目あたり 4 バイトを使う。
 既定の 128 × 128 では `s = 3` なので、1 領域の合計は `64 × 128 × 128 + 4 × 16 × 16 = 1,049,600` バイト（1025 KiB）。
+
+3 次元では全格子が 3 次元の画像を使う。格子名、縮小、`bKeepPrevious`、枚数は 2 次元と同じ。形式か中身が変わる格子だけを次に示す。
+
+| 格子名 | 形式 | 中身と単位 |
+|---|---|---|
+| `Velocity` | `RGBA16F` | xyz は U、V、W の各軸の最小側の面に垂直な速度（m/s）、w は 0 |
+| `PreviousVelocity` | `RGBA16F` | 刻みの開始時の `Velocity` |
+| `Solid` | `RGBA16F` | xyz は遮る物の速度（m/s）、w は種類（0 は流体、1 は遮る物、2 は開いた縁） |
+| `VelocityWork` | `RGBA16F` | 計算途中の面の速度（m/s） |
+| `VelocityForward` | `RGBA16F` | 前へ 1 回移流した面の速度（m/s） |
+| `Curl` | `RGBA16F` | xyz は升目の中心の h × 渦度 ÷ 4（m/s）、w は 0 |
+
+3 次元では縮小しない画像 15 枚で 1 升目あたり 88 バイト、`Status` の 2 枚で縮小後の 1 升目あたり 4 バイトを使う。
+1 領域の合計は `88 × W × H × D + 4 × (W >> s) × (H >> s) × (D >> s)` バイト。
+64³ で 23,070,720 バイト（約 22.0 MiB）、128³ で 184,565,760 バイト（約 176.0 MiB）になる。
+
+3 次元の `Curl` に渦度をそのまま書くと、許容範囲内の設定（`h = 0.001 m`、速度 1000 m/s）でも 16 ビット浮動小数点の上限を超えることがある。
+16 ビットで表せる有限な速度は各成分の絶対値が最大 65,504。升目の中心での速度差から h × 渦度を求めると、各成分の絶対値は最大 131,008 になる。
+4 で割れば最大 32,752 に収まり、速度が有限なら保存した値も必ず有限になる。
 
 ### 1 刻みの段と束縛順
 
-表の上から順に `Assets/Shaders/GasSimulation/<段名>.comp` を実行する。各段では読む格子に続けて書く格子を並べ、表の順に binding 3 から割り当てる。
-読み取りはすべて `Current`。段ごとの定数（binding 1）は空。1 刻みの dispatch は圧力の反復回数 ＋ 13 回（既定 53 回）。
+表の上から順に、2 次元では `Assets/Shaders/GasSimulation/<段名>.comp`、3 次元では `Assets/Shaders/GasSimulation/<段名>3D.comp` を実行する。
+3 次元の段名と束縛順は 2 次元と同じ。各段では読む格子に続けて書く格子を並べ、表の順に set 0 の binding 3 から割り当てる。
+読み取りはすべて `Current`。段ごとの定数（binding 1）は空。
 
 | 段名 | 読む格子 | 書く格子 | 回数 |
 |---|---|---|---|
@@ -1268,22 +1301,25 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | `GasCurl` | VelocityWork, Solid | Curl | 1 |
 | `GasForces` | VelocityWork, ScalarWork, Curl, Solid | VelocityWork | 1 |
 | `GasDivergence` | VelocityWork, Solid | Divergence | 1 |
-| `GasPressure` | Pressure, Divergence, Solid | Pressure | `PressureIterations`（既定 40） |
+| `GasPressure` | Pressure, Divergence, Solid | Pressure | `PressureIterations`（既定 40、品質の倍率を掛ける） |
 | `GasProject` | VelocityWork, Pressure, Solid | VelocityWork | 1 |
 | `GasCheckFinite` | VelocityWork, ScalarWork, Pressure | Status | 1 |
-| `GasSpreadStatus` | Status | Status | 2 |
+| `GasSpreadStatus` | Status | Status | 2 次元は 2、3 次元は 3 |
 | `GasKeepPrevious` | Velocity, DensityTemperature, Status | PreviousVelocity, PreviousDensityTemperature | 1 |
 | `GasPublish` | VelocityWork, ScalarWork, Pressure, Status | Velocity, DensityTemperature, Pressure | 1 |
 
+ワークグループは 2 次元では 8 × 8 × 1、3 次元では 4 × 4 × 4。1 刻みの dispatch は 2 次元で圧力の反復回数 ＋ 13 回、3 次元で反復回数 ＋ 14 回（反復 40 回ならそれぞれ 53 回、54 回）。
+
 `GasCheckFinite` は速度・密度・温度差・圧力に NaN や無限大があれば `Status` に 1 を書く。
-渦度は計算の途中で使う値で、刻みごとに読み取る前に書き直し、`R32F` では速度が有限なら渦度も必ず有限になるため、個別に調べる必要はない。
-`GasSpreadStatus` が行、列の順で判定を領域全体に広げる。正常なら `GasKeepPrevious` が刻みの開始時の値を写し、`GasPublish` が計算結果を書き込む。
+`Curl` は刻みごとに読む前に書き直す。速度が有限なら、2 次元の `R32F` の渦度も 3 次元の h × 渦度 ÷ 4 も有限なので、個別には調べない。
+`GasSpreadStatus` は 2 次元では x、y の順に、3 次元では x、y、z の順に判定を領域全体に広げる。
+正常なら `GasKeepPrevious` が刻みの開始時の値を写し、`GasPublish` が計算結果を書き込む。
 1 升でも異常があれば、同じ刻みで `GasKeepPrevious` は補間元の 2 枚を、`GasPublish` は速度・密度・温度差と圧力を領域全体で 0 に戻す。
 判定と初期化は GPU 内で完結し、次の刻みから源が再び働く。
 
 ### 領域の定数 `uGrid.Params`
 
-`GridSettings` が詰める 16 個の `float` を、シェーダーは 4 個の `vec4` として読む。
+`GridSettings` が詰める 16 個の `float` を、シェーダーは binding 0 の 4 個の `vec4` として読む。3 次元でも `Params[2].z` までは 2 次元と同じ。
 
 | 位置 | 名前 | 意味 |
 |---|---|---|
@@ -1297,8 +1333,9 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | `Params[2].x` | `MacCormackStrength` | 移流の補正の強さ（0〜1、0 で補正なし） |
 | `Params[2].y` | `PressureWarmStart` | 前の刻みの q を初期推定に使う割合（0〜0.99） |
 | `Params[2].z` | `MaxSpeed` | 速度の各成分の絶対値の上限（m/s） |
-| `Params[2].w` | `ClosedSides` | 閉じる縁のビットの和を `float` に変換した値。x 最小は 1、x 最大は 2、y 最小は 4、y 最大は 8 |
-| `Params[3].xyzw` | 予約 | すべて 0 |
+| `Params[2].w` | `ClosedSides` | 閉じる縁のビットの和を `float` に変換した値。x 最小は 1、x 最大は 2、y 最小は 4、y 最大は 8。3 次元ではさらに z 最小は 16、z 最大は 32 |
+| `Params[3].x` | `UpW` | 3 次元では世界の上向き（+Y）と軸 W の内積。2 次元では予約（0） |
+| `Params[3].yzw` | 予約 | すべて 0 |
 
 外周の 1 升分は、対応するビットが立っていれば静止した壁、立っていなければ開いた縁になる。角では閉じた縁を優先する。
 圧力を求めるときは、開いた縁を q = 0 として隣の升目の数に含め、壁は除く。壁に接する面では壁を横切る速度を 0 にする。
@@ -1306,8 +1343,11 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 
 ### 入力 `GridInputs[i].Data`
 
-遮る物、源の順に並べる。各欄は x、y、z、w の順で、欄全体の 0 は全成分が 0 であることを示す。
-位置と長さは m、速度は m/s、温度差は K、角速度は rad/s。回転角 θ と角速度は U から V に回る向きを正とする。
+binding 2 に遮る物、源の順に並べる。各欄は x、y、z、w の順で、欄全体の 0 は全成分が 0 であることを示す。
+位置と長さは m、速度は m/s、温度差は K、角速度は rad/s。源の変化率は目標に近づける速さ（1/s）で、0 なら源はその値を変えない。ぼかし幅の割合は 0〜1。
+C++ は源の半径を h 以上にする。`GasObstacles` は升目の中心で並進と回転の速度を足し、各成分を `-MaxSpeed` から `+MaxSpeed` の範囲に収めて `Solid` に書く。
+
+2 次元では回転角 θ と角速度は U から V に回る向きを正とする。C++ は円の半径と箱の各辺の半分の長さをそれぞれ 0.71 × h 以上にする。
 
 | 種類 | `Data[0]` | `Data[1]` | `Data[2]` | `Data[3]` |
 |---|---|---|---|---|
@@ -1315,6 +1355,42 @@ GameThread が渡す源と遮る物の位置は板の中心が原点なので、
 | 円 | 2, 中心 x, 中心 y, 半径 | 速度 x, 速度 y, 角速度, 0 | 0 | 0 |
 | 箱 | 3, 中心 x, 中心 y, 0 | 速度 x, 速度 y, 角速度, 0 | 幅の半分, 高さの半分, cos θ, sin θ | 0 |
 
-源の変化率は目標に近づける速さ（1/s）で、0 なら源はその値を変えない。ぼかし幅の割合は 0〜1。
-C++ は源の半径を h 以上、円の半径、箱の幅の半分、高さの半分をそれぞれ 0.71 × h 以上にする。
-`GasObstacles` は升目の中心で並進と回転の速度を足し、各成分を `-MaxSpeed` から `+MaxSpeed` の範囲に収めて `Solid` に書く。
+3 次元では位置、速度、角速度を領域の座標で表す。C++ は球・カプセルの半径と箱の各辺の半分の長さをそれぞれ 0.87 × h 以上にする。
+
+| 種類 | `Data[0]` | `Data[1]` | `Data[2]` | `Data[3]` |
+|---|---|---|---|---|
+| 源 | 1, 中心 xyz | 目標速度 xyz, 半径 | 目標密度, 目標温度差, 速度の変化率, 密度の変化率 | 温度差の変化率, ぼかし幅 ÷ 半径, 0, 0 |
+| 箱 | 3, 中心 xyz | 並進速度 xyz, 幅の半分 | 角速度 xyz, 高さの半分 | 回転 p xyz, 奥行きの半分 |
+| 球・カプセル | 4, 中心 xyz | 並進速度 xyz, 半径 | 角速度 xyz, 0 | 軸の半分 a xyz, 0 |
+
+カプセルは `中心 − a` と `中心 + a` を結ぶ線分から半径以内の範囲を占める。ベクトル `a` の向きは局所座標の +Y 軸を領域の座標へ回した向きで、長さは両端の半球の中心を結ぶ線分の半分。球は `a = (0, 0, 0)` のカプセルとして渡す。
+
+箱の局所座標から領域の座標への回転を単位四元数 `(x, y, z, w)` で表す。C++ は `w ≥ 0` になるように四元数全体の符号をそろえ、`p = (x, y, z) ÷ (1 + w)` を渡す。
+元の四元数は `(x, y, z) = 2p ÷ (1 + |p|²)`、`w = (1 − |p|²) ÷ (1 + |p|²)` で求まる。シェーダーは xyz の符号を反転した逆回転で、升目の中心を箱の局所座標に戻して内外を判定する。
+どの形でも、遮る物の中心から升目の中心までのベクトルを `r` とすると、その位置での速度は `並進速度 + 角速度 × r`（× は外積）になる。
+
+### 計算する領域の選び方と画像のメモリ
+
+同時に計算する領域の数は 2 次元では `MaxActiveDomains`、3 次元では `MaxActiveVolumes` で制限する。それぞれ場面と品質で同じ名前の値を比べ、小さい方を使う。
+主カメラから領域までの距離の上限 `MaxDistanceMeters` と、登録済みの領域の距離を割り引く割合 `HysteresisRatio` は両方に共通する。
+
+画像のメモリには 2 つの上限があり、守る側が違う。
+
+- 気体の画像の合計は場面の `MaxMemoryBytes`（既定 384 MiB、仮の値）を超えない。`GasSimulationPass` が次の手順で近い順に割り当て、入らない領域は登録を外して画像を手放す。
+- 格子全体の画像の合計は `GridSimulationMemorySettings::LimitBytes` を超えない。`GridSimulation` が全部の領域の画像を割り当てる。ほかの格子との合計が入らないだけなら、手放すのは画像だけで、気体の登録は残る。
+
+格子全体の容量が足りないときに残る画像は、近い順ではなく[画像を残す順番](GridSimulation.md#画像を残す順番)で決まる。そのため、近い煙より遠い煙の画像が残る場合がある。
+
+`GasSimulationPass` は次の順に領域を選ぶ。
+
+1. 単独で `MaxMemoryBytes` か `LimitBytes` を超える領域は登録済みでも候補から外す。それより遠い領域の選択は妨げない。
+2. 距離の条件を満たす計算対象の領域を 2 次元と 3 次元で 1 列にまとめ、登録済みの領域の距離を割り引いて近い順に登録枠と `MaxMemoryBytes` を割り当てる。
+   数の上限に達した種類は飛ばす。登録枠が尽きるか、次の領域が残りのメモリに入らなければ、そこで割り当てを終え、それより遠い領域も動かさない。
+3. 残った枠とメモリの範囲で、停止中の登録済み領域の画像を近い順に残す。対象は距離の上限内にある領域に限る。
+
+どちらの上限でも、メモリが足りずに止まった領域は、容量が戻れば `MaxDistanceMeters` 以内で再開する。登録を外した領域は名前と次元を覚えておき、再開の距離だけを登録済みの領域と同じにする。
+登録し直したとき、場面から消えたとき、`MaxDistanceMeters` を超えたときに忘れる。空の場面を受け取ったときと、パスを終了したときは全部忘れる。
+数の上限・登録枠・距離が理由で外れた領域は覚えない。未登録の領域と同じく、`MaxDistanceMeters × (1 - HysteresisRatio)`（既定 72 m）以内に入ると動き始める。
+
+領域を登録するときに、その領域の画像の大きさと、気体の画像の合計と上限をログに出す。Release では出さない。
+気体の領域では `bRequireInputEachUpdate` が `true` なので、停止中も含め、主カメラの更新ごとに `SetDomainInput` で入力を渡さないと登録が外れる。

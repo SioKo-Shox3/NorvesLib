@@ -1,0 +1,40 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3) uniform sampler3D uVelocity;
+layout(set = 0, binding = 4) uniform sampler3D uDensityTemperature;
+layout(set = 0, binding = 5) uniform sampler3D uSolid;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D outVelocityForward;
+layout(set = 0, binding = 7, rg16f) uniform writeonly image3D outScalarForward;
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    vec3 center = vec3(cell) + vec3(0.5);
+    vec3 velocity;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        vec3 face = center - 0.5 * vec3(GasAxis(axis));
+        vec3 back = GasDisplacement(uVelocity, face, -1.0);
+        velocity[axis] = GasFaceSample(uVelocity, face + back, axis);
+    }
+    vec2 scalar = vec2(0.0);
+    vec2 original = texelFetch(uDensityTemperature, cell, 0).xy;
+    if (GasKind(uSolid, cell) == GasFluid)
+    {
+        vec3 back = GasDisplacement(uVelocity, center, -1.0);
+        scalar = GasScalarSample(uDensityTemperature, uSolid, cell, back, original);
+    }
+
+    // 移流元が別の升目でも、現在の升目の異常値を失わない。
+    vec3 previous = texelFetch(uVelocity, cell, 0).xyz;
+    velocity = GasFinite(previous) ? GasFixFaces(uSolid, cell, velocity) : previous;
+    imageStore(outVelocityForward, cell, vec4(velocity, 0.0));
+    imageStore(outScalarForward, cell, vec4(GasFinite(original) ? scalar : original, 0.0, 0.0));
+}

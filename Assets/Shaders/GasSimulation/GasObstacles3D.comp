@@ -1,0 +1,63 @@
+﻿#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "GasSimulation/GasCommon3D.glsl"
+
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image3D outSolid;
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID.xyz);
+    if (!GridCellInBounds(cell))
+    {
+        return;
+    }
+
+    ivec3 last = GasSize() - ivec3(1);
+    int edges = (cell.x == 0 ? 1 : 0) | (cell.x == last.x ? 2 : 0)
+              | (cell.y == 0 ? 4 : 0) | (cell.y == last.y ? 8 : 0)
+              | (cell.z == 0 ? 16 : 0) | (cell.z == last.z ? 32 : 0);
+    int closed = int(uGrid.Params[2].w);
+    float kind = edges == 0 ? GasFluid : ((edges & closed) != 0 ? GasSolid : GasOpen);
+    vec4 result = vec4(0.0, 0.0, 0.0, kind);
+    vec3 center = (vec3(cell) + vec3(0.5)) * uGrid.CellSizeMeters;
+    for (uint i = 0u; i < uGrid.InputCount; ++i)
+    {
+        vec4 shape = GridInputs[i].Data[0];
+        if (shape.x != 3.0 && shape.x != 4.0)
+        {
+            continue;
+        }
+        vec4 motion = GridInputs[i].Data[1];
+        vec4 angular = GridInputs[i].Data[2];
+        vec4 geometry = GridInputs[i].Data[3];
+        vec3 r = center - shape.yzw;
+        bool inside;
+        if (shape.x == 3.0)
+        {
+            // 箱の回転を四元数に戻し、逆回転で中心からの位置を箱の座標に直す。
+            vec3 p = geometry.xyz;
+            float p2 = dot(p, p);
+            vec3 q = -2.0 * p / (1.0 + p2);
+            float w = (1.0 - p2) / (1.0 + p2);
+            vec3 t = 2.0 * cross(q, r);
+            vec3 local = r + w * t + cross(q, t);
+            inside = abs(local.x) <= motion.w && abs(local.y) <= angular.w && abs(local.z) <= geometry.w;
+        }
+        else
+        {
+            // カプセルの軸上で最も近い点を求める。球では軸の長さが 0 なので中心を使う。
+            vec3 a = geometry.xyz;
+            float a2 = dot(a, a);
+            float along = a2 > 0.0 ? clamp(dot(r, a) / a2, -1.0, 1.0) : 0.0;
+            vec3 offset = r - along * a;
+            inside = dot(offset, offset) <= motion.w * motion.w;
+        }
+        if (inside)
+        {
+            vec3 velocity = motion.xyz + cross(angular.xyz, r);
+            float maxSpeed = uGrid.Params[2].z;
+            result = vec4(clamp(velocity, vec3(-maxSpeed), vec3(maxSpeed)), GasSolid);
+        }
+    }
+    imageStore(outSolid, cell, result);
+}
