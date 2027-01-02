@@ -64,8 +64,8 @@ namespace NorvesLib::Core::Simulation
 
     enum class LiquidSourceMode : uint8_t
     {
-        Continuous, // StartTime 以上 EndTime 未満の間、形の中を粒で満たし続ける。
-        Once        // StartTime 以後の最初の歩で 1 回だけ満たす。
+        Continuous, // 歩の開始時刻が StartTime 以上 EndTime 未満なら、形の中を粒で満たす。
+        Once        // StartTime ちょうどに 1 回だけ満たす。源を置いた時点で過ぎていれば次の歩で満たす。
     };
 
     struct LiquidSource
@@ -78,8 +78,8 @@ namespace NorvesLib::Core::Simulation
         LiquidVector3 Direction{0.0, -1.0, 0.0}; // 出す向き。既定は下向き。長さは 0 以外とし、箱では +Z 軸に使う。
         LiquidVector3 Up{0.0, 1.0, 0.0};        // 箱の +Y 軸の目安。Direction と平行なら別の軸を選ぶ。
         double Speed = 0.0;                      // 出す速さ（m/s）。0 以上で、既定は静止。
-        double StartTime = 0.0;                  // 開始時刻。既定は計算開始時。
-        double EndTime = 0.0;                    // Continuous のみ。StartTime 以上。既定では出す期間が空になる。
+        double StartTime = 0.0;                  // 放出を始める時刻で歩を区切る。既定は計算開始時。
+        double EndTime = 0.0;                    // Continuous のみ。StartTime 以上で、同値なら放出しない。ここでは歩を区切らない。
     };
 
     /// 密度は 1 に固定する。圧力には「時間刻み ÷ 密度」を掛けておく。
@@ -173,9 +173,11 @@ namespace NorvesLib::Core::Simulation
         [[nodiscard]] LiquidResult SetSources(Container::Span<const LiquidSource> sources);
 
         /// 粒の速さから maxTimeStep 以下の刻みを決め、1 歩進める。
+        /// 次の放出の StartTime で歩を区切る。EndTime では区切らない。
         [[nodiscard]] LiquidStepResult Step(double maxTimeStep);
 
         /// ちょうど duration 秒進むまで歩を繰り返す。
+        /// Step と同じく放出の StartTime で歩を区切り、EndTime では区切らない。
         [[nodiscard]] LiquidStepResult Advance(double duration);
 
         [[nodiscard]] bool IsInitialized() const noexcept;

@@ -58,6 +58,24 @@ namespace NorvesLib::Core::Simulation
             return sum;
         }
 
+        const LiquidSource* FindNextSource(const LiquidSolverState& state) noexcept
+        {
+            const LiquidSource* next = nullptr;
+            for (size_t i = 0; i < state.Sources.size(); ++i)
+            {
+                const auto& source = state.Sources[i];
+                if (source.StartTime <= state.ElapsedTime || (next && source.StartTime >= next->StartTime))
+                {
+                    continue;
+                }
+                if (source.Mode == LiquidSourceMode::Once ? state.SourceFired[i] == 0 : source.EndTime > source.StartTime)
+                {
+                    next = &source;
+                }
+            }
+            return next;
+        }
+
         bool ChooseTimeStep(const LiquidSolverState& state, double limit, bool bSplitLast, double& dt) noexcept
         {
             const auto& config = state.Config;
@@ -325,7 +343,14 @@ namespace NorvesLib::Core::Simulation
             return outflow == 0 || particles.Compact({keep.data(), count});
         }
 
-        LiquidResult SimulateStep(LiquidSolverState& state, double limit, bool bSplitLast, LiquidStepResult& result)
+        struct StepLimit
+        {
+            double Duration;
+            const LiquidSource* NextSource;
+            bool bSplitLast;
+        };
+
+        LiquidResult SimulateStep(LiquidSolverState& state, const StepLimit& limit, LiquidStepResult& result)
         {
             const auto& config = state.Config;
             const LiquidParallel parallel{config.Jobs, config.BandSize};
@@ -354,16 +379,25 @@ namespace NorvesLib::Core::Simulation
                 }
             }
 
+            // 放出は歩の初めに判定するので、次の源が始まる時刻をまたがない。
+            const auto* next = limit.NextSource;
+            const double untilStart = next ? next->StartTime - state.ElapsedTime : limit.Duration;
             double dt;
-            if (!ChooseTimeStep(state, limit, bSplitLast, dt))
+            if (!ChooseTimeStep(state, (std::min)(limit.Duration, untilStart), limit.bSplitLast, dt))
             {
                 return LiquidResult::NumericalFailure;
             }
             double correction = state.TimeCorrection;
-            const double elapsed = AddTime(state.ElapsedTime, dt, correction);
+            double elapsed = AddTime(state.ElapsedTime, dt, correction);
             if (!std::isfinite(elapsed))
             {
                 return LiquidResult::NumericalFailure;
+            }
+            // 加算の丸めだけで開始時刻に届いた場合も、次の歩に補正を持ち越さない。
+            if (next && (dt == untilStart || elapsed >= next->StartTime))
+            {
+                elapsed = next->StartTime;
+                correction = 0.0;
             }
             if (particles.Count() != 0)
             {
@@ -405,12 +439,12 @@ namespace NorvesLib::Core::Simulation
             return LiquidResult::Success;
         }
 
-        LiquidStepResult StepOnce(LiquidSolverState& state, double limit, bool bSplitLast) noexcept
+        LiquidStepResult StepOnce(LiquidSolverState& state, const StepLimit& limit) noexcept
         {
             LiquidStepResult result;
             try
             {
-                result.Result = SimulateStep(state, limit, bSplitLast, result);
+                result.Result = SimulateStep(state, limit, result);
             }
             catch (const std::bad_alloc&)
             {
@@ -442,7 +476,7 @@ namespace NorvesLib::Core::Simulation
         {
             return {LiquidResult::InvalidTimeStep};
         }
-        return StepOnce(*m_State, maxTimeStep, false);
+        return StepOnce(*m_State, {maxTimeStep, FindNextSource(*m_State), false});
     }
 
     LiquidStepResult LiquidSolver::Advance(double duration)
@@ -461,18 +495,24 @@ namespace NorvesLib::Core::Simulation
         }
 
         LiquidStepResult total;
-        const double end = m_State->ElapsedTime + duration;
+        const double begin = m_State->ElapsedTime;
+        const double end = begin + duration;
         if (!std::isfinite(end))
         {
             m_State->bFailed = true;
             return {LiquidResult::NumericalFailure};
         }
+        // 開始時刻に合わせた後は、刻みの合計と実際の時刻に丸めの差が出る。
+        // 区切りのある区間だけ、実際の時刻から残りを求める。
+        const auto* source = FindNextSource(*m_State);
+        const bool bHasStart = source && source->StartTime <= end;
+        const double target = bHasStart ? end : duration;
+        double time = bHasStart ? begin : 0.0;
         double correction = 0.0;
-        // 通常の歩は MinTimeStep 以上進む。残りがその 2 倍未満なら二等分しても次の歩で終わる。
-        while (total.TimeStep < duration)
+        while (time < target)
         {
-            const double remaining = duration - total.TimeStep;
-            const auto step = StepOnce(*m_State, remaining, true);
+            const double remaining = target - time;
+            const auto step = StepOnce(*m_State, {remaining, source, true});
             total.Result = step.Result;
             total.ParticleCount = step.ParticleCount;
             total.EmittedCount += step.EmittedCount;
@@ -488,8 +528,9 @@ namespace NorvesLib::Core::Simulation
                 return total;
             }
             ++total.StepCount;
-            const double next = AddTime(total.TimeStep, step.TimeStep, correction);
-            if (step.TimeStep == remaining || next >= duration)
+            const double next = bHasStart ? m_State->ElapsedTime : AddTime(time, step.TimeStep, correction);
+            // 残りと刻みが丸めで等しくても、終端の直前にある開始時刻からもう 1 歩進める。
+            if (next >= target || (step.TimeStep == remaining && (!source || source->StartTime >= end)))
             {
                 total.TimeStep = duration;
                 // 指定区間の終端を優先する。時刻を合わせ直したときは以前の補正を持ち越さない。
@@ -500,14 +541,19 @@ namespace NorvesLib::Core::Simulation
                 }
                 break;
             }
-            if (next <= total.TimeStep)
+            if (next <= time)
             {
-                // 桁落ちで残り時間が減らなくなった場合は、同じ歩を繰り返さない。
+                // 残り時間の基準が進まなければ、同じ歩を繰り返さない。
                 m_State->bFailed = true;
                 total.Result = LiquidResult::NumericalFailure;
                 return total;
             }
-            total.TimeStep = next;
+            time = next;
+            total.TimeStep = bHasStart ? time - begin : time;
+            if (source && m_State->ElapsedTime == source->StartTime)
+            {
+                source = FindNextSource(*m_State);
+            }
         }
         return total;
     }
