@@ -40,6 +40,37 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] bool RejectFbxModelSourceFile(const std::filesystem::path& path,
                                               Core::Container::AnsiString& error);
 
+    // ノード変換と取り込み設定の適用に使うため、UV の領域も持つ。
+    struct GltfSequenceVertex
+    {
+        float Position[3] = {};
+        float Normal[3] = {};
+        float TexCoord[2] = {}; // 常に 0
+        float Velocity[3] = {}; // 属性がなければ 0
+    };
+
+    struct GltfSequenceFrameOptions
+    {
+        Core::Container::AnsiStringView VelocityAttribute;
+        uint32_t MaxVertexCount = 0;
+        uint32_t MaxTriangleCount = 0;
+        uint64_t MaxInputBytes = 0; // 本体と外部バッファの合計バイト数の上限
+    };
+
+    struct GltfSequenceFrame
+    {
+        Core::Container::VariableArray<GltfSequenceVertex> Vertices;
+        Core::Container::VariableArray<uint32_t> Indices; // 時計回りが表
+        bool bHasVelocity = false;
+        uint64_t SourceHash = 0; // 本体と外部バッファのハッシュ
+    };
+
+    // ノード変換を適用した 1 フレームを返す。成功したときだけ out を置き換える。
+    [[nodiscard]] bool ReadGltfSequenceFrame(Core::Container::Span<const uint8_t> source,
+                                             const std::filesystem::path& sourcePath,
+                                             const GltfSequenceFrameOptions& options, GltfSequenceFrame& out,
+                                             Core::Container::AnsiString& error);
+
     struct ClipOptimizeCookOptions;
     struct SkeletalBvhCookRequest;
     struct SkeletalBvhCookResult;

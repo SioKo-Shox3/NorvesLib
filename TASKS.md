@@ -801,7 +801,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR50 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR48-APIC: 焼き付け用の液体の計算（APIC）を CPU で作る
-- status: todo
+- status: done
 - gr: WR48
 - done-when: (1) `Library/Core/Public/Simulation/LiquidSolver.h` に、粒と格子を組み合わせた液体の計算（APIC）を置く。源（形・向き・速さ・時間）、遮る物（符号付き距離の関数）、重力、開いた境を持つ。(2) 圧力は、前処理つきの共役勾配法で解く。(3) 粒の数の偏りを直す処理を持つ。(4) 決定的で、スレッド数で結果が変わらない（足し合わせの順番を固定する）。(5) 1 歩の刻みを速さから決める。(6) 描画・AssetCook に頼らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -828,7 +828,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR47 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR51-GLTF-SEQUENCE: 連番の glTF から `nvvat` を焼く
-- status: todo
+- status: done
 - after: W9-WR50-NVVAT-FORMAT
 - gr: WR51
 - done-when: (1) `AssetCook` が、番号付きの glTF/GLB の列を読み、`nvvat` に焼く。位置・法線・（あれば）速さの属性を使い、速さが無ければ 0 にして警告する。(2) 座標系と縮尺は、既存の取り込みの設定に従う。(3) 欠けた番号・大きさの上限を超えたフレームは、番号を添えて誤りにする。(4) 手順を文書に書く（ほかの道具で流体を計算して書き出すときの条件を含む）。
@@ -13346,7 +13346,7 @@ TASK にした理由（判断の根拠）:
 - from: W0-WR02-CANOPY-DENSITY
 
 ## W0-WR00-TERRAIN-LAYERS-P1: `Scripts/CookAssets.ps1` が、地形の層のソース（`Tools/AssetCook/TerrainLayers/`）を変えたときも、地形スペックから作る区画を焼き直すようにする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の、NVTRN の区画（`generate` が `terrain-tile:nvtrn:` で始まる項目）の変更検出に使うソースの並びに、`Tools/AssetCook/TerrainLayers/` の直下の `.cpp` と `.h` を全部入れる。ファイル名は並べて書かず、`Initialize-NvtrnTerrainStampSources` が EXR のソースを足しているのと同じ形で、フォルダを読んで名前順に足す。後のタスクが層のファイルを足しても、このスクリプトを直さずに検出の対象になる。フォルダにソースが 1 つも無ければ、理由を出して止める。
   (2) 層の計算が呼ぶ `Tools/AssetCook/TerrainMasks.cpp` と `Tools/AssetCook/TerrainMasks.h` も `$NvtrnTerrainStampSourcePaths` に足す。
   (3) これらのファイルの中身を変える・足す・消すのどれでも、NVTRN の区画の `terrain_stamp` が変わり、`-Force` なしで焼き直しになる。`-CheckStamps` では `stale` と出る。焼く前に AssetCook の exe がソースより古くないかを見る検査（`Assert-TerrainCookExecutableCurrent`）も、同じ並びを使って新しいファイルを調べる。
@@ -13389,7 +13389,7 @@ TASK にした理由（判断の根拠）:
   - 人が後で見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
 
 ## W1-WR06-GRASS-APPLY-P1: 草の一部が変わったとき、タイルの選別に使う密度の最大値を、変わったチャンクだけ求め直す
-- status: todo
+- status: done
 - after: W1-WR06-CHUNK-REVISION
 - done-when: (1) `GrassTileSelector::UpdateDensityCache` が、前回求めた最大値をチャンクの座標と版（`GrassFieldChunkRenderData::ContentRevision`）と一緒に持つ。場の番号（`FieldId`）と LayerA の解像度が前回と同じなら、座標と版が一致するチャンクの最大値を使い回し、画素を読むのは追加されたチャンクと版が変わったチャンクだけにする。
   (2) チャンクの追加や除去で一覧の位置がずれても、最大値が別のチャンクに付かない。除去されたチャンクの値は残さない。
@@ -13569,3 +13569,12 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: W8-WR40-GRID-3D
 - notes: コードを読んで確かめた。アプリでは動かしていない。原因: コンストラクタが例外で抜けるとデストラクタは呼ばれないので、`m_image` と `m_memory` に入れた生のハンドルを誰も破棄しない。提案にあるビューの作成の失敗のほか、メモリの割り当ての失敗（`VulkanTexture.cpp:541`）でも画像が残る。例外を受け止めて描画を続ける呼び出し側があり（例: `WorldFieldPass.cpp:147` はパスを無効にして続ける）、その場合は残った分が終了まで解放されない。この不具合は 3 次元の格子を足す前からあり、2 次元の画像でも起きる。作成に失敗した画像はまだ GPU に提出されていないので、遅延の破棄の列へ積まず、その場で破棄してよい。両方のファイルは UTF-8（BOM 付き）で、CRLF と LF の行が混ざっているので、触らない行の行末を変えない。
+
+## W9-WR51-GLTF-SEQUENCE-P1: 連番の glTF の cook が、空と指定した番号のファイルの場所を `--out` や `--manifest` に指定されたとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- done-when: (1) `--kind world --format nvvat.v0` の cook が、`frames.empty` に入れた番号のファイルの場所（`frames.pattern` から決まるパス。ファイルは無い）も、最初の書き出しより前に `--out` と `--manifest` の両方と比べる。同じ場所なら、どのファイルも作らず、変えず、0 以外で終わる。手順書の 2 つ目の例（10 番が空）で `--manifest f0010.glb` や `--out f0010.glb` を指定すると、1 回目から止まる。(2) 取り込み設定を自動で探すとき（`--import-settings` も `--no-sidecar` も無いとき）は、無いことを確かめた設定ファイルの場所も同じように比べる。対象は、空でない各フレームの隣の `<フレーム>.import.json` と、列の記述の隣の `<記述>.import.json` とする。(3) 比べ方とエラー文は既存の `GuardGeneratedOutputs` のものを使い、新しい判定を作らない。エラー文には、重なったパスと、`--out` と `--manifest` のどちらを変えればよいかが出る。(4) 出力先が重ならない cook の動きは変えない。`nvvat` のバイト列・マニフェスト・元データのハッシュ・警告・`MESH_SEQUENCE_COOKED` の行は今と同じで、`MeshSequenceCookVersion` は上げない。空と指定した番号にファイルがあるときのエラーと、フレームの誤りに付く名前（空のフレームでは `frames.empty`）も今と同じにする。(5) `MeshSequenceSpec.h` の `Path` の説明と `MeshSequenceCooker.h` の `InputFiles` の説明を、実装に合わせて直す。(6) `Docs/Architecture/AssetCookWorkflow.md` の「連番の glTF から形が変わるメッシュの列を焼く」に、入力のファイルに加えて、空と指定した番号のファイルの場所と、自動で探す取り込み設定の場所も出力先にできないことを書く。(7) (1)〜(4) を差分とコードを読んで確かめ、比べるパスを集める場所・比較の場所・最初の書き出しの場所を行番号つきで `PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/MeshSequenceSpec.h, Tools/AssetCook/MeshSequenceSpec.cpp, Tools/AssetCook/MeshSequenceCooker.h, Tools/AssetCook/MeshSequenceCooker.cpp, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: medium
+- from: W9-WR51-GLTF-SEQUENCE
+- notes: 統合ブランチ c16426e1d のコードを読んで確かめた。実行はしていない。原因: `MeshSequenceSpec.cpp` の `ResolveFiles` は、空と指定した番号のファイルが無いとき、`frame.Path` を入れずに次へ進む（372 行付近）。`MeshSequenceCooker.cpp` の `ReadFrame` も、空のフレームでは `InputFiles` に何も足さずに戻る（118 行付近）。そのため `SingleAssetCook.cpp` の `CookMeshSequenceAsset` が `GuardGeneratedOutputs` に渡す一覧に、その場所が入らない。1 回目はそこへマニフェストかパッケージを書いて成功し、2 回目は「frames.empty で空と指定したのにファイルがある番号」で止まる。(2) も同じ原因。`CheckFrameSettings` と `LoadImportSettingsFile` は設定ファイルが無ければ先へ進み、その場所を `InputFiles` に足さない。そこへマニフェストを書くと、2 回目は「フレームの隣に .import.json があります」か、取り込み設定の読み込みの失敗で止まる。直し方の案: 空のフレームにも `frame.Path` を入れて `InputFiles` に足し、(2) の場所も同じ一覧に足す。空かどうかは今も `bEmpty` で見ており、ハッシュは番号と内容だけから作るので、`Path` を入れても結果は変わらない。比較は既存の呼び出しのままで足りるので、`SingleAssetCook.cpp` は変えない（`W5-WR25-WATER-DESC-P1` が書き換える予定のファイル）。範囲の外: モデルなどほかの種類の cook、`--asset-set`、`--pack-spec`。ソースは UTF-8（BOM 付き）・CRLF、`AssetCookWorkflow.md` は BOM なし・LF なので、行末を変えない。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
