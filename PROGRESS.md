@@ -25945,6 +25945,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - W9-WR47-FLIPBOOK-DRAW 要起票: 幅6画素の画像を5列に分け、開始コマを1にすると、`ParticleFlipbook.glsl:121–126` で `first = end = 2` となり、コマ1の範囲（1.2〜2.4画素）を外れて隣のコマの位置2.5を読みます。`GpuLayoutRegistry.md:1027` の画像作成条件から外れますが、読み込み時には受理されます。
 - W9-WR47-FLIPBOOK-DRAW 要起票: `PROGRESS.md:25909` が参照する反復1・2の記録は、統合コミット `03dd3dd72` で消えています。`git diff 03dd3dd72^1 03dd3dd72 -- PROGRESS.md` で、人が確認する場所と見どころの記述が削除されたことを確認できます。
+
 - U1 RHI に、画像を作れるかの問い合わせと 3 次元の画像のミップのビューを足す: 着地(直し 0 回)
 - U2 3 次元の窓のシェーダーと、段の共通定義の 3 次元の部分を足す: 着地(直し 0 回)
 - U3 型・検査・窓の計算・実行の並びを 3 次元の格子に対応させる: 着地(直し 1 回)
@@ -25993,3 +25994,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 取り込んだ後の `verify` の Game（Debug）は、リンクまで進んで終了コード 0（`.harness/runs/20270101-233406/verify-1-iter4.txt`）。シェーダーの一覧 237 件に、無いファイルを指す行は無い。Release はこの反復では回していない。
 - Next: この土台を使う最初の計算を登録する項目。
 - Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころは反復 1・2 の Notes と同じ。
+
+- W8-WR40-GRID-3D 要起票: 奥行き8の3次元画像を `RenderGraphBuilder::ImportTexture` で取り込むと、`RenderGraph.cpp:984–992` で内部の `TextureDesc.Depth` は8になりますが、`Dimension` は `Texture2D` のままです。現行の読み取りと障壁には元の画像を使うため、今回の機能には影響しません。
+- W8-WR40-GRID-3D 要起票: 奥行き9の3次元画像を `RenderGraph.cpp:984–992` で取り込むと、内部の記述が `Depth=9` でも `Dimension=Texture2D` のままになります。今回の読み取りには影響しません。
+- W8-WR40-GRID-3D 要起票: `VulkanTexture.cpp:363–369,515–554,767–770` で画像とメモリを確保した後に `createImageView` が失敗すると、コンストラクタが例外を投げ、デストラクタの解放処理を通らず両方が残ります。
