@@ -596,6 +596,11 @@ failures, or a non-shorter cooked median as failures and retains the evidence.
 ハードリンクで同じファイルに別の名前が付いている場合も同様です。
 シンボリックリンクやジャンクションを含むパスは、リンクをたどった先のパスで比較します。
 
+## 液体の記述からメッシュの列を焼く
+
+`AssetCook --generate fluid-liquid:<記述のパス>` で液体の動きを計算し、表面の形と頂点の速度を `nvvat` に焼けます。
+源や遮る物の書き方とコマごとの出力は[液体の動きを計算して nvvat に焼く](FluidLiquidBake.md)を参照してください。
+
 ## 連番の glTF から形が変わるメッシュの列を焼く
 
 流体の計算をほかの道具で済ませ、一定の時間間隔で表面の形を書き出します。

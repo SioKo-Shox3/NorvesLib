@@ -26342,24 +26342,37 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: このタスクに残りは無い。
 - Notes: 原点から極端に遠い所での、散布の遮蔽物の側の丸め誤差は、このタスクの前からある動きのままで、ここでは扱わない。撮影・計測の確かめは回さない決まり。試験も作らず、回していない。
 - 人が見るところ: 草原（`--scene=grassland`）で、草の根元の暗さが前と同じこと。W1-WR06-GRASS-APPLY の後は、草が変わった所の暗さだけが変わり、区画の境に四角い継ぎ目が出ないこと。
-- U1 近景・外周の全区画と蓋で、真上から見て裏返る簡略化を断る: 着地(直し 0 回)
 
-## 2027-01-02 W4-WR17-HOLE-FIELD-P1 穴の掛からない地形の区画でも、簡略化で裏返った三角形を残さない（run 20270102-033948・反復 1、完了）
+- U1 液体の記述(版 1 の JSON)を読んで検査する: 着地(直し 0 回)
+- U2 粒から滑らかな距離の格子と速さの格子を作る: 着地(直し 0 回)
+- U3 距離の格子から、上限に収めた三角形のメッシュと頂点の速さを作る: 着地(直し 0 回)
+- U4 記述から液体を計算し、コマごとのメッシュを `nvvat` のバイト列にする: 着地(直し 0 回)
+- U5 記述の書き方と焼き方を文書に書く: 着地(直し 0 回)
+- U6 コマンドをつなぎ、段を落ちる水の例を足し、ビルドと実際の焼き付けを確かめる: 着地(直し 0 回)
+- U7 等値面の抽出が失敗したコマでも面を作り、焼き付けを止めない: 着地(直し 0 回)
 
-- Done: U1（e1ecd30ba）。地形ファイル（NVTRN）から焼く近景の全区画・外周の全区画・穴の蓋で、真上から見て三角形が裏返る簡略化を採らないようにした。これまでは、穴の掛かる近景の区画と蓋だけが対象だった。
-  - `Tools/AssetCook/MeshCooker.cpp` の `CookTerrainNvtrnTileInternal` が、`CookLodGraphMesh` の `bRejectTopViewFolds` に常に真を渡す。ほかで使っていない `bHasHoles` は消した。
-  - 焼いた結果が変わるので `kTerrainNvtrnTileVersion` を 1 から 2 に上げた。`CookerRevisions::Model` は 9 のまま。
-  - `Docs/Architecture/NVTRNv0.md` の説明を、近景と外周の全区画と蓋が対象だと分かる文に直した。
-- 完了条件 (2) の前提（最も細かい段の三角形の向きがそろう）は、コードを読んで確かめた。向きは `HasTopViewFold` と同じ式（XZ 平面の外積）で見た。
-  - 近景の区画と蓋: どちらも `AppendTerrainNvtrnCell` で升目を 2 枚に分ける。対角線の 2 通りの計 4 枚とも外積は正で、裏返りに当たらない。
-  - 外周の区画: 升目も、近景と接する縁の細かい三角形も、すべて `appendTriangle` を通る。ここで外積の符号を見て頂点の順を直し、面積 0 はエラーにするので、全部が近景と同じ向きになる。
-- 完了条件 (2) の後半（採る候補が必ず検査を通る）も、`CookMeshDag.cpp` の `SimplifyGroup` で確かめた。
-  - 候補を作るのは `attempt` だけ。通常・継ぎ目をまたぐ再試行・三角形を 3/4 残すやり直しの 3 つとも、候補として残す前に `HasTopViewFold` で調べる。
-  - 非多様体の辺を許す場合の候補も、同じ検査の後でしか残らない。段ごとの 3 か所の `ProcessLevel` の呼び出しは、どれも指定をそのまま渡す。
-  - どの候補も採れないグループは前の段の三角形をそのまま使う。最も細かい段に裏返りが無いので、どの段にも裏返りは残らない。
-- 完了条件 (3): `CookLodGraphMesh` の呼び出し 6 か所のうち、真を渡すのは上の 1 か所だけ。荒野の区画（`terrain-tile:<x>,<z>`・`terrain-tile:dem:`）・球・glTF などは既定の偽のままで、共通の処理も変えていないので、出力は変わらない。
-- 確かめ: `verify` の AssetCook（Debug）のビルドが終了コード 0（`MeshCooker.cpp` のコンパイルと `AssetCook.exe` のリンクを出力で確認）。`git diff --numstat` は行末を無視してもしなくても一致（ソース 4/4、文書 1/1）。変えたのは AssetCook の中と文書だけなので、Game はビルドしていない。
-- 証拠: `.harness/relay/W4-WR17-HOLE-FIELD-P1.verify/verify-1.txt`、`.harness/relay/W4-WR17-HOLE-FIELD-P1-U1-verify.txt`。
-- Next: **草原の地形の区画を焼き直す必要がある。** `Assets/AssetSets/GrasslandTerrain.json` の近景 16 区画と外周 48 区画が対象。AssetCook をビルドし直してから `Scripts/CookAssets.ps1` で焼く（AssetCook の実行ファイルが変わると変更ありと判定されるので、`-Force` は要らない）。焼き直すまでは、前の区画がそのまま表示される。
-- Notes: 区画は焼いていないので、重なっていた草原の (3,1) と (3,3) が直ったことは、実物ではなくコードから判断している。裏返る候補を断る分、粗い段の三角形が前より増える区画があり得る。試験と確かめの台本は作っていない。撮影・計測の確かめは回さない決まり。
-- 人が見るところ: 焼き直した後の草原（`--scene=grassland`）で、区画 (3,1) と (3,3) のあたりを遠くから見て、地表が重なったりちらついたりしないこと。近景と外周の境に隙間が出ないこと。
+## 2027-01-02 W9-WR49-LIQUID-BAKE(run 20270102-023251 の反復 1〜3、完了)
+- Done: `AssetCook --generate fluid-liquid:<記述>` で、JSON の記述から液体を計算し、フレームごとの表面のメッシュを `nvvat` に焼けるようにした。書き方は `Docs/Architecture/FluidLiquidBake.md`。
+  - 記述(`FluidLiquidSpec`): 版 1 の JSON。源・遮る物・領域の大きさと升目の数・助走と長さ・毎秒のフレーム数・表面の作り方・三角形の上限を持つ。誤りは欄の名前を入れた文で知らせる。
+  - 表面(`LiquidSurfaceField`・`LiquidSurfaceMesh`): 粒から距離の格子を作って滑らかにし、`Math::BuildIsoSurface` でメッシュにする。三角形が `mesh.max_triangles` を超えたフレームだけ簡略化する。粒の速さは頂点に移す。
+  - 書き出し(`FluidLiquidBaker`・`FluidLiquidCli`): 今ある nvvat の書き出しの道(一覧への追記・読み戻しの検査・入力と出力が重なるときの断り)に乗せた。省いた引数は記述のファイル名から決まる。フレームごとに `FLUID_LIQUID_FRAME`(粒・頂点・三角形の数とバイト数)、最後に `MESH_SEQUENCE_COOKED`(全体の大きさ)を出す。
+  - 例: `Assets/TerrainSpecs/GrasslandWorld/StepFall.liquid.json`(段を落ちる水)。
+- 確かめ:
+  - `verify` の AssetCook(Debug)のビルドは終了コード 0(`.harness/relay/W9-WR49-LIQUID-BAKE.verify/verify-1.txt`。新しい cpp 5 つが組まれた)。Game(Debug)も終了コード 0(`.harness/runs/20270102-023251/W9-WR49-game-debug.txt`)。
+  - 全部を着地させた後の AssetCook(RelWithDebInfo)を wine で動かし、例の 90 フレームを最後まで焼けた。空のフレームは 0、三角形は 1 フレームあたり最大 22,258 枚、nvvat は 38,425,440 バイト(`W9-WR49-stepfall.out.txt`)。
+  - 三角形の上限を 6,000 に下げた短い記述では、簡略化の前の約 21,000 枚が最大 5,956 枚に収まった。誤差は最大 0.0104 m。スレッド数 1 と 6 で、できたパッケージが全バイト一致(`W9-WR49-limit6000.out.txt`)。
+  - 簡略化の要らない短い記述でも、スレッド数 1・3・8・省略で、パッケージと一覧が全バイト一致。引数と入力の誤り 33 件は全部終了コード 1。今ある連番の glTF から焼く道は、出力も表示も変更前と同じ(`.harness/relay/W9-WR49-LIQUID-BAKE-U6-verify.txt`)。
+- Next: 焼いた液体を草原の場面に置くのは W9 の場面のタスク。例を焼くコマンドは、リポジトリの最上位で `AssetCook --generate fluid-liquid:Assets/TerrainSpecs/GrasslandWorld/StepFall.liquid.json --out <出力先>/StepFall.nvpkg --manifest <出力先>/StepFall.manifest.json`。
+- Notes:
+  - 人が見る場所: この機能だけでは画面に出ない。焼いた `world/StepFall.nvvat` を場面に置いてから見る。遮る物の箱 3 つ(記述の `obstacles`)と同じ形の段を、同じ位置に置く。
+  - 人が見る見どころ: 段の縁で水が途切れないこと、しぶきがフレームごとに点滅しないこと、フレームの切り替わりで面が跳ねて見えないこと、段との境にすき間が見えないこと。
+  - 判断: 表面は壁と遮る物に粒の半径ほど食い込ませた(すき間が見えるより目立たない)。
+  - 判断: 等値面の抽出で逆向きの三角形が残るフレームは、設定を替えて 4 回試し、最後は勾配を使わずに面を作る。滑らかにしない粗い設定で 90 フレーム中 3 フレームがこれに当たり、前は焼き付け全体が止まっていた。
+  - 既知の限界: 水を出し続ける源の後ろ側と、開いた境の切り口は、再生すると細かく前後に動いて見える(3 m/s・毎秒 30 フレームなら最大 0.1 m)。場面では物の陰か水面の下に隠す。
+  - 既知の限界: 時刻 0 には粒が無い。初めのフレームから水が要るときは `warmup_seconds` を 0 より大きくする。繰り返し再生のつなぎ目は自動ではそろわない。
+  - 既知の限界: 簡略化したメッシュで面が鋭く折り返す頂点は、法線を周りの全部の面と同じ側に向けられない。
+  - 既知の限界: 記述のファイル名に日本語を使うときは、`--logical`・`--entry`・`--out` を ASCII で書く。
+  - 仮の値: 粒の半径・滑らかにする回数・三角形の上限などの既定は根拠の無い仮の値で、全部記述の欄で変えられる。
+
+- W9-WR49-LIQUID-BAKE 要起票: `Tools/AssetCook/FluidLiquidBaker.cpp:410–426` で、呼び出し元が `JobSystem::Get().Initialize(2)` を済ませてから `BakeFluidLiquidSpecFile` を2スレッドで呼ぶと、終了時に共有の `JobSystem` も停止し、`GetWorkerThreadCount()` が0になります。
+- W9-WR49-LIQUID-BAKE 要起票: `StepFall.liquid.json` の `surface.particle_radius_cells` を0.50、`surface.smoothing_iterations` を0にして焼くと、コマ番号2、13、18、58で面法線と重心で補間した頂点法線の内積が0以下の三角形が各1枚残ります（`W9-WR49-LIQUID-BAKE-U7-verify.txt:48–51`）。

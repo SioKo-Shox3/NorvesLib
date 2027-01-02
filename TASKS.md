@@ -837,7 +837,7 @@
 - notes: 設計は `Docs/Plans/WorldFeatureRoadmap.md` の WR51 と「段をまたぐ決まり」。 試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない（人が見る場所と見どころを PROGRESS.md に書く）。数値の既定は仮で、根拠の無いものは設定で変えられるようにする。
 
 ## W9-WR49-LIQUID-BAKE: 液体を計算し、表面をメッシュの列にして `nvvat` に焼く
-- status: todo
+- status: done
 - after: W9-WR48-APIC, W9-WR50-NVVAT-FORMAT, W4-WR20-CAVE-MESH
 - gr: WR49
 - done-when: (1) `AssetCook --generate fluid-liquid:<記述>` が、記述（版つき。源・遮る物・大きさ・解像度・長さ・コマの速さ）から液体を計算する。(2) 粒から距離の格子を作って滑らかにし、等値面の部品でフレームごとのメッシュにする。(3) 三角形の上限に合わせて簡略化し、面の速さを頂点に移す。(4) `nvvat` に書き、フレームごとの三角形の数と全体の大きさを記録に出す。(5) 決定的。例の記述を1つ（段を落ちる水）足し、文書に書く。
@@ -13445,7 +13445,7 @@ TASK にした理由（判断の根拠）:
 - notes: 原因はコードで確認済み。`RefreshColliderChunk` が解除と登録を続けて通知し、`PhysicsModule::ReleaseColliderSlot` が全部の当たりの世代を進めるので、`BuildEventQueue` がハンドルの違う別の組とみなす。前の歩の接触の力積（`m_PreviousContactImpulses`）も同じハンドルで引くので、隣の個体に載っている剛体の力積の引き継ぎも切れている。ハンドルを引き継げば両方直る。着手時に `W1-WR07-SCATTER-APPLY` の最終の形を読み、そこで鍵の分け方や登録し直す範囲が変わっていれば、残っている登録し直しにだけ当てる。`PhysicsBroadphase` の静的な木はハンドルと形の署名で作り直しを決めるので、変えなくてよい見込み。物理の危険地帯なので評価者を通す。試験は作らない・回さない。アプリの起動・撮影・GPU の計測もしない。
 
 ## W2-WR10-SCATTER-EDITS-P1: 散布の個体が入るチャンクを、書き出しと同じ `float32` の幅で決め、境目の隙間に入った個体で cook を失敗させない
-- status: todo
+- status: blocked
 - after: W2-WR10-SCATTER-EDITS
 - done-when: (1) 自動の配置（`PlaceScatterChunk`）が、隣り合うチャンクの境目を、NVSCT に書く `ChunkSizeMeters`（`float32`）の幅で `原点 + 番号 × 幅` として計算する。どの個体もちょうど 1 つのチャンクに入り、消えも重なりもしない。走査するセルの範囲も同じ境目から求める。
   (2) 地形全体で置かれる個体の集合は今と変えない。最後のチャンクの上端は今の `double` の幅の式で判定し、地形の端の個体を増やしも減らしもしない。幅が `float32` で小さく丸まるとき（0.7 m など）に最後のチャンクの上端を超える分は、位置を `EncodeScatterInstance` が受け付ける範囲へ寄せる。高さと法線は寄せる前の位置で読む。

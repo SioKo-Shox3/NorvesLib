@@ -34,6 +34,8 @@ namespace NorvesLib::Tools::AssetCook
         size_t AttributeCount = 0;
         // bPermissive でも継ぎ目を越えた統合を防ぐ頂点に印を付ける。空なら保護しない。
         Core::Container::VariableArray<uint8_t> VertexProtect;
+        // 目標まで減らせないときに、小さなかけらから取り除く。
+        bool bPrune = false;
     };
 
     struct CookSimplifyResult

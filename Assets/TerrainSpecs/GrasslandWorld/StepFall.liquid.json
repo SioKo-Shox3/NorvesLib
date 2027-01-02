@@ -1,0 +1,24 @@
+{
+  "format": "norves.fluid_liquid",
+  "version": 1,
+  "name": "StepFall",
+  "seed": 89021,
+  "domain": {
+    "width_meters": 3.52,
+    "cells": [88, 44, 26],
+    "boundaries": { "max_x": "open", "max_y": "open" }
+  },
+  "time": { "warmup_seconds": 1.8, "duration_seconds": 3.0, "fps": 30 },
+  "sources": [
+    { "shape": "box", "center_meters": [0.16, 1.10, 0.52], "half_extents_meters": [0.27, 0.12, 0.10], "direction": [1, 0, 0], "speed_mps": 1.15 }
+  ],
+  "obstacles": [
+    { "shape": "box", "center_meters": [0.40, 0.48, 0.52], "half_extents_meters": [0.40, 0.48, 0.52] },
+    { "shape": "box", "center_meters": [0.86, 0.32, 0.52], "half_extents_meters": [0.86, 0.32, 0.52] },
+    { "shape": "box", "center_meters": [1.34, 0.16, 0.52], "half_extents_meters": [1.34, 0.16, 0.52] }
+  ],
+  "solver": { "cfl": 2.5, "max_step_seconds": 0.03333333333333333 },
+  "surface": { "samples_per_cell": 1, "particle_radius_cells": 0.6, "smoothing_iterations": 1 },
+  "mesh": { "max_triangles": 27000 },
+  "material": "refraction"
+}
