@@ -174,8 +174,12 @@ namespace NorvesLib::Tools::AssetCook
     // 順位、並べ替えの鍵、セル座標の順に比べる。
     [[nodiscard]] bool IsScatterCandidateBefore(const ScatterCandidate& a, const ScatterCandidate& b);
 
-    // 地形内の移動先・追加先を、書き出す幅で求めたチャンクの範囲に収める。
-    [[nodiscard]] int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount);
+    // 書き出す幅でチャンクを選び、座標をそのチャンクに書き出せる範囲に収める。
+    [[nodiscard]] int32_t FitScatterChunkAxis(double& position, double origin, float chunkSize, uint32_t gridCount);
+
+    // 幅を float で正確に表せて、割り算で求めた index に座標をそのまま書き出せればその番号を、ほかは書き出す幅で選んだ番号を返す。
+    // double の幅の格子の外にある座標は変えず、index をそのまま返す。
+    [[nodiscard]] uint32_t FitScatterListAxis(double& position, double origin, double chunkSize, uint32_t gridCount, uint32_t index);
 
     // 変更は元の個体に、追加は初期値の個体に当てる。位置を指定したときだけ地形を読み直す。
     [[nodiscard]] bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
@@ -188,11 +192,12 @@ namespace NorvesLib::Tools::AssetCook
                                         uint32_t gridCountX, uint32_t gridCountZ, ScatterCandidate& out,
                                         int32_t& chunkX, int32_t& chunkZ, bool& bPlaced, Core::Container::AnsiString& error);
 
-    // 受理と局所最大は seed・種名・セルだけで決まり、チャンクは所有範囲の切り出しだけを担う。
+    // 受理と局所最大は seed・種名・セルだけで決め、間引きの後に座標を書き出せる範囲に収める。
     // 種の条件に必要な層を初めて使うときに展開するため、同じ標本器を複数のスレッドから同時に渡せない。
     // 失敗時は out と stats を空にし、成功時は error を空にする。
     [[nodiscard]] bool PlaceScatterChunk(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                                          ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
+                                         uint32_t gridCountX, uint32_t gridCountZ,
                                          Core::Container::VariableArray<ScatterCandidate>& out,
                                          ScatterPlacementStats* stats, Core::Container::AnsiString& error);
 } // namespace NorvesLib::Tools::AssetCook

@@ -153,8 +153,8 @@ namespace NorvesLib::Tools::AssetCook
                 if (edit.bHasPosition)
                 {
                     // 記録の位置で地形を読んでから、量子化に使う幅で行き先を決める。
-                    key.X = FitScatterEditAxis(candidate.X, output.OriginX, output.ChunkSizeMeters, output.GridCountX);
-                    key.Z = FitScatterEditAxis(candidate.Z, output.OriginZ, output.ChunkSizeMeters, output.GridCountZ);
+                    key.X = FitScatterChunkAxis(candidate.X, output.OriginX, output.ChunkSizeMeters, output.GridCountX);
+                    key.Z = FitScatterChunkAxis(candidate.Z, output.OriginZ, output.ChunkSizeMeters, output.GridCountZ);
                 }
                 if (edit.bHasScale)
                 {
@@ -337,7 +337,8 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t s = 0; s < desc.Species.size(); ++s)
             {
                 ScatterPlacementStats placement;
-                if (!PlaceScatterChunk(params, desc.Species[s], sampler, coord.ChunkX, coord.ChunkZ, candidates[s], &placement, error))
+                if (!PlaceScatterChunk(params, desc.Species[s], sampler, coord.ChunkX, coord.ChunkZ,
+                                       output.GridCountX, output.GridCountZ, candidates[s], &placement, error))
                 {
                     return false;
                 }

@@ -390,18 +390,80 @@ namespace NorvesLib::Tools::AssetCook
             return origin + index * chunkSize;
         }
 
-        bool ResolveCellRange(double lower, double upper, double origin, double cellSize,
-                              int64_t& first, int64_t& last)
+        struct PlacementAxis
         {
-            // 上辺に接するセルも調べ、最終的な半開区間の判定で所有を決める。
-            const double begin = std::floor((lower - origin) / cellSize);
-            const double end = std::floor((upper - origin) / cellSize);
-            if (!std::isfinite(begin) || !std::isfinite(end) || begin < -CellLimit || end > CellLimit)
+            double Origin;
+            float ChunkSize;
+            uint32_t GridCount;
+            double SpecChunkSize;
+            double TerrainEnd;
+            double CellSize;
+            double ScanEnd;
+            int64_t LastCell = -1;
+
+            PlacementAxis(double origin, double terrainEnd, double chunkSize, double cellSize, uint32_t gridCount)
+                : Origin(origin), ChunkSize(static_cast<float>(chunkSize)), GridCount(gridCount),
+                  SpecChunkSize(chunkSize), TerrainEnd(terrainEnd), CellSize(cellSize),
+                  ScanEnd(std::min(ChunkBoundary(origin, chunkSize, gridCount), terrainEnd))
             {
-                return false;
+                const double last = CellIndex(ScanEnd);
+                if (last >= 0 && last <= CellLimit)
+                {
+                    LastCell = static_cast<int64_t>(last);
+                }
             }
-            first = static_cast<int64_t>(begin);
-            last = static_cast<int64_t>(end);
+
+            double CellIndex(double position) const
+            {
+                return std::floor((position - Origin) / CellSize);
+            }
+
+            double Boundary(double index) const
+            {
+                return ChunkBoundary(Origin, ChunkSize, index);
+            }
+        };
+
+        bool ResolveCellRange(const PlacementAxis& axis, int32_t chunk, const PlacementContext& context,
+                              int64_t& first, int64_t& last, AnsiString& error)
+        {
+            const double lower = axis.Boundary(chunk);
+            const double next = axis.Boundary(chunk + 1.0);
+            const double specLower = ChunkBoundary(axis.Origin, axis.SpecChunkSize, chunk);
+            const double specNext = ChunkBoundary(axis.Origin, axis.SpecChunkSize, chunk + 1.0);
+            if (chunk < 0 || static_cast<uint32_t>(chunk) >= axis.GridCount || !std::isfinite(axis.ScanEnd) ||
+                !std::isfinite(lower) || !std::isfinite(next) ||
+                !std::isfinite(specLower) || !std::isfinite(specNext) || specNext <= specLower)
+            {
+                return Fail(error, "散布のチャンクの世界座標の範囲が不正です");
+            }
+            const bool bLastChunk = static_cast<uint32_t>(chunk) + 1 == axis.GridCount;
+            // 幅を float に丸めて境目が重なっても、最後のチャンクには走査末端までの候補が残り得る。
+            // 地形の端に丸まった候補も調べるため、始点が端と一致するチャンクは残す。
+            if (lower > axis.ScanEnd || context.Rule.BaseDensityPerM2 == 0.0 || (!bLastChunk && next <= lower))
+            {
+                first = 0;
+                last = -1;
+                return true;
+            }
+            if (axis.LastCell < 0)
+            {
+                return Fail(error, "散布のセル座標が int64 の範囲外です");
+            }
+            const double cellSize = context.CellSize;
+            const double upper = bLastChunk ? axis.ScanEnd : std::min(next, axis.ScanEnd);
+            first = static_cast<int64_t>(axis.CellIndex(lower));
+            last = static_cast<int64_t>(axis.CellIndex(upper));
+            // 位置の計算で境目に届くセルだけを追加し、外周のセル範囲は広げない。
+            constexpr double MaxJitter = 1.0 - 0x1.0p-53;
+            while (first > 0 && Core::Scatter::ScatterCellPosition(axis.Origin, first - 1, MaxJitter, cellSize) >= lower)
+            {
+                --first;
+            }
+            while (last < axis.LastCell && Core::Scatter::ScatterCellPosition(axis.Origin, last + 1, 0.0, cellSize) < upper)
+            {
+                ++last;
+            }
             return true;
         }
 
@@ -424,30 +486,35 @@ namespace NorvesLib::Tools::AssetCook
             return static_cast<int32_t>(first);
         }
 
-        bool FindOwningChunkAxis(double position, int64_t cell, double origin, double terrainEnd,
-                                 double chunkSize, double cellSize, uint32_t gridCount, int32_t& index)
+        int32_t FindOwningChunkAxis(double position, int64_t cell, const PlacementAxis& axis)
         {
-            if (gridCount == 0)
+            if (axis.GridCount == 0)
             {
-                return false;
+                return -1;
             }
-            const int32_t chunk = FindChunkIndex(position, origin, chunkSize, gridCount);
-            const double lower = ChunkBoundary(origin, chunkSize, chunk);
-            const double upper = ChunkBoundary(origin, chunkSize, static_cast<double>(chunk) + 1.0);
-            // 地形の端は走査範囲に含め、個体の所属はチャンクの上端で判定する。
-            if (!std::isfinite(lower) || !std::isfinite(upper) || lower >= terrainEnd ||
+            // 位置が境目に丸まると、元のセルがその区間の走査範囲から外れることがある。
+            const int32_t chunk = FindChunkIndex(position, axis.Origin, axis.SpecChunkSize, axis.GridCount);
+            const double lower = ChunkBoundary(axis.Origin, axis.SpecChunkSize, chunk);
+            const double upper = ChunkBoundary(axis.Origin, axis.SpecChunkSize, chunk + 1.0);
+            if (!std::isfinite(lower) || !std::isfinite(upper) || lower >= axis.TerrainEnd ||
                 position < lower || position >= upper)
             {
-                return false;
+                return -1;
             }
-            int64_t begin = 0, end = 0;
-            if (!ResolveCellRange(lower, std::min(upper, terrainEnd), origin, cellSize, begin, end) ||
-                cell < begin || cell > end)
+            const double first = axis.CellIndex(lower);
+            const double last = axis.CellIndex(std::min(upper, axis.TerrainEnd));
+            if (!std::isfinite(first) || !std::isfinite(last) || first < -CellLimit || last > CellLimit ||
+                cell < static_cast<int64_t>(first) || cell > static_cast<int64_t>(last))
             {
-                return false;
+                return -1;
             }
-            index = chunk;
-            return true;
+            return FindChunkIndex(position, axis.Origin, axis.ChunkSize, axis.GridCount);
+        }
+
+        void FitScatterChunkAxis(double& position, double lower, float chunkSize)
+        {
+            // 書き出しの上端は次の始点と丸めが異なることがある。
+            position = std::clamp(position, lower, lower + chunkSize);
         }
     } // namespace
 
@@ -801,13 +868,33 @@ namespace NorvesLib::Tools::AssetCook
         return a.CellZ < b.CellZ;
     }
 
-    int32_t FitScatterEditAxis(double& position, double origin, float chunkSize, uint32_t gridCount)
+    int32_t FitScatterChunkAxis(double& position, double origin, float chunkSize, uint32_t gridCount)
     {
         const int32_t index = FindChunkIndex(position, origin, chunkSize, gridCount);
-        const double lower = ChunkBoundary(origin, chunkSize, index);
-        // 幅が小さく丸まり、地形の端が格子からはみ出す分だけ戻す。
-        position = std::clamp(position, lower, lower + chunkSize);
+        FitScatterChunkAxis(position, ChunkBoundary(origin, chunkSize, index), chunkSize);
         return index;
+    }
+
+    uint32_t FitScatterListAxis(double& position, double origin, double chunkSize, uint32_t gridCount, uint32_t index)
+    {
+        // 割り算の丸めで格子外の判定を通った座標を寄せると、範囲外の入力が端の個体として焼けてしまう。
+        // 元の座標のまま返し、受け付けるかどうかは書き出しの範囲の検査に任せる。
+        if (position < origin || position >= ChunkBoundary(origin, chunkSize, gridCount))
+        {
+            return index;
+        }
+        const float width = static_cast<float>(chunkSize);
+        if (static_cast<double>(width) == chunkSize)
+        {
+            // 割り算で求めたチャンクの上端にも、そのまま書き出せる位置がある。
+            double fitted = position;
+            FitScatterChunkAxis(fitted, ChunkBoundary(origin, width, index), width);
+            if (fitted == position)
+            {
+                return index;
+            }
+        }
+        return static_cast<uint32_t>(FitScatterChunkAxis(position, origin, width, gridCount));
     }
 
     bool ApplyScatterEdit(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
@@ -878,17 +965,21 @@ namespace NorvesLib::Tools::AssetCook
         AcceptedCell current;
         bool bSaturated = false;
         const auto& candidate = current.Candidate;
-        int32_t ownerX = 0, ownerZ = 0;
-        if (!EvaluateCell(context, cellX, cellZ, current, bSaturated) ||
-            !FindOwningChunkAxis(candidate.X, cellX, params.OriginX, terrain.GetMaxX(),
-                                 params.ChunkSizeM, context.CellSize, gridCountX, ownerX) ||
-            !FindOwningChunkAxis(candidate.Z, cellZ, params.OriginZ, terrain.GetMaxZ(),
-                                 params.ChunkSizeM, context.CellSize, gridCountZ, ownerZ) ||
-            IsDominated(context, current, bSaturated))
+        if (!EvaluateCell(context, cellX, cellZ, current, bSaturated))
+        {
+            return true;
+        }
+        const PlacementAxis axisX(params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, context.CellSize, gridCountX);
+        const PlacementAxis axisZ(params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, context.CellSize, gridCountZ);
+        const int32_t ownerX = FindOwningChunkAxis(candidate.X, cellX, axisX);
+        const int32_t ownerZ = FindOwningChunkAxis(candidate.Z, cellZ, axisZ);
+        if (ownerX < 0 || ownerZ < 0 || IsDominated(context, current, bSaturated))
         {
             return true;
         }
         out = candidate;
+        FitScatterChunkAxis(out.X, axisX.Boundary(ownerX), axisX.ChunkSize);
+        FitScatterChunkAxis(out.Z, axisZ.Boundary(ownerZ), axisZ.ChunkSize);
         chunkX = ownerX;
         chunkZ = ownerZ;
         bPlaced = true;
@@ -897,9 +988,9 @@ namespace NorvesLib::Tools::AssetCook
 
     bool PlaceScatterChunk(const ScatterPlacementParams& params, const ScatterSpeciesRule& rule,
                            ScatterTerrainSampler& terrain, int32_t chunkX, int32_t chunkZ,
+                           uint32_t gridCountX, uint32_t gridCountZ,
                            VariableArray<ScatterCandidate>& out, ScatterPlacementStats* stats, AnsiString& error)
     {
-        // 受理と局所最大はチャンクに依存しない。ここでは半開区間による所有と並び順だけを決める。
         out.clear();
         error.clear();
         if (stats)
@@ -912,27 +1003,17 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         const double cellSize = context.CellSize;
-        // 隣同士は同じ整数境界式を使い、丸めによる隙間や重複を作らない。
-        const double firstX = ChunkBoundary(params.OriginX, params.ChunkSizeM, chunkX);
-        const double firstZ = ChunkBoundary(params.OriginZ, params.ChunkSizeM, chunkZ);
-        const double lastX = ChunkBoundary(params.OriginX, params.ChunkSizeM, static_cast<double>(chunkX) + 1.0);
-        const double lastZ = ChunkBoundary(params.OriginZ, params.ChunkSizeM, static_cast<double>(chunkZ) + 1.0);
-        if (!std::isfinite(firstX) || !std::isfinite(firstZ) || !std::isfinite(lastX) || !std::isfinite(lastZ) ||
-            lastX <= firstX || lastZ <= firstZ)
+        const PlacementAxis axisX(params.OriginX, terrain.GetMaxX(), params.ChunkSizeM, cellSize, gridCountX);
+        const PlacementAxis axisZ(params.OriginZ, terrain.GetMaxZ(), params.ChunkSizeM, cellSize, gridCountZ);
+        int64_t bx = 0, bz = 0, ex = 0, ez = 0;
+        if (!ResolveCellRange(axisX, chunkX, context, bx, ex, error) ||
+            !ResolveCellRange(axisZ, chunkZ, context, bz, ez, error))
         {
-            return Fail(error, "散布のチャンクの世界座標の範囲が不正です");
+            return false;
         }
-        const double minX = std::max(firstX, terrain.GetMinX()), maxX = std::min(lastX, terrain.GetMaxX());
-        const double minZ = std::max(firstZ, terrain.GetMinZ()), maxZ = std::min(lastZ, terrain.GetMaxZ());
-        if (minX >= maxX || minZ >= maxZ || rule.BaseDensityPerM2 == 0.0)
+        if (bx > ex || bz > ez)
         {
             return true;
-        }
-        int64_t bx = 0, bz = 0, ex = 0, ez = 0;
-        if (!ResolveCellRange(minX, maxX, params.OriginX, cellSize, bx, ex) ||
-            !ResolveCellRange(minZ, maxZ, params.OriginZ, cellSize, bz, ez))
-        {
-            return Fail(error, "散布のセル座標が int64 の範囲外です");
         }
         const uint64_t countX = static_cast<uint64_t>(ex - bx) + 1, countZ = static_cast<uint64_t>(ez - bz) + 1;
         if (countX > UINT64_MAX / countZ)
@@ -950,8 +1031,9 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     continue;
                 }
-                const auto& candidate = current.Candidate;
-                if (candidate.X < firstX || candidate.X >= lastX || candidate.Z < firstZ || candidate.Z >= lastZ)
+                auto& candidate = current.Candidate;
+                if (FindOwningChunkAxis(candidate.X, x, axisX) != chunkX ||
+                    FindOwningChunkAxis(candidate.Z, z, axisZ) != chunkZ)
                 {
                     continue;
                 }
@@ -962,6 +1044,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 else
                 {
+                    FitScatterChunkAxis(candidate.X, axisX.Boundary(chunkX), axisX.ChunkSize);
+                    FitScatterChunkAxis(candidate.Z, axisZ.Boundary(chunkZ), axisZ.ChunkSize);
                     out.push_back(candidate);
                 }
             }

@@ -633,8 +633,6 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return reader.Fail(Error::OutOfGrid, u8"個体が地形のチャンク格子外です");
                 }
-                instance.ChunkX = static_cast<uint32_t>(x);
-                instance.ChunkZ = static_cast<uint32_t>(z);
                 if (mode == "terrain")
                 {
                     double height;
@@ -649,6 +647,8 @@ namespace NorvesLib::Tools::AssetCook
                         return reader.Fail(Error::NonFinite, u8"地形からの高さを加えた Y を有限値で表せません");
                     }
                 }
+                instance.ChunkX = FitScatterListAxis(position[0], output.OriginX, chunkSize, output.GridCountX, static_cast<uint32_t>(x));
+                instance.ChunkZ = FitScatterListAxis(position[2], output.OriginZ, chunkSize, output.GridCountZ, static_cast<uint32_t>(z));
                 instance.Value.PositionX = position[0];
                 instance.Value.PositionY = position[1];
                 instance.Value.PositionZ = position[2];
