@@ -103,6 +103,7 @@ namespace NorvesLib::Tools::AssetCook
         options |= params.bErrorAbsolute ? meshopt_SimplifyErrorAbsolute : 0u;
         options |= params.bPermissive ? meshopt_SimplifyPermissive : 0u;
         options |= params.bClampAttributeError ? meshopt_SimplifyErrorClamped : 0u;
+        options |= params.bPrune ? meshopt_SimplifyPrune : 0u;
         float resultError = 0.0f;
         const size_t resultCount =
             meshopt_simplifyWithAttributes(outResult.Indices.data(),
